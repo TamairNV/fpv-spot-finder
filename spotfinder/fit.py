@@ -185,6 +185,7 @@ def build_data(region: Region, key: str, cells: dict[str, np.ndarray], known=Non
         inside = [(r, c) for r, c in export.cells_within(region, s.bng, s.radius_m) if 0 <= r < H and 0 <= c < W]
         if not inside:
             continue  # not in this region
+        inside = [rc for rc in inside if elig[rc]] or inside  # the pin can only go where a spot may be listed
         groups.append(np.stack([X[rc] for rc in inside]))
         names.append(s.name)
         is_known.append(True)

@@ -159,6 +159,16 @@ not just the listed spots: **Download my ratings and notes** (bottom left), save
 `config/ratings/<region>.json` and run `python -m spotfinder score`. Thumbs-up spots become extra
 seeds; places like your thumbs-down spots get pulled down.
 
+Everyone's feedback, anonymised: `python -m spotfinder feedback-export --db <spotter.db>` reads the
+API's database read-only and writes the crowd's net thumbs per spot into `config/ratings/<region>.json`
+(the same format, hand-made entries kept) plus ground-truth flags ("clear", "no drones", "fenced",
+"busy") into `config/feedback/<region>.json`. A vote is a thumb, a review (4-5 stars up, 1-2 down) or a
+"been there" / favourite save, one per person per spot; a spot is only exported once `--min-people`
+(default 2) different people said something, and the files hold counts only: no emails, usernames,
+ids, IPs or note text. On the server (needs the pipeline's Python deps: `python3 -m venv .venv &&
+.venv/bin/pip install -e .` once; the live checkout has none yet), e.g. nightly from cron:
+`cd ~/fpv-spot-finder && .venv/bin/python -m spotfinder feedback-export --db ~/fpv-spot-finder-data/spotter.db`.
+
 ### Check it against real spots
 
 `config/known_spots.toml` lists real places people fly around Newcastle (viaducts, beaches, bandos,
@@ -167,7 +177,14 @@ scores the region the same way `score` does, writes nothing to the app, and says
 whether a listed spot lands on it, at what rank, and which parts of the score lifted or sank it
 (`--json out.json` for the full breakdown). It also checks the bando layer: real derelict buildings
 that should have a dot, and parks on old pit sites that shouldn't. Run it before and after a scoring
-change.
+change. It ends with one line per profile: recall@50 (share of known spots with a listed spot in the
+top 50) and MRR, plus how the app's feedback scores. Spots outside the region being scored (the list
+also has well-known ones across England) are skipped.
+
+`python -m spotfinder fit --region newcastle [--verify]` proposes rule weights from the known spots and
+the feedback: a pairwise ranking fit over each profile's components, pulled towards the current weights
+(`--lam`), signs kept, with a k-fold held-out score before and after. It only writes
+`config/weights_proposed.json`; copying weights into `scoring.PROFILES` is up to you.
 
 ### New region or new favourite spots
 

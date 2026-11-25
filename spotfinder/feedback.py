@@ -21,7 +21,8 @@ Spot ids in the app are the score grid cell "<r>-<c>" (export.py), synced as k =
 region in its own column; the drone is the profile key. Ids that aren't cells (your own places, seeds) are
 mapped through the item's stored `ll` [lon, lat] when it has one, else skipped.
 
-Cron (on the server, from the repo; the DB path is the API's data volume):
+Cron (on the server, from the repo, once it has a venv with the pipeline's deps; the DB path is the
+API's data volume; the output is then committed/rsynced to wherever `score` runs):
     cd ~/fpv-spot-finder && .venv/bin/python -m spotfinder feedback-export \
         --db ~/fpv-spot-finder-data/spotter.db --min-people 2
 """
