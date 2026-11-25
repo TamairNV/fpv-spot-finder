@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> None:
         ("grid", "tile a whole country into 40 km regions (config/regions_grid.toml)"),
         ("queue", "work through many regions unattended; skips ones already done, so safe to rerun"),
         ("eval", "grade the scoring against real spots in config/known_spots.toml (writes nothing to the app)"),
+        ("fit", "propose rule weights from known spots + app feedback (writes config/weights_proposed.json only)"),
+        ("feedback-export", "app DB -> anonymous crowd ratings (config/ratings) + ground-truth flags (config/feedback)"),
     ]:
         p = sub.add_parser(name, help=help_)
         p.add_argument("--region", default="newcastle", help="region key, comma-separated keys, or 'all'")
@@ -56,6 +58,20 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("--shard", help=argparse.SUPPRESS)  # i/n: set by --jobs for each child
         if name == "eval":
             p.add_argument("--json", type=Path, help="also write every row (rank, components, raw distances) here")
+        if name == "fit":
+            p.add_argument("--profile", default="", help="comma-separated profiles (default: all)")
+            p.add_argument("--folds", type=int, default=5, help="held-out folds over the known spots")
+            p.add_argument("--lam", type=float, default=None, help="L2 pull towards the current weights")
+            p.add_argument("--verify", action="store_true", help="also re-run eval with the proposed weights")
+            p.add_argument("--out", type=Path, help="where to write the proposal (default config/weights_proposed.json)")
+        if name == "feedback-export":
+            p.add_argument("--db", type=Path, required=True, help="the API's SQLite (opened read-only)")
+            p.add_argument("--out", type=Path, help="ratings dir (default config/ratings)")
+            p.add_argument("--evidence-out", type=Path, help="flags/evidence dir (default config/feedback)")
+            p.add_argument("--min-people", type=int, default=2, help="people needed before a spot is exported")
+            p.add_argument("--min-margin", type=int, default=1, help="net thumbs (up - down) needed for a rating")
+            p.add_argument("--max-flag-age-days", type=float, default=365)
+            p.set_defaults(region="all")
         if name == "lidar":
             p.add_argument("--top", type=int, default=0,
                            help="only fetch the 1 km squares under the best N spots per profile (0 = whole region)")
@@ -66,6 +82,13 @@ def main(argv: list[str] | None = None) -> None:
 
         regions = grid.plan(grid.load_index(args.index), args.country)
         grid.write(regions)
+        return
+    if args.cmd == "feedback-export":
+        from . import feedback
+
+        regions = load_regions() if args.region == "all" else {k: load_region(k) for k in args.region.split(",")}
+        feedback.run(args.db, args.out, args.evidence_out, min_people=args.min_people, min_margin=args.min_margin,
+                     max_flag_age_days=args.max_flag_age_days, regions=regions)
         return
     keys = list(load_regions()) if args.region == "all" else [k.strip() for k in args.region.split(",") if k.strip()]
     regions = [load_region(k) for k in keys]  # fail on a typo before doing any work
@@ -115,6 +138,12 @@ def _run(args, region) -> None:
         from . import evaluate
 
         evaluate.run(region, json_out=args.json)
+    if args.cmd == "fit":
+        from . import fit
+
+        kw = {} if args.lam is None else {"lam": args.lam}
+        fit.fit_region(region, profiles=[k for k in args.profile.split(",") if k] or None, k=args.folds,
+                       verify=args.verify, out=args.out, **kw)
     if args.cmd in ("score", "run"):
         pipeline.score_and_export(region, n_spots=args.spots, previews=args.previews, strict=args.strict)
 

@@ -6,7 +6,8 @@
 # kinds    = what makes it a spot, so misses can be grouped (viaduct, bridge, beach, coast, bando,
 #            ruin, landmark, hill, river, trees, park, quarry, urban)
 # source   = where it came from: "tamair" (said so), "web" (FPV/drone videos or drone-club spot
-#            listings found online), "osm+local" (well-known landmark, coords from OSM)
+#            listings found online), "osm+local" (well-known landmark, coords from OSM), or the URL of
+#            the page that says people fly there (the spots outside the North East)
 # Coordinates come from the OSM feature unless `approx = true`.
 # Legality isn't graded here: plenty of these are NT land, railway or busy; the app labels that.
 
@@ -371,6 +372,206 @@ profiles = ["cine5"]
 kinds = ["ruin", "river", "landmark"]
 source = "osm+local"
 why = "Priory ruins in a loop of the Wear, wooded banks opposite (English Heritage)."
+
+# ---- Outside the North East: publicly documented drone / FPV spots elsewhere in England. They grade the
+# scorer once those regions are scored; until then `eval` skips them. Coordinates from OSM (Nominatim).
+
+[[spot]]
+name = "Ribblehead Viaduct, Yorkshire Dales"
+lat = 54.21017
+lon = -2.37009
+radius_m = 200
+profiles = ["cine5", "freestyle5"]
+kinds = ["viaduct", "hill"]
+source = "https://greyarro.ws/t/7-apex-evo-quad-over-the-ribblehead-viaduct/83959"
+why = "24-arch Settle-Carlisle viaduct on open moorland under Whernside; a classic cinematic and long-range FPV subject. Working railway: keep off the line."
+
+[[spot]]
+name = "Headstone Viaduct, Monsal Head, Peak District"
+lat = 53.24076
+lon = -1.72775
+radius_m = 200
+profiles = ["cine5", "freestyle5"]
+kinds = ["viaduct", "river", "trees"]
+source = "https://greyarro.ws/t/monsal-head-and-viaduct-added-to-bridges-in-derbyshire-dales-east-midlands/98926"
+why = "Five-arch disused railway viaduct over the Wye, now the Monsal Trail; listed on Drone Scene as a place to fly. Busy trail."
+
+[[spot]]
+name = "Welland (Harringworth) Viaduct, Northamptonshire"
+lat = 52.56780
+lon = -0.65385
+radius_m = 300
+profiles = ["cine5"]
+kinds = ["viaduct", "river"]
+source = "https://greyarro.ws/t/welland-viaduct-added-to-bridges-in-east-midlands/36632"
+why = "82-arch, 1.2 km viaduct across the Welland valley, the longest masonry one across a valley in Britain; much-filmed by drone."
+
+[[spot]]
+name = "Ouse Valley (Balcombe) Viaduct, West Sussex"
+lat = 51.03490
+lon = -0.11444
+radius_m = 200
+profiles = ["cine5"]
+kinds = ["viaduct"]
+source = "https://stock.adobe.com/video/drone-footage-of-the-the-ouse-valley-viaduct-or-the-balcombe-viaduct-as-it-is-known-locally-a-wide-shot-of-the-complete-viaduct-then-a-slow-approach-reveals-its-stunning-construction/705441679"
+why = "37-arch viaduct with ornate pavilions over farmland; an iconic aerial subject. Busy main line underneath the arches: film from the fields."
+
+[[spot]]
+name = "Darlton Quarry, Stoney Middleton, Peak District"
+lat = 53.27701
+lon = -1.67609
+radius_m = 250
+approx = true
+profiles = ["freestyle5"]
+kinds = ["quarry"]
+source = "https://greyarro.ws/t/darlton-quarry-added-to-fpv-in-east-midlands/64073"
+why = "Abandoned limestone quarry listed under FPV on Drone Scene: faces and benches to dive and rip. Loose cliffs."
+
+[[spot]]
+name = "Cawdor Quarry, Matlock"
+lat = 53.14112
+lon = -1.57288
+radius_m = 250
+approx = true
+profiles = ["freestyle5"]
+kinds = ["quarry", "trees"]
+source = "https://greyarro.ws/t/cawdor-quarry-added-to-fpv-in-derbyshire-dales-east-midlands/106547"
+why = "Old quarry on the edge of Matlock listed as a popular FPV site; faces, ledges and trees."
+
+[[spot]]
+name = "Cliff Quarry, Crich"
+lat = 53.09640
+lon = -1.48993
+radius_m = 250
+approx = true
+profiles = ["freestyle5"]
+kinds = ["quarry"]
+source = "https://greyarro.ws/t/cliff-quarry-crich-added-to-fpv-in-east-midlands/94010"
+why = "Disused limestone quarry (closed 2010) listed under FPV on Drone Scene, used for group FPV meets."
+
+[[spot]]
+name = "Pitstone Quarry lakes, Buckinghamshire"
+lat = 51.82519
+lon = -0.64319
+radius_m = 400
+approx = true
+profiles = ["freestyle5", "cine5"]
+kinds = ["quarry", "water"]
+source = "https://greyarro.ws/t/pitstone-quarry-added-to-fpv-in-dacorum-east-of-england/107546"
+why = "Disused chalk quarry over 1 km long with lakes, listed under FPV on Drone Scene; the northern end is still worked."
+
+[[spot]]
+name = "The Roaches, Staffordshire"
+lat = 53.17213
+lon = -1.99988
+radius_m = 300
+profiles = ["cine5"]
+kinds = ["hill"]
+source = "https://mavicpilots.com/threads/staffordshire-peak-district-flying-locations.81100/"
+why = "Gritstone ridge with crags and big views over Tittesworth; named among the spectacular Peak drone locations."
+
+[[spot]]
+name = "Winnats Pass, Castleton"
+lat = 53.34150
+lon = -1.80101
+radius_m = 300
+profiles = ["cine5"]
+kinds = ["hill", "landmark"]
+source = "https://www.techadvisor.com/article/727875/where-to-fly-a-drone-in-the-uk.html"
+why = "Steep limestone gorge with a winding road; a famous aerial shot. The road is busy at weekends."
+
+[[spot]]
+name = "Surprise View, Ashness, Borrowdale"
+lat = 54.56091
+lon = -3.13321
+radius_m = 200
+profiles = ["cine5"]
+kinds = ["hill", "water", "trees"]
+source = "https://greyarro.ws/t/the-surprise-view-ashness-wood-lake-district-added-to-areas-of-outstanding-natural-beauty-in-north-west/80537"
+why = "Cliff-top viewpoint above Derwentwater; listed on Drone Scene. Sheer unfenced drop."
+
+[[spot]]
+name = "Castlerigg Stone Circle, Keswick"
+lat = 54.60285
+lon = -3.09838
+radius_m = 150
+profiles = ["cine5"]
+kinds = ["landmark", "hill"]
+source = "https://mavicpilots.com/threads/castlerigg-neolithic-stone-circle-lake-district-uk.147500"
+why = "Neolithic stone circle ringed by fells; a drone meet-up spot. Heritage site: permission and no flying over visitors."
+
+[[spot]]
+name = "Rame Head and St Michael's Chapel, Cornwall"
+lat = 50.31209
+lon = -4.22304
+radius_m = 250
+profiles = ["cine5"]
+kinds = ["coast", "landmark"]
+source = "https://GreyArro.ws/t/rame-head-st-michaels-chapel-added-to-areas-of-outstanding-natural-beauty-in-south-west/50263"
+why = "Headland with a medieval chapel on its summit above the sea; Drone Scene lists it with no landowner permission needed."
+
+[[spot]]
+name = "Poldhu Cove, Mullion, Cornwall"
+lat = 50.03338
+lon = -5.26274
+radius_m = 200
+profiles = ["cine5"]
+kinds = ["beach", "coast"]
+source = "https://greatbritishlife.co.uk/magazines/cornwall/22609311.21-stunning-images-cornwall-drone"
+why = "Sandy cove between cliffs, shot by a Cornish drone company; faces west for sunsets."
+
+[[spot]]
+name = "Port Isaac harbour, Cornwall"
+lat = 50.59388
+lon = -4.82999
+radius_m = 200
+approx = true
+profiles = ["cine5"]
+kinds = ["coast", "urban"]
+source = "https://greatbritishlife.co.uk/magazines/cornwall/22609311.21-stunning-images-cornwall-drone"
+why = "Fishing village round a small harbour under cliffs, a favourite drone image. Crowded in summer: fly early."
+
+[[spot]]
+name = "Slapton Sands, South Devon"
+lat = 50.28695
+lon = -3.64440
+radius_m = 300
+profiles = ["cine5", "freestyle5"]
+kinds = ["beach", "coast"]
+source = "https://mavicpilots.com/threads/where-to-fly-devon.44463/latest"
+why = "Long shingle bar between the sea and Slapton Ley; a local pilot flies it often. Stick to the beach side (the Ley is a nature reserve)."
+
+[[spot]]
+name = "Broadsands beach, Torbay"
+lat = 50.40750
+lon = -3.55600
+radius_m = 200
+approx = true
+profiles = ["cine5", "freestyle5"]
+kinds = ["beach", "coast"]
+source = "https://mavicpilots.com/threads/torbay-devon.33615/latest"
+why = "Sandy bay with space and little hassle, called the best place to fly in Torbay; the Broadsands railway viaduct is behind."
+
+[[spot]]
+name = "Beer Head, East Devon"
+lat = 50.68579
+lon = -3.09639
+radius_m = 250
+profiles = ["cine5"]
+kinds = ["coast", "beach"]
+source = "https://www.aluxurytravelblog.com/2019/08/17/top-5-locations-for-drone-shots-in-south-west-england/"
+why = "White chalk headland above Beer's fishing beach on the Jurassic Coast; a top drone-shot pick for the South West."
+
+[[spot]]
+name = "Cuckmere Haven and the Seven Sisters, East Sussex"
+lat = 50.75942
+lon = 0.14853
+radius_m = 300
+approx = true
+profiles = ["cine5"]
+kinds = ["coast", "river", "beach"]
+source = "https://mavicpilots.com/threads/the-seven-sisters-east-sussex.18240"
+why = "The meandering Cuckmere into the sea with the Seven Sisters chalk cliffs; the classic South Downs aerial view."
 
 # Bandos: `spotfinder eval` also checks the app's bando layer (web/public/data/<region>/bandos.geojson,
 # as the last `score` wrote it). A `[[bando]]` should have a dot within radius_m; a `[[not_bando]]`

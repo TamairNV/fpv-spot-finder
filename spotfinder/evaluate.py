@@ -106,9 +106,10 @@ def _score(region: Region) -> tuple[dict, dict]:
     return results, pipeline.derived.add_derived(pipeline.load_cells(region), region)
 
 
-def grade(region: Region, known: list[KnownSpot] | None = None) -> list[dict]:
+def grade(region: Region, known: list[KnownSpot] | None = None, scored: tuple[dict, dict] | None = None) -> list[dict]:
+    """One row per known spot inside this region and profile it should suit; spots outside are skipped."""
     known = load_known() if known is None else known
-    results, cells = _score(region)
+    results, cells = _score(region) if scored is None else scored
     H, W = next(iter(results.values()))["final"].shape
     rows = []
     for spot in known:
@@ -150,6 +151,49 @@ def grade(region: Region, known: list[KnownSpot] | None = None) -> list[dict]:
     return rows
 
 
+def profile_metrics(rows: list[dict], top: int = TOP) -> dict[str, dict]:
+    """One number per profile: recall@top (share of known spots with a listed spot at that rank or better)
+    and MRR (mean of 1/rank of the nearest listed spot, 0 when none is near)."""
+    out = {}
+    for key in sorted({r["profile"] for r in rows}):
+        rs = [r for r in rows if r["profile"] == key]
+        out[key] = dict(n=len(rs), top_n=top, recall=round(sum(bool(r["rank"] and r["rank"] <= top) for r in rs) / len(rs), 3),
+                        mrr=round(sum(1 / r["rank"] for r in rs if r["rank"]) / len(rs), 4))
+    return out
+
+
+def grade_evidence(region: Region, results: dict) -> dict[str, dict]:
+    """What the app's users said (config/ratings, config/feedback): mean score percentile of the places they
+    rated or flagged good vs bad. A good scorer puts the first high and the second low."""
+    from . import feedback
+
+    good_bad: dict[str, tuple[set, set]] = {}
+    for src in (pipeline.load_ratings(region), feedback.load_evidence(region)):
+        for key, (up, down) in src.items():
+            g, b = good_bad.setdefault(key, (set(), set()))
+            g.update(map(tuple, up))
+            b.update(map(tuple, down))
+    out = {}
+    for key, (g, b) in good_bad.items():
+        if key not in results:
+            continue
+        heat = results[key]["heat"]
+        H, W = heat.shape
+        pct = lambda cells: [float(heat[rc]) for rc in cells if 0 <= rc[0] < H and 0 <= rc[1] < W]
+        pg, pb = pct(g), pct(b)
+        out[key] = dict(n_good=len(pg), n_bad=len(pb), good_pct=round(100 * np.mean(pg), 1) if pg else None,
+                        bad_pct=round(100 * np.mean(pb), 1) if pb else None)
+    return out
+
+
+def metrics_report(m: dict[str, dict], ev: dict[str, dict] | None = None) -> str:
+    out = ["per profile: " + "; ".join(f"{k} recall@{v['top_n']} {v['recall']:.2f} MRR {v['mrr']:.3f} (n={v['n']})"
+                                       for k, v in m.items())]
+    for k, v in (ev or {}).items():
+        out.append(f"app evidence {k}: {v['n_good']} good at pct {v['good_pct']}, {v['n_bad']} bad at pct {v['bad_pct']}")
+    return "\n".join(out)
+
+
 def report(rows: list[dict]) -> str:
     by = {s: sum(r["status"] == s for r in rows) for s in ("found", "listed", "park", "missed")}
     out = [f"{len(rows)} spot/profile pairs: {by['found']} found (top {TOP}), {by['listed']} listed lower, "
@@ -171,12 +215,17 @@ def report(rows: list[dict]) -> str:
 
 
 def run(region: Region, json_out=None) -> list[dict]:
-    rows = grade(region)
+    scored = _score(region)
+    rows = grade(region, scored=scored)
     bandos = grade_bandos(region)
+    metrics, evidence = profile_metrics(rows), grade_evidence(region, scored[0])
     print(report(rows))
+    print()
+    print(metrics_report(metrics, evidence))
     print()
     print(bando_report(bandos))
     if json_out:
-        json_out.write_text(json.dumps({"spots": rows, "bandos": bandos}, indent=1))
+        json_out.write_text(json.dumps({"spots": rows, "bandos": bandos, "metrics": metrics, "evidence": evidence},
+                                       indent=1))
         log.info("wrote %s", json_out)
     return rows
