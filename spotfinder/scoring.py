@@ -16,7 +16,16 @@ import numpy as np
 from scipy import ndimage
 
 CELL = 50
-TASTE = 0.4  # share of the final score that is "like your seed spots"; the rest is the rules
+# Bump SCORING_VERSION whenever a change here (or in the features the rules read) moves the rule scores:
+# config/score_scale.json records the version it was set with, and `queue` refuses a stale scale.
+SCORING_VERSION = 3  # 3: rules slice (noisy-OR subjects, caps, places_w) merged with taste slice
+TASTE = 0.4       # most of the final score that is "like your seed spots and ratings"; the rest is the rules...
+TASTE_MIN = 0.15  # ...with seed spots alone it's this much, rising to TASTE once a profile has TASTE_FULL_AT ratings
+TASTE_FULL_AT = 10
+SIM_SIGMA = 0.18  # style distance (RMS over the 0..1 style components) at which taste has fallen to ~60%:
+                  # in Newcastle that leaves the median cell 0.05-0.14 and the top 1% 0.6-0.87
+MIN_LIST = 0.4    # a spot needs at least this final score (0..1) to be listed: a dull region lists few
+                  # (Newcastle, the reference, still fills all 250 per drone at 0.4; at 0.5 cine5 only listed 127)
 INSTITUTION_MAX = 0.25  # a cell this much school, hospital or prison ground is never a spot or a take-off
 ANCHOR_REACH = 0.85   # a spot's pin moves onto a viaduct, landmark... up to this much of the spacing away
 ANCHOR_MARGIN = 0.06  # ...if it scores at most this much less there
@@ -369,8 +378,14 @@ def rule_score(c: dict[str, np.ndarray], p: Profile) -> np.ndarray:
     return np.clip(sum(rule_parts(c, p).values()) / rule_total(p), 0, 1)
 
 
-def similarity(c: dict[str, np.ndarray], p: Profile, groups, valid: np.ndarray) -> np.ndarray | None:
-    """0..1, how close each cell's style is to the nearest seed (robust z-space).
+def similarity(c: dict[str, np.ndarray], p: Profile, groups, valid: np.ndarray | None = None) -> np.ndarray | None:
+    """0..1, how close each cell's style is to the nearest seed: 1 on it, ~0.6 at SIM_SIGMA away.
+
+    The style components are already 0..1 in every region, so the distance is measured in them directly,
+    on a fixed scale: a typical cell is far from every seed and gets next to nothing, only places that
+    really look like one score high, and a 0.7 means the same in Durham as in Newcastle. (It used to be
+    scaled by the region's median distance, which gave half the map ~0.5 and made more seeds lift
+    everything.) `valid` is no longer used; it's kept for callers.
 
     `groups` is a list of seeds, each a list of (row, col) cells or, for a seed in another region, its
     mean raw style vector (see `style_vector`); a flat list of cells is one seed.
@@ -379,25 +394,25 @@ def similarity(c: dict[str, np.ndarray], p: Profile, groups, valid: np.ndarray) 
         return None
     if isinstance(groups[0], tuple):
         groups = [groups]
-    feats = np.stack([c[k] for k in p.style_features], axis=-1)
-    v = feats[valid]
-    med = np.median(v, axis=0)
-    iqr = np.subtract(*np.percentile(v, [90, 10], axis=0))
-    iqr = np.where(iqr < 1e-6, 1.0, iqr)
-    z = (feats - med) / iqr
+    feats = np.stack([c[k] for k in p.style_features], axis=-1).astype("float32")
     best = None
     for cells in groups:
         if isinstance(cells, np.ndarray):
-            seed = (cells - med) / iqr  # raw features are in the same units in every region
+            seed = cells.astype("float32")  # raw features are in the same units in every region
         elif not cells:
             continue
         else:
-            seed = np.mean([z[r, cc] for r, cc in cells], axis=0)
-        d = np.sqrt(((z - seed) ** 2).mean(axis=-1))
-        scale = np.median(d[valid])
-        sim = 1.0 / (1.0 + (d / max(scale, 1e-6)) ** 2)
+            seed = np.mean([feats[r, cc] for r, cc in cells], axis=0)
+        d2 = ((feats - seed) ** 2).mean(axis=-1)
+        sim = np.exp(-0.5 * d2 / SIM_SIGMA ** 2)
         best = sim if best is None else np.maximum(best, sim)
-    return best
+    return None if best is None else best.astype("float64")
+
+
+def taste_share(n_ratings: int) -> float:
+    """How much of the final score taste gets: TASTE_MIN with seed spots alone (a handful of places
+    shouldn't decide a whole map), growing with every rating to TASTE at TASTE_FULL_AT of them."""
+    return TASTE_MIN + (TASTE - TASTE_MIN) * min(max(n_ratings, 0) / TASTE_FULL_AT, 1.0)
 
 
 def pct_rank(a: np.ndarray, valid: np.ndarray) -> np.ndarray:
@@ -409,8 +424,10 @@ def pct_rank(a: np.ndarray, valid: np.ndarray) -> np.ndarray:
 
 
 def pick_spots(score: np.ndarray, eligible: np.ndarray, spacing_m: float, n: int,
-               anchor: np.ndarray | None = None, anchor_margin: float = ANCHOR_MARGIN) -> list[tuple[int, int]]:
-    """Greedy non-max suppression on the score grid, best first.
+               anchor: np.ndarray | None = None, anchor_margin: float = ANCHOR_MARGIN,
+               min_score: float = 0.0) -> list[tuple[int, int]]:
+    """Greedy non-max suppression on the score grid, best first, stopping at n spots or at the first
+    one scoring under `min_score`, so a dull region lists a few good spots rather than 250 poor ones.
 
     `anchor` marks cells on something worth flying (a viaduct, landmark, bando, beach), higher for a
     stronger subject. When one is within reach of a spot and scores nearly as well, the pin goes there,
@@ -435,6 +452,8 @@ def pick_spots(score: np.ndarray, eligible: np.ndarray, spacing_m: float, n: int
 
     for i in order:
         r, c = cand[i]
+        if score[r, c] < min_score:
+            break
         if taken[r, c]:
             continue
         win, k = window(r, c)
@@ -460,9 +479,10 @@ def style_vector(c: dict[str, np.ndarray], p: Profile, cells) -> np.ndarray:
     return np.mean([feats[r, cc] for r, cc in cells], axis=0)
 
 
-def blend(rule_n: np.ndarray, sim: np.ndarray | None) -> np.ndarray:
-    """The final score: rules, plus taste when there are seed spots or ratings to compare with."""
-    return rule_n if sim is None else (1 - TASTE) * rule_n + TASTE * sim
+def blend(rule_n: np.ndarray, sim: np.ndarray | None, taste: float = TASTE) -> np.ndarray:
+    """The final score: rules, plus taste (its share, see taste_share) when there are seed spots or
+    ratings to compare with."""
+    return rule_n if sim is None else (1 - taste) * rule_n + taste * sim
 
 
 def soft_cap(x: np.ndarray, knee: float = 0.9) -> np.ndarray:

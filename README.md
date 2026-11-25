@@ -137,6 +137,22 @@ pytest                                           # quick checks
 
 Outputs land in `web/public/data/<region>/`, which is what the app reads.
 
+**The score scale is frozen.** A score of 100 is the best rule score in the reference region (the
+first in `config/regions.toml`, Newcastle), kept with the scoring version in `config/score_scale.json`,
+and every region, Newcastle included, is read against it. Plain `score` (and the app's re-rank) never
+changes it, so the order regions are scored in, or `queue --jobs`, doesn't matter. After changing
+the rules or the features they read, rescore in this order:
+
+```bash
+# 1. bump SCORING_VERSION in spotfinder/scoring.py
+python -m spotfinder eval --region newcastle                 # 2. check it (eval scales Newcastle on itself)
+python -m spotfinder score --region newcastle --set-scale    # 3. freeze the new scale
+python -m spotfinder score --region all                      # 4. rescore every other region against it
+```
+
+`queue` refuses to start while the scale file's version doesn't match the code
+(`--ignore-stale-scale` overrides), and `score` warns loudly.
+
 ### LiDAR (much better heights)
 
 The Environment Agency's national LiDAR is hundreds of GB as downloads, so this doesn't download it.
@@ -157,7 +173,8 @@ says which heights it used.
 In the app, 👍 / 👎 re-rank the list straight away ("My taste"). To make the whole region learn,
 not just the listed spots: **Download my ratings and notes** (bottom left), save the file as
 `config/ratings/<region>.json` and run `python -m spotfinder score`. Thumbs-up spots become extra
-seeds; places like your thumbs-down spots get pulled down.
+seeds; places like your thumbs-down spots get pulled down. Taste is 15% of the score with the seed
+spots alone and grows with each rating for that drone, to 40% at 10 ratings.
 
 Everyone's feedback, anonymised: `python -m spotfinder feedback-export --db <spotter.db>` reads the
 API's database read-only and writes the crowd's net thumbs per spot into `config/ratings/<region>.json`
@@ -312,7 +329,13 @@ the feedback: a pairwise ranking fit over each profile's components, pulled towa
    courses, cemeteries, railways (not ones in tunnels) and power lines are flagged. Land that needs the
    owner's OK costs a spot points by how much of the spot is on it, the full amount from half the spot
    on: you can take off beside Penshaw Monument or Tynemouth Priory, not in the middle of a golf course.
-5. **Score**: a weighted rule score blended 60/40 with similarity to your seed spots. For the 5",
+5. **Score**: a weighted rule score blended with similarity to your seed spots and 👍 ratings
+   (taste: 15% with seeds alone, up to 40% with 10+ ratings for that drone). Similarity is measured
+   on the 0..1 style components with a fixed width (`SIM_SIGMA`), the same in every region: a cell
+   just like a seed gets 1, a typical cell next to nothing, so taste lifts the places that look like
+   your spots rather than half the map. A spot needs a final score of at least 40 to be listed (up to
+   250 per drone), so a dull region lists fewer, and the heat layer shows the same absolute score as
+   the cards (coloured from 40), not each region's own percentile. For the 5",
    public land (parks, commons, country parks, beaches), bridges and viaducts, and bandos most of all
    weigh in, and public land is part of the taste match too: without it the taste part filled the top
    with private fields that happen to look like the Town Moor. Height to dive (tall trees or walls, a

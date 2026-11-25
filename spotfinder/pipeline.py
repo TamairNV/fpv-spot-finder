@@ -165,18 +165,73 @@ def foreign_ratings(region: Region) -> dict[str, tuple[list, list]]:
     return out
 
 
-def score_scale(region: Region, key: str, mode: str, own_top: float) -> float:
-    """The rule score that reads as 100. Every region uses the reference region's (the first in
-    regions.toml) once it has one, so a 90 in Durham means the same as a 90 in Newcastle.
-    Kept in config/score_scale.json so a fresh clone scores other regions on the same scale."""
+SCALE_PATH = CONFIG_DIR / "score_scale.json"
+
+
+class StaleScale(RuntimeError):
+    """config/score_scale.json was set by different scoring code than this."""
+
+
+def _scoring_hash() -> str:
+    import hashlib
+    from pathlib import Path
+
+    return hashlib.sha256(Path(scoring.__file__).read_bytes()).hexdigest()[:12]
+
+
+def read_scale() -> dict:
+    return json.loads(SCALE_PATH.read_text()) if SCALE_PATH.exists() else {}
+
+
+def scale_problem(scale: dict | None = None) -> str | None:
+    """Why the frozen scale doesn't fit the current scoring code, or None if it does."""
+    scale = read_scale() if scale is None else scale
+    ref = next(iter(load_regions()))
+    if not scale:
+        return f"there is no {SCALE_PATH.name}: run `python -m spotfinder score --region {ref} --set-scale` first"
+    if scale.get("scoring_version") != scoring.SCORING_VERSION:
+        return (f"{SCALE_PATH.name} was set with scoring version {scale.get('scoring_version')}, the code is at "
+                f"{scoring.SCORING_VERSION}: re-run `python -m spotfinder score --region {ref} --set-scale`, then "
+                f"re-score the other regions")
+    return None
+
+
+def check_scale(strict_version: bool = True) -> None:
+    """Raise StaleScale (or just warn) when the scale doesn't match the code; warn when scoring.py has
+    changed since the scale was set but the version wasn't bumped."""
+    scale = read_scale()
+    problem = scale_problem(scale)
+    if problem:
+        if strict_version:
+            raise StaleScale(problem)
+        log.warning("SCORE SCALE IS STALE: %s. Scores won't be comparable across regions.", problem)
+    elif scale.get("scoring_hash") != _scoring_hash():
+        log.warning("scoring.py has changed since %s was set (hash %s, now %s): if the change moves rule "
+                    "scores, bump scoring.SCORING_VERSION and --set-scale", SCALE_PATH.name,
+                    scale.get("scoring_hash"), _scoring_hash())
+
+
+def score_scale(region: Region, key: str, mode: str, own_top: float, set_scale: bool = False) -> float:
+    """The rule score that reads as 100. Every region, the reference one (first in regions.toml) included,
+    reads it from config/score_scale.json, so a 90 in Durham means the same as a 90 in Newcastle whatever
+    order they're scored in, and a re-rank with ratings doesn't move it. Only `score --region <ref>
+    --set-scale` writes it (the reference region's best cell), stamped with scoring.SCORING_VERSION."""
     ref = next(iter(load_regions().values()))
-    path = CONFIG_DIR / "score_scale.json"
-    scale = json.loads(path.read_text()) if path.exists() else {}
-    if region.key == ref.key:
+    scale = read_scale()
+    if set_scale:
+        if region.key != ref.key:
+            raise ValueError(f"--set-scale only applies to the reference region ({ref.key}), not {region.key}")
         scale.setdefault(mode, {})[key] = own_top
-        path.write_text(json.dumps(scale, indent=1))
+        scale["scoring_version"] = scoring.SCORING_VERSION
+        scale["scoring_hash"] = _scoring_hash()
+        SCALE_PATH.write_text(json.dumps(scale, indent=1))
         return own_top
-    return scale.get(mode, {}).get(key, own_top)
+    got = scale.get(mode, {}).get(key)
+    if got is None:
+        log.warning("no frozen score scale for %s/%s: using %s's own best cell (run `score --region %s "
+                    "--set-scale`)", mode, key, region.key, ref.key)
+        return own_top
+    return got
 
 
 def seed_group(region: Region, seed, profile, shape):
@@ -184,10 +239,14 @@ def seed_group(region: Region, seed, profile, shape):
     return _inside(region, seed, shape) or _home_style(seed, profile.key)
 
 
-def score_and_export(region: Region, n_spots: int = 250, previews: int = 100_000, strict: bool = False) -> dict:
+def score_and_export(region: Region, n_spots: int = 250, previews: int = 100_000, strict: bool = False,
+                     set_scale: bool = False) -> dict:
     """Score every cell and export the spots. By default legality is a label on each spot, not a filter:
     the app lists potential places and says which rules they meet. No-fly zones, MOD land and danger areas
-    stay out either way. strict=True only lists spots each drone may fly under its Open subcategory."""
+    stay out either way. strict=True only lists spots each drone may fly under its Open subcategory.
+    set_scale=True (reference region only) freezes this run's best rule scores as the scale for every region."""
+    if not set_scale:
+        check_scale(strict_version=False)
     rasterize.build_land_raster(region)  # the lines keep off its homes, car parks and school grounds
     cells = derived.add_derived(load_cells(region), region)
     meta = json.loads((region.out_dir / "cells_meta.json").read_text())
@@ -227,26 +286,32 @@ def score_and_export(region: Region, n_spots: int = 250, previews: int = 100_000
         groups = [g for g in groups if g is not None]
         up, down = rated.get(key, ([], []))
         f_up, f_down = foreign.get(key, ([], []))
-        sim = scoring.similarity(style, profile, groups + [_near(rc) for rc in up] + f_up, land)
+        sim = scoring.similarity(style, profile, groups + [_near(rc) for rc in up] + f_up)
         if sim is not None and (down or f_down):
             # places like the ones you binned get pulled down
-            sim = np.clip(sim - 0.6 * scoring.similarity(style, profile, [_near(rc) for rc in down] + f_down, land), 0, 1)
+            sim = np.clip(sim - 0.6 * scoring.similarity(style, profile, [_near(rc) for rc in down] + f_down), 0, 1)
+        taste = scoring.taste_share(len(up) + len(down) + len(f_up) + len(f_down))
         seed_cells = [rc for g in groups if not isinstance(g, np.ndarray) for rc in g]
         # Rules scaled so the best cell of the reference region reads 100 (see score_scale); taste is
         # already 0..1 (1 = just like the seeds).
         top = float(rule[eligible].max()) if eligible.any() else 1.0
-        top = score_scale(region, key, meta["legal_mode"], top)
+        top = score_scale(region, key, meta["legal_mode"], top, set_scale=set_scale)
         rule_n = scoring.soft_cap(rule / max(top, 1e-6))
-        final = scoring.blend(rule_n, sim)
+        final = scoring.blend(rule_n, sim, taste)
         # Same blend on the place's style alone, ignoring any A3 mask: how your seed spots score.
         style_n = scoring.soft_cap(scoring.rule_score(style, profile) / max(top, 1e-6))
-        style_final = scoring.blend(style_n, sim)
-        spots = scoring.pick_spots(final, eligible, profile.spacing_m, n_spots, anchor=profile.anchor(cells))
+        style_final = scoring.blend(style_n, sim, taste)
+        # best first, down to MIN_LIST: a dull region lists a few spots, not always n_spots
+        spots = scoring.pick_spots(final, eligible, profile.spacing_m, n_spots, anchor=profile.anchor(cells),
+                                   min_score=scoring.MIN_LIST)
         # every park without a spot gets one at its best place, listed after the ranking
         park_spots = parks.picks(park_grid, park_list, final, eligible, spots, profile.spacing_m)
         spots += park_spots
+        # The heat layer shows the same absolute score as the cards (not each region's own percentile),
+        # so a dull region looks dull next to a great one.
         results[key] = dict(top=top, comps=comps, style=style, rule=rule, rule_rank=rule_n, sim=sim, final=final,
-                            style_final=style_final, heat=scoring.pct_rank(final, land), eligible=eligible, spots=spots,
+                            taste=taste if sim is not None else 0.0, style_final=style_final, heat=final,
+                            pct=scoring.pct_rank(final, land), eligible=eligible, spots=spots,
                             park_spots=set(park_spots), seed_cells=seed_cells)
         log.info("%s: %d eligible cells, %d spots + %d park spots", key, int(eligible.sum()), len(spots) - len(park_spots),
                  len(park_spots))
