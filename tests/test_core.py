@@ -1125,7 +1125,8 @@ def test_tile_margin_reads_over_the_seam(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     a = config.Region("a", "a", (0, 0, 1000, 1000))
     b = config.Region("b", "b", (1000, 0, 2000, 1000))
-    monkeypatch.setattr(config, "load_regions", lambda grid=True: {"a": a, "b": b})
+    c = config.Region("c", "c", (0, 1000, 1000, 2000))  # to the north, never prepared here
+    monkeypatch.setattr(config, "load_regions", lambda grid=True: {"a": a, "b": b, "c": c})
     for r, val in ((a, 3), (b, 7)):
         for name in ("chm_1m.tif", "bld_dm_1m.tif", "water_1m.tif", "ways_1m.tif"):
             with rasterio.open(r.cache_dir / name, "w", driver="GTiff", width=1000, height=1000, count=1, dtype="uint8",
@@ -1136,3 +1137,4 @@ def test_tile_margin_reads_over_the_seam(monkeypatch, tmp_path):
     assert (t.ohm[40:1040, 40:1040] == 3).all()       # a's own ground
     assert (t.ohm[40:1040, 1040:] == 7).all()          # the margin over the seam is b's trees, not empty
     assert (t.ohm[:40, :] == 0).all() and (t.ohm[:, :40] == 0).all()  # nothing computed north or west
+    assert not (tmp_path / "cache" / "c").exists()

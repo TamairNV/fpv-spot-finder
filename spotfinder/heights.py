@@ -72,8 +72,9 @@ class HeightReader:
         if key not in cache:
             from . import config
 
-            if not (config.DATA_DIR / "cache" / nb.key).is_dir():  # never computed here (and don't create it)
-                cache[key] = None
+            path = None
+            if not (config.DATA_DIR / "cache" / nb.key).is_dir():  # never prepared here (and don't create it)
+                pass
             elif key in ("ndsm", "porosity"):
                 lp = lidar_paths(nb) if self._use_lidar else None
                 path = lp.get(key) if lp else None
