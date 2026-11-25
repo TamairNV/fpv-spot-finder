@@ -39,6 +39,11 @@ def main(argv: list[str] | None = None) -> None:
                        help="3D previews for the top N spots per profile (default: every spot)")
         p.add_argument("--strict", action="store_true",
                        help="only list spots each drone may fly under its Open subcategory (default: label them)")
+        if name == "score":
+            p.add_argument("--set-scale", action="store_true",
+                           help="reference region only: freeze its best cells as the scale every region's "
+                                "scores are read against (config/score_scale.json); do this after changing "
+                                "the rules, then re-score the other regions")
         if name == "grid":
             p.add_argument("--country", default="england", choices=["england", "wales", "scotland"])
             p.add_argument("--index", help="a saved copy of Geofabrik's index-v1.json (default: download it)")
@@ -54,6 +59,8 @@ def main(argv: list[str] | None = None) -> None:
                            help="regions processed side by side, each in its own process; the map-data and "
                                 "scoring steps are mostly single-threaded, so this is what fills all the cores")
             p.add_argument("--shard", help=argparse.SUPPRESS)  # i/n: set by --jobs for each child
+            p.add_argument("--ignore-stale-scale", action="store_true",
+                           help="score even if config/score_scale.json was set by other scoring code")
         if name == "eval":
             p.add_argument("--json", type=Path, help="also write every row (rank, components, raw distances) here")
         if name == "lidar":
@@ -76,7 +83,14 @@ def main(argv: list[str] | None = None) -> None:
         logging.info("regions.json: %s", [r["key"] for r in export.write_regions_index()])
         return
     if args.cmd == "queue":
-        from . import queue
+        from . import pipeline, queue
+
+        # Every region is scored against the reference region's frozen scale: one set by older scoring
+        # code would put the whole queue on the wrong scale, so stop before hours of work.
+        try:
+            pipeline.check_scale(strict_version=not args.ignore_stale_scale)
+        except pipeline.StaleScale as e:
+            sys.exit(f"queue: {e} (or pass --ignore-stale-scale)")
 
         skip = set(args.skip.split(","))
         regions = [r for r in regions if r.key not in skip]
@@ -89,6 +103,11 @@ def main(argv: list[str] | None = None) -> None:
         queue.run(regions, lidar=args.lidar, save_to=args.save_to, redo=args.redo,
                   workers=args.workers, fetch_ahead=args.fetch_ahead, lidar_workers=args.lidar_workers)
         return
+    if getattr(args, "set_scale", False):
+        ref = next(iter(load_regions()))
+        if ref not in keys:
+            sys.exit(f"--set-scale freezes the reference region's scale: include --region {ref}")
+        regions.sort(key=lambda r: r.key != ref)  # set it first, then score the rest against it
     for region in regions:
         t0 = time.time()
         logging.info("=== %s (%s)", region.key, region.name)
@@ -116,7 +135,8 @@ def _run(args, region) -> None:
 
         evaluate.run(region, json_out=args.json)
     if args.cmd in ("score", "run"):
-        pipeline.score_and_export(region, n_spots=args.spots, previews=args.previews, strict=args.strict)
+        pipeline.score_and_export(region, n_spots=args.spots, previews=args.previews, strict=args.strict,
+                                  set_scale=getattr(args, "set_scale", False) and region.key == next(iter(load_regions())))
 
 
 if __name__ == "__main__":

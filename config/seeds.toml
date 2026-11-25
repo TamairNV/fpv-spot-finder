@@ -1,6 +1,6 @@
 # Spots you already like. The scorer looks for places whose height and map
 # features resemble these, on top of its own rules. Add more any time.
-# profile: "freestyle5" (5 inch, 800 g, A3) or "cine85" (85 mm whoop, sub-250 g, A1)
+# profile: "freestyle5" (5 inch, 800 g, A3), "cine5" (5 inch cinematic, A3) or "cine85" (85 mm whoop, sub-250 g, A1)
 
 [[seed]]
 name = "Nuns Moor Park trees by Cow Hill"
@@ -25,3 +25,41 @@ lat = 54.97330
 lon = -1.62545
 radius_m = 120
 note = "Whoop lines around modern buildings, plazas and gaps at Newcastle Helix."
+
+# cine5 seeds: coordinates and radii copied from config/known_spots.toml (2026-11-25), picked as places
+# a 5" cine can fly from open ground that isn't National Trust / English Heritage land, and spanning
+# the styles: coast and a landmark, a viaduct over a river, a bridge over a river, a pier and a town beach. (Marsden and Souter
+# were left out: the Leas is National Trust.)
+# (These four now grade themselves in `eval`; judge taste by the other cine5 known spots.)
+
+[[seed]]
+name = "St Mary's Lighthouse and island"
+profile = "cine5"
+lat = 55.07168
+lon = -1.44946
+radius_m = 200
+note = "Lighthouse on a tidal island with a causeway and rock pools, from known_spots.toml. Coast plus a hero subject."
+
+[[seed]]
+name = "Victoria Viaduct, Fatfield"
+profile = "cine5"
+lat = 54.88479
+lon = -1.50318
+radius_m = 150
+note = "Railway viaduct over the Wear with open riverside fields to fly from, from known_spots.toml."
+
+[[seed]]
+name = "Hagg Bank Bridge, Wylam"
+profile = "cine5"
+lat = 54.97305
+lon = -1.82754
+radius_m = 150
+note = "Single big iron arch over the Tyne, riverside fields both banks, from known_spots.toml."
+
+[[seed]]
+name = "Roker pier and beach"
+profile = "cine5"
+lat = 54.92645
+lon = -1.36443
+radius_m = 200
+note = "Long pier with a lighthouse, sandy beach and Roker cliff park, from known_spots.toml."

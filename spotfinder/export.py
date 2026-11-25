@@ -847,8 +847,15 @@ def write_preview(reader: HeightReader, dtm: np.ndarray, region: Region, x: floa
 
 # ---------------------------------------------------------------- spots
 
+HEAT_FROM = 0.5      # the heat layer colours final scores (0..1, the same number as the cards) from here...
+HEAT_FROM_LO = 0.55  # ...or here on the zoomed-out layer, which keeps each block's best so cuts higher...
+HEAT_TO = 0.95       # ...and is full colour from here up
+
+
 def _heat_png(region: Region, final: np.ndarray, eligible: np.ndarray, path: Path, block: int = 1) -> list:
-    """Heat overlay. block > 1 max-pools first (for the zoomed-out layer, where 25 m pixels vanish)."""
+    """Heat overlay of the absolute final score, so it agrees with the cards and a dull region shows
+    less colour than a great one. block > 1 max-pools first (for the zoomed-out layer, where 25 m
+    pixels vanish)."""
     from rasterio.enums import Resampling
 
     s = np.where(eligible, final, 0.0).astype("float32")
@@ -856,10 +863,8 @@ def _heat_png(region: Region, final: np.ndarray, eligible: np.ndarray, path: Pat
         h, w = s.shape
         s = s[: h - h % block, : w - w % block].reshape(h // block, block, w // block, block).max(axis=(1, 3))
     s, corners = to_mercator(region, s, CELL * block, CELL * block / 2, Resampling.nearest)
-    # only the best 12% of the land gets colour; the zoomed-out layer keeps the max of each block,
-    # so it cuts higher to colour about as much ground
-    cut = 0.88 if block == 1 else 0.95
-    t = np.clip((s - cut) / (1 - cut), 0, 1)
+    cut = HEAT_FROM if block == 1 else HEAT_FROM_LO
+    t = np.clip((s - cut) / (HEAT_TO - cut), 0, 1)
     # Palette PNG: index 0 is transparent, 1..255 run along the ramp. Far smaller than RGBA, and
     # no visible banding, since the ramp only has 255 steps on screen anyway.
     idx = np.where(t > 0, 1 + np.round(t * 254), 0).astype("uint8")
@@ -995,10 +1000,12 @@ def _why_text(k: str, key: str, s: dict) -> str:
 
 def why(comp_vals: dict[str, float], profile: scoring.Profile, stats: dict, res: dict, r: int, c: int) -> list[dict]:
     """The score taken apart: points (out of 100) per reason, biggest first, penalties last.
-    The rule part is 1 - TASTE of the score when there are seed spots (all of it without), shared out by weight."""
+    The rule part is 1 - taste of the score when there are seed spots (all of it without), shared out by
+    weight; taste's share grows with ratings (scoring.taste_share)."""
     pos = sum(w for w in profile.weights.values() if w > 0)
     has_taste = res["sim"] is not None
-    scale = 100 * (1 - scoring.TASTE if has_taste else 1.0) / (pos * max(res["top"], 1e-6))
+    taste = res.get("taste", scoring.TASTE) if has_taste else 0.0
+    scale = 100 * (1 - taste) / (pos * max(res["top"], 1e-6))
     out = []
     for k, w in profile.weights.items():
         pts = scale * w * comp_vals.get(k, 0.0)
@@ -1006,7 +1013,7 @@ def why(comp_vals: dict[str, float], profile: scoring.Profile, stats: dict, res:
             out.append({"key": k, "text": _why_text(k, profile.key, stats), "pts": round(pts, 1)})
     if has_taste:
         out.append({"key": "taste", "text": "Like your favourite spots and 👍 ratings",
-                    "pts": round(100 * scoring.TASTE * float(res["sim"][r, c]), 1)})
+                    "pts": round(100 * taste * float(res["sim"][r, c]), 1)})
     out.sort(key=lambda d: -d["pts"])
     return out
 

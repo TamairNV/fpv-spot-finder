@@ -94,15 +94,20 @@ def bando_report(b: dict | None) -> str:
 
 
 def _score(region: Region) -> tuple[dict, dict]:
-    """score_and_export's results without touching web/public or config/score_scale.json."""
-    scale = CONFIG_DIR / "score_scale.json"
+    """score_and_export's results without touching web/public or config/score_scale.json. The reference
+    region is graded on its own best cells, as `score --set-scale` would scale it (the scale file is put
+    back after), so a change to the rules shows up in eval before the scale is re-frozen."""
+    scale = pipeline.SCALE_PATH
     saved = scale.read_text() if scale.exists() else None
+    ref = next(iter(pipeline.load_regions()))
     try:
         with mock.patch.object(export, "write_all"), mock.patch.object(export, "write_regions_index"):
-            results = pipeline.score_and_export(region, previews=0)
+            results = pipeline.score_and_export(region, previews=0, set_scale=region.key == ref)
     finally:
         if saved is not None:
             scale.write_text(saved)
+        elif scale.exists():
+            scale.unlink()
     return results, pipeline.derived.add_derived(pipeline.load_cells(region), region)
 
 
@@ -119,7 +124,7 @@ def grade(region: Region, known: list[KnownSpot] | None = None) -> list[dict]:
         for key in spot.profiles:
             res = results[key]
             p = scoring.PROFILES[key]
-            final, heat = res["final"], res["heat"]
+            final, heat = res["final"], res["pct"]
             r, c = max(inside, key=lambda rc: final[rc])
             listed = [s for s in res["spots"] if s not in res["park_spots"]]
             reach = spot.radius_m + CLOSE_M + p.radius_cells * scoring.CELL
