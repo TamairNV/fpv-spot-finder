@@ -39,7 +39,9 @@ HALO_M = HALO * CELL
 
 
 def computed(region: Region) -> bool:
-    return (region.out_dir / "cells.npz").exists()
+    from . import config
+
+    return (config.DATA_DIR / "out" / region.key / "cells.npz").exists()  # (out_dir would create the folder)
 
 
 def _overlap(a: tuple, b: tuple) -> tuple | None:
