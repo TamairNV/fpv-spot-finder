@@ -680,8 +680,11 @@ def test_run_prefers_variety_and_flow():
     nodes = np.array([[150, 30, lines.LONE, 1.0, 6], [150, 70, lines.GAP, 1.0, 6], [150, 110, lines.DIVE, 1.0, 6],
                       [150, 150, lines.GAP, 1.0, 6], [140, 60, lines.SKIM, 1.0, 6]])
     nb = lines.links(nodes, ohm, lines.FREESTYLE)
-    score, path = lines.best_run(0, nodes, nb)
+    score, path = lines.best_run(0, nodes, nb, width=1)  # the greedy walk
     assert path[:4] == [0, 1, 2, 3]
+    # the beam may fit the skim in on the way (a 63 degree turn, so allowed) for the extra move type
+    b_score, b_path = lines.best_run(0, nodes, nb)
+    assert [i for i in b_path if i != 4][:4] == [0, 1, 2, 3] and b_score >= score
     assert score > sum(lines.VALUE[k] for k in (lines.LONE, lines.GAP, lines.DIVE, lines.GAP))
 
 
@@ -861,3 +864,37 @@ def test_owner_of_picks_nearest_centre_of_boxes_holding_the_point():
     assert owner_of(regions, 1.9, 1) == 1  # in both boxes, nearer b's middle
     assert owner_of(regions, 3, 1) == 1
     assert owner_of(regions, 5, 1) is None
+
+
+def test_beam_run_beats_greedy_dead_end():
+    from spotfinder import lines
+
+    # From a gap the greedy walk takes the best next move, an arch-sized dive tree, which is a dead end. The
+    # weaker orbit next to it leads on to a chain of gaps and dives: the beam keeps that line going.
+    G, L, D = lines.GAP, lines.LONE, lines.DIVE
+    nodes = np.array([[100, 100, G, 1.0, 6],   # 0 start
+                      [100, 130, D, 1.0, 6],   # 1 the tempting dead end
+                      [130, 100, L, 0.5, 6],   # 2 a weak orbit...
+                      [160, 100, G, 1.0, 6],   # 3 ...then a chain of good moves straight on
+                      [190, 100, D, 1.0, 6],
+                      [220, 100, G, 1.0, 6]], dtype="float64")
+    nb = [[1, 2], [0], [0, 3], [2, 4], [3, 5], [4]]
+    g_score, g_path = lines.greedy_run(0, nodes, nb)
+    assert g_path == [0, 1]
+    b_score, b_path = lines.beam_run(0, nodes, nb)
+    assert b_path == [0, 2, 3, 4, 5] and b_score > g_score
+    score, path = lines.best_run(0, nodes, nb)
+    assert (score, path) == (b_score, b_path)
+    # width 1 is the greedy walk, and best_run never scores below it on random graphs
+    assert lines.best_run(0, nodes, nb, width=1) == (g_score, g_path)
+    rng = np.random.default_rng(3)
+    for _ in range(20):
+        n = 25
+        pts = rng.uniform(0, 200, (n, 2))
+        nd = np.column_stack([pts, rng.integers(0, 5, n), rng.uniform(0.2, 1, n), np.full(n, 6.0)])
+        nb = lines.links(nd, np.zeros((220, 220), "float32"), lines.FREESTYLE)
+        s_g, _ = lines.all_runs(nd, nb, width=1)
+        s_b, paths = lines.all_runs(nd, nb)
+        assert (s_b >= s_g - 1e-9).all()
+        assert all(len(p) <= lines.MAX_NODES and len(set(p)) == len(p) for p in paths)
+        assert all(sum(nd[i, 2] == lines.ARCH for i in p) <= lines.MAX_ARCHES for p in paths)

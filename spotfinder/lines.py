@@ -3,8 +3,9 @@
 Every gap you can fly through, lone tree to orbit, tall thing to dive and stretch of tree line or
 wood's edge (for the whoop, a building's side too) to skim is a node. Two nodes are linked when they're a sensible distance apart and the
 air between them is clear at low height (the 1 m height grid says nothing taller than ~3 m is in the
-way), flying straight or with one bend round whatever's in the way. From each node we walk the links
-greedily, preferring good obstacles, a change of move and a smooth heading, and keep the best run. A
+way), flying straight or with one bend round whatever's in the way. From each node a small beam search
+(BEAM runs at a time) walks the links, preferring good obstacles, a change of move and a smooth heading,
+and keeps the best run. A
 spot's line score is the best run that starts in it.
 
 Lines stay off people's homes and gardens, car parks, school and hospital grounds, playgrounds, roads,
@@ -280,9 +281,42 @@ def _legs(nodes: np.ndarray, i: int, j: int, via: dict | None) -> list[np.ndarra
     return [nodes[i, :2], nodes[j, :2]] if w is None else [nodes[i, :2], np.asarray(w), nodes[j, :2]]
 
 
-def best_run(start: int, nodes: np.ndarray, nb: list[list[int]], via: dict | None = None) -> tuple[float, list[int]]:
+BEAM = 4  # runs kept at each step of the search from a node (1 = the old greedy walk)
+
+
+def _edge(cache: dict, nodes: np.ndarray, via: dict | None, i: int, j: int) -> tuple[float, float, float]:
+    """Heading out of i, heading into j and the move's value before the turn, for the link i -> j (cached:
+    the search from every node walks the same links many times)."""
+    e = cache.get((i, j))
+    if e is None:
+        legs = _legs(nodes, i, j, via)
+        k = int(nodes[j, 2])
+        v = VALUE[k] * nodes[j, 3] * (BEND_COST if len(legs) == 3 else 1.0)
+        if k != int(nodes[i, 2]):
+            v *= 1.25  # a change of move: gap, then orbit, then a skim...
+        e = cache[(i, j)] = (_heading(legs[0], legs[1]), _heading(legs[-2], legs[-1]), float(v))
+    return e
+
+
+def _step(edge: tuple[float, float, float], heading: float | None) -> float | None:
+    """What flying this link adds after arriving on `heading`: less for a sharper turn, None past MAX_TURN."""
+    out_hd, _, v = edge
+    if heading is None:
+        return v
+    turn = abs((out_hd - heading + 180) % 360 - 180)
+    return None if turn > MAX_TURN else v * (1.0 - 0.3 * turn / MAX_TURN)
+
+
+def _variety(score: float, kinds) -> float:
+    # Variety: a run of four different moves beats twelve skims along one hedge.
+    return score * (1.0 + 0.15 * (len(kinds) - 1))
+
+
+def greedy_run(start: int, nodes: np.ndarray, nb: list[list[int]], via: dict | None = None,
+               cache: dict | None = None) -> tuple[float, list[int]]:
     """Greedy walk from one node: best next obstacle by value, variety and a smooth heading. A link with a
     bend (`via`, from links) leaves along its first leg and arrives along its second."""
+    cache = {} if cache is None else cache
     path = [start]
     seen = {start}
     score = VALUE[int(nodes[start, 2])] * nodes[start, 3]
@@ -295,21 +329,10 @@ def best_run(start: int, nodes: np.ndarray, nb: list[list[int]], via: dict | Non
         for j in nb[cur]:
             if j in seen or (nodes[j, 2] == ARCH and n_arch >= MAX_ARCHES):
                 continue
-            legs = _legs(nodes, cur, j, via)
-            out_hd, hd = _heading(legs[0], legs[1]), _heading(legs[-2], legs[-1])
-            if heading is not None:
-                turn = abs((out_hd - heading + 180) % 360 - 180)
-                if turn > MAX_TURN:
-                    continue
-                smooth = 1.0 - 0.3 * turn / MAX_TURN
-            else:
-                smooth = 1.0
-            k = int(nodes[j, 2])
-            v = VALUE[k] * nodes[j, 3] * smooth * (BEND_COST if len(legs) == 3 else 1.0)
-            if k != int(nodes[cur, 2]):
-                v *= 1.25  # a change of move: gap, then orbit, then a skim...
-            if v > best_v:
-                best, best_v, best_h = j, v, hd
+            e = _edge(cache, nodes, via, cur, j)
+            v = _step(e, heading)
+            if v is not None and v > best_v:
+                best, best_v, best_h = j, v, e[1]
         if best is None:
             break
         path.append(best)
@@ -318,17 +341,67 @@ def best_run(start: int, nodes: np.ndarray, nb: list[list[int]], via: dict | Non
         n_arch += int(nodes[best, 2] == ARCH)
         score += best_v
         heading = best_h
-    # Variety: a run of four different moves beats twelve skims along one hedge.
-    score *= 1.0 + 0.15 * (len(kinds) - 1)
-    return float(score), path
+    return float(_variety(score, kinds)), path
 
 
-def all_runs(nodes: np.ndarray, nb: list[list[int]], via: dict | None = None) -> tuple[np.ndarray, list[list[int]]]:
+def beam_run(start: int, nodes: np.ndarray, nb: list[list[int]], via: dict | None = None, width: int = BEAM,
+             cache: dict | None = None) -> tuple[float, list[int]]:
+    """The best run from one node by a small beam search: at each step every run kept is extended by every
+    link it may fly next (same terms as the greedy walk: value, a smooth heading, a change of move, at most
+    MAX_ARCHES arches and MAX_NODES nodes) and the `width` best so far, variety included, are kept. The greedy
+    walk takes the best next move and can walk into a dead end; this keeps a few other lines going."""
+    cache = {} if cache is None else cache
+    k0 = int(nodes[start, 2])
+    s0 = VALUE[k0] * nodes[start, 3]
+    # (sum of moves, path, kinds, arches, heading)
+    beam = [(s0, (start,), frozenset((k0,)), int(k0 == ARCH), None)]
+    best_score, best_path = _variety(s0, beam[0][2]), [start]
+    for _ in range(MAX_NODES - 1):
+        cand: dict = {}
+        for s, path, kinds, n_arch, heading in beam:
+            cur = path[-1]
+            for j in nb[cur]:
+                k = int(nodes[j, 2])
+                if j in path or (k == ARCH and n_arch >= MAX_ARCHES):
+                    continue
+                e = _edge(cache, nodes, via, cur, j)
+                v = _step(e, heading)
+                if v is None:
+                    continue
+                st = (s + v, path + (j,), kinds | {k}, n_arch + (k == ARCH), e[1])
+                # one run per (end, nodes used): the same obstacles in another order is the same line
+                key = (j, frozenset(st[1]))
+                if key not in cand or _variety(st[0], st[2]) > _variety(cand[key][0], cand[key][2]):
+                    cand[key] = st
+        if not cand:
+            break
+        beam = sorted(cand.values(), key=lambda st: -_variety(st[0], st[2]))[:width]
+        top = _variety(beam[0][0], beam[0][2])
+        if top > best_score:
+            best_score, best_path = top, list(beam[0][1])
+    return float(best_score), best_path
+
+
+def best_run(start: int, nodes: np.ndarray, nb: list[list[int]], via: dict | None = None,
+             width: int = BEAM, cache: dict | None = None) -> tuple[float, list[int]]:
+    """The best run from one node: the beam search, or the greedy walk where that happens to do better
+    (a beam can drop the greedy line), so it never scores below the old greedy walk."""
+    cache = {} if cache is None else cache
+    g = greedy_run(start, nodes, nb, via, cache)
+    if width <= 1:
+        return g
+    b = beam_run(start, nodes, nb, via, width, cache)
+    return b if b[0] > g[0] else g
+
+
+def all_runs(nodes: np.ndarray, nb: list[list[int]], via: dict | None = None,
+             width: int = BEAM) -> tuple[np.ndarray, list[list[int]]]:
     scores = np.zeros(len(nodes))
     paths: list[list[int]] = []
+    cache: dict = {}
     for i in range(len(nodes)):
         if nb[i]:
-            scores[i], p = best_run(i, nodes, nb, via)
+            scores[i], p = best_run(i, nodes, nb, via, width, cache)
         else:
             scores[i], p = VALUE[int(nodes[i, 2])] * nodes[i, 3], [i]
         paths.append(p)
