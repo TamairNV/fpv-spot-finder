@@ -41,6 +41,11 @@ export class LegalLookup {
     const i = (row * this.w + col) * 4;
     return { code: this.px[i + 2], flags: this.px[i] | (this.px[i + 1] << 8) };
   }
+
+  clear() {
+    this.px = null;
+    this.ready = null;
+  }
 }
 
 const CODE = { CLEAR: 0, FRZ: 1, RESTRICTED: 2 };

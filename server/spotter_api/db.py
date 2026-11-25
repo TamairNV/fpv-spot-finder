@@ -6,6 +6,7 @@ One file under DATA_DIR. Writes go through one lock; reads are cheap enough not 
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -90,6 +91,36 @@ CREATE TABLE IF NOT EXISTS jobs (
   created REAL NOT NULL,
   finished REAL,
   log TEXT
+);
+CREATE TABLE IF NOT EXISTS email_codes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  magic_hash TEXT NOT NULL,
+  expires REAL NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS email_codes_email ON email_codes (email);
+CREATE TABLE IF NOT EXISTS spot_flags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  region TEXT NOT NULL,
+  drone TEXT NOT NULL,
+  spot TEXT NOT NULL,
+  flag TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  ip_hash TEXT NOT NULL,
+  profile_id INTEGER,
+  created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS spot_flags_spot ON spot_flags (region, drone, spot, created);
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  message TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
+  page TEXT NOT NULL DEFAULT '',
+  ip_hash TEXT NOT NULL,
+  created REAL NOT NULL
 );
 """
 
@@ -381,3 +412,141 @@ class DB:
             return False
         self.merge(row["profile_id"], region, [{"kind": "review", "k": k, "value": None, "t": time.time() * 1000}])
         return True
+
+    # ---- passwordless 6-digit codes & magic links
+
+    def new_email_code(self, email: str) -> tuple[str, str]:
+        code = f"{secrets.randbelow(1000000):06d}"
+        tok = secrets.token_urlsafe(32)
+        now = time.time()
+        em = email.strip().lower()
+
+        def go(c):
+            c.execute("DELETE FROM email_codes WHERE expires < ? OR email = ?", (now, em))
+            c.execute(
+                "INSERT INTO email_codes (email, code_hash, magic_hash, expires, attempts) VALUES (?, ?, ?, ?, 0)",
+                (em, hash_key(code), hash_key(tok), now + 900),
+            )
+
+        self.write(go)
+        return code, tok
+
+    def consume_email_code(self, email: str, code: str) -> bool:
+        em = email.strip().lower()
+        clean = re.sub(r"\D", "", code)
+        if len(clean) != 6:
+            return False
+
+        def go(c):
+            row = c.execute(
+                "SELECT id, code_hash, attempts FROM email_codes WHERE email = ? AND expires > ? ORDER BY id DESC LIMIT 1",
+                (em, time.time()),
+            ).fetchone()
+            if not row:
+                return False
+            if row["attempts"] >= 5:
+                c.execute("DELETE FROM email_codes WHERE email = ?", (em,))
+                return False
+            if secrets.compare_digest(hash_key(clean), row["code_hash"]):
+                c.execute("DELETE FROM email_codes WHERE email = ?", (em,))
+                return True
+            c.execute("UPDATE email_codes SET attempts = attempts + 1 WHERE id = ?", (row["id"],))
+            return False
+
+        return self.write(go)
+
+    def consume_magic_token(self, token: str) -> str | None:
+        mh = hash_key(token)
+
+        def go(c):
+            row = c.execute("SELECT email FROM email_codes WHERE magic_hash = ? AND expires > ?", (mh, time.time())).fetchone()
+            if not row:
+                return None
+            c.execute("DELETE FROM email_codes WHERE email = ?", (row["email"],))
+            return row["email"]
+
+        return self.write(go)
+
+    def login_or_create_by_email(self, email: str, current_pid: int | None) -> tuple[str, str, bool]:
+        em = email.strip().lower()
+        existing = self.one("SELECT profile_id, username FROM accounts WHERE email = ?", em)
+        if existing:
+            def go_existing(c):
+                c.execute("UPDATE accounts SET verified = 1 WHERE profile_id = ?", (existing["profile_id"],))
+                return self._add_key(c, existing["profile_id"])
+            return self.write(go_existing), existing["username"], False
+
+        base = re.sub(r"[^A-Za-z0-9_.-]+", "", em.split("@")[0])[:18]
+        while len(base) < 3:
+            base = (base + "_fpv")[:6] if base else "pilot"
+        pw_hash = hash_pw(secrets.token_urlsafe(32))
+
+        def go_create(c):
+            candidate = base
+            for _ in range(25):
+                if not c.execute("SELECT 1 FROM accounts WHERE username = ?", (candidate,)).fetchone():
+                    break
+                candidate = f"{base[:16]}_{secrets.randbelow(900) + 100}"
+            else:
+                candidate = f"pilot_{secrets.token_hex(4)}"
+
+            p = current_pid
+            if p is not None and c.execute("SELECT 1 FROM accounts WHERE profile_id = ?", (p,)).fetchone():
+                p = None
+            if p is None:
+                p = c.execute("INSERT INTO profiles (created) VALUES (?)", (time.time(),)).lastrowid
+            c.execute(
+                "INSERT INTO accounts (profile_id, username, email, pw, verified, created) VALUES (?, ?, ?, ?, 1, ?)",
+                (p, candidate, em, pw_hash, time.time()),
+            )
+            return self._add_key(c, p), candidate, True
+
+        return self.write(go_create)
+
+    def rename_username(self, pid: int, new_username: str) -> None:
+        def go(c):
+            row = c.execute("SELECT profile_id FROM accounts WHERE username = ?", (new_username,)).fetchone()
+            if row and row["profile_id"] != pid:
+                raise Taken("username")
+            c.execute("UPDATE accounts SET username = ? WHERE profile_id = ?", (new_username, pid))
+
+        self.write(go)
+
+    # ---- ground-truth spot flags & product feedback
+
+    def add_spot_flag(self, region: str, drone: str, spot: str, flag: str, note: str, ip_hash: str, pid: int | None) -> None:
+        now = time.time()
+        cutoff = now - 7 * 86400
+
+        def go(c):
+            c.execute(
+                "DELETE FROM spot_flags WHERE region = ? AND drone = ? AND spot = ? AND ip_hash = ? AND created > ?",
+                (region, drone, spot, ip_hash, cutoff),
+            )
+            c.execute(
+                "INSERT INTO spot_flags (region, drone, spot, flag, note, ip_hash, profile_id, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (region, drone, spot, flag, note[:240], ip_hash, pid, now),
+            )
+
+        self.write(go)
+
+    def spot_flags(self, region: str, drone: str, spot: str, max_age_s: int = 180 * 86400) -> dict:
+        cutoff = time.time() - max_age_s
+        rows = self.q(
+            "SELECT flag, note, created FROM spot_flags WHERE region = ? AND drone = ? AND spot = ? AND created > ? ORDER BY created DESC",
+            region, drone, spot, cutoff,
+        )
+        counts = {"clear": 0, "nodrones": 0, "fenced": 0, "busy": 0}
+        recent = []
+        for r in rows:
+            if r["flag"] in counts:
+                counts[r["flag"]] += 1
+            if r["note"] and len(recent) < 5:
+                recent.append({"flag": r["flag"], "note": r["note"], "t": int(r["created"] * 1000)})
+        return {"counts": counts, "total": sum(counts.values()), "recent": recent}
+
+    def add_feedback(self, kind: str, message: str, email: str, page: str, ip_hash: str) -> None:
+        self.write(lambda c: c.execute(
+            "INSERT INTO feedback (kind, message, email, page, ip_hash, created) VALUES (?, ?, ?, ?, ?, ?)",
+            (kind[:24], message[:2000], email[:254], page[:200], ip_hash, time.time()),
+        ))

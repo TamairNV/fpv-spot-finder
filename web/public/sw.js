@@ -1,12 +1,13 @@
-// Offline support: once you've opened the app it keeps working with no signal. The page sends the
-// region's file list (data/<region>/offline.json) and the worker fetches the map, spots and basemap
-// tiles in the background, so the field works offline even where you never zoomed in at home.
-// Hashed build assets never change, so they're served cache-first. The page itself and the spot
-// lists come from the network when there is one (old code must never meet new data after a
-// redeploy: a re-scored list names different 3D previews), falling back to the cache offline or
-// when the network is slow. Everything else is served from the cache and refreshed in the background.
-const CACHE = 'fpv-spots-v2';
-const SLOW_MS = 4000;
+// Offline support & multi-layer tile/data caching:
+// - Hashed /assets/ and static /data/ PNGs/PBFs serve cache-first.
+// - Static /data/*.json and /data/*.geojson use instant stale-while-revalidate.
+// - External map/terrain/satellite tiles (Esri, AWS Terrarium, OpenFreeMap) cache in a bounded store.
+// - HTML navigation & /mine/ copies use network-first with a short timeout fallback.
+const CACHE = 'fpv-spots-v4';
+const TILE_CACHE = 'fpv-tiles-v1';
+const MAX_TILES = 300;
+const SLOW_MS = 2500;
+let tileWrites = 0;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html'])).then(() => self.skipWaiting()));
@@ -14,7 +15,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== TILE_CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -34,7 +35,8 @@ async function precache(listUrl) {
   if (!res?.ok) return;
   cache.put(listUrl, res.clone());
   const { files = [], generated_at: version } = await res.json();
-  const urls = files.map((f) => new URL(f, listUrl).href);
+  const core = files.filter((f) => !f.startsWith('buildings/') && !f.startsWith('tiles/') && !f.startsWith('previews/') && !f.endsWith('.gpx'));
+  const urls = core.map((f) => new URL(f, listUrl).href);
   const stamp = `${listUrl.href.split('?')[0]}?stamp`;  // refetch everything once per pipeline run
   const fresh = (await cache.match(stamp).then((r) => r?.text()).catch(() => null)) === version;
   for (let i = 0; i < urls.length; i += 6) {
@@ -47,20 +49,59 @@ async function precache(listUrl) {
   await cache.put(stamp, new Response(version || ''));
 }
 
+function isExternalTile(url) {
+  if (url.hostname === 'server.arcgisonline.com') return true;
+  if (url.hostname === 'tiles.openfreemap.org') return true;
+  if (url.hostname === 's3.amazonaws.com' && url.pathname.startsWith('/elevation-tiles-prod/terrarium/')) return true;
+  return false;
+}
+
+async function cacheTile(req) {
+  const cache = await caches.open(TILE_CACHE);
+  const hit = await cache.match(req);
+  if (hit) return hit;
+  try {
+    const res = await fetch(req);
+    if (res.ok || res.type === 'opaque') {
+      await cache.put(req, res.clone());
+      if (++tileWrites % 25 === 0) {
+        const keys = await cache.keys();
+        if (keys.length > MAX_TILES) {
+          const drop = keys.length - MAX_TILES;
+          for (let i = 0; i < drop; i++) cache.delete(keys[i]);
+        }
+      }
+    }
+    return res;
+  } catch {
+    return hit || Response.error();
+  }
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
+  if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  if (url.origin !== self.location.origin) {
+    if (isExternalTile(url)) e.respondWith(cacheTile(req));
+    return;
+  }
+
   // the server's API is always live, except flight photos, which never change and should work offline
   if (url.pathname.includes('/api/') && !url.pathname.includes('/api/photos/')) return;
   const immutable = /\/assets\/[^/]+-[\w-]{8,}\.\w+$/.test(url.pathname);
-  if (req.mode === 'navigate' || /\.(geo)?json$/.test(url.pathname)) {
+
+  if (req.mode === 'navigate' || url.pathname.startsWith('/mine/')) {
     e.respondWith(caches.open(CACHE).then((cache) => networkFirst(cache, req)));
     return;
   }
+
+  // Static JSON/GeoJSON under /data/: instant stale-while-revalidate; hashed assets & PNGs/PBFs: cache-first
+  const isDataJson = url.pathname.startsWith('/data/') && /\.(geo)?json$/.test(url.pathname);
   e.respondWith(caches.open(CACHE).then(async (cache) => {
     const hit = await cache.match(req, { ignoreSearch: req.mode === 'navigate' });
-    if (hit && immutable) return hit;
+    if (hit && (immutable || !isDataJson)) return hit;
     const fresh = fetch(req).then((res) => {
       if (res.ok) cache.put(req, res.clone());
       return res;

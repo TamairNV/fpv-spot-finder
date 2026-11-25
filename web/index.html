@@ -3,25 +3,93 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>FPV Spot Finder</title>
-  <meta name="description" content="Finds spots worth a look for 5&quot; freestyle and cinewhoop FPV flying, from 1 m LiDAR heights and map data." />
-  <meta name="theme-color" content="#12171b" />
+  <title>FPV Spot Finder UK — 1m LiDAR Drone Spots &amp; 3D Map</title>
+  <meta name="description" content="Discover real UK FPV drone spots across 123 England regions using 1m LiDAR, fly-through gaps, standing bandos, CAA A3/A1 legality and 3D previews." />
+  <link rel="canonical" href="https://spotter.tamairnv.co.uk/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="FPV Spot Finder" />
+  <meta property="og:title" content="FPV Spot Finder UK — 1m LiDAR Drone Spots &amp; 3D Map" />
+  <meta property="og:description" content="Discover real UK FPV drone spots across 123 England regions using 1m LiDAR, fly-through gaps, standing bandos, CAA A3/A1 legality and 3D previews." />
+  <meta property="og:url" content="https://spotter.tamairnv.co.uk/" />
+  <meta property="og:image" content="https://spotter.tamairnv.co.uk/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="FPV Spot Finder UK 1m LiDAR Map and 3D Line Previews" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="FPV Spot Finder UK — 1m LiDAR Drone Spots &amp; 3D Map" />
+  <meta name="twitter:description" content="Discover real UK FPV drone spots across 123 England regions using 1m LiDAR, fly-through gaps, standing bandos, CAA A3/A1 legality and 3D previews." />
+  <meta name="twitter:image" content="https://spotter.tamairnv.co.uk/og-image.png" />
+  <meta name="theme-color" content="#090c10" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "FPV Spot Finder UK",
+    "url": "https://spotter.tamairnv.co.uk/",
+    "description": "Find real UK FPV drone flying spots across 123 England regions using 1m Environment Agency LiDAR heights, fly-through gaps, standing bandos, CAA A3/A1 legality overlays, and interactive 3D previews.",
+    "applicationCategory": "NavigationApplication",
+    "operatingSystem": "Web",
+    "areaServed": {
+      "@type": "Country",
+      "name": "United Kingdom"
+    },
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "GBP"
+    }
+  }
+  </script>
   <script>
-    // the saved light/dark choice, before the page paints
     try { var t = JSON.parse(localStorage.getItem('fpvspots:theme')); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
   </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%23ff5a8a' stroke-width='4'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23ffc400'/%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='12' fill='none' stroke='%23c6ff33' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23ff3b7f'/%3E%3Cpath d='M16 1v5M16 26v5M1 16h5M26 16h5' stroke='%23c6ff33' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E" />
 </head>
 <body>
   <div id="app">
-    <header id="topbar">
-      <div class="brand"><span class="logo" aria-hidden="true"></span><span class="brand-name">FPV Spot Finder</span><span id="region-name"></span></div>
-      <div class="seg" id="profile-switch" role="tablist" aria-label="Which drone">
-        <button data-profile="freestyle5" role="tab"><span class="long">5" freestyle</span><span class="short">5"</span></button>
-        <button data-profile="cine85" role="tab"><span class="long">85 mm cine</span><span class="short">85 mm</span></button>
+    <main id="map" aria-label="Map"></main>
+
+    <!-- Floating Top-Left Hardware Command Deck -->
+    <header id="hud-tl" class="hud-card" aria-label="Search and drone controls">
+      <h1 class="sr-only">FPV Spot Finder UK — 1m LiDAR Drone Spots &amp; 3D Map</h1>
+      <div class="hud-row1">
+        <div class="brand">
+          <span class="logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="3" fill="#ff3b7f"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </span>
+          <span class="brand-name">FPV Spot Finder</span>
+          <span id="region-name"></span>
+        </div>
+        <button id="btn-deck" class="tb-btn tb-deck" aria-expanded="true" title="Hide or show the spot deck">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v2H4V6Zm0 5h16v2H4v-2Zm0 5h16v2H4v-2Z"/></svg>
+          <span class="lbl">Deck</span>
+        </button>
       </div>
+      <div class="search-wrap hud-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3Zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"/></svg>
+        <input id="search" type="search" aria-label="Search spots, UK towns, postcodes or bandos" placeholder="Search spots, UK towns, postcodes or bandos" title="Search spots, towns, postcodes or bandos (press /)" autocomplete="off" enterkeyhint="search" />
+        <button id="search-clear" class="search-clear" aria-label="Clear search" hidden>×</button>
+      </div>
+      <div class="hud-row3">
+        <div class="seg" id="profile-switch" role="tablist" aria-label="Which drone">
+          <button data-profile="freestyle5" role="tab"><span class="long">5" freestyle</span><span class="short">5"</span></button>
+          <button data-profile="cine85" role="tab"><span class="long">85 mm cine</span><span class="short">85 mm</span></button>
+        </div>
+        <button id="btn-bandos" class="tb-btn tb-bando" aria-pressed="false" title="Toggle LiDAR-verified standing bandos on map">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V9l5-4 4 3 4-4 5 5v12H3Zm3-2h3v-4H6v4Zm5 0h2v-5h-2v5Zm4 0h3v-3h-3v3ZM6 12h2V9H6v3Zm9 1h2v-2h-2v2Z"/></svg>
+          <span class="lbl">Bandos</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Floating Top-Right Telemetry & Utility Capsule -->
+    <div id="hud-tr" class="hud-capsule">
+      <button id="wx-pill" class="wx-pill" title="Flying conditions &amp; 7-day forecast" hidden></button>
       <div class="top-actions">
         <button id="btn-saved" class="tb-btn" title="Your saved spots: favourites, want to go, been here">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.2 0 3.6 1.2 4.3 2.4h2c.7-1.2 2.1-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21Z"/></svg>
@@ -31,7 +99,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5Zm-7.6 8.8L2 13l10 5 10-5-2.4-1.2L12 15.6l-7.6-3.8Zm0 4.4L2 17.4l10 5 10-5-2.4-1.2L12 20l-7.6-3.8Z"/></svg>
           <span class="lbl">Layers</span>
         </button>
-        <button id="btn-theme" class="tb-btn" title="Switch between light and dark" aria-label="Switch between light and dark">
+        <button id="btn-theme" class="tb-btn" title="Switch between Bench (dark) and Field (light)" aria-label="Switch between light and dark">
           <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 14.6A8.5 8.5 0 0 1 9.4 3.3a8.5 8.5 0 1 0 11.3 11.3Z"/></svg>
           <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5 1.2 3h-2.4L12 2Zm0 20-1.2-3h2.4L12 22ZM2 12l3-1.2v2.4L2 12Zm20 0-3 1.2v-2.4L22 12ZM4.9 4.9l3 1.3-1.7 1.7-1.3-3Zm14.2 14.2-3-1.3 1.7-1.7 1.3 3Zm0-14.2-1.3 3-1.7-1.7 3-1.3ZM4.9 19.1l1.3-3 1.7 1.7-3 1.3Z"/></svg>
         </button>
@@ -50,27 +118,35 @@
         <label id="lyr-legal-row"><input type="checkbox" id="lyr-legal" checked /><i class="sw sw-a3"></i><span>Not A3-clear <small>(5" needs 150 m from houses and parks)</small></span></label>
         <label><input type="checkbox" id="lyr-zones" checked /><i class="sw sw-frz"></i><span>No-fly zones <small>(airports, prisons)</small></span></label>
         <label><input type="checkbox" id="lyr-spots" checked /><i class="sw sw-pin"></i><span>Spot pins</span></label>
-        <label id="lyr-3d-row" hidden><input type="checkbox" id="lyr-3d" /><i class="sw sw-3d"></i><span>3D buildings <small>(LiDAR heights, from street level; tilt to see them)</small></span></label>
-        <label id="lyr-bandos-row" hidden><input type="checkbox" id="lyr-bandos" /><i class="sw sw-bando"></i><span>Bandos <small>(ruins and derelict buildings; solid = still standing, ring = little left)</small></span></label>
+        <label id="lyr-terrain-row"><input type="checkbox" id="lyr-terrain" /><i class="sw sw-3d"></i><span>3D terrain <small>(hills and valleys on the map)</small></span></label>
+        <label id="lyr-3d-row" hidden><input type="checkbox" id="lyr-3d" /><i class="sw sw-3d"></i><span>3D buildings <small>(LiDAR heights, street level)</small></span></label>
+        <label id="lyr-bandos-row" hidden><input type="checkbox" id="lyr-bandos" /><i class="sw sw-bando"></i><span>Bandos <small>(solid = standing, ring = little left)</small></span></label>
         <div class="pop-title" id="basemap-title">Base map</div>
         <div class="seg small" id="basemap-switch">
           <button data-base="map">Map</button>
           <button data-base="satellite">Satellite</button>
         </div>
       </div>
-    </header>
-
-    <main id="map" aria-label="Map"></main>
+    </div>
 
     <div id="map-tools">
-      <button id="btn-check" class="map-btn" aria-pressed="false" title="Check whether you can fly at a point (or right-click / long-press the map)">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>
-        <span>Can I fly here?</span>
-      </button>
+      <div class="map-tools-row">
+        <button id="btn-fly-today" class="fly-today-btn" title="Swoop straight to the top flyable spot right now and preview its 3D line">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2Z"/></svg>
+          <span>Fly Today</span>
+        </button>
+        <button id="btn-check" class="map-btn" aria-pressed="false" title="Check whether you can fly at a point (or right-click / long-press the map)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>
+          <span>Can I fly here?</span>
+        </button>
+      </div>
       <div id="check-hint" class="hint" hidden><span>Tap the map anywhere to check it.</span><button id="check-done">Done</button></div>
       <div id="check-card" class="check-card" role="status" hidden></div>
     </div>
 
+    <div id="onboard" class="onboard-backdrop" hidden></div>
+
+    <!-- Floating Mission Deck -->
     <aside id="panel" data-view="list" aria-label="Spots">
       <div id="sheet-handle" class="sheet-handle" role="button" tabindex="0" aria-label="Drag to resize"><span></span></div>
 
@@ -84,17 +160,13 @@
             </div>
             <span id="list-count" class="muted"></span>
           </div>
-          <div class="search-wrap">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3Zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"/></svg>
-            <input id="search" type="search" placeholder="Search spots, places or bandos" title="Search (press / to jump here)" autocomplete="off" enterkeyhint="search" />
-            <button id="search-clear" class="search-clear" aria-label="Clear search" hidden>×</button>
-          </div>
           <div class="filters" id="filters" role="group" aria-label="Filter spots" hidden></div>
           <div class="more-filters" id="more-filters" role="group" aria-label="More filters" hidden></div>
         </div>
         <div class="scroll" id="list-scroll">
           <div id="now-box" class="now" hidden></div>
           <div id="taste-note" class="note" hidden></div>
+          <div id="region-hits"></div>
           <div id="bando-hits"></div>
           <div id="seeds-box"></div>
           <ol id="spot-list"></ol>
@@ -117,7 +189,6 @@
       <button data-tab="about"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 15h-2v-6h2v6Zm0-8h-2V7h2v2Z"/></svg><span>How it works</span></button>
     </nav>
 
-    <!-- a page of its own over the map: a spot, a bando, How it works (#/spot/…, #/bando/…, #/about) -->
     <section id="page" aria-live="polite" hidden>
       <div class="page-inner">
         <div id="page-head" class="spot-head page-head"></div>
@@ -129,6 +200,21 @@
       <form method="dialog"><button class="dlg-close" aria-label="Close">×</button></form>
       <div id="about-body"></div>
     </dialog>
+
+    <section class="sr-only" aria-label="About FPV Spot Finder UK">
+      <h2>Discover UK FPV Drone Spots Across 123 England Regions</h2>
+      <p>FPV Spot Finder measures every 50 metre square across 123 England regions from 1 m Environment Agency LiDAR surface heights and OpenStreetMap features to discover real drone flying spots without guesswork or spot-burning.</p>
+      <p>Each map scores fly-through tree and building gaps, lone orbit trees, viaduct arches, coastal cliffs, parks, and LiDAR-verified standing bandos for 5 inch freestyle quads, 5 inch cinema rigs, and sub-250 g 85 mm cinewhoops. Instant CAA Open A3 and A1 checks flag NATS flight restriction zones, residential buffers, and landowner notices, while playable 3D terrain previews with live satellite draping, VTX signal shadows, and golden-hour lighting let you test a line before driving out.</p>
+      <nav aria-label="Regional FPV spot directories">
+        <a href="./spots/">Browse all 123 England FPV regions</a>
+        <a href="./spots/newcastle/">Newcastle upon Tyne FPV spots</a>
+        <a href="./spots/manchester/">Manchester FPV spots</a>
+        <a href="./spots/london/">London FPV spots</a>
+        <a href="./spots/bristol/">Bristol FPV spots</a>
+        <a href="./spots/birmingham/">Birmingham FPV spots</a>
+        <a href="./spots/leeds/">Leeds FPV spots</a>
+      </nav>
+    </section>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>

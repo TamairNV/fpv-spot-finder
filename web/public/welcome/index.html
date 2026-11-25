@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>FPV Spot Finder UK — Find Drone Flying Spots with 1m LiDAR</title>
+  <meta name="description" content="Scout real UK FPV drone spots across 123 England regions from 1m EA LiDAR: fly-through gaps, standing bandos, CAA A3/A1 checks and playable 3D previews." />
+  <link rel="canonical" href="https://spotter.tamairnv.co.uk/welcome/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="FPV Spot Finder" />
+  <meta property="og:title" content="FPV Spot Finder UK — Find Drone Flying Spots with 1m LiDAR" />
+  <meta property="og:description" content="Scout real UK FPV drone spots across 123 England regions from 1m EA LiDAR: fly-through gaps, standing bandos, CAA A3/A1 checks and playable 3D previews." />
+  <meta property="og:url" content="https://spotter.tamairnv.co.uk/welcome/" />
+  <meta property="og:image" content="https://spotter.tamairnv.co.uk/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root { color-scheme: dark; --bg:#090c10; --card:#0f141a; --card2:#161e27; --line:rgba(148,163,184,.2); --text:#f0f4f8; --muted:#93a4b6; --volt:#c6ff33; --accent:#38bdf8; --pink:#ff3b7f; --bando:#c084fc; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Space Grotesk", ui-sans-serif, system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1060px; margin: 0 auto; padding: 20px 18px 64px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+    .brand { display: inline-flex; align-items: center; gap: 9px; font-weight: 700; font-size: 16px; color: var(--text); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--volt); }
+    .nav { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .btn-sm { background: var(--card2); border: 1px solid var(--line); color: var(--text); padding: 8px 13px; border-radius: 10px; font-weight: 600; font-size: 13.5px; }
+    .hero { padding: 48px 0 32px; display: grid; gap: 18px; }
+    .badge { display: inline-flex; align-items: center; gap: 8px; justify-self: start; padding: 5px 12px; border-radius: 999px; background: rgba(198,255,51,.12); border: 1px solid rgba(198,255,51,.4); color: var(--volt); font: 700 12px/1 "JetBrains Mono", monospace; letter-spacing: .06em; }
+    h1 { margin: 0; font-size: clamp(32px, 5vw, 54px); line-height: 1.08; letter-spacing: -.03em; max-width: 780px; }
+    h1 span { color: var(--volt); }
+    .lead { margin: 0; font-size: 18px; color: var(--muted); max-width: 680px; }
+    .search-hero { display: flex; flex-wrap: wrap; gap: 10px; max-width: 560px; margin-top: 6px; }
+    .search-hero input { flex: 1 1 260px; height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 16px; }
+    .search-hero input:focus { outline: none; border-color: var(--volt); }
+    .cta { display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 22px; border: 0; border-radius: 12px; background: var(--volt); color: #080d03; font: 700 15px/1 inherit; cursor: pointer; }
+    .cta:hover { filter: brightness(1.06); text-decoration: none; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 14px 0 36px; }
+    .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+    .stat b { display: block; font: 700 26px/1.1 "JetBrains Mono", monospace; color: var(--volt); }
+    .stat span { font-size: 13px; color: var(--muted); }
+    h2 { font-size: 24px; letter-spacing: -.02em; margin: 36px 0 14px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+    .card h3 { margin: 0 0 6px; font-size: 17px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .tag { display: inline-block; font: 700 11px/1 "JetBrains Mono", monospace; margin-bottom: 8px; padding: 4px 8px; border-radius: 6px; }
+    .t-pink { color: var(--pink); background: rgba(255,59,127,.14); }
+    .t-cyan { color: var(--accent); background: rgba(56,189,248,.14); }
+    .t-bando { color: var(--bando); background: rgba(192,132,252,.14); }
+    .t-volt { color: var(--volt); background: rgba(198,255,51,.14); }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chips a { padding: 8px 14px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--text); font-size: 13.5px; font-weight: 600; }
+    .chips a:hover { border-color: var(--volt); text-decoration: none; }
+    footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; font-size: 13px; color: var(--muted); }
+    .foot-links { display: flex; flex-wrap: wrap; gap: 16px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="/"><span class="dot"></span><span>FPV Spot Finder UK</span></a>
+      <nav class="nav">
+        <a class="btn-sm" href="/spots/">All 123 Regions</a>
+        <a class="cta" style="height:36px;padding:0 16px;font-size:13.5px;" href="/">Open Live Map →</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="badge">● 1M EA LIDAR · 123 ENGLAND REGIONS · FREE</div>
+        <h1>Find real UK FPV spots before you leave the house<span>.</span></h1>
+        <p class="lead">Every 50 m square in England measured from 1 m Environment Agency LiDAR — spotting fly-through gaps, lone trees, standing bandos, CAA Open A3/A1 rules, and playable 3D lines.</p>
+        <form class="search-hero" action="/" method="get">
+          <input type="search" name="q" placeholder="Enter UK postcode or town (e.g. M1 1AE, Bristol)" aria-label="UK postcode or town" required />
+          <button class="cta" type="submit">Find Spots Near Me →</button>
+        </form>
+      </section>
+
+      <div class="stats">
+        <div class="stat"><b>123</b><span>England LiDAR regions</span></div>
+        <div class="stat"><b>1 m</b><span>Surface elevation resolution</span></div>
+        <div class="stat"><b>3 Rigs</b><span>5&quot; freestyle, 5&quot; cine &amp; 85 mm</span></div>
+        <div class="stat"><b>£0</b><span>No spot-burning wall or paywall</span></div>
+      </div>
+
+      <h2>Why pilots use it instead of guessing Google Maps</h2>
+      <div class="grid">
+        <article class="card">
+          <span class="tag t-pink">GAP DETECTION</span>
+          <h3>Real gaps &amp; orbit trees</h3>
+          <p>Detects 2–12 m gaps between tall trunks/buildings, viaduct arches, slopes, and standalone trees ready for power loops.</p>
+        </article>
+        <article class="card">
+          <span class="tag t-cyan">3D SIM &amp; SAT DRAPE</span>
+          <h3>Preview or fly the line in 3D</h3>
+          <p>Drapes aerial imagery onto 2 m LiDAR terrain with golden-hour sun shadows, VTX signal shadows, and an acro 3D micro-sim.</p>
+        </article>
+        <article class="card">
+          <span class="tag t-bando">BANDOS</span>
+          <h3>LiDAR-verified standing ruins</h3>
+          <p>Cross-checks derelict &amp; disused buildings on OSM against real LiDAR height data so you know what is still standing.</p>
+        </article>
+        <article class="card">
+          <span class="tag t-volt">CAA A3 &amp; LIVE WIND</span>
+          <h3>Know the rules &amp; weather</h3>
+          <p>Instant 150 m Open A3 vs Open A1 sub-250 g checks, NATS restriction zones, plus live hourly wind gusts &amp; rain windows.</p>
+        </article>
+      </div>
+
+      <h2>Jump straight into a region</h2>
+      <div class="chips">
+        <a href="/spots/newcastle/">Newcastle upon Tyne</a>
+        <a href="/spots/manchester/">Manchester</a>
+        <a href="/spots/london/">London</a>
+        <a href="/spots/bristol/">Bristol</a>
+        <a href="/spots/birmingham/">Birmingham</a>
+        <a href="/spots/leeds/">Leeds</a>
+        <a href="/spots/sheffield/">Sheffield</a>
+        <a href="/spots/liverpool/">Liverpool</a>
+        <a href="/spots/">Browse all 123 regions →</a>
+      </div>
+    </main>
+
+    <footer>
+      <span>FPV Spot Finder UK · EA LiDAR (OGL) &amp; OpenStreetMap (ODbL)</span>
+      <div class="foot-links">
+        <a href="/">Map</a>
+        <a href="/spots/">Regions</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

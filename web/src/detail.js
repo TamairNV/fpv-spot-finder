@@ -1,9 +1,10 @@
-// The spot card: a sticky header (back, name, score), then can you fly it, what's there, a 3D look,
-// the wind and the light, and the score breakdown.
+// The spot card: sticky header, 1-line Instant Verdict Strip, Hero 3D LiDAR stage,
+// consolidated 3-button primary action bar, and in-drawer segmented tabs (Overview | Rules & Weather | Log & Notes).
 import { el, metres, compass, scoreColour, SANDBOXED } from './util.js';
 import { savedList } from './ratings.js';
-import { goldenSun, sunBox, weatherBox } from './conditions.js';
-import { flightBox, fetchModel, spotReviews, signedInAs, openAccount, canAccount } from './server.js';
+import { goldenSun, sunBox, sunTimes, nowConditions, weatherBox } from './conditions.js';
+import { flightBox, fetchModel, spotReviews, signedInAs, openAccount, canAccount, spotShareUrl, spotFlags, sendSpotFlag, hasServer } from './server.js';
+import { svgIcon, svgMarkup } from './icons.js';
 
 const NICE = {
   gaps: 'Gaps', lone: 'Lone trees', edges: 'Tree lines / edges', space: 'Open space', mix: 'Obstacle mix',
@@ -14,26 +15,61 @@ const NICE = {
   permission: 'Owner permission (minus)',
 };
 
-// action button icons (they take the button's colour, unlike emoji)
-const ACT_ICONS = {
-  share: '<path d="M14 4h6v6h-2V7.4l-7.3 7.3-1.4-1.4L16.6 6H14V4ZM5 6h6v2H6v10h10v-5h2v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/>',
-  up: '<path d="M2 21h4V9H2v12Zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6c-.4.4-.6.9-.6 1.4v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7v-2Z"/>',
-  down: '<path d="M22 3h-4v12h4V3ZM2 14a2 2 0 0 0 2 2h6.3l-1 4.6v.3c0 .4.2.8.4 1.1l1.1 1 6.6-6.6c.4-.4.6-.9.6-1.4V5a2 2 0 0 0-2-2H7c-.8 0-1.5.5-1.8 1.2l-3 7.1c-.1.2-.2.5-.2.7v2Z"/>',
-  similar: '<path d="M7 4a5 5 0 1 0 0 10A5 5 0 0 0 7 4Zm0 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm10 4a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"/>',
-  go: '<path d="M21.7 11.3 12.7 2.3a1 1 0 0 0-1.4 0l-9 9a1 1 0 0 0 0 1.4l9 9a1 1 0 0 0 1.4 0l9-9a1 1 0 0 0 0-1.4ZM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5-3.5 3.5Z"/>',
-  street: '<path d="M12 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm-2 7h4a2 2 0 0 1 2 2v5h-2v6h-4v-6H8v-5a2 2 0 0 1 2-2Z"/>',
-  osm: '<path d="M15 4 9 2 3 4v18l6-2 6 2 6-2V2l-6 2Zm-1 15.4-4-1.3V4.6l4 1.3v13.5Z"/>',
-};
-const ico = (k) => {
-  const span = el('span', { class: 'ico' });
-  span.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ACT_ICONS[k]}</svg>`;
-  return span;
-};
+const ico = (k) => svgIcon(k, 'ico');
+const BACK_ICON = svgMarkup('back');
+const STEP_ICON = svgMarkup('step');
 
-const BACK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg>';
-const STEP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6z"/></svg>';
+let activeDrawerTab = 'overview';
 
-// How the spot sits with the rules, as a short badge: the 5" needs Open A3, the whoop is A1 anywhere outside FRZs.
+export function spotArchetype(p, a3) {
+  const kinds = p.kinds || [];
+  const s = p.stats || {};
+  const moves = p.line?.moves || [];
+  if (moves.some((m) => m[0] === 'arch') || kinds.includes('bridge') || (s.bridge_m != null && s.bridge_m <= 160)) {
+    return { label: 'VIADUCT', cls: 'arch-bridge' };
+  }
+  if (s.bando_m != null && s.bando_m <= 250) {
+    return { label: 'BANDO NEARBY', cls: 'arch-bando' };
+  }
+  if (kinds.includes('coast') || kinds.includes('beach')) {
+    return { label: 'COASTAL', cls: 'arch-water' };
+  }
+  if (kinds.includes('hero') || kinds.includes('landmark')) {
+    return { label: 'LANDMARK', cls: 'arch-amber' };
+  }
+  if (moves.length >= 3 || (a3 ? (s.gaps ?? 0) >= 25 : (s.gaps_whoop ?? 0) >= 12)) {
+    return { label: 'GAP RUN', cls: 'arch-gap' };
+  }
+  if ((s.lone_trees ?? 0) >= 10) {
+    return { label: 'LONE TREES', cls: 'arch-amber' };
+  }
+  if (kinds.includes('edges') || kinds.includes('under')) {
+    return { label: 'WOODLAND', cls: 'arch-ok' };
+  }
+  if (p.park || kinds.includes('park')) {
+    return { label: 'PARK', cls: 'arch-ok' };
+  }
+  return null;
+}
+
+export function missionTag(p, a3) {
+  const s = p.stats || {};
+  const moves = p.line?.moves || [];
+  const kinds = p.kinds || [];
+  if (moves.some((m) => m[0] === 'arch')) return 'Viaduct Arch Weave';
+  if (p.shot?.kind === 'pass') return p.shot.along === 'top' ? 'Coastal Cliff Pass' : 'Bridge Deck Pass';
+  if (p.shot?.kind === 'orbit') return `Orbit: ${p.shot.subject || 'Landmark'}`;
+  if (s.bando_m != null && s.bando_m <= 220) return `Bando Run · ${metres(s.bando_m)}`;
+  const g = a3 ? (s.gaps ?? 0) : (s.gaps_whoop ?? 0);
+  if (moves.length >= 3 && g >= 12) return `${g}-Gap Flow Line`;
+  if (g >= 30) return `${g}-Gap Woodland Run`;
+  if ((s.lone_trees ?? 0) >= 12) return `${s.lone_trees} Lone Trees to Orbit`;
+  if ((s.max_height_m ?? 0) >= 20 && (s.relief_m ?? 0) >= 10) return `${Math.round(s.max_height_m)} m Drop & Dive`;
+  if (kinds.includes('coast') || kinds.includes('beach')) return 'Coastal Flight Line';
+  if (p.park || kinds.includes('park')) return 'Open Park Line';
+  return `${Math.round(s.max_height_m || 12)} m Feature Spot`;
+}
+
 export function legalBadge(p, a3, big = false) {
   const L = p.legal;
   if (!L) return null;
@@ -47,6 +83,63 @@ export function legalBadge(p, a3, big = false) {
   if (pct >= 90) return el('span', { class: `badge ok${cls}`, title: L.summary }, big ? 'A3-clear for the 5"' : 'A3 clear');
   if (pct >= 30) return el('span', { class: `badge part${cls}`, title: L.summary }, big ? `Partly A3-clear (${pct}%)` : `A3 ${pct}%`);
   return el('span', { class: `badge no${cls}`, title: L.summary }, big ? 'Not A3: sub-250 g only' : 'Sub-250');
+}
+
+function verdictStrip(p, a3, lon, lat, profile) {
+  const L = p.legal || {};
+  const pct = L.a3_clear_pct ?? 0;
+  let legalText = '–', legalCls = 'no';
+  if (!a3) {
+    const fl = (L.flags || []).length;
+    legalText = fl ? 'A1 · owner' : 'A1 OK';
+    legalCls = fl ? 'part' : 'ok';
+  } else if (pct >= 90) {
+    legalText = 'A3 CLEAR';
+    legalCls = 'ok';
+  } else if (pct >= 30) {
+    legalText = `A3 ${pct}%`;
+    legalCls = 'part';
+  } else {
+    legalText = 'SUB-250';
+    legalCls = 'no';
+  }
+
+  const st = sunTimes(lon, lat);
+  const hm = (d) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const now = Date.now();
+  const goldenVal = now < st.goldenMorningEnd.getTime() ? `${hm(st.sunrise)} AM` : hm(st.goldenEveningStart);
+
+  const t = p.takeoff;
+  let accessVal = 'Check map';
+  if (t) {
+    const kind = { public: 'Park', beach: 'Beach', farm: 'Farm' }[t.on] || 'Open';
+    accessVal = `${kind} · ${metres(t.path_m)}`;
+  } else if (p.stats?.remote_m != null) {
+    accessVal = `${metres(p.stats.remote_m)} walk`;
+  }
+
+  const windVal = el('b', { class: 'vs-val' }, SANDBOXED ? 'Offline' : '…');
+  const windCell = el('div', { class: 'vs-cell', title: 'Live wind & flyability' },
+    el('span', { class: 'vs-lbl' }, 'Wind'), windVal);
+
+  if (!SANDBOXED) {
+    nowConditions(lon, lat, profile).then((w) => {
+      if (!windCell.isConnected) return;
+      windVal.textContent = `${Math.round(w.wind)} mph ${w.cls.toUpperCase()}`;
+      windCell.classList.add(`vs-${w.cls}`);
+    }).catch(() => {
+      if (windCell.isConnected) windVal.textContent = '–';
+    });
+  }
+
+  return el('div', { class: 'verdict-strip' },
+    el('div', { class: `vs-cell vs-${legalCls}`, title: L.summary || '' },
+      el('span', { class: 'vs-lbl' }, 'Rules'), el('b', { class: 'vs-val' }, legalText)),
+    windCell,
+    el('div', { class: 'vs-cell', title: `Sunrise ${hm(st.sunrise)} · Sunset ${hm(st.sunset)}` },
+      el('span', { class: 'vs-lbl' }, 'Golden hr'), el('b', { class: 'vs-val' }, goldenVal)),
+    el('div', { class: 'vs-cell', title: t ? `Nearest path ${metres(t.path_m)} · parking ${metres(t.parking_m)}` : '' },
+      el('span', { class: 'vs-lbl' }, 'Access'), el('b', { class: 'vs-val' }, accessVal)));
 }
 
 function tiles(s, a3) {
@@ -82,7 +175,6 @@ function compBars(comps, meta, profile) {
 }
 
 function whyList(p) {
-  // Newer pipelines explain the score in points; older ones just list what stands out.
   if (Array.isArray(p.why) && p.why.length) {
     return el('ul', { class: 'why' }, p.why.slice(0, 6).map((w) => (typeof w === 'string'
       ? el('li', {}, w, el('span'))
@@ -108,9 +200,6 @@ function legalBox(p, a3, cat) {
       ' before you go.'));
 }
 
-// Mapped bandos within a walk of the spot, still-standing ones first; filled in once the bando file is in.
-// Distances run from the edge of the spot's circle to the edge of the bando (a circle of its area), the way
-// the "to a bando" figure and the bando filter measure it.
 export const BANDO_STATE = { 1: (h) => `still standing, ${Math.round(h)} m`, 0: () => 'little left', '-1': () => 'not checked' };
 function bandoBox(nearBandos, onBando, radiusM) {
   if (!nearBandos) return null;
@@ -136,7 +225,6 @@ function takeoffBox(p) {
   if (!t) return null;
   const d = Math.hypot(t.dx, t.dy);
   const where = d < 30 ? 'right by the pin' : `${metres(d)} ${compass(t.dx, t.dy)} of the pin`;
-  // what it's on, from the map: public open space, a beach, or a farmer's field
   const named = t.on_name ? ` (${t.on_name})` : '';
   const on = {
     public: `It's on public open space${named}. Many parks' byelaws ban flying models, so check first.`,
@@ -145,14 +233,13 @@ function takeoffBox(p) {
   }[t.on] || '';
   return el('div', { class: 'box' },
     el('h4', {}, 'Getting there'),
-    el('p', {}, `Suggested take-off ${where} (the green dot).${on ? ` ${on}` : ''}`),
+    el('p', {}, `Suggested take-off ${where} (the volt-green dot).${on ? ` ${on}` : ''}`),
     el('p', { class: 'muted small' }, `Nearest path ${metres(t.path_m)} · nearest car park ${metres(t.parking_m)}.`),
     el('div', { class: 'links' },
       el('a', { href: `https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}`, target: '_blank', rel: 'noopener' }, 'Directions to the take-off')));
 }
 
-// compact: the map panel's short version (the look, the line and why), with a button to the spot's own page.
-export function renderSpot({ head, body, spot, meta, profile, ratings, base, isSeed = false, total, nav, nearBandos, onRate, onLike, onBack, onNote, onBando, onSave, compact = false, onOpen, backLabel = 'Back to the list' }) {
+export function renderSpot({ head, body, spot, meta, profile, ratings, base, isSeed = false, total, nav, nearBandos, onRate, onLike, onBack, onNote, onBando, onSave, compact = false, autoPlay = false, detailsReady = null, onOpen, backLabel = 'Back to the list' }) {
   const p = spot.properties;
   const [lon, lat] = spot.geometry.coordinates;
   let rating = ratings.get(profile, p.id);
@@ -163,45 +250,64 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
   const back = el('button', { class: 'icon-btn', 'aria-label': backLabel, title: backLabel, onclick: onBack });
   back.innerHTML = BACK_ICON;
   const score = p.score ?? null;
-  // previous / next spot in the list as it's sorted and filtered now
   const step = (fn, prev) => {
-    const b = el('button', { class: `icon-btn step${prev ? ' prev' : ''}`, disabled: !fn, onclick: fn,
-      'aria-label': prev ? 'Previous spot' : 'Next spot', title: prev ? 'Previous spot (←)' : 'Next spot (→)' });
+    const b = el('button', {
+      class: `icon-btn step${prev ? ' prev' : ''}`, disabled: !fn, onclick: fn,
+      'aria-label': prev ? 'Previous spot' : 'Next spot', title: prev ? 'Previous spot (←)' : 'Next spot (→)',
+    });
     b.innerHTML = STEP_ICON;
     return b;
   };
+  const arch = spotArchetype(p, a3);
   head.replaceChildren(back,
     el('div', { class: 'sh-main' },
       el('div', { class: 'sh-title', title: p.title }, p.title),
       el('div', { class: 'sh-sub' },
-        isSeed ? 'Your spot' : `#${p.rank}${total ? ` of ${total}` : ''} for the ${label}`,
+        arch ? el('span', { class: `arch-pill ${arch.cls}` }, arch.label) : null,
+        isSeed ? 'Your spot' : `#${p.rank}${total ? ` of ${total}` : ''} · ${label}`,
         p.locality && !isSeed ? ` · ${p.locality}` : '', p.gridref ? ` · ${p.gridref}` : '')),
     nav ? el('div', { class: 'sh-nav' }, step(nav.prev, true), step(nav.next, false)) : el('span'),
     el('div', { class: 'sh-score', style: `--c:${scoreColour(score ?? 0)};--p:${score ?? 0}`, title: score != null ? `Score ${score} out of 100` : '' },
       el('span', {}, score ?? '–')));
 
-  // ---- body
-  const kids = [];
-  const badges = [legalBadge(p, a3, true)];
-  if (p.rules != null) badges.push(el('span', { class: 'badge plain big', title: 'How it scores on the rules alone' }, `Rules ${p.rules}`));
-  if (p.taste != null) badges.push(el('span', { class: 'badge plain big', title: 'How much it looks like your favourite spots' }, `Like your spots ${p.taste}`));
-  kids.push(el('div', { class: 'd-badges' }, badges));
+  // ---- top strip: Verdict Strip -> Hero 3D -> Consolidated Action Bar
+  const topKids = [];
+  if (p.legal) topKids.push(verdictStrip(p, a3, lon, lat, profile));
+  else if (p.rules != null || p.taste != null) {
+    const badges = [];
+    if (p.rules != null) badges.push(el('span', { class: 'badge plain big' }, `Rules ${p.rules}`));
+    if (p.taste != null) badges.push(el('span', { class: 'badge plain big' }, `Like your spots ${p.taste}`));
+    topKids.push(el('div', { class: 'd-badges' }, badges));
+  }
+
+  const p3dHost = el('div');
+  topKids.push(p3dHost);
 
   if (!isSeed) {
-    const url = `${location.origin}${location.pathname}${location.search}#${profile}.${p.id}`;
-    const share = el('button', {
-      class: 'act',
+    const url = spotShareUrl(profile, p.id);
+    const dest = p.takeoff ? `${p.takeoff.lat},${p.takeoff.lon}` : `${lat},${lon}`;
+    const saveWrap = compactSaveControl(ratings, profile, p.id, { title: p.title, ll: [lon, lat] }, onSave);
+    const shareBtn = el('button', {
+      class: 'act-pri',
       onclick: async () => {
         try {
           if (navigator.share) await navigator.share({ title: `${p.title} (FPV spot)`, url });
           else {
             await navigator.clipboard.writeText(url);
-            share.lastChild.textContent = 'Copied';
+            shareBtn.lastChild.textContent = 'Copied';
+            setTimeout(() => { if (shareBtn.isConnected) shareBtn.lastChild.textContent = 'Share'; }, 1600);
           }
-        } catch { /* share sheet closed */ }
+        } catch { /* share closed */ }
       },
     }, ico('share'), el('span', {}, 'Share'));
-    const dest = p.takeoff ? `${p.takeoff.lat},${p.takeoff.lon}` : `${lat},${lon}`;
+
+    topKids.push(el('div', { class: 'actions-primary' },
+      saveWrap.btn,
+      el('a', { class: 'act-pri', href: `https://www.google.com/maps/dir/?api=1&destination=${dest}`, target: '_blank', rel: 'noopener' },
+        ico('go'), el('span', {}, 'Directions')),
+      SANDBOXED ? null : shareBtn));
+    topKids.push(saveWrap.tray);
+
     const rate = (v) => {
       rating = rating === v ? 0 : v;
       up.classList.toggle('on', rating > 0);
@@ -210,113 +316,209 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
       down.setAttribute('aria-pressed', String(rating < 0));
       onRate(rating);
     };
-    const up = el('button', { class: `act up${rating > 0 ? ' on' : ''}`, 'aria-pressed': String(rating > 0), onclick: () => rate(1) },
+    const up = el('button', { class: `act-mini up${rating > 0 ? ' on' : ''}`, 'aria-pressed': String(rating > 0), title: 'Tune My Taste: good spot', onclick: () => rate(1) },
       ico('up'), el('span', {}, 'Good'));
-    const down = el('button', { class: `act down${rating < 0 ? ' on' : ''}`, 'aria-pressed': String(rating < 0), onclick: () => rate(-1) },
-      ico('down'), el('span', {}, 'Not for me'));
-    kids.push(saveControls(ratings, profile, p.id, { title: p.title, ll: [lon, lat] }, onSave));
-    kids.push(el('div', { class: 'actions' }, up, down,
-      el('button', { class: 'act', onclick: onLike, title: 'List the spots most like this one' },
-        ico('similar'), el('span', {}, 'Similar')),
-      el('a', { class: 'act', href: `https://www.google.com/maps/dir/?api=1&destination=${dest}`, target: '_blank', rel: 'noopener' },
-        ico('go'), el('span', {}, 'Directions')),
-      SANDBOXED ? null : share));
-  }
-  if (compact && onOpen) kids.push(openButton('See everything about this spot', onOpen));
+    const down = el('button', { class: `act-mini down${rating < 0 ? ' on' : ''}`, 'aria-pressed': String(rating < 0), title: 'Tune My Taste: not for me', onclick: () => rate(-1) },
+      ico('down'), el('span', {}, 'Skip'));
+    const sim = el('button', { class: 'act-mini', title: 'List spots most like this one', onclick: onLike },
+      ico('similar'), el('span', {}, 'Similar'));
+    const fullBtn = compact && onOpen
+      ? el('button', { class: 'act-mini', title: 'Open full-page spot view', onclick: onOpen }, ico('expand'), el('span', {}, 'Full page'))
+      : null;
 
-  const p3dHost = el('div');
+    topKids.push(el('div', { class: 'actions-util' }, up, down, sim, fullBtn));
+  }
+
+  // ---- content sections
   let lineHost = lineBox(p) || el('div');
-  kids.push(p3dHost, lineHost, shotBox(p, lon, lat));
-  // on the spot's own page: your rating, notes and flights come right after the look at it
-  if (!compact && !isSeed) kids.push(reviewBox(p, profile, ratings, [lon, lat], onNote), notesBox(p, ratings, onNote), flightBox(spot, profile, onNote));
-
+  const shot = shotBox(p, lon, lat);
   const why = whyList(p);
-  if (why) kids.push(el('div', { class: 'muted small' }, 'Why it stands out'), why);
-  if (compact) {
-    body.replaceChildren(...kids.filter(Boolean));
-    return load3D();
-  }
-  if (p.stats) kids.push(tiles(p.stats, a3));
-  kids.push(bandoBox(nearBandos, onBando, meta.profiles[profile].radius_m || 0));
-
-  if (p.legal) kids.push(legalBox(p, a3, category));
-  kids.push(takeoffBox(p));
-  kids.push(weatherBox(lon, lat, profile));
-  kids.push(sunBox(lon, lat));
-
-  if (p.components) {
-    kids.push(el('details', { class: 'box' }, el('summary', {}, 'Score breakdown'), compBars(p.components, meta, profile)));
-  }
-  if (p.links) {
-    kids.push(el('div', { class: 'box' },
-      el('h4', {}, 'See it for real'),
-      el('p', { class: 'muted small' }, 'Geograph has ground-level photos of this 1 km square: often the quickest way to judge a spot.'),
-      el('div', { class: 'links' },
-        el('a', { href: p.links.geograph, target: '_blank', rel: 'noopener' }, 'Geograph photos'),
-        el('a', { href: p.links.streetview, target: '_blank', rel: 'noopener' }, 'Street View'),
-        el('a', { href: p.links.satellite, target: '_blank', rel: 'noopener' }, 'Satellite'),
-        el('a', { href: p.links.osmaps, target: '_blank', rel: 'noopener' }, 'OS map'))));
-  }
+  const whyHost = el('div', {},
+    why ? el('div', { class: 'muted small', style: 'margin-top:8px' }, 'Why it stands out') : null,
+    why);
+  const statTiles = p.stats ? tiles(p.stats, a3) : null;
+  const nearB = bandoBox(nearBandos, onBando, meta.profiles[profile].radius_m || 0);
+  const seeLinks = p.links ? el('div', { class: 'box' },
+    el('h4', {}, 'See it for real'),
+    el('p', { class: 'muted small' }, 'Geograph has ground-level photos of this 1 km square: often the quickest way to judge a spot.'),
+    el('div', { class: 'links' },
+      el('a', { href: p.links.geograph, target: '_blank', rel: 'noopener' }, 'Geograph photos'),
+      el('a', { href: p.links.streetview, target: '_blank', rel: 'noopener' }, 'Street View'),
+      el('a', { href: p.links.satellite, target: '_blank', rel: 'noopener' }, 'Satellite'),
+      el('a', { href: p.links.osmaps, target: '_blank', rel: 'noopener' }, 'OS map'))) : null;
   const src = p.stats?.lidar_pct >= 50 ? 'EA LiDAR (1 m)' : 'a 1 m tree-height model and building heights (no LiDAR here yet)';
-  kids.push(el('div', { class: 'd-foot' }, `Heights from ${src}.`));
+  const foot = el('div', { class: 'd-foot' }, `Heights from ${src}.`);
 
-  body.replaceChildren(...kids.filter(Boolean));
+  const legalEl = p.legal ? legalBox(p, a3, category) : null;
+  const groundEl = !isSeed && hasServer() ? groundCheckBox(p, profile) : null;
+  const takeoffEl = takeoffBox(p);
+  const wxEl = weatherBox(lon, lat, profile);
+  const sunEl = sunBox(lon, lat);
+  const breakdownEl = p.components
+    ? el('details', { class: 'box' }, el('summary', {}, 'Score breakdown'), compBars(p.components, meta, profile))
+    : null;
+
+  const reviewEl = !isSeed ? reviewBox(p, profile, ratings, [lon, lat], onNote) : null;
+  const notesEl = !isSeed ? notesBox(p, ratings, onNote) : null;
+  const flightEl = !isSeed ? flightBox(spot, profile, onNote) : null;
+
+  if (compact) {
+    const overviewPane = el('div', { class: 'tab-pane' },
+      lineHost, shot,
+      whyHost,
+      statTiles, nearB, seeLinks, foot);
+    const rulesPane = el('div', { class: 'tab-pane', hidden: true },
+      legalEl, groundEl, takeoffEl, wxEl, sunEl, breakdownEl);
+    const logPane = el('div', { class: 'tab-pane', hidden: true },
+      reviewEl, notesEl, flightEl);
+
+    const tabs = [
+      ['overview', 'Overview', overviewPane],
+      ['rules', 'Rules & Weather', rulesPane],
+      ...(isSeed ? [] : [['log', 'Log & Notes', logPane]]),
+    ];
+    if (!tabs.some(([k]) => k === activeDrawerTab)) activeDrawerTab = 'overview';
+
+    const tabBar = el('div', { class: 'seg small drawer-tabs', role: 'tablist', 'aria-label': 'Spot details' });
+    const setTab = (key) => {
+      activeDrawerTab = key;
+      [...tabBar.children].forEach((b) => {
+        const on = b.dataset.dtab === key;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      tabs.forEach(([k, , pane]) => { pane.hidden = k !== key; });
+    };
+    tabs.forEach(([k, lbl]) => {
+      tabBar.append(el('button', { 'data-dtab': k, role: 'tab', onclick: () => setTab(k) }, lbl));
+    });
+    setTab(activeDrawerTab);
+
+    body.replaceChildren(...topKids.filter(Boolean), tabBar, ...tabs.map(([, , pane]) => pane));
+  } else {
+    body.replaceChildren(...[
+      ...topKids,
+      lineHost, shot,
+      reviewEl, notesEl, flightEl,
+      whyHost,
+      statTiles, nearB,
+      legalEl, groundEl, takeoffEl, wxEl, sunEl, breakdownEl, seeLinks, foot,
+    ].filter(Boolean));
+  }
+
   return load3D();
 
-  // The 3D view (and three.js with it) loads only when a spot is opened. The best spots come with
-  // their model; for the rest the server (when there is one) builds it on request.
   function load3D() {
-  let preview = null;
-  let gone = false;
-  const note = (text) => p3dHost.replaceChildren(el('div', { class: 'muted small', style: 'margin:0 0 12px' }, text));
-  p3dHost.append(el('div', { class: 'p3d-wrap' }, el('div', { class: 'p3d' }), el('div', { class: 'p3d-tag' }, 'Loading 3D…')));
-  const model = p.preview
-    ? Promise.resolve({ preview: p.preview, url: `${base}/${p.preview.file}` })
-    : fetchModel(meta.region?.key, profile, p.id).then((m) => {
-      if (!m) return null;
-      p.preview = m.preview;
-      if (!p.line && m.line) {
-        p.line = m.line;
+    let preview = null;
+    let gone = false;
+    const note = (text) => p3dHost.replaceChildren(el('div', { class: 'muted small', style: 'margin:0 0 12px' }, text));
+    p3dHost.append(el('div', { class: 'p3d-wrap' }, el('div', { class: 'p3d' }), el('div', { class: 'p3d-tag' }, 'Loading 3D…')));
+    const waitDetails = detailsReady
+      ? Promise.race([detailsReady.catch(() => null), new Promise((r) => setTimeout(r, 1500))])
+      : Promise.resolve();
+    const waitSettle = autoPlay ? Promise.resolve() : new Promise((r) => setTimeout(r, 120));
+    Promise.all([waitDetails, waitSettle]).then(() => {
+      if (gone) return;
+      if (!lineHost.classList.contains('line-box')) {
         const box = lineBox(p);
-        if (box && !gone) lineHost.replaceWith(box);
-        if (box) lineHost = box;
+        if (box) { lineHost.replaceWith(box); lineHost = box; }
       }
-      return { preview: m.preview, url: m.url };
+      if (!whyHost.children.length) {
+        const w = whyList(p);
+        if (w) whyHost.replaceChildren(el('div', { class: 'muted small', style: 'margin-top:8px' }, 'Why it stands out'), w);
+      }
+      const model = p.preview
+        ? Promise.resolve({ preview: p.preview, url: `${base}/${p.preview.file}` })
+        : fetchModel(meta.region?.key, profile, p.id).then((m) => {
+          if (!m) return null;
+          p.preview = m.preview;
+          if (!p.line && m.line) {
+            p.line = m.line;
+            const box = lineBox(p);
+            if (box && !gone) lineHost.replaceWith(box);
+            if (box) lineHost = box;
+          }
+          return { preview: m.preview, url: m.url };
+        });
+      return Promise.all([model, import('./preview3d.js')]).then(([m, { Preview3D }]) => {
+        if (gone) return;
+        if (!m) {
+          note('No 3D model for this spot yet.');
+          return;
+        }
+        p3dHost.replaceChildren();
+        preview = new Preview3D(p3dHost, {
+          spot: p, preview: m.preview, center: m.preview.center, profile,
+          radiusM: meta.profiles[profile].radius_m, autoPlay,
+        });
+        return preview.load(m.url);
+      });
+    }).catch((e) => {
+      if (!gone) note(`3D view unavailable (${e.message || e}).`);
     });
-  Promise.all([model, import('./preview3d.js')]).then(([m, { Preview3D }]) => {
-    if (gone) return;
-    if (!m) {
-      note('No 3D model for this spot: only the best spots have one offline.');
-      return;
-    }
-    p3dHost.replaceChildren();
-    preview = new Preview3D(p3dHost, {
-      spot: p, preview: m.preview, center: m.preview.center, profile,
-      radiusM: meta.profiles[profile].radius_m,
-    });
-    return preview.load(m.url);
-  }).catch((e) => {
-    if (!gone) note(`3D view unavailable (${e.message || e}).`);
-  });
-  return { dispose: () => { gone = true; preview?.dispose(); } };
+    return { dispose: () => { gone = true; preview?.dispose(); } };
   }
 }
 
-const ICON = {
-  want: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z"/></svg>',
-  been: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 16.2-4.2-4.2-1.4 1.4 5.6 5.6 11-11-1.4-1.4z"/></svg>',
-  fav: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.2 0 3.6 1.2 4.3 2.4h2c.7-1.2 2.1-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21Z"/></svg>',
-};
-export const savedIcon = (k) => ICON[k];
+export const savedIcon = (k) => svgMarkup(k);
 
-// Want to go, then Been here once you've flown it, and Favourite on its own. Your saved stuff lives on
-// the Saved page; these three put things there.
-export function saveControls(ratings, key, id, extra, onChange) {
-  const btn = (k, label, title) => {
-    const b = el('button', { class: `sv sv-${k}`, title, 'aria-pressed': 'false' }, el('span', { class: 'sv-ico' }), el('span', {}, label));
-    b.firstChild.innerHTML = ICON[k];
-    return b;
+// Consolidated primary Save pill + expandable quick 3-pill tray
+function compactSaveControl(ratings, key, id, extra, onChange) {
+  const lbl = el('span', {}, 'Save');
+  const iconWrap = ico('want');
+  const btn = el('button', { class: 'act-pri act-save', 'aria-expanded': 'false' }, iconWrap, lbl);
+  const tray = el('div', { class: 'save-tray', hidden: true });
+
+  const makeOpt = (k, label) => el('button', { class: `sv sv-${k}`, 'aria-pressed': 'false' },
+    el('span', { class: 'sv-ico', html: svgMarkup(k) }), el('span', {}, label));
+  const want = makeOpt('want', 'Want to go');
+  const been = makeOpt('been', 'Been here');
+  const fav = makeOpt('fav', 'Favourite');
+  tray.append(want, been, fav);
+
+  const paint = () => {
+    const item = ratings.savedItem(key, id);
+    const list = savedList(item);
+    want.setAttribute('aria-pressed', String(list === 'want'));
+    been.setAttribute('aria-pressed', String(list === 'been'));
+    fav.setAttribute('aria-pressed', String(!!item?.fav));
+    const active = item?.fav || list;
+    btn.classList.toggle('on', !!active);
+    btn.dataset.state = active || '';
+    if (item?.fav) {
+      lbl.textContent = 'Favourite';
+      iconWrap.innerHTML = svgMarkup('fav');
+    } else if (list === 'been') {
+      lbl.textContent = 'Flown';
+      iconWrap.innerHTML = svgMarkup('been');
+    } else if (list === 'want') {
+      lbl.textContent = 'Want to go';
+      iconWrap.innerHTML = svgMarkup('want');
+    } else {
+      lbl.textContent = 'Save';
+      iconWrap.innerHTML = svgMarkup('want');
+    }
   };
+  const set = (change) => {
+    ratings.setSavedState(key, id, change, extra);
+    paint();
+    onChange?.();
+  };
+  btn.onclick = () => {
+    const open = tray.hidden;
+    tray.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+  };
+  want.onclick = () => set({ list: savedList(ratings.savedItem(key, id)) === 'want' ? null : 'want' });
+  been.onclick = () => set({ list: savedList(ratings.savedItem(key, id)) === 'been' ? null : 'been' });
+  fav.onclick = () => set({ fav: !ratings.savedItem(key, id)?.fav });
+  paint();
+  return { btn, tray };
+}
+
+export function saveControls(ratings, key, id, extra, onChange) {
+  const btn = (k, label, title) => el('button', { class: `sv sv-${k}`, title, 'aria-pressed': 'false' },
+    el('span', { class: 'sv-ico', html: svgMarkup(k) }), el('span', {}, label));
   const want = btn('want', 'Want to go', 'Put it on your Want to go list');
   const been = btn('been', 'Been here', 'You\'ve flown it: moves it to Been here');
   const fav = btn('fav', 'Favourite', 'One of your favourites');
@@ -343,8 +545,6 @@ function openButton(text, onclick) {
   return el('button', { class: 'btn-open', onclick }, el('span', {}, text), el('span', { class: 'arr', 'aria-hidden': 'true' }, '→'));
 }
 
-// A bando opens in the same panel as a spot: a header, what's left of it, a 3D close-up, the nearest
-// spots, your notes, the weather and the light. It saves into your saved spots like any other.
 export const bandoId = (f) => {
   const m = /\/(node|way|relation)\/(\d+)/.exec(f.properties.osm || '');
   if (m) return `${m[1][0]}${m[2]}`;
@@ -368,7 +568,9 @@ export function renderBando({ head, body, bando, profile, ratings, base, near, o
   head.replaceChildren(back,
     el('div', { class: 'sh-main' },
       el('div', { class: 'sh-title', title }, title),
-      el('div', { class: 'sh-sub' }, ['Bando', p.n ? p.k : null, p.b > 1 ? `${p.b} buildings` : null].filter(Boolean).join(' · '))),
+      el('div', { class: 'sh-sub' },
+        el('span', { class: 'arch-pill arch-bando' }, 'BANDO'),
+        [p.n ? p.k : null, p.b > 1 ? `${p.b} buildings` : null].filter(Boolean).join(' · '))),
     el('span'),
     el('div', { class: `sh-bando s${p.s}`, title: BANDO_LONG[p.s](p.h) }, el('i', { class: `bdot s${p.s}` })));
 
@@ -379,7 +581,6 @@ export function renderBando({ head, body, bando, profile, ratings, base, near, o
     p.a ? el('span', { class: 'badge plain big' }, `${Math.round(p.a / 10) * 10} m² of roof`) : null,
     p.m ? el('span', { class: 'badge part big', title: 'A scheduled monument, listed or open to visitors' }, 'Protected site') : null));
 
-  // saved bandos sit with your saved spots, under their own key so a drone's list never mistakes one for a spot
   kids.push(saveControls(ratings, 'bando', id, { title, ll: [lon, lat], bando: true }, onSave));
   const link = (href, icon, text) => el('a', { class: 'act', href, target: '_blank', rel: 'noopener' }, ico(icon), el('span', {}, text));
   kids.push(el('div', { class: 'actions' },
@@ -424,8 +625,6 @@ export function renderBando({ head, body, bando, profile, ratings, base, near, o
   return { dispose: () => { gone = true; preview?.dispose(); } };
 }
 
-// Stars out of 5 and a few words: yours (kept like your notes, and public under your username when
-// you're signed in), and what other pilots gave it.
 export function starsText(v) {
   const n = Math.round(v);
   return '★'.repeat(n) + '☆'.repeat(5 - n);
@@ -449,7 +648,7 @@ function reviewBox(p, profile, ratings, ll, onChange) {
     picker.append(el('button', {
       type: 'button', role: 'radio', 'aria-label': `${i} star${i > 1 ? 's' : ''}`, title: ['Not worth it', 'Meh', 'OK', 'Good', 'Brilliant'][i - 1],
       onclick: () => {
-        stars = stars === i ? 0 : i;  // tap your rating again to take it back
+        stars = stars === i ? 0 : i;
         paint();
         text.hidden = !stars;
         keep();
@@ -484,7 +683,6 @@ function reviewBox(p, profile, ratings, ll, onChange) {
   return box;
 }
 
-// Your own notes on the place, kept on this device and in the ratings download.
 function notesBox(p, ratings, onNote) {
   const text = ratings.note(p.id);
   const area = el('textarea', { class: 'note-text', rows: 3, placeholder: 'Parking, access, who to ask, when it is quiet…', 'aria-label': 'Your notes' }, text);
@@ -499,26 +697,27 @@ function notesBox(p, ratings, onNote) {
     timer = setTimeout(() => ratings.setNote(p.id, area.value, { title: p.title }), 400);
   });
   area.addEventListener('change', keep);
-  return el('details', { class: 'box notes', open: !!text }, el('summary', {}, text ? '📝 Your notes' : '📝 Add a note'), area);
+  return el('details', { class: 'box notes', open: !!text },
+    el('summary', {}, el('span', { class: 'sum-lbl' }, svgIcon('note', 'sum-ico'), text ? 'Your notes' : 'Add a private note')),
+    area);
 }
 
-// The pipeline's suggested run through the spot, numbered like the markers in the 3D view.
-const MOVE_TEXT = { gap: 'Through the gap', orbit: 'Orbit the lone tree', dive: 'Dive over the tall stuff', skim: 'Skim low along the tree line',
-  edge: 'Skim along the edge of the trees', wall: 'Skim along the side of the building', arch: 'Through the viaduct arch' };
+const MOVE_TEXT = {
+  gap: 'Through the gap', orbit: 'Orbit the lone tree', dive: 'Dive over the tall stuff', skim: 'Skim low along the tree line',
+  edge: 'Skim along the edge of the trees', wall: 'Skim along the side of the building', arch: 'Through the viaduct arch',
+};
 function lineBox(p) {
   const moves = p.line?.moves;
   if (!moves?.length) return null;
   const head = [p.stats?.line_mix, p.line.length_m ? `about ${Math.round(p.line.length_m / 10) * 10} m` : null].filter(Boolean).join(' · ');
   return el('div', { class: 'box line-box' },
     el('h4', {}, 'A line to fly'),
-    head ? el('p', { class: 'muted small' }, `${head}. From the take-off, in this order; the 3D view numbers them and “Watch the line” rides it.`) : null,
+    head ? el('p', { class: 'muted small' }, `${head}. From take-off, in this order; press Watch line in 3D above to preview it.`) : null,
     el('ol', { class: 'moves' }, moves.map(([kind], i) => el('li', {},
       el('span', { class: `mv mv-${kind}` }, i + 1),
       kind === 'arch' && moves[i - 1]?.[0] === 'arch' ? 'Round the pier and back through the next arch' : MOVE_TEXT[kind] || kind))));
 }
 
-// The 5" cine's shot: an orbit round what the spot's named after or a pass along a bridge (from the
-// pipeline's shots.py), and where the sun is for it at golden hour: lit from the front, or a silhouette.
 const towards = (deg) => compass(Math.sin((deg * Math.PI) / 180), Math.cos((deg * Math.PI) / 180));
 const apart = (a, b) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
 function shotBox(p, lon, lat) {
@@ -544,11 +743,48 @@ function shotBox(p, lon, lat) {
   return el('div', { class: 'box line-box shot-box' },
     el('h4', {}, 'A shot to film'),
     el('p', {}, what),
-    el('p', { class: 'muted small' }, `It keeps off houses, roads and the rest, and clear of anything that sticks up into it. The 3D view draws it and “Watch the shot” flies it.`),
+    el('p', { class: 'muted small' }, `It keeps off houses, roads and the rest, and clear of anything that sticks up into it. Press Watch shot in 3D above to preview it.`),
     el('div', { class: 'small' }, `Morning golden hour (${sun.am.time}): sun in the ${towards(sun.am.bearing)}, so ${light(sun.am.bearing)}.`),
     el('div', { class: 'small' }, `Evening golden hour (${sun.pm.time}): sun in the ${towards(sun.pm.bearing)}, so ${light(sun.pm.bearing)}.`));
 }
 
 export function nice(k) {
   return NICE[k] || k;
+}
+
+const FLAG_OPTS = [
+  ['clear', '✓ All clear', false],
+  ['nodrones', 'No drones sign', true],
+  ['fenced', 'Fenced / locked', true],
+  ['busy', 'Very busy', true],
+];
+
+function groundCheckBox(p, profile) {
+  const row = el('div', { class: 'gcheck-row' });
+  const hint = el('p', { class: 'muted small', style: 'margin:0 0 4px' }, 'Been here recently? 1-tap ground report (no sign-in needed):');
+  const box = el('div', { class: 'box' }, el('h4', {}, 'Ground check'), hint, row);
+  let mine = null;
+
+  const paint = (data) => {
+    const counts = data?.counts || {};
+    row.replaceChildren(...FLAG_OPTS.map(([k, lbl, warn]) => {
+      const n = counts[k] || 0;
+      return el('button', {
+        type: 'button',
+        class: `gcheck-btn${warn ? ' warn' : ''}${mine === k ? ' on' : ''}`,
+        onclick: async () => {
+          mine = k;
+          paint(data);
+          try {
+            const updated = await sendSpotFlag(profile, p.id, k);
+            if (updated && box.isConnected) paint(updated);
+          } catch { /* offline */ }
+        },
+      }, lbl, n ? el('b', {}, n) : null);
+    }));
+  };
+
+  paint({ counts: {} });
+  spotFlags(profile, p.id).then((d) => { if (d && box.isConnected) paint(d); }).catch(() => {});
+  return box;
 }

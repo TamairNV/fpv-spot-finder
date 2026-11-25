@@ -13,6 +13,7 @@ services:
     depends_on: [api]
     volumes:
       - ${SPOTTER_DATA_DIR:-../../fpv-spot-finder-data}/mine:/srv/mine:ro
+      - ../web/public/data:/usr/share/nginx/html/data:ro
   api:
     build:
       context: ..
@@ -27,3 +28,4 @@ services:
       - ${SPOTTER_DATA_DIR:-../../fpv-spot-finder-data}:/data
       # the pipeline's sources, caches and features for each region (a full `spotfinder run`)
       - ${SPOTTER_PIPELINE_DIR:-../../fpv-spot-finder-data/pipeline}:/data/pipeline
+      - ../web/public/data:/data/web_data:ro

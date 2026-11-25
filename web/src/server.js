@@ -1,26 +1,20 @@
-// What the app does when it runs with its server (spotter.tamairnv.co.uk): your 👍 / 👎 and notes
-// synced between your devices, a flight log with photos, a week's flying forecast for your spots,
-// and a heads-up the evening before a good day. On GitHub Pages there's no /api, so none of this
-// shows and the app works as before.
-//
-// The first time there's something to save this device gets a random key; another device joins the
-// same profile with a short code (or QR) from the first, or you make an account (username and
-// password) and sign in anywhere. Changes queue up offline and go when there's signal; each item is
-// last-edit-wins, so two phones can't trample each other. Star reviews from accounts are public.
+// Server integration: cross-device sync, flight log with photos, 7-day flying forecast,
+// evening push alerts, and server-side re-ranking. Works gracefully offline or without /api.
 import qrcode from 'qrcode-generator';
 import { $, el, store, save, SANDBOXED } from './util.js';
 import { theme } from './theme.js';
+import { svgIcon, svgMarkup } from './icons.js';
 import './server.css';
 
 const KEY = 'fpvspots:server-key';
 const SEEN = 'fpvspots:server-seen';
-const USER = 'fpvspots:account';  // the username this device is signed in as, if any
+const USER = 'fpvspots:account';
 const api = (path) => new URL(`api/${path}`, location.href.split('#')[0]).href;
 const hm = (iso) => iso.slice(11, 16);
 const dayName = (iso) => new Date(`${iso.slice(0, 10)}T12:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
-const today = () => new Date().toLocaleDateString('en-CA');  // yyyy-mm-dd, local
+const today = () => new Date().toLocaleDateString('en-CA');
 
-let S = null;  // the one Server instance, once attached
+let S = null;
 
 async function call(path, { method = 'GET', body, form, auth = true, timeout = 15000 } = {}) {
   const headers = {};
@@ -48,7 +42,6 @@ async function ensureKey() {
   return key;
 }
 
-// Photos waiting for signal, in IndexedDB (too big for localStorage).
 const idb = () => new Promise((resolve, reject) => {
   const r = indexedDB.open('fpvspots', 1);
   r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' });
@@ -67,25 +60,22 @@ async function idbDo(mode, fn) {
 
 class Server {
   constructor({ ratings, region, meta, coords, getProfile, onChange, openSpot, pageHost }) {
-    this.pageHost = pageHost || null;  // account and flights show as pages of the app when it gives us one
+    this.pageHost = pageHost || null;
     Object.assign(this, { ratings, region, meta, coords, getProfile, onChange, openSpot });
     const k = (s) => `fpvspots:${region}:${s}`;
     this.keys = { outbox: k('outbox'), rev: k('rev'), flights: k('flights'), photos: k('photos'), at: k('synced-at') };
     this.outbox = store(this.keys.outbox, {});
     this.flights = store(this.keys.flights, {});
     this.photos = store(this.keys.photos, {});
-    this.pending = [];  // photos queued in IndexedDB: [{id, flight, url}]
-    this.boxes = new Set();  // redraw functions of the flight boxes on open spot cards
+    this.pending = [];
+    this.boxes = new Set();
     this.status = 'idle';
-    this.reviewCache = new Map();  // "<drone>/<id>" -> other people's reviews, as last fetched
-    this.summary = {};  // drone -> {spot id: [average stars, count]}
+    this.reviewCache = new Map();
+    this.summary = {};
     this.wrapRatings();
-    // first sync sends everything; after that, anything edited while the server wasn't listening yet
     this.queueEverything(store(this.keys.rev, null) == null ? 0 : store(this.keys.at, 0));
   }
 
-  // On the one big map the app follows you from region to region without a reload: finish what's in
-  // flight for the old region (its outbox stays saved under its own keys), then pick up the new one's.
   async retarget({ ratings, region, meta }) {
     if (region === this.region) return;
     clearTimeout(this.soon);
@@ -118,7 +108,7 @@ class Server {
       set(profile, id, v, extra);
       const k = `${profile}/${id}`, item = r.data[k];
       this.queue('rating', k, item ? { ...item, ll: this.coords(profile, id) } : null, item?.t || Date.now());
-      this.fcDirty = true;  // the forecast follows your 👍 spots
+      this.fcDirty = true;
     };
     r.setNote = (id, text, extra = {}) => {
       setNote(id, text, extra);
@@ -130,7 +120,7 @@ class Server {
       setSaved(profile, id, on, extra);
       const k = `${profile}/${id}`, item = r.saved[k];
       this.queue('saved', k, item ? { ...item, ll: item.ll || this.coords(profile, id) } : null, item?.t || Date.now());
-      this.fcDirty = true;  // the forecast watches saved spots too
+      this.fcDirty = true;
     };
     r.setReview = (profile, id, value, extra = {}) => {
       setReview(profile, id, value, extra);
@@ -171,14 +161,13 @@ class Server {
   async sync() {
     if (this.busy) return (this.again = true);
     const changes = Object.values(this.outbox);
-    if (!store(KEY, null) && !changes.length) return;  // nothing to save yet: no profile needed
+    if (!store(KEY, null) && !changes.length) return;
     this.busy = true;
     this.setStatus('syncing');
     const started = Date.now();
     try {
       await ensureKey();
       const res = await call('sync', { method: 'POST', body: { region: this.region, rev: store(this.keys.rev, 0), changes } });
-      // drop what was sent, unless it was edited again while in flight
       for (const c of changes) {
         const id = `${c.kind}|${c.k}`;
         if (this.outbox[id]?.t === c.t) delete this.outbox[id];
@@ -198,14 +187,14 @@ class Server {
         this.loadForecast();
       }
       if (!this.rerank) this.loadRerank();
-      else this.renderBar();  // the re-rank offer counts your ratings
+      else this.renderBar();
     } catch (e) {
       this.setStatus(e.status === 401 ? 'lost' : 'offline');
-      if (e.status === 401) {  // the key's gone (signed out elsewhere, password changed, server reset)
+      if (e.status === 401) {
         const was = store(USER, null);
         save(KEY, null);
         save(USER, null);
-        if (was) {  // what's on here stays, and merges back in when you sign in again
+        if (was) {
           this.toast(`Signed out of ${was}: sign in again to sync with your account.`);
           this.renderAccountBtn();
         }
@@ -225,7 +214,7 @@ class Server {
     const r = this.ratings;
     let changed = false;
     for (const it of items) {
-      if (this.outbox[`${it.kind}|${it.k}`]?.t > it.t) continue;  // our unsent edit is newer
+      if (this.outbox[`${it.kind}|${it.k}`]?.t > it.t) continue;
       const into = { rating: r.data, note: r.notes, flight: this.flights, saved: r.saved, place: r.places, review: r.reviews }[it.kind];
       if (!into) continue;
       const cur = into[it.k];
@@ -243,7 +232,6 @@ class Server {
       save(r.placesKey, r.places);
       save(r.reviewsKey, r.reviews);
       save(this.keys.flights, this.flights);
-      // a note written on another device, for the spot open here
       const area = document.querySelector('.note-text');
       const open = location.hash.slice(1).split(/[./]/)[1];
       if (area && open && document.activeElement !== area) area.value = r.notes[open]?.text || '';
@@ -305,17 +293,15 @@ class Server {
             { method: 'POST', form, timeout: 120000 });
           (this.photos[p.flight] ||= []).push(info);
         } catch (e) {
-          if (!e.status || e.status >= 500) throw e;  // no signal: try again later
-          alert(`That photo couldn't be added: ${e.message}`);  // a real refusal (not an image, too big)
+          if (!e.status || e.status >= 500) throw e;
+          alert(`That photo couldn't be added: ${e.message}`);
         }
         await idbDo('readwrite', (s) => s.delete(p.id));
         URL.revokeObjectURL(p.url);
         this.pending = this.pending.filter((x) => x.id !== p.id);
       }
       save(this.keys.photos, this.photos);
-    } catch {
-      /* offline: they stay queued */
-    } finally {
+    } catch { /* offline */ } finally {
       this.sending = false;
     }
   }
@@ -333,7 +319,7 @@ class Server {
     this.onChange?.();
   }
 
-  // ---- re-rank the whole region with your ratings (the pipeline's scorer, on the server)
+  // ---- re-rank
 
   get mineKey() {
     return `fpvspots:${this.region}:mine`;
@@ -363,7 +349,7 @@ class Server {
     this.rerank = { ...this.rerank, job: { state: 'queued' } };
     this.renderBar();
     try {
-      await this.sync();  // the server ranks with what it has: send the latest first
+      await this.sync();
       this.rerank = await call('rerank', { method: 'POST', body: { region: this.region } });
       this.rrWatching = true;
       this.loadRerank();
@@ -389,10 +375,12 @@ class Server {
     const when = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '');
     const btn = (text, fn, title) => el('button', { class: 'linklike', onclick: fn, title }, text);
     const sep = () => el('span', { class: 'sep' }, '·');
-    if (st === 'queued' || st === 'running') return el('div', { class: 'srv-row rr' }, el('span', {}, '⏳ Re-ranking the whole region with your ratings… (a minute or two)'));
+    if (st === 'queued' || st === 'running') {
+      return el('div', { class: 'srv-row rr' }, svgIcon('clock', 'srv-ico'), el('span', {}, 'Re-ranking the whole region with your ratings…'));
+    }
     if (using && rr.copy) {
       const made = Object.values(rr.copy.ratings || {}).reduce((a, r) => [a[0] + (r.up || 0), a[1] + (r.down || 0)], [0, 0]);
-      return el('div', { class: 'srv-row rr on' }, el('span', {}, `★ Your ranking (${made[0]} 👍, ${made[1]} 👎, ${when(rr.copy.made)})`), sep(),
+      return el('div', { class: 'srv-row rr on' }, el('span', {}, `★ Your ranking (${made[0]} good, ${made[1]} skip, ${when(rr.copy.made)})`), sep(),
         btn('Update', () => this.startRerank(), 'Re-rank again with your latest ratings'), sep(),
         btn('Standard ranking', () => { save(this.mineKey, null); location.reload(); }));
     }
@@ -401,13 +389,13 @@ class Server {
         btn('Update it', () => this.startRerank()));
     }
     if (rr.ready && up + down >= 2) {
-      return el('div', { class: 'srv-row rr' }, btn(`★ Re-rank the whole region with my ratings (${up} 👍, ${down} 👎)`, () => this.startRerank(),
-        'The server re-scores every 50 m square, steered towards places like your 👍 and away from your 👎'));
+      return el('div', { class: 'srv-row rr' }, btn(`★ Re-rank whole region with my taste (${up} + / ${down} -)`, () => this.startRerank(),
+        'The server re-scores every 50 m square, steered towards your liked spots'));
     }
     return null;
   }
 
-  // ---- the bar above the list: forecast, sync status, flights
+  // ---- bar above the list (compact sync/flights + forecast link)
 
   mountBar() {
     this.bar = el('div', { class: 'srv-bar' });
@@ -420,25 +408,27 @@ class Server {
     if (!this.bar) return;
     const fc = this.forecast?.drone === this.getProfile() ? this.forecast : null;
     const n = this.allFlights().length;
-    const syncText = { syncing: 'Syncing…', ok: 'Synced', offline: 'Offline: will sync', lost: 'Not synced', idle: 'On this device' }[this.status];
+    const syncText = { syncing: 'Syncing…', ok: 'Synced', offline: 'Offline', lost: 'Not synced', idle: 'This device' }[this.status];
+    const syncIco = this.status === 'offline' || this.status === 'lost' ? 'warn' : 'cloud';
     let fcLine;
-    if (this.fcError) fcLine = el('span', { class: 'muted' }, 'Forecast unavailable right now');
-    else if (!fc) fcLine = el('span', { class: 'muted' }, 'Loading the week’s forecast…');
+    if (this.fcError) fcLine = el('span', { class: 'muted' }, '7-day forecast unavailable');
+    else if (!fc) fcLine = el('span', { class: 'muted' }, 'Loading 7-day flying forecast…');
     else if (fc.next) {
       const nx = fc.next;
       const when = nx.start.slice(0, 10) === today() ? 'today' : dayName(nx.start);
-      const where = fc.mine && nx.spots[0]?.title ? ` at ${nx.spots[0].title}${nx.n_spots > 1 ? ` +${nx.n_spots - 1}` : ''}` : '';
-      fcLine = el('span', {}, el('b', {}, 'Next good window: '), `${when} ${hm(nx.start)}–${hm(nx.end)}${where}`);
-    } else fcLine = el('span', {}, el('b', {}, 'No calm, dry daylight window '), 'in the next week for this drone');
+      const where = fc.mine && nx.spots[0]?.title ? ` · ${nx.spots[0].title}${nx.n_spots > 1 ? ` +${nx.n_spots - 1}` : ''}` : '';
+      fcLine = el('span', {}, el('b', {}, 'Next window: '), `${when} ${hm(nx.start)}–${hm(nx.end)}${where}`);
+    } else fcLine = el('span', {}, el('b', {}, 'No calm window '), 'in the next 7 days');
+
     this.bar.replaceChildren(
-      el('button', { class: 'srv-fc', onclick: () => this.openForecast() }, el('span', { class: 'ico' }, '🌤'), fcLine, el('span', { class: 'chev' }, '›')),
+      el('button', { class: 'srv-fc', onclick: () => this.openForecast() }, svgIcon('sun', 'srv-ico'), fcLine, el('span', { class: 'chev' }, '›')),
       el('div', { class: 'srv-row' },
-        el('button', { class: 'linklike', onclick: () => this.openFlights() }, n ? `✈ Your flights (${n})` : '✈ Flight log'),
+        el('button', { class: 'linklike srv-link-btn', onclick: () => this.openFlights() }, svgIcon('fly', 'srv-ico'), el('span', {}, n ? `Flights (${n})` : 'Flight log')),
         el('span', { class: 'sep' }, '·'),
-        el('button', { class: 'linklike', onclick: () => this.openAccount(), title: 'Sync your ratings, saved spots, notes and flights with your other devices' },
-          `${{ ok: '☁︎', syncing: '☁︎', offline: '⚠︎', lost: '⚠︎', idle: '☁︎' }[this.status]} ${syncText}`),
+        el('button', { class: 'linklike srv-link-btn', onclick: () => this.openAccount(), title: 'Sync across devices' }, svgIcon(syncIco, 'srv-ico'), el('span', {}, syncText)),
         el('span', { class: 'sep' }, '·'),
-        el('button', { class: 'linklike', onclick: () => this.openAccount() }, store(USER, null) ? `👤 ${store(USER, null)}` : this.health?.features?.includes('accounts') ? '👤 Sign in' : 'Link a device')),
+        el('button', { class: 'linklike srv-link-btn', onclick: () => this.openAccount() },
+          svgIcon('user', 'srv-ico'), el('span', {}, store(USER, null) || (this.health?.features?.includes('accounts') ? 'Sign in' : 'Link device')))),
       this.rerankRow() || '');
   }
 
@@ -464,8 +454,8 @@ class Server {
     if (!fc) body.push(el('p', { class: 'muted' }, this.fcError ? 'The forecast can’t be loaded right now.' : 'Loading…'));
     else {
       body.push(el('p', { class: 'muted small' }, fc.mine
-        ? `Calm, dry daylight hours at your 👍 spots and the spots you’ve flown, for the ${who}: gusts under ${fc.limits.gust} mph, wind under ${fc.limits.wind}, rain under 30%.`
-        : `For the middle of the region, for the ${who}: gusts under ${fc.limits.gust} mph, wind under ${fc.limits.wind}, rain under 30%. 👍 some spots and it forecasts those instead.`));
+        ? `Calm, dry daylight hours at your liked and flown spots, for the ${who}: gusts under ${fc.limits.gust} mph, wind under ${fc.limits.wind}, rain under 30%.`
+        : `For the middle of the region, for the ${who}: gusts under ${fc.limits.gust} mph, wind under ${fc.limits.wind}, rain under 30%. Like or save spots to forecast those instead.`));
       body.push(el('ol', { class: 'srv-days' }, fc.days.map((d) => el('li', { class: d.best ? 'good' : '' },
         el('div', { class: 'd-head' },
           el('b', {}, d.date === today() ? 'Today' : dayName(d.date)),
@@ -499,7 +489,7 @@ class Server {
       const sub = await reg.pushManager.getSubscription();
       let on = false;
       if (sub && store(KEY, null)) on = (await call(`push/status?endpoint=${encodeURIComponent(sub.endpoint)}`).catch(() => ({}))).on;
-      btn.textContent = on ? '🔕 Turn off' : '🔔 Turn on';
+      btn.innerHTML = `${svgMarkup(on ? 'bellOff' : 'bell')}<span>${on ? 'Turn off alerts' : 'Turn on alerts'}</span>`;
       btn.onclick = async () => {
         btn.disabled = true;
         try {
@@ -545,20 +535,62 @@ class Server {
     if (!this.health?.features?.includes('accounts')) {
       return this.showDialog('account', [el('h2', {}, 'Your devices'), ...this.linkBits()]);
     }
-    mode ||= 'signup';
+    const hasMagic = this.health?.features?.includes('magic');
+    mode ||= hasMagic ? 'magic' : 'signup';
     if (mode === 'forgot') return this.openForgot();
+    if (mode === 'magic') return this.openMagic();
+
     const signup = mode === 'signup';
-    const body = [el('h2', {}, signup ? 'Make an account' : 'Sign in')];
-    body.push(el('p', { class: 'muted' }, signup
-      ? 'Keeps your saved spots, star ratings, notes and flight log, and lets you sign in on any phone or computer. Your star reviews show to other pilots under your username; notes and your email stay private.'
-      : 'Whatever is on this device merges into your account.'));
-    const name = el('input', { class: 'srv-input plain', name: 'username', autocomplete: signup ? 'username' : 'username', placeholder: signup ? 'Username (shown on your reviews)' : 'Username or email', required: true, minlength: 3, maxlength: signup ? 24 : 254, autocapitalize: 'none', spellcheck: 'false' });
-    const email = signup ? el('input', { class: 'srv-input plain', type: 'email', name: 'email', autocomplete: 'email', placeholder: 'Email (for confirming and password resets)', required: true, maxlength: 254 }) : null;
-    const pw = el('input', { class: 'srv-input plain', type: 'password', name: 'password', autocomplete: signup ? 'new-password' : 'current-password', placeholder: signup ? 'Password (10+ characters)' : 'Password', required: true, minlength: signup ? 10 : 1 });
+    const body = [
+      el('h2', {}, signup ? 'Create account' : 'Sign in'),
+      this.authTabs(mode, hasMagic),
+      el('p', { class: 'muted' }, signup
+        ? 'Syncs saved spots, ratings, notes & flight logs across every phone and laptop. Notes and email stay private.'
+        : 'Whatever is saved on this device merges into your account.'),
+    ];
+
+    const name = el('input', {
+      class: 'srv-input plain', name: 'username', autocomplete: 'username',
+      placeholder: signup ? 'Callsign / username (shown on reviews)' : 'Username or email',
+      required: true, minlength: 3, maxlength: signup ? 24 : 254, autocapitalize: 'none', spellcheck: 'false',
+    });
+    let nameEdited = false;
+    name.addEventListener('input', () => { nameEdited = true; });
+
+    const email = signup ? el('input', {
+      class: 'srv-input plain', type: 'email', name: 'email', autocomplete: 'email',
+      placeholder: 'Email address', required: true, maxlength: 254,
+    }) : null;
+    if (email) {
+      email.addEventListener('input', () => {
+        if (nameEdited) return;
+        const suggested = email.value.split('@')[0].replace(/[^A-Za-z0-9_.-]+/g, '').slice(0, 20);
+        if (suggested.length >= 3) name.value = suggested;
+      });
+    }
+
+    const pw = el('input', {
+      class: 'srv-input plain', type: 'password', name: 'password',
+      autocomplete: signup ? 'new-password' : 'current-password',
+      placeholder: signup ? 'Password (10+ characters)' : 'Password',
+      required: true, minlength: signup ? 10 : 1,
+    });
+    const pwField = this.pwWrap(pw);
+    const pwHint = signup ? el('div', { class: 'pw-hint' }, '0 / 10 characters minimum') : null;
+    if (pwHint) {
+      pw.addEventListener('input', () => {
+        const len = pw.value.length;
+        pwHint.textContent = len >= 10 ? `✓ ${len} chars — good` : `${len} / 10 characters minimum`;
+        pwHint.classList.toggle('ok', len >= 10);
+      });
+    }
+
     const human = signup ? this.captcha() : null;
     const err = el('p', { class: 'srv-err', role: 'alert' });
-    const go = el('button', { class: 'btn', type: 'submit' }, signup ? 'Make account' : 'Sign in');
-    const form = el('form', { class: 'srv-acct' }, name, email, pw, human?.node, err, go);
+    const go = el('button', { class: 'btn', type: 'submit' }, signup ? 'Create account & email link' : 'Sign in');
+    const fields = signup ? [email, name, pwField, pwHint, human?.node] : [name, pwField];
+    const form = el('form', { class: 'srv-acct' }, ...fields.filter(Boolean), err, go);
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       go.disabled = true;
@@ -567,8 +599,8 @@ class Server {
         if (signup) {
           await this.signup(name.value.trim(), email.value.trim(), pw.value, human?.token());
           this.showDialog('account', [el('h2', {}, 'Check your email'),
-            el('p', {}, `We’ve sent a link to ${email.value.trim()}. Open it to finish making your account (it works for 48 hours).`),
-            el('p', { class: 'muted small' }, 'Nothing there? Check spam. Signing in sends the link again.')]);
+            el('p', {}, `We’ve sent a 1-click confirmation link to ${email.value.trim()}. Open it to finish setting up ${name.value.trim()}.`),
+            el('p', { class: 'muted small' }, 'Nothing there? Check spam, or switch to Quick email for a 6-digit code.')]);
         } else {
           await this.login(name.value.trim(), pw.value);
           this.closeView();
@@ -579,14 +611,125 @@ class Server {
       }
       go.disabled = false;
     });
+
     body.push(form);
-    body.push(el('p', { class: 'small srv-alt' },
-      el('button', { class: 'linklike', onclick: () => this.openAccount(signup ? 'login' : 'signup') }, signup ? 'I have an account' : 'Make an account'),
-      signup ? null : el('span', { class: 'sep' }, ' · '),
-      signup ? null : el('button', { class: 'linklike', onclick: () => this.openAccount('forgot') }, 'Forgot password?')));
-    body.push(el('details', { class: 'box' }, el('summary', {}, 'Or link a device without an account'), ...this.linkBits()));
+    if (!signup) {
+      body.push(el('p', { class: 'small srv-alt' },
+        el('button', { class: 'linklike', onclick: () => this.openAccount('forgot') }, 'Forgot password?')));
+    }
+    body.push(el('details', { class: 'box' }, el('summary', {}, 'Or link another device with a code'), ...this.linkBits()));
     this.showDialog('account', body);
-    setTimeout(() => name.focus(), 50);
+    setTimeout(() => (email || name).focus(), 50);
+  }
+
+  authTabs(active, hasMagic) {
+    const items = [
+      hasMagic ? ['magic', 'Quick email'] : null,
+      ['login', 'Password'],
+      ['signup', 'Create account'],
+    ].filter(Boolean);
+    return el('div', { class: 'seg small srv-tabs', role: 'tablist' }, items.map(([k, lbl]) => el('button', {
+      type: 'button', role: 'tab', class: k === active ? 'on' : '',
+      onclick: () => this.openAccount(k),
+    }, lbl)));
+  }
+
+  pwWrap(input) {
+    const toggle = el('button', {
+      type: 'button', class: 'pw-eye', 'aria-label': 'Show password',
+      onclick: () => {
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        toggle.textContent = show ? 'Hide' : 'Show';
+      },
+    }, 'Show');
+    return el('div', { class: 'pw-wrap' }, input, toggle);
+  }
+
+  openMagic(prefillEmail = '') {
+    const email = el('input', {
+      class: 'srv-input plain', type: 'email', autocomplete: 'email',
+      placeholder: 'you@example.com', required: true, maxlength: 254, value: prefillEmail,
+    });
+    const human = this.captcha();
+    const err = el('p', { class: 'srv-err', role: 'alert' });
+    const go = el('button', { class: 'btn', type: 'submit' }, 'Send 6-digit sign-in code');
+    const form = el('form', { class: 'srv-acct' }, email, human.node, err, go);
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      go.disabled = true;
+      err.textContent = '';
+      const addr = email.value.trim();
+      try {
+        await call('account/magic/start', { method: 'POST', body: { email: addr, captcha: human.token() }, auth: false });
+        this.openMagicCode(addr);
+      } catch (ex) {
+        err.textContent = ex.message;
+        human.reset();
+      }
+      go.disabled = false;
+    });
+
+    this.showDialog('account', [
+      el('h2', {}, 'Sign in or join in seconds'),
+      this.authTabs('magic', true),
+      el('p', { class: 'muted' }, 'Enter your email for a 6-digit code & 1-tap link. Works for both new and existing accounts — no password required.'),
+      form,
+      el('details', { class: 'box' }, el('summary', {}, 'Or link another device with a code'), ...this.linkBits()),
+    ]);
+    setTimeout(() => email.focus(), 50);
+  }
+
+  openMagicCode(addr) {
+    const codeIn = el('input', {
+      class: 'srv-input code-entry', type: 'text', inputmode: 'numeric',
+      autocomplete: 'one-time-code', placeholder: '123456', maxlength: 7, required: true,
+    });
+    const err = el('p', { class: 'srv-err', role: 'alert' });
+    const go = el('button', { class: 'btn', type: 'submit' }, 'Verify & Sign In');
+    const submit = async () => {
+      if (go.disabled) return;
+      go.disabled = true;
+      err.textContent = '';
+      try {
+        const res = await call('account/magic/complete', { method: 'POST', body: { email: addr, code: codeIn.value } });
+        this.signedIn(res);
+        await this.sync();
+        this.closeView();
+        this.toast(res.created ? `Welcome! Signed in as ${res.username} (change callsign anytime).` : `Signed in as ${res.username}.`);
+      } catch (ex) {
+        err.textContent = ex.message;
+      }
+      go.disabled = false;
+    };
+    codeIn.addEventListener('input', () => {
+      if (codeIn.value.replace(/\D/g, '').length === 6) submit();
+    });
+    const form = el('form', { class: 'srv-acct' }, codeIn, err, go);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submit();
+    });
+    this.showDialog('account', [
+      el('h2', {}, 'Enter your 6-digit code'),
+      el('p', {}, `Sent to ${addr}. Check your inbox (or spam) and type the code below, or tap the button inside the email.`),
+      form,
+      el('p', { class: 'small' }, el('button', { class: 'linklike', onclick: () => this.openMagic(addr) }, 'Send a new code / use another email')),
+    ]);
+    setTimeout(() => codeIn.focus(), 50);
+  }
+
+  async magicLink(token) {
+    try {
+      const res = await call('account/magic/complete', { method: 'POST', body: { token } });
+      this.signedIn(res);
+      await this.sync();
+      this.closeView();
+      this.toast(`Signed in as ${res.username}.`);
+    } catch (e) {
+      this.toast(e.message || 'Sign-in link expired — request a fresh code.');
+    }
   }
 
   openForgot() {
@@ -613,7 +756,6 @@ class Server {
     setTimeout(() => email.focus(), 50);
   }
 
-  // Cloudflare Turnstile, when the server has a site key: { node, token(), reset() }
   captcha() {
     const site = this.health?.turnstile;
     if (!site) return { node: null, token: () => null, reset: () => {} };
@@ -626,12 +768,11 @@ class Server {
   }
 
   async signup(username, email, password, captcha) {
-    await this.sync();  // so everything on here is on the profile the account takes over
+    await this.sync();
     const res = await call('account/signup', { method: 'POST', body: { username, email, password, captcha } });
     if (res.key) save(KEY, res.key);
   }
 
-  // The link from the email: #verify=… confirms the account and signs this device in
   async verifyLink(token) {
     try {
       const res = await call('account/verify', { method: 'POST', body: { token }, auth: false });
@@ -643,7 +784,6 @@ class Server {
     }
   }
 
-  // #reset=… : pick a new password
   resetLink(token) {
     const pw = el('input', { class: 'srv-input plain', type: 'password', autocomplete: 'new-password', placeholder: 'New password (10+ characters)', required: true, minlength: 10 });
     const err = el('p', { class: 'srv-err', role: 'alert' });
@@ -670,7 +810,7 @@ class Server {
   signedIn(res) {
     save(KEY, res.key);
     save(USER, res.username);
-    forgetRevs();  // possibly a different profile: fetch it all, and send what's here so it merges in
+    forgetRevs();
     this.queueEverything();
     this.renderAccountBtn();
     this.loadForecast();
@@ -689,7 +829,7 @@ class Server {
       if (Object.keys(this.outbox).length && !confirm('Some changes haven’t reached the server yet (no signal?). Sign out anyway and lose them?')) return;
       try {
         await call('account/logout', { method: 'POST' });
-      } catch { /* the key's dropped here either way */ }
+      } catch { /* ignore */ }
     }
     save(KEY, null);
     save(USER, null);
@@ -714,7 +854,7 @@ class Server {
   }
 
   openSignedIn(user) {
-    const body = [el('h2', {}, `👤 ${user}`)];
+    const body = [el('h2', {}, user)];
     const stats = el('p', { class: 'muted small' }, '…');
     body.push(stats);
     const saved = Object.keys(this.ratings.saved).length, places = Object.keys(this.ratings.places).length;
@@ -724,7 +864,7 @@ class Server {
     body.push(el('p', { class: 'muted small' }, 'Star reviews show to other pilots under your name. Notes, flights and photos are only yours.'));
 
     const old = el('input', { class: 'srv-input plain', type: 'password', autocomplete: 'current-password', placeholder: 'Current password', required: true });
-    const neu = el('input', { class: 'srv-input plain', type: 'password', autocomplete: 'new-password', placeholder: 'New password (8+ characters)', required: true, minlength: 8 });
+    const neu = el('input', { class: 'srv-input plain', type: 'password', autocomplete: 'new-password', placeholder: 'New password (10+ characters)', required: true, minlength: 10 });
     const err = el('p', { class: 'srv-err', role: 'alert' });
     const go = el('button', { class: 'btn', type: 'submit' }, 'Change password');
     const pwForm = el('form', { class: 'srv-acct' }, old, neu, err, go);
@@ -741,8 +881,29 @@ class Server {
       }
       go.disabled = false;
     });
-    const statsBtn = el('button', { class: 'btn', hidden: true, onclick: () => this.openStats() }, '📊 Site stats');
+    const statsBtn = el('button', { class: 'btn', hidden: true, html: `${svgMarkup('chart')}<span>Site stats</span>`, onclick: () => this.openStats() });
     body.push(statsBtn);
+
+    const csIn = el('input', { class: 'srv-input plain', value: user, minlength: 3, maxlength: 24, required: true, 'aria-label': 'Callsign' });
+    const csErr = el('p', { class: 'srv-err', role: 'alert' });
+    const csGo = el('button', { class: 'btn', type: 'submit' }, 'Save callsign');
+    const csForm = el('form', { class: 'srv-acct' }, csIn, csErr, csGo);
+    csForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      csGo.disabled = true;
+      csErr.textContent = '';
+      try {
+        const res = await call('account/username', { method: 'POST', body: { username: csIn.value.trim() } });
+        save(USER, res.username);
+        this.renderAccountBtn();
+        this.openSignedIn(res.username);
+        this.toast(`Callsign updated to ${res.username}.`);
+      } catch (ex) {
+        csErr.textContent = ex.message;
+      }
+      csGo.disabled = false;
+    });
+    body.push(el('details', { class: 'box' }, el('summary', {}, 'Change callsign'), csForm));
     body.push(el('details', { class: 'box' }, el('summary', {}, 'Change password'), pwForm));
     body.push(el('details', { class: 'box' }, el('summary', {}, 'Link a device with a code'), ...this.linkBits()));
     const delPw = el('input', { class: 'srv-input plain', type: 'password', autocomplete: 'current-password', placeholder: 'Your password', required: true });
@@ -773,7 +934,6 @@ class Server {
     }).catch((e) => { stats.textContent = e.status === 401 ? 'Signed out on the server: sign in again.' : 'Offline: changes sync when there’s signal.'; });
   }
 
-  // The admin-only stats page (site-stats module, served by the API). The server says 404 to anyone else.
   async openStats() {
     const host = el('div');
     this.showDialog('stats', [host]);
@@ -828,8 +988,7 @@ class Server {
     try {
       const { key } = await call('link/claim', { method: 'POST', body: { code }, auth: false });
       save(KEY, key);
-      // a new profile for this device: start from rev 0 and send everything we have so it merges in
-      forgetRevs();  // every region re-sends what it has the next time it's opened
+      forgetRevs();
       this.queueEverything();
       await this.sync();
       this.closeView();
@@ -867,7 +1026,7 @@ class Server {
     if (!shots.length && !waiting.length) return null;
     return el('div', { class: 'srv-thumbs' }, [...shots, ...waiting].map((p) => el('span', { class: `ph${p.waiting ? ' waiting' : ''}` },
       el('a', { href: p.full, target: '_blank', rel: 'noopener' }, el('img', { src: p.src, alt: 'Flight photo', loading: 'lazy' })),
-      p.waiting ? el('i', { title: 'Uploads when there’s signal' }, '⏳') : null,
+      p.waiting ? el('i', { title: 'Uploads when there’s signal', html: svgMarkup('clock') }) : null,
       editable && !p.waiting ? el('button', {
         class: 'x', 'aria-label': 'Delete photo',
         onclick: () => confirm('Delete this photo?') && this.deletePhoto(flightId, p.id).catch((e) => alert(e.message)),
@@ -876,7 +1035,6 @@ class Server {
 
   // ---- shared bits
 
-  // Account and flights are pages of the app (#/account, #/flights); the forecast and stats stay dialogs.
   showDialog(view, body) {
     if (this.pageHost && PAGE_VIEWS.has(view)) {
       if (this.dialog?.open) this.dialog.close();
@@ -933,7 +1091,6 @@ function b64(s) {
   return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 
-// The flight log box on a spot card. Null when there's no server.
 export function flightBox(spot, profile, rerender) {
   if (!S) return null;
   const p = spot.properties;
@@ -947,7 +1104,7 @@ export function flightBox(spot, profile, rerender) {
     form.append(
       el('label', {}, 'When ', date),
       note,
-      el('label', { class: 'files' }, '📷 Photos ', files),
+      el('label', { class: 'files' }, svgIcon('camera', 'srv-ico'), ' Photos ', files),
       el('div', { class: 'row' }, el('button', { class: 'btn', type: 'submit' }, 'Save'),
         el('button', { class: 'linklike', type: 'button', onclick: () => { form.hidden = true; add.hidden = false; } }, 'Cancel')));
     form.addEventListener('submit', async (e) => {
@@ -960,7 +1117,7 @@ export function flightBox(spot, profile, rerender) {
       draw();
       rerender?.();
     });
-    const add = el('button', { class: 'btn', onclick: () => { form.hidden = false; add.hidden = true; date.focus(); } }, '✈ Log a flight');
+    const add = el('button', { class: 'btn', html: `${svgMarkup('fly')}<span>Log a flight</span>`, onclick: () => { form.hidden = false; add.hidden = true; date.focus(); } });
     box.replaceChildren(
       el('h4', {}, flights.length ? `Your flights here (${flights.length})` : 'Flown it?'),
       flights.length ? el('ol', { class: 'srv-flights' }, flights.map((f) => {
@@ -979,7 +1136,6 @@ export function flightBox(spot, profile, rerender) {
       })) : el('p', { class: 'muted small' }, 'Log it with a note and photos: it syncs to your other devices, and the forecast keeps an eye on spots you’ve flown.'),
       add, form);
   };
-  // a sync or an upload finishing redraws it, unless you're in the middle of logging a flight
   const redraw = () => {
     const form = box.querySelector('.srv-form');
     if ((form && !form.hidden) || box.contains(document.activeElement)) return;
@@ -991,8 +1147,6 @@ export function flightBox(spot, profile, rerender) {
   return box;
 }
 
-// What other pilots with accounts think of a spot: {avg, n, reviews: [{user, stars, text, t}]}.
-// null without a server.
 export async function spotReviews(profile, id) {
   if (!S) return null;
   const k = `${profile}/${id}`;
@@ -1003,7 +1157,6 @@ export async function spotReviews(profile, id) {
   return S.reviewCache.get(k);
 }
 
-// {spot id: [average stars, count]} for the list, once it's loaded (it redraws the list when it is).
 export function reviewSummary(profile) {
   if (!S) return null;
   if (!(profile in S.summary)) {
@@ -1018,17 +1171,70 @@ export function reviewSummary(profile) {
 export const signedInAs = () => (S ? store(USER, null) : null);
 export const openAccount = (mode) => S?.openAccount(mode);
 export const openFlights = () => S?.openFlights();
+export const openForecast = () => S?.openForecast();
 export const hasServer = () => !!S;
 export const canAccount = () => !!S?.health?.features?.includes('accounts');
 
-// A spot's 3D model and line, built by the server the first time anyone opens it. null without a server.
+export function spotShareUrl(profile, id) {
+  if (S?.region && id) return `${location.origin}/s/${S.region}/${profile}/${id}`;
+  return `${location.origin}${location.pathname}${location.search}#${profile}.${id}`;
+}
+
+export async function spotFlags(profile, id) {
+  if (!S) return null;
+  return call(`flags?region=${encodeURIComponent(S.region)}&drone=${encodeURIComponent(profile)}&spot=${encodeURIComponent(id)}`, { auth: false });
+}
+
+export async function sendSpotFlag(profile, id, flag, note = '') {
+  if (!S) return null;
+  return call('flags', { method: 'POST', body: { region: S.region, drone: profile, spot: id, flag, note } });
+}
+
+export function openFeedbackModal() {
+  if (!S) return;
+  let kind = 'idea';
+  const kindRow = el('div', { class: 'seg small' },
+    [['idea', 'Idea'], ['bug', 'Bug'], ['spot', 'Spot issue']].map(([k, lbl]) => {
+      const b = el('button', {
+        type: 'button', class: k === kind ? 'on' : '',
+        onclick: () => {
+          kind = k;
+          [...kindRow.children].forEach((x) => x.classList.toggle('on', x === b));
+        },
+      }, lbl);
+      return b;
+    }));
+  const msg = el('textarea', { rows: 4, required: true, minlength: 3, maxlength: 2000, placeholder: 'Spotted a bug, wrong pin, or feature idea? Tell us in one sentence…' });
+  const email = el('input', { class: 'srv-input plain', type: 'email', placeholder: 'Your email (optional, if you want a reply)', maxlength: 254 });
+  const err = el('p', { class: 'srv-err', role: 'alert' });
+  const go = el('button', { class: 'btn', type: 'submit' }, 'Send feedback');
+  const form = el('form', { class: 'srv-form' }, kindRow, msg, email, err, go);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    err.textContent = '';
+    try {
+      await call('feedback', {
+        method: 'POST', auth: false,
+        body: { kind, message: msg.value.trim(), email: email.value.trim(), page: location.pathname + location.hash },
+      });
+      S.closeView();
+      S.toast('Thanks — feedback sent!');
+    } catch (ex) {
+      err.textContent = ex.message;
+    }
+    go.disabled = false;
+  });
+  S.showDialog('feedback', [el('h2', {}, 'Send feedback'), el('p', { class: 'muted' }, 'No login needed — goes straight to the builder.'), form]);
+  setTimeout(() => msg.focus(), 50);
+}
+
 export async function fetchModel(region, profile, id) {
   if (!S || !region || !/^\d+-\d+$/.test(id || '')) return null;
   const m = await call(`models/${region}/${profile}/${id}`, { auth: false, timeout: 60000 });
   return { ...m, url: new URL(m.preview.file, location.href.split('#')[0]).href };
 }
 
-// Called once the spots are loaded. Does nothing if there's no server behind the app.
 export async function attachServer(opts) {
   if (SANDBOXED) return null;
   let up = false, health = null;
@@ -1037,7 +1243,7 @@ export async function attachServer(opts) {
     up = !!health.ok;
     save(SEEN, true);
   } catch {
-    up = store(SEEN, false);  // offline in the field, but this app has a server: queue things for later
+    up = store(SEEN, false);
   }
   if (!up) return null;
   S = new Server(opts);
@@ -1047,20 +1253,21 @@ export async function attachServer(opts) {
   S.renderAccountBtn();
   $('#btn-account')?.addEventListener('click', () => S.openAccount());
   S.loadForecast();
-  const m = location.hash.match(/^#(link|verify|reset)=([\w-]+)$/i);
+  const m = location.hash.match(/^#(link|verify|reset|magic)=([\w-]+)$/i);
   if (m) {
-    history.replaceState(null, '', location.pathname + location.search);  // so the token isn't left in the history
+    history.replaceState(null, '', location.pathname + location.search);
     if (m[1] === 'link') S.claim(m[2]);
     else if (m[1] === 'verify') S.verifyLink(m[2]);
+    else if (m[1] === 'magic') S.magicLink(m[2]);
     else S.resetLink(m[2]);
     if (m[1] === 'reset') S.sync();
   } else S.sync();
-  // an email link opened while the app's already open in this tab
   window.addEventListener('hashchange', () => {
-    const h = location.hash.match(/^#(verify|reset)=([\w-]+)$/);
+    const h = location.hash.match(/^#(verify|reset|magic)=([\w-]+)$/);
     if (!h) return;
     history.replaceState(null, '', location.pathname + location.search);
     if (h[1] === 'verify') S.verifyLink(h[2]);
+    else if (h[1] === 'magic') S.magicLink(h[2]);
     else S.resetLink(h[2]);
   });
   const kick = () => document.visibilityState === 'visible' && S.sync();

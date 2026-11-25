@@ -1,0 +1,24 @@
+# FPV Spot Finder UK
+
+> Interactive UK FPV drone spot finder powered by 1 m Environment Agency LiDAR heights, OpenStreetMap features, NATS UAS restriction zones, and playable 3D terrain previews across 123 England regions.
+
+## Core Pages
+- [Interactive Map & 3D Sim](https://spotter.tamairnv.co.uk/): National search by town/UK postcode, drone profiles (5" freestyle, 5" cine, 85 mm sub-250 g), live Open-Meteo wind flyability, VTX Line-of-Sight shadow preview, and "Can I fly here?" point legality checker.
+- [All 123 England Regions Directory](https://spotter.tamairnv.co.uk/spots/): Regional landing pages with top scored spots, gap/tree metrics, standing bandos, and direct 3D previews.
+
+## Sample Regional Pages
+- [Newcastle upon Tyne FPV Spots](https://spotter.tamairnv.co.uk/spots/newcastle/): 332 scored spots, 64 A3-clear, 13 standing bandos
+- [Durham and Sunderland FPV Spots](https://spotter.tamairnv.co.uk/spots/durham/): 298 scored spots, 78 A3-clear, 8 standing bandos
+- [Morpeth, Ashington and Amble FPV Spots](https://spotter.tamairnv.co.uk/spots/northumberland/): 258 scored spots, 108 A3-clear, 4 standing bandos
+- [Hexham and the Tyne Valley FPV Spots](https://spotter.tamairnv.co.uk/spots/hexham/): 251 scored spots, 103 A3-clear, 0 standing bandos
+- [Teesside FPV Spots](https://spotter.tamairnv.co.uk/spots/teesside/): 276 scored spots, 95 A3-clear, 8 standing bandos
+- [Leeds and Bradford FPV Spots](https://spotter.tamairnv.co.uk/spots/leeds/): 342 scored spots, 25 A3-clear, 39 standing bandos
+- [Manchester FPV Spots](https://spotter.tamairnv.co.uk/spots/manchester/): 373 scored spots, 6 A3-clear, 78 standing bandos
+- [Sheffield FPV Spots](https://spotter.tamairnv.co.uk/spots/sheffield/): 336 scored spots, 16 A3-clear, 29 standing bandos
+- [Middleton-in-Teesdale and Appleby-in-Westmorland FPV Spots](https://spotter.tamairnv.co.uk/spots/gny82/): 250 scored spots, 152 A3-clear, 1 standing bandos
+- [Northumberland (NT80) FPV Spots](https://spotter.tamairnv.co.uk/spots/gnt80/): 250 scored spots, 177 A3-clear, 0 standing bandos
+- [Longtown and Brampton FPV Spots](https://spotter.tamairnv.co.uk/spots/gny46/): 251 scored spots, 124 A3-clear, 1 standing bandos
+- [Bedale and Masham FPV Spots](https://spotter.tamairnv.co.uk/spots/gse28/): 253 scored spots, 110 A3-clear, 3 standing bandos
+- [Northumberland (NU24) FPV Spots](https://spotter.tamairnv.co.uk/spots/gnu24/): 250 scored spots, 110 A3-clear, 2 standing bandos
+- [Penrith and Keswick FPV Spots](https://spotter.tamairnv.co.uk/spots/gny42/): 254 scored spots, 159 A3-clear, 1 standing bandos
+- [Northumberland (NT40) FPV Spots](https://spotter.tamairnv.co.uk/spots/gnt40/): 250 scored spots, 139 A3-clear, 0 standing bandos

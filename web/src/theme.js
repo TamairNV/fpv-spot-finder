@@ -1,4 +1,4 @@
-// Light and dark: follows the phone or computer until you pick one, then remembers it.
+// Light ("Field Mode") and Dark ("Bench Mode"): follows the device until you pick one.
 // index.html sets data-theme before anything paints, so there's no flash of the wrong one.
 import { store, save } from './util.js';
 
@@ -17,7 +17,7 @@ function apply() {
   if (p === 'light' || p === 'dark') document.documentElement.dataset.theme = p;
   else delete document.documentElement.dataset.theme;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme() === 'dark' ? '#12171b' : '#ffffff';
+  if (meta) meta.content = theme() === 'dark' ? '#0f141a' : '#faf9f5';
   listeners.forEach((fn) => fn(theme()));
 }
 

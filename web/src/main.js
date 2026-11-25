@@ -4,12 +4,13 @@ import './style.css';
 import { $, $$, el, esc, circlePolygon, scoreColour, haversine, metres, store, save, SANDBOXED } from './util.js';
 import { LegalLookup, verdicts } from './legal.js';
 import { Ratings, learnTaste, likeThis, savedList } from './ratings.js';
-import { renderSpot, renderBando, bandoId, legalBadge, nice, BANDO_STATE, starsText, savedIcon } from './detail.js';
+import { renderSpot, renderBando, bandoId, legalBadge, nice, BANDO_STATE, starsText, savedIcon, spotArchetype, missionTag } from './detail.js';
 import { nowConditions, sunTimes } from './conditions.js';
 import { watchThumbs } from './thumbs.js';
-import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, hasServer } from './server.js';
+import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal } from './server.js';
 import { toggleTheme, themePref, setTheme } from './theme.js';
 import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
+import { svgIcon, svgMarkup } from './icons.js';
 
 const params = new URLSearchParams(location.search);
 const DATA = `${import.meta.env.BASE_URL}data`;
@@ -108,6 +109,8 @@ const state = {
   moreOpen: false,
   bandos: false,
   b3d: true, // 3D buildings when zoomed in
+  terrain: false, // 3D terrain elevation on main map
+  deckOpen: true,
   selected: null,
   detail: null,
   pins: [],
@@ -120,7 +123,7 @@ const state = {
   listScroll: 0,
   ...store(PREFS_KEY, {}),
 };
-let map, lookup, ratings, checkPopup, lookupTimer;
+let map, lookup, ratings, checkPopup;
 const lookupReady = (l = lookup) => (l.ready ||= l.load(l.url).catch(() => {
   l.failed = true;
 }));
@@ -128,8 +131,19 @@ let server = null;  // sync, flight log and forecast, when the app runs with its
 let liteActive = false;
 let placeLabels = [];
 let heatHiLoaded = false;
-const heatHiWanted = () => heatHiLoaded || map.getZoom() >= 11;
+let legalLoaded = false;
+let terrainActive = false;
+let lastSpotsSig = null;
+const heatHiWanted = () => !!($('#lyr-heat')?.checked) && map.getZoom() >= 11.2;
+const legalWanted = () => isA3() && !!($('#lyr-legal')?.checked) && map.getZoom() >= 11.2;
 const BLANK_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+const REGION_CACHE = new Map();
+const REGION_CACHE_MAX = 4;
+let activeEntry = null;
+const scheduleIdle = window.requestIdleCallback
+  ? (fn) => window.requestIdleCallback(fn, { timeout: 1500 })
+  : (fn) => setTimeout(fn, 250);
 
 // The basemap tiles stop at the region's edge; asking for ones outside would only 404.
 function regionBounds() {
@@ -186,43 +200,102 @@ const moreActive = () => moreOn().length;
 
 // ---------------------------------------------------------------- boot
 
-// One region's meta and spots, without touching the app's state (so a failed switch changes nothing).
-async function fetchRegion() {
-  // The last-used drone's spots download alongside meta.json rather than after it.
-  const early = fetch(`${BASE}/spots_${state.profile}.geojson`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  const metaRes = await fetch(`${BASE}/meta.json`).catch(() => null);
-  if (!metaRes?.ok && MINE) { // your ranking's gone (switched back on another device): use the standard one
+// One region's meta and active drone spots (LRU cached), without touching app state.
+function getRegionCacheKey(key = REGION, mine = MINE) {
+  return `${key}|${mine || ''}`;
+}
+
+function indexProfileFeatures(entry, key, geo) {
+  const byId = new Map();
+  geo.features.forEach((f) => {
+    const p = f.properties;
+    p.a3 = p.legal?.a3_clear_pct ?? 0;
+    f._baseHay = `${p.title} ${p.locality} ${p.gridref} ${p.park || ''}`.toLowerCase();
+    byId.set(p.id, f);
+  });
+  entry.byId[key] = byId;
+}
+
+function ensureProfile(key, entry = activeEntry) {
+  if (!entry || !entry.meta.profiles?.[key]) return Promise.resolve(false);
+  if (entry.spots[key]) return Promise.resolve(true);
+  entry.profilePromises[key] ||= fetch(`${entry.base}/spots_${key}.geojson`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((geo) => {
+      if (!geo) return false;
+      indexProfileFeatures(entry, key, geo);
+      entry.spots[key] = geo;
+      return true;
+    })
+    .catch(() => {
+      delete entry.profilePromises[key];
+      return false;
+    });
+  return entry.profilePromises[key];
+}
+
+async function fetchRegion(targetKey = REGION, targetBase = BASE, targetMine = MINE) {
+  const ck = getRegionCacheKey(targetKey, targetMine);
+  if (REGION_CACHE.has(ck)) {
+    const hit = REGION_CACHE.get(ck);
+    REGION_CACHE.delete(ck);
+    REGION_CACHE.set(ck, hit);
+    return hit;
+  }
+  const wantProfile = state.profile;
+  const earlySpot = fetch(`${targetBase}/spots_${wantProfile}.geojson`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const metaRes = await fetch(`${targetBase}/meta.json`).catch(() => null);
+  if (!metaRes?.ok && targetMine) { // your ranking's gone (switched back on another device): use the standard one
     save(MINE_KEY, null);
-    setRegionVars(REGION);
-    return fetchRegion();
+    setRegionVars(targetKey);
+    return fetchRegion(REGION, BASE, MINE);
   }
   if (!metaRes?.ok) return null;
   const meta = await metaRes.json();
   const keys = Object.keys(meta.profiles);
-  const loaded = await Promise.all(keys.map(async (k) => (k === state.profile && await early)
-    || fetch(`${BASE}/spots_${k}.geojson`).then((r) => r.json())));
-  const spots = {};
-  keys.forEach((k, i) => {
-    loaded[i].features.forEach((f) => { f.properties.a3 = f.properties.legal?.a3_clear_pct ?? 0; });
-    spots[k] = loaded[i];
-  });
-  return { meta, spots };
+  const activeKey = meta.profiles[wantProfile] ? wantProfile : keys[0];
+  const geo = (activeKey === wantProfile ? await earlySpot : null)
+    || await fetch(`${targetBase}/spots_${activeKey}.geojson`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!geo) return null;
+  const entry = {
+    key: targetKey, base: targetBase, meta,
+    spots: { [activeKey]: geo },
+    byId: {},
+    profilePromises: {},
+    detailsLoad: {},
+    detailsDone: new Set(),
+    bandosData: null,
+    bandosLoad: null,
+    lookup: null,
+  };
+  indexProfileFeatures(entry, activeKey, geo);
+  REGION_CACHE.set(ck, entry);
+  if (REGION_CACHE.size > REGION_CACHE_MAX) {
+    const oldestKey = REGION_CACHE.keys().next().value;
+    const oldEntry = REGION_CACHE.get(oldestKey);
+    REGION_CACHE.delete(oldestKey);
+    oldEntry?.lookup?.clear?.();
+  }
+  return entry;
 }
 
-function useRegion({ meta, spots }) {
-  state.meta = meta;
-  state.spots = spots;
+function useRegion(entry) {
+  if (activeEntry?.lookup && activeEntry !== entry) activeEntry.lookup.clear();
+  activeEntry = entry;
+  state.meta = entry.meta;
+  state.spots = entry.spots;
+  detailsLoad = entry.detailsLoad;
+  detailsDone = entry.detailsDone;
+  bandosData = entry.bandosData;
+  bandosLoad = entry.bandosLoad;
   ratings = new Ratings(REGION);
-  $('#region-name').textContent = national?.regions[national.index.get(REGION)]?.name || meta.region.name;
-  if (!state.spots[state.profile]) state.profile = profiles()[0];
+  $('#region-name').textContent = national?.regions[national.index.get(REGION)]?.name || entry.meta.region.name;
+  if (!state.spots[state.profile]) {
+    state.profile = state.meta.profiles[state.profile] ? state.profile : profiles()[0];
+  }
   buildProfileSwitch();
-  // The "can I fly here?" lookup is a big image to decode, so it waits until the map has settled on
-  // this region (not while you're panning through it), or until you ask.
-  lookup = new LegalLookup(state.meta);
-  lookup.url = `${BASE}/legal_lookup.png`;
-  clearTimeout(lookupTimer);
-  const mine = lookup;
-  lookupTimer = setTimeout(() => (window.requestIdleCallback || setTimeout)(() => lookupReady(mine)), 2500);
+  entry.lookup ||= Object.assign(new LegalLookup(state.meta), { url: `${BASE}/legal_lookup.png` });
+  lookup = entry.lookup;
   if (!SANDBOXED) {
     save(LAST_REGION, REGION);
     try {
@@ -248,6 +321,8 @@ async function boot() {
     return;
   }
   useRegion(got);
+  await ensureProfile(state.profile);
+  loadDetails(state.profile);
 
   applySheet();
   initMap();
@@ -257,14 +332,20 @@ async function boot() {
   updateSavedCount();
   renderNow();
   syncControls();
-  setTimeout(() => loadDetails(state.profile), 300);
+  requestAnimationFrame(() => applySheet());
+  const qParam = params.get('q')?.trim();
+  if (!SANDBOXED && qParam && !params.get('region')) {
+    geocodeUK(qParam);
+  } else if (!SANDBOXED && !store('fpvspots:onboarded', false) && !params.get('region') && location.hash.length <= 1) {
+    showOnboard();
+  }
   attachServer({
     ratings, region: REGION, meta: state.meta,
     coords: (profile, id) => state.spots[profile]?.features.find((f) => f.properties.id === id)?.geometry.coordinates || null,
     getProfile: () => state.profile,
     onChange: () => { renderList(); drawPlaces(); },
-    openSpot: (profile, id) => {
-      if (profile && profile !== state.profile) setProfile(profile);
+    openSpot: async (profile, id) => {
+      if (profile && profile !== state.profile) await setProfile(profile);
       select(id, true);
     },
     pageHost,
@@ -278,30 +359,47 @@ async function boot() {
 }
 
 // The spot card's extras (gap and tree positions, the why breakdown, links) come in a second file
-// per drone, fetched once the list is up, so the list itself shows sooner. Older data has them inline.
-const detailsLoad = {}, detailsDone = new Set();
-function loadDetails(key) {
-  detailsLoad[key] ||= fetch(`${BASE}/spot_details_${key}.json`)
+// per drone, fetched in parallel with first paint and merged in place into rendered Mission Cards.
+let detailsLoad = {}, detailsDone = new Set();
+function loadDetails(key, entry = activeEntry) {
+  if (!entry) return Promise.resolve({});
+  const loadMap = entry.detailsLoad;
+  const doneSet = entry.detailsDone;
+  loadMap[key] ||= fetch(`${entry.base}/spot_details_${key}.json`)
     .then((r) => (r.ok ? r.json() : {}))
     .catch(() => ({}))
-    .then((byId) => {
-      state.spots[key]?.features.forEach((f) => Object.assign(f.properties, byId[f.properties.id]));
-      detailsDone.add(key);
+    .then(async (byId) => {
+      await ensureProfile(key, entry);
+      entry.spots[key]?.features.forEach((f) => Object.assign(f.properties, byId[f.properties.id]));
+      doneSet.add(key);
+      if (entry === activeEntry && key === state.profile && $('#view-spot').hidden && !state.bandoList) {
+        upgradeRenderedRows();
+      }
     });
-  return detailsLoad[key];
+  return loadMap[key];
 }
 
-// "Now" banner: wind and rain for the next hour at the middle of the region, and today's light.
+// Topbar Flight Window Pill: live wind/flyability + golden hour (click for forecast).
 async function renderNow() {
   const box = $('#now-box');
+  const pill = $('#wx-pill');
   const [lon, lat] = state.meta.region.center;
   const hm = (d) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const t = sunTimes(lon, lat);
-  const light = Date.now() < t.sunset.getTime()
+  const lightShort = Date.now() < t.sunset.getTime()
+    ? `Golden ${hm(t.goldenEveningStart)}`
+    : `Dawn ${hm(new Date(t.sunrise.getTime() + 86400e3))}`;
+  const lightFull = Date.now() < t.sunset.getTime()
     ? `Golden hour from ${hm(t.goldenEveningStart)} · sunset ${hm(t.sunset)}`
     : `Sunrise tomorrow about ${hm(new Date(t.sunrise.getTime() + 86400e3))}`;
-  box.replaceChildren(el('span', {}, light));
-  box.hidden = false;
+
+  if (pill) {
+    pill.hidden = false;
+    pill.className = 'wx-pill';
+    pill.replaceChildren(el('span', { class: 'wx-dot' }), el('span', {}, lightShort));
+  }
+  box.replaceChildren(el('span', {}, lightFull));
+  box.hidden = true;
   if (SANDBOXED) return;
   const profile = state.profile;
   try {
@@ -309,11 +407,19 @@ async function renderNow() {
     if (profile !== state.profile) return;
     const who = state.meta.profiles[profile].short || state.meta.profiles[profile].label;
     const verdict = { go: `good for the ${who}`, meh: `marginal for the ${who}`, no: `not great for the ${who}` }[w.cls];
+    if (pill) {
+      pill.className = `wx-pill ${w.cls}`;
+      pill.replaceChildren(
+        el('span', { class: 'wx-dot' }),
+        el('span', { class: 'wx-main' }, `${Math.round(w.wind)} mph · ${w.cls.toUpperCase()}`),
+        el('span', { class: 'wx-sep' }, '·'),
+        el('span', { class: 'wx-sun' }, lightShort));
+    }
     box.replaceChildren(
-      el('span', { class: w.cls }, el('b', {}, 'Now: '), `wind ${Math.round(w.wind)} mph, gusts ${Math.round(w.gust)}, rain ${w.rain}% · `, el('b', { class: 'v' }, verdict)),
-      el('span', {}, light));
+      el('span', { class: w.cls }, el('b', {}, 'Now: '), `wind ${Math.round(w.wind)} mph, gusts ${Math.round(w.gust)} mph, rain ${w.rain}% · `, el('b', { class: 'v' }, verdict)),
+      el('span', {}, lightFull));
   } catch {
-    /* no forecast: the light still shows */
+    /* no forecast: light still shows */
   }
 }
 
@@ -355,7 +461,7 @@ function followRegion() {
   if (r && r.key !== REGION) switchRegion(r.key);
 }
 
-// Swap the active region in place: the map keeps its view, everything region-shaped is rebuilt.
+// Swap the active region in place: the map keeps its view, and LRU cache avoids re-fetching revisited regions.
 function switchRegion(key) {
   if (key === REGION) return Promise.resolve(true);
   if (switching) return switching.then(() => switchRegion(key));
@@ -373,12 +479,13 @@ function switchRegion(key) {
     state.bandoSel = null;
     state.like = null;
     for (const k of Object.keys(kindCache)) delete kindCache[k];
-    for (const k of Object.keys(detailsLoad)) delete detailsLoad[k];
-    detailsDone.clear();
-    bandosData = null;
-    bandosLoad = null;
     liteTileSet = null;
+    heatHiLoaded = false;
+    legalLoaded = false;
+    lastSpotsSig = null;
     useRegion(got);
+    await ensureProfile(state.profile);
+    loadDetails(state.profile);
     for (const m of MORE) if (state.more[m.key] != null && !m.opts().includes(state.more[m.key])) delete state.more[m.key];
     // the bundled basemap is the region's own tiles; diff: false so style.load fires and the overlays go back
     if (liteActive) map.setStyle(liteStyle(), { diff: false });
@@ -388,12 +495,11 @@ function switchRegion(key) {
     }
     placeLabels.forEach((p) => p.marker.remove());
     placeLabels = [];
-    loadPlaceLabels();
+    if (liteActive) loadPlaceLabels();
     renderList();
     updateSavedCount();
     renderNow();
     syncControls();
-    setTimeout(() => loadDetails(state.profile), 300);
     await server?.retarget({ ratings, region: REGION, meta: state.meta });
     if (server) renderList();
     updateOthers();
@@ -414,7 +520,7 @@ function removeOverlays() {
 // Every other region's spots, as dots: tap one to go there.
 let othersSeq = 0, othersKey = null, othersSrc = null;
 async function updateOthers() {
-  if (!national || !map?.getSource('others')) return;
+  if (!national || !map?.getSource('others') || !$('#lyr-spots')?.checked) return;
   const b = map.getBounds();
   const bounds = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
   // most pans keep the same regions in view: then the dots are the same and the map keeps what it has
@@ -439,7 +545,12 @@ async function openOther(p) {
 function sheetHeights() {
   const vh = window.innerHeight;
   const tab = PHONE.matches ? 56 : 0;  // the phone's tab bar sits under the sheet
-  return { peek: Math.round(Math.min(170, vh * 0.3)), half: Math.round(vh * 0.5) - tab, full: vh - 58 - tab };
+  const hudBot = PHONE.matches ? Math.ceil($('#hud-tl')?.getBoundingClientRect().bottom || 140) : 58;
+  return {
+    peek: Math.round(Math.min(164, vh * 0.28)),
+    half: Math.round(vh * 0.46) - tab,
+    full: Math.max(240, vh - hudBot - 8 - tab),
+  };
 }
 
 function applySheet(px) {
@@ -529,13 +640,31 @@ function initMap() {
     style: offline ? liteStyle() : basemapUrl(),
     center: [lon, lat],
     zoom: PHONE.matches ? 9.4 : 10.2,
+    pitch: 0,
     maxZoom: 18.5,
+    maxTileCacheSize: PHONE.matches ? 20 : 50,
+    fadeDuration: 120,
+    pixelRatio: Math.min(window.devicePixelRatio || 1, PHONE.matches ? 1.5 : 2),
     attributionControl: false,
     hash: false,
     dragRotate: !TOUCH.matches,
   });
+  map.getCanvas().addEventListener('webglcontextlost', () => {
+    console.warn('MapLibre WebGL context lost');
+    let restored = false;
+    map.getCanvas().addEventListener('webglcontextrestored', () => { restored = true; }, { once: true });
+    setTimeout(() => {
+      if (restored) return;
+      const note = $('#taste-note');
+      if (note) {
+        note.hidden = false;
+        note.replaceChildren('Map graphics paused. ', el('button', { class: 'linklike', onclick: () => location.reload() }, 'Tap to reload'));
+      }
+    }, 3000);
+  });
   // On a phone the list sheet covers the bottom half, so centre the region in the part you can see.
   if (PHONE.matches) map.setPadding({ top: 0, right: 0, bottom: sheetHeights().half, left: 0 });
+  else if (state.deckOpen) map.setPadding({ top: 0, right: 0, bottom: 0, left: 410 });
   if (params.has('bench')) window.__map = map;  // for scripts/bench.mjs
   map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Heights © Environment Agency (OGL)' }), 'bottom-right');
   if (!PHONE.matches) map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
@@ -556,21 +685,22 @@ function initMap() {
     fellBack = true;
     liteActive = true;
     map.setStyle(liteStyle());
+    loadPlaceLabels();
   };
   const timer = offline ? null : setTimeout(fallback, 6000);
   map.on('error', () => fallback());
   map.on('style.load', () => {
     loaded = true;
+    terrainActive = false;
     clearTimeout(timer);
     addOverlays();
     updatePlaceLabels();
+    syncTerrain();
   });
   map.on('zoom', updatePlaceLabels);
-  map.on('zoom', () => {
-    if (heatHiLoaded || !heatHiWanted() || !map.getSource('heat')) return;
-    heatHiLoaded = true;
-    map.getSource('heat').updateImage({ url: `${BASE}/heat_${state.profile}.png`, coordinates: state.meta.region.heat_corners });
-  });
+  map.on('zoomend', syncTerrain);
+  map.on('pitchend', syncTerrain);
+  map.on('zoomend', syncHiRasters);
   map.on('click', onMapClick);
   // Wait for the map to settle before swapping regions or dots, so a drag across the country (lots
   // of short moves) doesn't rebuild the overlays for every box it passes through.
@@ -588,7 +718,7 @@ function initMap() {
     showCheck(e.lngLat, e.point);
   });
   wireLongPress();
-  loadPlaceLabels();
+  if (liteActive) loadPlaceLabels();
 }
 
 // Long-press on a touch screen = "can I fly here?" at that point.
@@ -616,6 +746,7 @@ function wireLongPress() {
 
 // Place names for the bundled basemap, as plain HTML labels (no font files needed).
 async function loadPlaceLabels() {
+  if (!liteActive) return;
   try {
     const rows = await fetch(`${BASE}/places.json`).then((r) => r.json());
     placeLabels = rows.map(([name, lon, lat, rank]) => {
@@ -647,21 +778,31 @@ function firstSymbolId() {
 }
 
 function addOverlays() {
+  lastSpotsSig = null;
   const m = state.meta.region;
   const before = firstSymbolId();
+  if (!SANDBOXED && !liteActive && !map.getSource('terrain-dem')) {
+    map.addSource('terrain-dem', {
+      type: 'raster-dem',
+      tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+      encoding: 'terrarium',
+      tileSize: 256,
+      maxzoom: 12,
+    });
+  }
   if (!SANDBOXED) {
     if (!map.getSource('sat')) map.addSource('sat', SATELLITE);
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat', layout: { visibility: state.base === 'satellite' ? 'visible' : 'none' } }, before);
   }
   // Zoomed out: a coarse heatmap (max of 4 x 4 cells) so good areas stay visible.
-  // Zoomed in: the fine heatmap, fading as the streets get readable, plus the legal overlay.
+  // Zoomed in: the fine heatmap and legal overlay, fetched only when zoomed in and toggled on.
   map.addSource('heatlo', { type: 'image', url: `${BASE}/heatlo_${state.profile}.png`, coordinates: m.heat_lo_corners || m.heat_corners });
   map.addLayer({ id: 'heatlo', type: 'raster', source: 'heatlo', maxzoom: 12, paint: { 'raster-opacity': 0.85, 'raster-fade-duration': 0 } }, before);
-  // The fine heatmap only draws from zoom 12, so it isn't fetched until the map gets close.
   heatHiLoaded = heatHiWanted();
   map.addSource('heat', { type: 'image', url: heatHiLoaded ? `${BASE}/heat_${state.profile}.png` : BLANK_PNG, coordinates: m.heat_corners });
   map.addLayer({ id: 'heat', type: 'raster', source: 'heat', minzoom: 12, paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 12, 0.8, 16, 0.3], 'raster-fade-duration': 0 } }, before);
-  map.addSource('legal', { type: 'image', url: `${BASE}/legal_${state.profile}.png`, coordinates: m.legal_corners });
+  legalLoaded = legalWanted();
+  map.addSource('legal', { type: 'image', url: legalLoaded ? `${BASE}/legal_${state.profile}.png` : BLANK_PNG, coordinates: m.legal_corners });
   map.addLayer({ id: 'legal', type: 'raster', source: 'legal', minzoom: 11.5, paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.5, 0.85], 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } }, before);
   map.addSource('zones', { type: 'geojson', data: `${BASE}/zones.geojson` });
   map.addLayer({
@@ -807,13 +948,44 @@ let hoverPop = null;
 function hoverTip(layer, html) {
   if (TOUCH.matches || !map.getLayer(layer) || wired.has(`tip:${layer}`)) return;
   wired.add(`tip:${layer}`);
+  let lastKey = null;
   map.on('mousemove', layer, (e) => {
     const f = e.features?.[0];
     if (!f || state.checking) return;
+    const p = f.properties;
+    const k = `${p.region || ''}:${p.id || p.i || ''}`;
+    if (k === lastKey) return;
+    lastKey = k;
     hoverPop ||= new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 9, className: 'hover-tip', maxWidth: '260px' });
-    hoverPop.setLngLat(f.geometry.coordinates).setHTML(html(f.properties)).addTo(map);
+    hoverPop.setLngLat(f.geometry.coordinates).setHTML(html(p)).addTo(map);
   });
-  map.on('mouseleave', layer, () => hoverPop?.remove());
+  map.on('mouseleave', layer, () => {
+    lastKey = null;
+    hoverPop?.remove();
+  });
+}
+
+function syncHiRasters() {
+  if (!map || !state.meta?.region) return;
+  const m = state.meta.region;
+  if (!heatHiLoaded && heatHiWanted() && map.getSource('heat')) {
+    heatHiLoaded = true;
+    map.getSource('heat').updateImage({ url: `${BASE}/heat_${state.profile}.png`, coordinates: m.heat_corners });
+  }
+  if (!legalLoaded && legalWanted() && map.getSource('legal')) {
+    legalLoaded = true;
+    map.getSource('legal').updateImage({ url: `${BASE}/legal_${state.profile}.png`, coordinates: m.legal_corners });
+  }
+}
+
+function syncTerrain() {
+  if (!map || SANDBOXED || liteActive || !map.getSource('terrain-dem')) return;
+  const want = !!(state.terrain && map.getZoom() >= 13 && map.getPitch() >= 8);
+  if (want === terrainActive) return;
+  terrainActive = want;
+  try {
+    map.setTerrain(want ? { source: 'terrain-dem', exaggeration: 1.3 } : null);
+  } catch { /* ignore */ }
 }
 
 function applyLayerToggles() {
@@ -826,6 +998,8 @@ function applyLayerToggles() {
   vis('spots-dots', $('#lyr-spots').checked);
   vis('others-dots', $('#lyr-spots').checked);
   vis('sat', state.base === 'satellite');
+  syncHiRasters();
+  if ($('#lyr-spots').checked) updateOthers();
   if (has3D()) {
     state.b3d = $('#lyr-3d').checked;
     vis('b3d', state.b3d);
@@ -836,14 +1010,25 @@ function applyLayerToggles() {
     savePrefs();
   }
   $('#lyr-3d-row').hidden = !has3D();
+  const terrRow = $('#lyr-terrain-row');
+  if (terrRow) terrRow.hidden = SANDBOXED || liteActive;
+  if (!SANDBOXED && !liteActive && map.getSource('terrain-dem')) {
+    state.terrain = $('#lyr-terrain') ? $('#lyr-terrain').checked : false;
+    syncTerrain();
+    savePrefs();
+  }
   state.pins.forEach((p) => (p.getElement().style.display = $('#lyr-spots').checked ? '' : 'none'));
   $('#lyr-legal-row').hidden = !isA3();
   $('#lyr-bandos-row').hidden = !hasBandos() && !national;
   syncBandos();
 }
 
-function setProfile(key) {
-  if (key === state.profile || !state.spots[key]) return;
+async function setProfile(key) {
+  if (key === state.profile || !state.meta?.profiles?.[key]) return;
+  if (!state.spots[key]) {
+    const ok = await ensureProfile(key);
+    if (!ok) return;
+  }
   state.profile = key;
   state.like = null;
   for (const m of MORE) if (state.more[m.key] != null && !m.opts().includes(state.more[m.key])) delete state.more[m.key];
@@ -852,9 +1037,19 @@ function setProfile(key) {
   showList();
   const m = state.meta.region;
   if (map.getSource('heat')) {
-    if (heatHiLoaded) map.getSource('heat').updateImage({ url: `${BASE}/heat_${key}.png`, coordinates: m.heat_corners });
+    if (heatHiLoaded && $('#lyr-heat')?.checked) {
+      map.getSource('heat').updateImage({ url: `${BASE}/heat_${key}.png`, coordinates: m.heat_corners });
+    } else {
+      heatHiLoaded = false;
+      map.getSource('heat').updateImage({ url: BLANK_PNG, coordinates: m.heat_corners });
+    }
     map.getSource('heatlo').updateImage({ url: `${BASE}/heatlo_${key}.png`, coordinates: m.heat_lo_corners || m.heat_corners });
-    map.getSource('legal').updateImage({ url: `${BASE}/legal_${key}.png`, coordinates: m.legal_corners });
+    if (legalLoaded && isA3(key) && $('#lyr-legal')?.checked) {
+      map.getSource('legal').updateImage({ url: `${BASE}/legal_${key}.png`, coordinates: m.legal_corners });
+    } else {
+      legalLoaded = false;
+      map.getSource('legal').updateImage({ url: BLANK_PNG, coordinates: m.legal_corners });
+    }
   }
   applyLayerToggles();
   syncControls();
@@ -866,7 +1061,7 @@ function setProfile(key) {
 }
 
 function savePrefs() {
-  save(PREFS_KEY, { profile: state.profile, sort: state.sort === 'near' ? 'score' : state.sort, base: state.base, a3only: state.a3only, bandos: state.bandos, b3d: state.b3d });
+  save(PREFS_KEY, { profile: state.profile, sort: state.sort === 'near' ? 'score' : state.sort, base: state.base, a3only: state.a3only, bandos: state.bandos, b3d: state.b3d, terrain: state.terrain });
 }
 
 // ---------------------------------------------------------------- list
@@ -923,8 +1118,15 @@ function orderedSpots() {
     }
   }
   const q = state.query.trim().toLowerCase();
-  const hay = (p) => `${p.title} ${p.locality} ${p.gridref} ${p.park || ''} ${ratings.note(p.id)} ${ratings.review(state.profile, p.id)?.text || ''}`.toLowerCase();
-  let list = feats.filter((f) => !q || hay(f.properties).includes(q));
+  const hayMatches = (f) => {
+    const p = f.properties;
+    if (f._baseHay.includes(q)) return true;
+    const note = ratings.note(p.id);
+    if (note && note.toLowerCase().includes(q)) return true;
+    const rev = ratings.review(state.profile, p.id)?.text;
+    return !!(rev && rev.toLowerCase().includes(q));
+  };
+  let list = q ? feats.filter(hayMatches) : feats;
   if (state.a3only && isA3()) list = list.filter((f) => f.properties.a3 >= 50);
   if (state.kind && !kindsFor(state.profile).some(([k]) => k === state.kind)) state.kind = null;
   if (state.kind) list = list.filter((f) => hasKind(f, state.kind));
@@ -952,30 +1154,57 @@ function subline(p) {
 function spotRow(f, i) {
   const p = f.properties;
   const r = ratings.get(state.profile, p.id);
+  const a3 = isA3();
+  const arch = spotArchetype(p, a3);
+  const mission = missionTag(p, a3);
   const place = p.park && !p.title.includes(p.park) ? `in ${p.park}` : p.locality;
-  const sub = [place, state.me ? metres(haversine(state.me, f.geometry.coordinates)) : null, subline(p)].filter(Boolean).join(' · ');
+  const dist = state.me ? metres(haversine(state.me, f.geometry.coordinates)) : null;
+  const ov = (p.gaps_list?.length || p.lone_list?.length || p.line?.moves?.length || p.takeoff)
+    ? { gaps: p.gaps_list, lone: p.lone_list, moves: p.line?.moves, takeoff: p.takeoff }
+    : null;
   const mine = ratings.review(state.profile, p.id);
   const crowd = reviewSummary(state.profile)?.[p.id];
-  return el('li', { class: `row-item${state.selected === p.id ? ' on' : ''}${r < 0 ? ' rated-down' : ''}`, 'data-id': p.id },
-    thumbBox(p.preview, el('i', {}, i + 1)),
+  const playBtn = p.preview
+    ? el('button', {
+      type: 'button',
+      class: 'spot-play3d',
+      title: 'Launch 3D flythrough',
+      html: `${svgMarkup('play')}<span>3D</span>`,
+      onclick: (e) => {
+        e.stopPropagation();
+        select(p.id, true, true, { autoPlay: true });
+      },
+    })
+    : null;
+
+  return el('li', { class: `row-item mission-row${state.selected === p.id ? ' on' : ''}${r < 0 ? ' rated-down' : ''}`, 'data-id': p.id },
+    thumbBox(p.preview, el('i', {}, i + 1), ov),
     el('div', {},
+      el('div', { class: 'spot-mission' },
+        arch ? el('span', { class: `arch-pill ${arch.cls}` }, arch.label) : null,
+        el('span', { class: 'mission-txt' }, mission)),
       el('div', { class: 'spot-name' }, p.title,
         ...savedMarks(ratings.savedItem(state.profile, p.id)),
         r > 0 ? el('span', { class: 'rated-up', title: 'You rated it good' }, '▲') : null,
-        ratings.note(p.id) ? el('span', { class: 'has-note', title: ratings.note(p.id) }, '📝') : null),
-      el('div', { class: 'spot-sub' }, sub),
+        ratings.note(p.id) ? svgIcon('note', 'has-note') : null),
+      el('div', { class: 'spot-sub' },
+        [place, dist, subline(p)].filter(Boolean).join(' · ')),
       mine || crowd ? el('div', { class: 'spot-stars' },
         mine ? el('span', { title: 'Your rating' }, el('span', { class: 'stars' }, starsText(mine.stars)), ' you') : null,
         crowd ? el('span', { title: `${crowd[1]} pilot${crowd[1] > 1 ? 's' : ''} rated it` }, el('span', { class: 'stars crowd' }, '★'), ` ${crowd[0]} (${crowd[1]})`) : null) : null),
     el('div', { class: 'row-side' },
       el('span', { class: 'score', style: `--c:${scoreColour(p.score)}` }, p.score),
-      isA3() ? legalBadge(p, true) : null));
+      playBtn || (a3 ? legalBadge(p, true) : null)));
 }
 
-// The spot's little top-down picture, with the rank or a star on it.
-function thumbBox(preview, tag) {
-  return el('span', { class: `thumb${preview ? '' : ' none'}` },
-    preview ? el('img', { alt: '', 'data-thumb': `${BASE}/${preview.file}`, decoding: 'async' }) : null, tag);
+// The spot's tactical radar thumbnail, with the rank or a star on it.
+function thumbBox(preview, tag, overlay = null) {
+  let img = null;
+  if (preview) {
+    img = el('img', { alt: '', 'data-thumb': `${BASE}/${preview.file}`, decoding: 'async' });
+    if (overlay) img._overlay = overlay;
+  }
+  return el('span', { class: `thumb${preview ? '' : ' none'}` }, img, tag);
 }
 
 function renderFilters() {
@@ -1039,6 +1268,56 @@ function renderMore() {
       el('button', { class: 'linklike', 'data-more-done': '' }, 'Done')));
 }
 
+const LIST_BATCH = 30;
+const listState = { list: [], rendered: 0, sentinel: null, observer: null };
+const pinById = new Map();
+let prevSelectedPinEl = null;
+let prevHoverPinEl = null;
+
+function ensureRenderedIndex(targetCount) {
+  const ul = $('#spot-list');
+  const nextEnd = Math.min(targetCount, listState.list.length);
+  if (nextEnd <= listState.rendered) return;
+  const frag = document.createDocumentFragment();
+  for (let i = listState.rendered; i < nextEnd; i++) {
+    frag.append(spotRow(listState.list[i], i));
+  }
+  listState.rendered = nextEnd;
+  if (listState.sentinel && listState.sentinel.parentNode === ul) {
+    ul.insertBefore(frag, listState.sentinel);
+    if (listState.rendered >= listState.list.length) {
+      listState.observer?.disconnect();
+      listState.sentinel.remove();
+      listState.sentinel = null;
+    }
+  } else {
+    ul.append(frag);
+  }
+  watchThumbs(ul, $('#list-scroll'), false);
+}
+
+// Upgrade already-rendered Mission Cards in place when background spot_details_<profile>.json lands
+function upgradeRenderedRows() {
+  const ul = $('#spot-list');
+  if (!ul) return;
+  const a3 = isA3();
+  let needsThumbWatch = false;
+  ul.querySelectorAll('.row-item[data-id]').forEach((li) => {
+    const f = feature(li.dataset.id);
+    if (!f) return;
+    const p = f.properties;
+    const mTxt = li.querySelector('.mission-txt');
+    if (mTxt) mTxt.textContent = missionTag(p, a3);
+    const img = li.querySelector('img[data-thumb]');
+    if (img && !img._overlay && (p.gaps_list?.length || p.lone_list?.length || p.line?.moves?.length || p.takeoff)) {
+      img._overlay = { gaps: p.gaps_list, lone: p.lone_list, moves: p.line?.moves, takeoff: p.takeoff };
+      img.classList.remove('ready');
+      needsThumbWatch = true;
+    }
+  });
+  if (needsThumbWatch) watchThumbs(ul, $('#list-scroll'), false);
+}
+
 function renderList() {
   if (state.bandoList && hasBandos()) return renderBandoList();
   const { list, note, label } = orderedSpots();
@@ -1052,8 +1331,30 @@ function renderList() {
     renderList();
   });
   renderSeeds(label);
+  renderRegionHits();
   renderBandoHits();
-  $('#spot-list').replaceChildren(...list.map(spotRow));
+
+  const ul = $('#spot-list');
+  listState.observer?.disconnect();
+  listState.list = list;
+  listState.rendered = 0;
+  listState.sentinel = null;
+  ul.replaceChildren();
+  const initialCount = Math.min(LIST_BATCH, list.length);
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < initialCount; i++) frag.append(spotRow(list[i], i));
+  listState.rendered = initialCount;
+  if (initialCount < list.length) {
+    const sentinel = el('li', { class: 'list-sentinel', 'aria-hidden': 'true' });
+    frag.append(sentinel);
+    listState.sentinel = sentinel;
+    listState.observer ||= new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) ensureRenderedIndex(listState.rendered + LIST_BATCH);
+    }, { root: $('#list-scroll'), rootMargin: '350px 0px' });
+    listState.observer.observe(sentinel);
+  }
+  ul.append(frag);
+
   const empty = $('#list-empty');
   empty.hidden = list.length > 0;
   if (!list.length) {
@@ -1063,13 +1364,21 @@ function renderList() {
   }
   const total = state.spots[state.profile].features.length;
   $('#list-count').textContent = list.length === total ? `${total} spots` : `${list.length} of ${total}`;
+  if (!state.deckOpen) {
+    const dl = $('#btn-deck .lbl');
+    if (dl) dl.textContent = `Deck (${list.length})`;
+  }
   renderFoot();
   state.order = list;
   state.visible = list;
-  map?.getSource('spots')?.setData({ type: 'FeatureCollection', features: list });
+  const sig = `${REGION}|${state.profile}|${list.length}|${list[0]?.properties.id || ''}|${list[list.length - 1]?.properties.id || ''}|${state.a3only}|${state.kind || ''}|${state.saved}|${state.starred}|${state.query}|${JSON.stringify(state.more)}`;
+  if (sig !== lastSpotsSig) {
+    lastSpotsSig = sig;
+    map?.getSource('spots')?.setData({ type: 'FeatureCollection', features: list });
+  }
   syncBandos();
   drawPins();
-  watchThumbs($('#list-scroll'), $('#list-scroll'));
+  watchThumbs($('#list-scroll'), $('#list-scroll'), true);
 }
 
 function clearFilters() {
@@ -1089,9 +1398,14 @@ function clearFilters() {
 
 function renderFoot() {
   $('#list-foot').replaceChildren(...[
+    SANDBOXED ? null : el('a', { href: './spots/' }, 'All 123 England regions'),
+    SANDBOXED ? null : el('a', { href: './welcome/' }, 'Product tour'),
+    hasServer() ? el('button', { class: 'linklike', onclick: openFeedbackModal }, 'Feedback') : null,
     SANDBOXED ? null : el('a', { href: `${BASE}/spots_${state.profile}.gpx`, download: `fpv-spots-${REGION}-${state.profile}.gpx` }, 'Spots as GPX'),
     el('button', { class: 'linklike', onclick: exportRatings }, SANDBOXED ? 'Copy my ratings and notes' : 'Download my ratings and notes'),
     el('button', { class: 'linklike', onclick: () => navigate('#/about') }, 'How it works'),
+    SANDBOXED ? null : el('a', { href: './privacy/' }, 'Privacy'),
+    SANDBOXED ? null : el('a', { href: './terms/' }, 'Terms'),
   ].filter(Boolean));
 }
 
@@ -1099,23 +1413,29 @@ function drawPins() {
   if (!map || !map.getSource?.('spots')) return;
   state.pins.forEach((m) => m.remove());
   state.pins = [];
+  pinById.clear();
+  prevSelectedPinEl = null;
+  prevHoverPinEl = null;
   const show = $('#lyr-spots').checked;
-  (state.order || []).slice(0, 40).forEach((f, i) => {
+  (state.order || []).slice(0, 20).forEach((f, i) => {
     const p = f.properties;
-    const node = el('div', { class: `mk${state.selected === p.id ? ' on' : ''}`, title: p.title, 'data-id': p.id },
+    const on = state.selected === p.id;
+    const node = el('div', { class: `mk${on ? ' on' : ''}`, title: p.title, 'data-id': p.id },
       el('div', { class: 'pin', style: `--c:${scoreColour(p.score)}` }, i + 1), pinMark(ratings.savedItem(state.profile, p.id)));
+    if (on) prevSelectedPinEl = node;
     node.addEventListener('click', (e) => {
       e.stopPropagation();
       if (state.checking) return;
       select(p.id, false);
     });
     if (!show) node.style.display = 'none';
+    pinById.set(p.id, node);
     state.pins.push(new maplibregl.Marker({ element: node }).setLngLat(f.geometry.coordinates).addTo(map));
   });
 }
 
 function feature(id) {
-  return state.spots[state.profile].features.find((x) => x.properties.id === id);
+  return activeEntry?.byId?.[state.profile]?.get(id) || null;
 }
 
 // ---------------------------------------------------------------- seeds ("your spots")
@@ -1153,7 +1473,7 @@ function renderSeeds(label) {
     places.length ? el('div', { class: 'section-label' }, 'Your places') : null,
     places.length ? el('ol', { class: 'seed-list' }, places.map((p) => {
       const li = el('li', { class: 'row-item', title: 'A place you saved off the map' },
-        el('span', { class: 'thumb none' }, el('i', { class: 'star' }, '📍')),
+        el('span', { class: 'thumb none' }, svgIcon('pin', 'star-ico')),
         el('div', {}, el('div', { class: 'spot-name' }, p.name),
           el('div', { class: 'spot-sub' }, [p.note, state.me && p.ll ? metres(haversine(state.me, p.ll)) : null].filter(Boolean).join(' · ') || 'Your place')),
         el('div', { class: 'row-side' }));
@@ -1202,9 +1522,35 @@ function openSeed(s) {
 
 // ---------------------------------------------------------------- list <-> spot
 
-function select(id, fromList, push = true) {
+function setDeck(open) {
+  state.deckOpen = open;
+  document.body.classList.toggle('deck-collapsed', !open);
+  const b = $('#btn-deck');
+  if (b) {
+    b.setAttribute('aria-expanded', String(open));
+    const lbl = b.querySelector('.lbl');
+    if (lbl) lbl.textContent = open ? 'Deck' : `Deck (${state.order?.length || 0})`;
+  }
+  if (!PHONE.matches && map) {
+    map.setPadding({ top: 0, right: 0, bottom: 0, left: open ? 410 : 0 });
+  }
+}
+
+function flyToday() {
+  const feats = state.order?.length ? state.order : state.spots[state.profile]?.features || [];
+  if (!feats.length) return;
+  const a3 = isA3();
+  const candidates = feats.filter((f) => (!a3 || (f.properties.a3 ?? 0) >= 50) && f.properties.preview);
+  const pool = candidates.length ? candidates : feats.filter((f) => f.properties.preview);
+  const pick = (pool.length ? pool : feats)[0];
+  if (!pick) return;
+  select(pick.properties.id, true, true, { autoPlay: !!pick.properties.preview });
+}
+
+function select(id, fromList, push = true, opts = {}) {
   const f = feature(id);
   if (!f) return;
+  if (!PHONE.matches && !state.deckOpen) setDeck(true);
   const wasOpen = !$('#view-spot').hidden;
   closeCheck();  // one thing at a time: a new spot replaces whatever was open
   state.bandoSel = null;
@@ -1212,14 +1558,12 @@ function select(id, fromList, push = true) {
   setHash(`${state.profile}.${id}`, push && !wasOpen);
   markSelected(id);
   showSelection(f);
-  showSpot(f, false);
   const key = state.profile;
-  if (!detailsDone.has(key)) {
-    loadDetails(key).then(() => {
-      if (state.selected === id && state.profile === key) {
-        showSelection(f);
-        showSpot(f, false);
-      }
+  const detailsReady = detailsDone.has(key) ? null : loadDetails(key);
+  showSpot(f, false, { ...opts, detailsReady });
+  if (detailsReady) {
+    detailsReady.then(() => {
+      if (state.selected === id && state.profile === key) showSelection(f);
     });
   }
   if (PHONE.matches) setSheet('half');
@@ -1229,15 +1573,19 @@ function select(id, fromList, push = true) {
 function flyToSpot(f, zoom) {
   const H = sheetHeights();
   map.flyTo({
-    center: f.geometry.coordinates, zoom, essential: true,
-    padding: PHONE.matches ? { top: 40, bottom: H.half, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
-    duration: 1400,
+    center: f.geometry.coordinates, zoom, pitch: PHONE.matches ? 28 : 42, essential: true,
+    padding: PHONE.matches ? { top: 60, bottom: H.half, left: 0, right: 0 } : { top: 60, bottom: 20, left: state.deckOpen ? 410 : 20, right: 20 },
+    duration: 750,
   });
 }
 
 function markSelected(id) {
-  $$('#spot-list .row-item').forEach((li) => li.classList.toggle('on', li.dataset.id === id));
-  state.pins.forEach((m) => m.getElement().classList.toggle('on', m.getElement().dataset.id === id));
+  const ul = $('#spot-list');
+  ul?.querySelector('.row-item.on')?.classList.remove('on');
+  if (id) ul?.querySelector(`.row-item[data-id="${id}"]`)?.classList.add('on');
+  prevSelectedPinEl?.classList.remove('on');
+  prevSelectedPinEl = id ? (pinById.get(id) || null) : null;
+  prevSelectedPinEl?.classList.add('on');
 }
 
 // The moves as a path on the map. Between two arches side by side the line swings out round the pier,
@@ -1287,7 +1635,7 @@ function showSelection(f) {
   map.getSource('sel')?.setData({ type: 'FeatureCollection', features: feats });
 }
 
-function showSpot(f, isSeed) {
+function showSpot(f, isSeed, opts = {}) {
   if ($('#view-spot').hidden) state.listScroll = $('#list-scroll').scrollTop;
   state.detail?.dispose();
   $('#view-list').hidden = true;
@@ -1299,7 +1647,8 @@ function showSpot(f, isSeed) {
   state.detail = renderSpot({
     head: $('#spot-head'), body: $('#detail-body'),
     spot: f, meta: state.meta, profile: state.profile, ratings, base: BASE, isSeed,
-    compact: !isSeed, onOpen: () => navigate(`#/spot/${state.profile}/${f.properties.id}`),
+    compact: !isSeed, autoPlay: !!opts.autoPlay, detailsReady: opts.detailsReady || null,
+    onOpen: () => navigate(`#/spot/${state.profile}/${f.properties.id}`),
     total: state.spots[state.profile].features.length,
     nav: i < 0 ? null : { prev: stepTo(i - 1), next: stepTo(i + 1) },
     onRate: (v) => {
@@ -1339,6 +1688,10 @@ function showList() {
   const sc = $('#list-scroll');
   sc.scrollTop = state.listScroll || 0;
   // after stepping through spots, keep the last one looked at in view
+  if (last && listState.list.length > listState.rendered) {
+    const idx = listState.list.findIndex((g) => g.properties.id === last);
+    if (idx >= listState.rendered) ensureRenderedIndex(idx + 5);
+  }
   const row = last && sc.querySelector(`.row-item[data-id="${last}"]`);
   if (row) {
     const r = row.getBoundingClientRect(), b = sc.getBoundingClientRect();
@@ -1347,6 +1700,7 @@ function showList() {
   map?.getSource('sel')?.setData({ type: 'FeatureCollection', features: [] });
   markSelected(null);
   setHash('', false);
+  if (map && map.getPitch() > 5) map.easeTo({ pitch: 0, duration: 450 });
 }
 
 // Spot links look like #freestyle5.123-456. Opening a spot adds a history entry so the
@@ -1361,7 +1715,7 @@ function setHash(h, push) {
   }
 }
 
-function openFromHash() {
+async function openFromHash() {
   const [profile, id] = location.hash.slice(1).split(/[./]/);
   if (profile === 'bando' && id && hasBandos()) {
     loadBandos().then(() => {
@@ -1370,8 +1724,10 @@ function openFromHash() {
     });
     return;
   }
+  if (!state.meta?.profiles?.[profile]) return;
+  await ensureProfile(profile);
   if (!state.spots[profile]) return;
-  if (profile !== state.profile) setProfile(profile);
+  if (profile !== state.profile) await setProfile(profile);
   if (!id) return;
   if (state.selected === id && !$('#view-spot').hidden) return;
   if (feature(id)) select(id, true, false);
@@ -1444,7 +1800,7 @@ function showCheck(lngLat, point, place = null) {
   const card = $('#check-card');
   card.replaceChildren(...[
     el('button', { class: 'x', 'aria-label': 'Close', onclick: () => (state.checking ? closeCheck() : setChecking(false)) }, '×'),
-    place ? el('h4', { class: 'place-name' }, '📍 ', place.name) : el('h4', {}, 'Can I fly here?'),
+    place ? el('h4', { class: 'place-name' }, svgIcon('pin', 'inline-ico'), ' ', place.name) : el('h4', {}, 'Can I fly here?'),
     placeBits(lngLat, place),
     ...(v
       ? [...v.verdicts.map((x) => el('div', { class: 'check-row' },
@@ -1455,6 +1811,7 @@ function showCheck(lngLat, point, place = null) {
       : [el('div', { class: 'muted' }, 'Outside the area this region covers.')]),
   ].filter(Boolean));
   card.hidden = false;
+  $('#map-tools')?.classList.add('check-open');
   if (!checkPopup) checkPopup = new maplibregl.Marker({ element: el('div', { class: 'check-dot' }) });
   checkPopup.setLngLat(lngLat).addTo(map);
 }
@@ -1511,7 +1868,7 @@ function drawPlaces() {
   if (!map) return;
   state.placeMarkers.forEach((m) => m.remove());
   state.placeMarkers = ratings.placeList().filter((p) => Array.isArray(p.ll)).map((p) => {
-    const node = el('div', { class: 'mk', title: p.name }, el('div', { class: 'place-pin' }, '📍'));
+    const node = el('div', { class: 'mk', title: p.name }, el('div', { class: 'place-pin', html: svgMarkup('pin') }));
     node.addEventListener('click', (e) => {
       e.stopPropagation();
       if (!state.checking) openPlace(p);
@@ -1533,6 +1890,7 @@ function openPlace(p) {
 
 function closeCheck() {
   $('#check-card').hidden = true;
+  $('#map-tools')?.classList.remove('check-open');
   checkPopup?.remove();
 }
 
@@ -1546,17 +1904,22 @@ const B3D_ZOOM = 14, B3D_FROM = 14.5;
 const bandosWanted = () => hasBandos() && (state.bandos || state.bandoList || state.more.bando != null);
 let bandosData = null, bandosLoad = null;
 
-function loadBandos() {
-  bandosLoad ||= fetch(`${BASE}/bandos.geojson`)
+function loadBandos(entry = activeEntry) {
+  if (!entry) return Promise.resolve();
+  entry.bandosLoad ||= fetch(`${entry.base}/bandos.geojson`)
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null)
     .then((d) => {
       d ||= { type: 'FeatureCollection', features: [] };
       d.features.forEach((f, i) => { f.properties.i = i; });
-      bandosData = d;
-      map?.getSource('bandos')?.setData(d);
+      entry.bandosData = d;
+      if (entry === activeEntry) {
+        bandosData = d;
+        map?.getSource('bandos')?.setData(d);
+      }
     });
-  return bandosLoad;
+  bandosLoad = entry.bandosLoad;
+  return entry.bandosLoad;
 }
 
 // Shown when ticked in Layers, or while the Bandos chip or the bando filter is on.
@@ -1635,6 +1998,7 @@ function renderBandoList() {
     .sort((a, b) => (b.properties.s === 1) - (a.properties.s === 1) || b.properties.a - a.properties.a);
   $('#taste-note').hidden = true;
   $('#seeds-box').hidden = true;
+  $('#region-hits')?.replaceChildren();
   $('#bando-hits').replaceChildren(el('div', { class: 'section-label bando-label' }, 'Derelict buildings, still standing',
     list.length > 1 ? el('button', { class: 'linklike', onclick: () => showAllBandos(list) }, 'Show all on the map') : null));
   $('#spot-list').replaceChildren(...list.map((f) => {
@@ -1652,10 +2016,200 @@ function renderBandoList() {
   renderFoot();
   state.order = [];
   state.visible = [];
+  lastSpotsSig = 'bando';
   map?.getSource('spots')?.setData({ type: 'FeatureCollection', features: [] });
   syncBandos();
   drawPins();
   watchThumbs($('#list-scroll'), $('#list-scroll'));
+}
+
+function renderRegionHits() {
+  const box = $('#region-hits');
+  if (!box) return;
+  const q = state.query.trim();
+  if (SANDBOXED || q.length < 2) return box.replaceChildren();
+  const low = q.toLowerCase();
+  const matches = (national?.regions || [])
+    .filter((r) => r.key !== REGION && (r.name.toLowerCase().includes(low) || r.key.includes(low)))
+    .slice(0, 4);
+  const items = matches.map((r) => el('li', {
+    class: 'region-hit',
+    onclick: () => jumpToRegion(r),
+  }, svgIcon('locate', 'rh-ico'), el('div', {}, el('div', { class: 'spot-name' }, r.name), el('div', { class: 'spot-sub' }, 'Jump to region'))));
+
+  items.push(el('li', {
+    class: 'region-hit uk-lookup',
+    onclick: () => geocodeUK(q),
+  }, svgIcon('pin', 'rh-ico'), el('div', {},
+    el('div', { class: 'spot-name' }, `Search UK postcodes / towns for “${q}”`),
+    el('div', { class: 'spot-sub' }, 'Press Enter to jump anywhere in England'))));
+
+  box.replaceChildren(
+    el('div', { class: 'section-label' }, 'Places & regions'),
+    el('ul', { class: 'bando-hits' }, items));
+}
+
+async function jumpToRegion(r) {
+  $('#search').value = '';
+  state.query = '';
+  $('#search-clear').hidden = true;
+  await switchRegion(r.key);
+  map.flyTo({ center: r.center, zoom: 10.5, essential: true, duration: 900 });
+  if (PHONE.matches && state.sheet === 'full') setSheet('half');
+}
+
+function nearestRegion(lon, lat) {
+  if (!national?.regions?.length) return null;
+  const exact = national.regionAt(lon, lat);
+  if (exact) return { region: exact, dist: 0 };
+  let best = null, bestD = Infinity;
+  for (const r of national.regions) {
+    const d = haversine([lon, lat], r.center);
+    if (d < bestD) { bestD = d; best = r; }
+  }
+  return best && bestD <= 45000 ? { region: best, dist: bestD } : null;
+}
+
+async function jumpToCoords(lon, lat, label, sortNear = true) {
+  const hit = nearestRegion(lon, lat);
+  if (hit) {
+    if (hit.region.key !== REGION) await switchRegion(hit.region.key);
+    state.me = [lon, lat];
+    if (sortNear) state.sort = 'near';
+    $('#search').value = '';
+    state.query = '';
+    $('#search-clear').hidden = true;
+    syncControls();
+    renderList();
+    map.flyTo({ center: [lon, lat], zoom: 12.2, essential: true, duration: 1000 });
+    if (PHONE.matches && state.sheet === 'full') setSheet('half');
+    if (label) {
+      const note = $('#taste-note');
+      note.hidden = false;
+      note.textContent = `Showing spots nearest ${label} (${hit.region.name}).`;
+    }
+    return true;
+  }
+  map.flyTo({ center: [lon, lat], zoom: 11, essential: true, duration: 1000 });
+  const note = $('#taste-note');
+  note.hidden = false;
+  note.textContent = `Moved map to ${label || 'that location'} — 1 m LiDAR spot coverage currently covers England.`;
+  return false;
+}
+
+async function geocodeUK(raw) {
+  const q = raw.trim();
+  if (!q) return false;
+  const low = q.toLowerCase();
+  const exactReg = national?.regions.find((r) => r.name.toLowerCase() === low || r.key === low);
+  if (exactReg) {
+    await jumpToRegion(exactReg);
+    return true;
+  }
+  const compact = q.replace(/\s+/g, '').toUpperCase();
+  const isFullPc = /^[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}$/.test(compact);
+  const isOutPc = /^[A-Z]{1,2}\d[A-Z\d]?$/.test(compact);
+  try {
+    if (isFullPc || isOutPc) {
+      const ep = isFullPc ? `postcodes/${encodeURIComponent(compact)}` : `outcodes/${encodeURIComponent(compact)}`;
+      const res = await fetch(`https://api.postcodes.io/${ep}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (res?.result) {
+        await jumpToCoords(res.result.longitude, res.result.latitude, compact);
+        return true;
+      }
+    }
+    const nom = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=gb&limit=1&q=${encodeURIComponent(q)}`)
+      .then((r) => (r.ok ? r.json() : [])).catch(() => []);
+    if (nom?.[0]) {
+      const lon = parseFloat(nom[0].lon), lat = parseFloat(nom[0].lat);
+      await jumpToCoords(lon, lat, nom[0].display_name.split(',')[0]);
+      return true;
+    }
+  } catch { /* offline or blocked */ }
+  const note = $('#taste-note');
+  note.hidden = false;
+  note.textContent = `Couldn’t find a UK postcode or place matching “${q}”.`;
+  return false;
+}
+
+function showOnboard() {
+  const host = $('#onboard');
+  if (!host) return;
+  const dismiss = () => {
+    save('fpvspots:onboarded', true);
+    host.hidden = true;
+    host.replaceChildren();
+  };
+  const cards = profiles().map((k) => {
+    const p = state.meta.profiles[k];
+    const sub = k === 'freestyle5' ? 'Open A3 · Gaps & trees' : k === 'cine5' ? 'Open A3 · Landmarks & coast' : 'Open A1 · Sub-250 g';
+    return el('button', {
+      type: 'button',
+      class: `ob-drone${state.profile === k ? ' on' : ''}`,
+      onclick: () => {
+        setProfile(k);
+        host.querySelectorAll('.ob-drone').forEach((b, idx) => b.classList.toggle('on', profiles()[idx] === k));
+      },
+    }, svgIcon('quad', 'ob-dico'), el('b', {}, p.label), el('span', {}, sub));
+  });
+
+  const locErr = el('div', { class: 'ob-err', hidden: true });
+  const locBtn = el('button', {
+    type: 'button',
+    class: 'ob-cta',
+    onclick: () => {
+      if (!navigator.geolocation) {
+        locErr.hidden = false;
+        locErr.textContent = 'Location isn’t available in this browser — enter a postcode or town below.';
+        return;
+      }
+      locBtn.disabled = true;
+      locBtn.lastChild.textContent = 'Finding you…';
+      navigator.geolocation.getCurrentPosition(async (pos) => {
+        await jumpToCoords(pos.coords.longitude, pos.coords.latitude, 'your location', true);
+        dismiss();
+      }, () => {
+        locBtn.disabled = false;
+        locBtn.lastChild.textContent = 'Use my location';
+        locErr.hidden = false;
+        locErr.textContent = 'Location permission denied — enter a UK postcode or town below.';
+      }, { timeout: 8000 });
+    },
+  }, svgIcon('locate', 'ob-ico'), el('span', {}, 'Use my location'));
+
+  const pcInput = el('input', { class: 'ob-input', placeholder: 'UK postcode or town (e.g. M1 1AE, Bristol)', autocomplete: 'off' });
+  const pcGo = el('button', { type: 'submit', class: 'ob-go' }, 'Go');
+  const pcForm = el('form', { class: 'ob-form' }, pcInput, pcGo);
+  pcForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const val = pcInput.value.trim();
+    if (!val) return;
+    pcGo.disabled = true;
+    pcGo.textContent = '…';
+    const ok = await geocodeUK(val);
+    pcGo.disabled = false;
+    pcGo.textContent = 'Go';
+    if (ok) dismiss();
+    else {
+      locErr.hidden = false;
+      locErr.textContent = `Couldn’t find “${val}” in the UK.`;
+    }
+  });
+
+  const card = el('div', { class: 'onboard-card' },
+    el('div', { class: 'ob-badge' }, '1M EA LIDAR · 123 ENGLAND REGIONS'),
+    el('h2', {}, 'Find real UK FPV spots from 1 m LiDAR'),
+    el('p', { class: 'ob-sub' }, 'Fly-through gaps, standing bandos, A3 legality & 3D line previews — private scouting, zero spot-burning.'),
+    el('div', { class: 'ob-label' }, '1. Pick your quad'),
+    el('div', { class: 'ob-drones' }, cards),
+    el('div', { class: 'ob-label' }, '2. Where do you fly?'),
+    locBtn,
+    pcForm,
+    locErr,
+    el('button', { type: 'button', class: 'ob-skip', onclick: dismiss }, 'Or explore Newcastle demo →'));
+
+  host.replaceChildren(card);
+  host.hidden = false;
 }
 
 function renderBandoHits() {
@@ -1748,6 +2302,11 @@ function syncControls() {
   $$('#profile-switch button').forEach((b) => b.classList.toggle('on', b.dataset.profile === state.profile));
   $$('#list-sort button').forEach((b) => b.classList.toggle('on', b.dataset.sort === state.sort && !state.like));
   $$('#basemap-switch button').forEach((b) => b.classList.toggle('on', b.dataset.base === state.base));
+  const bb = $('#btn-bandos');
+  if (bb) {
+    bb.hidden = !hasBandos() && !national;
+    bb.setAttribute('aria-pressed', String(!!state.bandos));
+  }
 }
 
 function wireUI() {
@@ -1802,18 +2361,32 @@ function wireUI() {
     $('#list-scroll').scrollTop = 0;
   });
   const search = $('#search');
+  let searchTimer = null;
   search.addEventListener('input', () => {
     state.query = search.value;
     $('#search-clear').hidden = !search.value;
-    renderList();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => renderList(), 120);
   });
   search.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') search.blur();
+    if (e.key === 'Enter') {
+      clearTimeout(searchTimer);
+      renderList();
+      const q = search.value.trim();
+      const compact = q.replace(/\s+/g, '').toUpperCase();
+      const looksPostcode = /^[A-Z]{1,2}\d[A-Z\d]?(\d[A-Z]{2})?$/.test(compact);
+      if (q.length >= 2 && (looksPostcode || !$('#spot-list').children.length)) {
+        e.preventDefault();
+        geocodeUK(q);
+      }
+      search.blur();
+    }
   });
   search.addEventListener('focus', () => {
     if (PHONE.matches && state.sheet !== 'full') setSheet('full');
   });
   $('#search-clear').addEventListener('click', () => {
+    clearTimeout(searchTimer);
     search.value = '';
     state.query = '';
     $('#search-clear').hidden = true;
@@ -1823,16 +2396,19 @@ function wireUI() {
     const li = e.target.closest('.row-item');
     if (li?.dataset.id) select(li.dataset.id, true);
   });
-  // hovering a row lights up its pin on the map
+  // hovering a row lights up its pin on the map (O(1) pin lookup)
   $('#spot-list').addEventListener('mouseover', (e) => {
     const id = e.target.closest('.row-item')?.dataset.id;
     if (id === state.hover) return;
     state.hover = id;
-    state.pins.forEach((m) => m.getElement().classList.toggle('hover', m.getElement().dataset.id === id));
+    prevHoverPinEl?.classList.remove('hover');
+    prevHoverPinEl = id ? (pinById.get(id) || null) : null;
+    prevHoverPinEl?.classList.add('hover');
   });
   $('#spot-list').addEventListener('mouseleave', () => {
     state.hover = null;
-    state.pins.forEach((m) => m.getElement().classList.remove('hover'));
+    prevHoverPinEl?.classList.remove('hover');
+    prevHoverPinEl = null;
   });
   const pop = $('#layers-pop');
   $('#btn-layers').addEventListener('click', (e) => {
@@ -1848,6 +2424,9 @@ function wireUI() {
   });
   $('#lyr-bandos').checked = !!state.bandos;
   $('#lyr-3d').checked = state.b3d !== false;
+  if ($('#lyr-terrain')) $('#lyr-terrain').checked = !!state.terrain;
+  $('#btn-deck')?.addEventListener('click', () => setDeck(!state.deckOpen));
+  $('#btn-fly-today')?.addEventListener('click', flyToday);
   $('#lyr-3d').addEventListener('change', (e) => {
     // turning them on near street level: tilt the map so the heights show
     if (e.target.checked && map.getZoom() >= B3D_FROM && map.getPitch() < 20) map.easeTo({ pitch: 50, duration: 600 });
@@ -1855,6 +2434,19 @@ function wireUI() {
   $('#lyr-bandos').addEventListener('change', (e) => {
     state.bandos = e.target.checked;
     savePrefs();
+    syncControls();
+  });
+  $('#btn-bandos')?.addEventListener('click', () => {
+    state.bandos = !state.bandos;
+    $('#lyr-bandos').checked = state.bandos;
+    savePrefs();
+    syncControls();
+    syncBandos();
+  });
+  $('#wx-pill')?.addEventListener('click', () => {
+    if (hasServer()) return openForecast();
+    const nb = $('#now-box');
+    if (nb) nb.hidden = !nb.hidden;
   });
   $$('#layers-pop input').forEach((i) => i.addEventListener('change', applyLayerToggles));
   $('#btn-about').addEventListener('click', () => navigate('#/about'));
@@ -1934,6 +2526,7 @@ function pageBack() {
 }
 
 function closePage() {
+  const wasOpen = !$('#page').hidden;
   state.page?.dispose?.();
   state.page = null;
   $('#page').hidden = true;
@@ -1941,6 +2534,10 @@ function closePage() {
   document.title = 'FPV Spot Finder';
   setTab('map');
   map?.resize();
+  if (wasOpen && !$('#view-spot').hidden && state.selected) {
+    const f = feature(state.selected);
+    if (f) showSpot(f, false);
+  }
 }
 
 function showPage() {
@@ -1976,8 +2573,10 @@ function route() {
 }
 
 async function spotPage(profile, id) {
+  if (!state.meta?.profiles?.[profile]) return navigate('', true);
+  await ensureProfile(profile);
   if (!state.spots[profile]) return navigate('', true);
-  if (profile !== state.profile) setProfile(profile);
+  if (profile !== state.profile) await setProfile(profile);
   await loadDetails(profile);
   const f = feature(id);
   if (!f) return navigate('', true);
@@ -2124,14 +2723,15 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !SANDBOXED) {
     }
     location.reload();
   });
-  // Once it's running, have it fetch this region's map data so the app works offline in the field.
+  // Delay offline background precaching until initial paint and map tiles settle
   navigator.serviceWorker.register('./sw.js')
     .then(() => navigator.serviceWorker.ready)
-    .then((reg) => reg.active?.postMessage({
-      precache: `${BASE}/offline.json`,
-      // this first visit loaded the app before the worker was running, so hand it what was loaded
-      urls: performance.getEntriesByType('resource').map((r) => r.name).filter((u) => u.includes('/assets/')),
-    }))
+    .then((reg) => {
+      const urls = performance.getEntriesByType('resource').map((r) => r.name).filter((u) => u.includes('/assets/'));
+      setTimeout(() => scheduleIdle(() => {
+        reg.active?.postMessage({ precache: `${BASE}/offline.json`, urls });
+      }), 4000);
+    })
     .catch(() => {});
 }
 
@@ -2173,7 +2773,11 @@ function updateSavedCount() {
 // and your own places. A card opens the spot's or bando's page.
 async function savedPage(keepScroll = false) {
   const scroll = $('#page').scrollTop;
-  if (hasBandos() && Object.keys(ratings.saved).some((k) => k.startsWith('bando/'))) await loadBandos();
+  const savedProfiles = [...new Set(Object.keys(ratings.saved).map((k) => k.slice(0, k.indexOf('/'))).filter((k) => k !== 'bando' && state.meta.profiles?.[k]))];
+  await Promise.all([
+    ...savedProfiles.map((k) => ensureProfile(k)),
+    hasBandos() && Object.keys(ratings.saved).some((k) => k.startsWith('bando/')) ? loadBandos() : null,
+  ].filter(Boolean));
   showPage();
   if (keepScroll) $('#page').scrollTop = scroll;
   const back = el('button', { class: 'icon-btn', 'aria-label': 'Back to the map', title: 'Back to the map', onclick: pageBack });
@@ -2202,7 +2806,7 @@ async function savedPage(keepScroll = false) {
     ...section('been', 'Been here', 'flown it', been, false, 'Once you\'ve flown somewhere, press Been here and it moves here.'),
     places.length ? el('h2', {}, 'Your places', el('small', {}, 'points you saved off the map')) : null,
     places.length ? el('div', { class: 'cards' }, places.map((pl) => el('button', { class: 'card', onclick: () => { closePage(); setHash('', false); openPlace(pl); } },
-      el('div', { class: 'cimg' }, '📍'),
+      el('div', { class: 'cimg' }, svgIcon('pin', 'card-ico')),
       el('div', { class: 'cbody' }, el('div', { class: 'ctitle' }, pl.name),
         el('div', { class: 'csub' }, [pl.note, state.me && pl.ll ? metres(haversine(state.me, pl.ll)) : null].filter(Boolean).join(' · ') || 'Your place'))))) : null,
   ].filter(Boolean));
@@ -2305,7 +2909,7 @@ function yourStuff() {
     tile('fav', n('fav'), 'favourites', () => navigate('#/saved')),
     tile('want', n('want'), 'want to go', () => navigate('#/saved')),
     tile('been', n('been'), 'been here', () => navigate('#/saved')),
-    el('button', { class: 'stuff flights', onclick: () => navigate('#/flights') }, el('span', { class: 'sv-ico' }, '✈'), el('b', {}, 'Flight log'), el('span', {}, 'your flights')));
+    el('button', { class: 'stuff flights', onclick: () => navigate('#/flights') }, svgIcon('fly', 'sv-ico'), el('b', {}, 'Flight log'), el('span', {}, 'your flights')));
 }
 
 function appearanceBox() {
