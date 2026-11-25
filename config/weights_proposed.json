@@ -1,0 +1,311 @@
+{
+ "region": "newcastle",
+ "temp": 12.0,
+ "lambda": 1.0,
+ "note": "Proposals only: copy into scoring.PROFILES by hand if the held-out metric is better.",
+ "profiles": {
+  "freestyle5": {
+   "n_known": 15,
+   "n_rated_up": 0,
+   "n_hard_negative": 0,
+   "heldout": {
+    "before": {
+     "n": 15,
+     "auc": 0.908,
+     "top": 0.2
+    },
+    "after": {
+     "n": 15,
+     "auc": 0.9558,
+     "top": 0.467
+    },
+    "folds": 5
+   },
+   "in_sample": {
+    "before": {
+     "n": 15,
+     "auc": 0.908,
+     "top": 0.2
+    },
+    "after": {
+     "n": 15,
+     "auc": 0.9738,
+     "top": 0.533
+    }
+   },
+   "current": {
+    "flow": 0.22,
+    "gaps": 0.12,
+    "lone": 0.08,
+    "edges": 0.1,
+    "space": 0.1,
+    "mix": 0.06,
+    "vertical": 0.08,
+    "relief": 0.1,
+    "bando": 0.16,
+    "water": 0.04,
+    "bridge": 0.12,
+    "beach": 0.08,
+    "public": 0.12,
+    "sunset": 0.04,
+    "busy": -0.15,
+    "hazard": -0.2,
+    "permission": -0.08,
+    "wet": -0.2,
+    "remote": -0.1,
+    "farm": -0.05,
+    "road": -0.12
+   },
+   "proposed": {
+    "flow": 0.173,
+    "gaps": 0.118,
+    "lone": 0.053,
+    "edges": 0.053,
+    "space": 0.0,
+    "mix": 0.115,
+    "vertical": 0.095,
+    "relief": 0.176,
+    "bando": 0.166,
+    "water": 0.073,
+    "bridge": 0.049,
+    "beach": 0.079,
+    "public": 0.195,
+    "sunset": 0.075,
+    "busy": -0.089,
+    "hazard": -0.173,
+    "permission": 0.0,
+    "wet": -0.159,
+    "remote": -0.08,
+    "farm": -0.063,
+    "road": -0.125
+   },
+   "delta": {
+    "flow": -0.047,
+    "lone": -0.027,
+    "edges": -0.047,
+    "space": -0.1,
+    "mix": 0.055,
+    "vertical": 0.015,
+    "relief": 0.076,
+    "bando": 0.006,
+    "water": 0.033,
+    "bridge": -0.071,
+    "public": 0.075,
+    "sunset": 0.035,
+    "busy": 0.061,
+    "hazard": 0.027,
+    "permission": 0.08,
+    "wet": 0.041,
+    "remote": 0.02,
+    "farm": -0.013,
+    "road": -0.005
+   }
+  },
+  "cine5": {
+   "n_known": 29,
+   "n_rated_up": 0,
+   "n_hard_negative": 0,
+   "heldout": {
+    "before": {
+     "n": 29,
+     "auc": 0.9943,
+     "top": 0.69
+    },
+    "after": {
+     "n": 29,
+     "auc": 0.995,
+     "top": 0.724
+    },
+    "folds": 5
+   },
+   "in_sample": {
+    "before": {
+     "n": 29,
+     "auc": 0.9943,
+     "top": 0.69
+    },
+    "after": {
+     "n": 29,
+     "auc": 0.9958,
+     "top": 0.69
+    }
+   },
+   "current": {
+    "water": 0.18,
+    "relief": 0.16,
+    "bridge": 0.14,
+    "landmark": 0.16,
+    "hero": 0.16,
+    "sunset": 0.1,
+    "space": 0.1,
+    "edges": 0.08,
+    "bando": 0.08,
+    "coast": 0.16,
+    "busy": -0.06,
+    "hazard": -0.2,
+    "permission": -0.08,
+    "wet": -0.2,
+    "remote": -0.08,
+    "road": -0.1
+   },
+   "proposed": {
+    "water": 0.184,
+    "relief": 0.172,
+    "bridge": 0.126,
+    "landmark": 0.225,
+    "hero": 0.156,
+    "sunset": 0.089,
+    "space": 0.06,
+    "edges": 0.068,
+    "bando": 0.082,
+    "coast": 0.158,
+    "busy": -0.028,
+    "hazard": -0.176,
+    "permission": -0.056,
+    "wet": -0.173,
+    "remote": -0.069,
+    "road": -0.078
+   },
+   "delta": {
+    "relief": 0.012,
+    "bridge": -0.014,
+    "landmark": 0.065,
+    "sunset": -0.011,
+    "space": -0.04,
+    "edges": -0.012,
+    "busy": 0.032,
+    "hazard": 0.024,
+    "permission": 0.024,
+    "wet": 0.027,
+    "remote": 0.011,
+    "road": 0.022
+   }
+  },
+  "cine85": {
+   "n_known": 4,
+   "n_rated_up": 0,
+   "n_hard_negative": 0,
+   "heldout": {
+    "before": {
+     "n": 4,
+     "auc": 0.9996,
+     "top": 1.0
+    },
+    "after": {
+     "n": 4,
+     "auc": 0.9996,
+     "top": 1.0
+    },
+    "folds": 4
+   },
+   "in_sample": {
+    "before": {
+     "n": 4,
+     "auc": 0.9996,
+     "top": 1.0
+    },
+    "after": {
+     "n": 4,
+     "auc": 0.9997,
+     "top": 1.0
+    }
+   },
+   "current": {
+    "architecture": 0.24,
+    "flow": 0.14,
+    "gaps": 0.06,
+    "trees": 0.14,
+    "under": 0.03,
+    "water": 0.14,
+    "bridge": 0.12,
+    "landmark": 0.1,
+    "plaza": 0.06,
+    "relief": 0.04,
+    "bando": 0.06,
+    "sunset": 0.04,
+    "public": 0.04,
+    "busy": -0.06,
+    "crowds": -0.08,
+    "permission": -0.08,
+    "wet": -0.2,
+    "remote": -0.04
+   },
+   "proposed": {
+    "architecture": 0.208,
+    "flow": 0.122,
+    "gaps": 0.055,
+    "trees": 0.127,
+    "under": 0.026,
+    "water": 0.159,
+    "bridge": 0.13,
+    "landmark": 0.133,
+    "plaza": 0.049,
+    "relief": 0.066,
+    "bando": 0.057,
+    "sunset": 0.035,
+    "public": 0.044,
+    "busy": -0.049,
+    "crowds": -0.07,
+    "permission": -0.073,
+    "wet": -0.173,
+    "remote": -0.035
+   },
+   "delta": {
+    "architecture": -0.032,
+    "flow": -0.018,
+    "trees": -0.013,
+    "water": 0.019,
+    "bridge": 0.01,
+    "landmark": 0.033,
+    "plaza": -0.011,
+    "relief": 0.026,
+    "busy": 0.011,
+    "crowds": 0.01,
+    "permission": 0.007,
+    "wet": 0.027
+   }
+  }
+ },
+ "verify": {
+  "before": {
+   "cine5": {
+    "n": 29,
+    "top_n": 50,
+    "recall": 0.586,
+    "mrr": 0.0759
+   },
+   "cine85": {
+    "n": 4,
+    "top_n": 50,
+    "recall": 0.75,
+    "mrr": 0.1425
+   },
+   "freestyle5": {
+    "n": 15,
+    "top_n": 50,
+    "recall": 0.267,
+    "mrr": 0.0139
+   }
+  },
+  "after": {
+   "cine5": {
+    "n": 29,
+    "top_n": 50,
+    "recall": 0.655,
+    "mrr": 0.0836
+   },
+   "cine85": {
+    "n": 4,
+    "top_n": 50,
+    "recall": 0.75,
+    "mrr": 0.2748
+   },
+   "freestyle5": {
+    "n": 15,
+    "top_n": 50,
+    "recall": 0.267,
+    "mrr": 0.0838
+   }
+  }
+ }
+}
