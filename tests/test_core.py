@@ -680,8 +680,11 @@ def test_run_prefers_variety_and_flow():
     nodes = np.array([[150, 30, lines.LONE, 1.0, 6], [150, 70, lines.GAP, 1.0, 6], [150, 110, lines.DIVE, 1.0, 6],
                       [150, 150, lines.GAP, 1.0, 6], [140, 60, lines.SKIM, 1.0, 6]])
     nb = lines.links(nodes, ohm, lines.FREESTYLE)
-    score, path = lines.best_run(0, nodes, nb)
+    score, path = lines.best_run(0, nodes, nb, width=1)  # the greedy walk
     assert path[:4] == [0, 1, 2, 3]
+    # the beam may fit the skim in on the way (a 63 degree turn, so allowed) for the extra move type
+    b_score, b_path = lines.best_run(0, nodes, nb)
+    assert [i for i in b_path if i != 4][:4] == [0, 1, 2, 3] and b_score >= score
     assert score > sum(lines.VALUE[k] for k in (lines.LONE, lines.GAP, lines.DIVE, lines.GAP))
 
 
@@ -915,3 +918,276 @@ def test_busy_counts_cafes_not_offices():
     assert context.place_weight("cafe") == 1.0 and context.place_weight("fashion_and_apparel_store") == 1.0
     assert context.place_weight("home_service") < 0.5 and context.place_weight("storage_facility") < 0.5
     assert context.place_weight("cafe", 0.2) < context.place_weight("cafe", 0.9)
+
+def test_beam_run_beats_greedy_dead_end():
+    from spotfinder import lines
+
+    # From a gap the greedy walk takes the best next move, an arch-sized dive tree, which is a dead end. The
+    # weaker orbit next to it leads on to a chain of gaps and dives: the beam keeps that line going.
+    G, L, D = lines.GAP, lines.LONE, lines.DIVE
+    nodes = np.array([[100, 100, G, 1.0, 6],   # 0 start
+                      [100, 130, D, 1.0, 6],   # 1 the tempting dead end
+                      [130, 100, L, 0.5, 6],   # 2 a weak orbit...
+                      [160, 100, G, 1.0, 6],   # 3 ...then a chain of good moves straight on
+                      [190, 100, D, 1.0, 6],
+                      [220, 100, G, 1.0, 6]], dtype="float64")
+    nb = [[1, 2], [0], [0, 3], [2, 4], [3, 5], [4]]
+    g_score, g_path = lines.greedy_run(0, nodes, nb)
+    assert g_path == [0, 1]
+    b_score, b_path = lines.beam_run(0, nodes, nb)
+    assert b_path == [0, 2, 3, 4, 5] and b_score > g_score
+    score, path = lines.best_run(0, nodes, nb)
+    assert (score, path) == (b_score, b_path)
+    # width 1 is the greedy walk, and best_run never scores below it on random graphs
+    assert lines.best_run(0, nodes, nb, width=1) == (g_score, g_path)
+    rng = np.random.default_rng(3)
+    for _ in range(20):
+        n = 25
+        pts = rng.uniform(0, 200, (n, 2))
+        nd = np.column_stack([pts, rng.integers(0, 5, n), rng.uniform(0.2, 1, n), np.full(n, 6.0)])
+        nb = lines.links(nd, np.zeros((220, 220), "float32"), lines.FREESTYLE)
+        s_g, _ = lines.all_runs(nd, nb, width=1)
+        s_b, paths = lines.all_runs(nd, nb)
+        assert (s_b >= s_g - 1e-9).all()
+        assert all(len(p) <= lines.MAX_NODES and len(set(p)) == len(p) for p in paths)
+        assert all(sum(nd[i, 2] == lines.ARCH for i in p) <= lines.MAX_ARCHES for p in paths)
+
+
+def test_lidar_confidence_shrinks_canopy_detail():
+    from spotfinder import scoring
+
+    p = scoring.PROFILES["freestyle5"]
+    H, W = 40, 40
+    lid = np.zeros((H, W))
+    lid[:, :20] = 1.0  # LiDAR on the west half only
+    gaps = np.zeros((H, W))
+    gaps[::4, ::4] = 1.0  # the same pattern of gaps everywhere
+    c = {"gaps": gaps.copy(), "space": gaps.copy()}
+    out = scoring.lidar_confidence(c, {"lidar_frac": lid}, p)
+    assert out["space"] is c["space"]  # not an obstacle-detail component
+    west, east = (slice(None), slice(0, 16)), (slice(None), slice(24, 40))
+    assert np.allclose(out["gaps"][west], gaps[west])  # trusted in full under LiDAR
+    e = out["gaps"][east]
+    assert np.isclose(e.max() - e.min(), scoring.CANOPY_TRUST)  # half the spread kept
+    assert e.max() < 1 and e.min() > 0  # pulled in from both ends, towards a neutral in between
+    w = 1 - np.clip(scoring.win_mean(lid, p.radius_cells) / scoring.LIDAR_FULL, 0, 1)
+    canopy = w == 1
+    assert abs(out["gaps"][canopy].mean() - gaps[canopy].mean()) < 0.01  # canopy places neither gain nor lose on average
+    # a region with no LiDAR at all has nothing to compare: as it was
+    assert scoring.lidar_confidence(c, {"lidar_frac": np.zeros((H, W))}, p) is c
+
+
+def _tmp_region(monkeypatch, tmp_path, key="t", bbox=(0, 0, 3000, 3000)):
+    from spotfinder import config
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    return config.Region(key=key, name=key, bbox=bbox)
+
+
+def test_built_plus_top_selects_both_sets_of_squares(monkeypatch, tmp_path):
+    from spotfinder.sources import lidar_wcs
+
+    region = _tmp_region(monkeypatch, tmp_path)
+    monkeypatch.setattr(lidar_wcs, "built_tiles", lambda r: [(0, 2000), (1000, 2000)])
+    monkeypatch.setattr(lidar_wcs, "spot_tiles", lambda r, top: [(1000, 2000), (2000, 0)][:top])
+    tiles, what = lidar_wcs.select_tiles(region, top=2, built=True)
+    assert tiles == [(0, 2000), (1000, 2000), (2000, 0)] and what == "built-up squares + top 2 spots"
+    assert lidar_wcs.select_tiles(region, built=True)[0] == [(0, 2000), (1000, 2000)]
+    assert lidar_wcs.select_tiles(region, top=1)[0] == [(1000, 2000)]
+    assert len(lidar_wcs.select_tiles(region)[0]) == 9  # whole region
+
+    # The top-up fetches only the squares under the spots that aren't cached yet, without the network.
+    fetched = []
+
+    def fake_fetch(session, reg, x, y):
+        fetched.append((x, y))
+        np.savez_compressed(lidar_wcs.tiles_dir(reg) / f"{x}_{y}.npz", empty=np.array(1)) if x == 2000 and y == 1000 \
+            else np.savez_compressed(lidar_wcs.tiles_dir(reg) / f"{x}_{y}.npz", ndsm=np.zeros(1))
+        return "empty" if (x, y) == (2000, 1000) else "ok"
+
+    stitched = []
+    monkeypatch.setattr(lidar_wcs, "fetch_tile", fake_fetch)
+    monkeypatch.setattr(lidar_wcs, "assemble", lambda reg: stitched.append(reg.key))
+    for x, y in [(0, 2000), (1000, 2000)]:  # the first pass's built-up squares
+        np.savez_compressed(lidar_wcs.tiles_dir(region) / f"{x}_{y}.npz", ndsm=np.zeros(1))
+    monkeypatch.setattr(lidar_wcs, "spot_tiles", lambda r, top: [(1000, 2000), (2000, 0), (2000, 1000)])
+    got = lidar_wcs.top_up(region, 50)
+    assert sorted(fetched) == [(2000, 0), (2000, 1000)] and got == [(2000, 0)] and stitched == ["t"]
+    fetched.clear()
+    assert lidar_wcs.top_up(region, 50) == [] and fetched == [] and stitched == ["t"]  # all cached now
+
+    # ...and the queue's second pass recomputes and rescores only when something new came in.
+    from spotfinder import queue
+
+    calls = []
+    monkeypatch.setattr(queue.lidar_wcs, "top_up", lambda r, top, workers: [(2000, 0)] if top else [])
+    monkeypatch.setattr(queue.pipeline, "update_height_tiles", lambda r, t, workers: calls.append(("cells", t)))
+    monkeypatch.setattr(queue.pipeline, "score_and_export", lambda r: calls.append(("score",)))
+    assert queue.top_up_pass(region, 50) == 1 and calls == [("cells", [(2000, 0)]), ("score",)]
+    calls.clear()
+    assert queue.top_up_pass(region, 0) == 0 and calls == []
+
+
+def test_update_height_tiles_patches_just_those_squares(monkeypatch, tmp_path):
+    import pandas as pd
+
+    from spotfinder import features, pipeline
+
+    region = _tmp_region(monkeypatch, tmp_path, bbox=(0, 0, 2000, 2000))
+    old = {k: np.full((40, 40), 1.0, "float32") for k in features.CELL_FEATURES}
+    old["dist_path"] = np.full((40, 40), 7.0, "float32")
+    np.savez_compressed(region.out_dir / "cells.npz", **old)
+    pd.DataFrame({"x": [500.0, 1500.0], "y": [1500.0, 500.0], "width_m": [4.0, 4.0]}).to_parquet(region.out_dir / "gaps.parquet")
+    pd.DataFrame({"x": [1500.0], "y": [500.0], "height_m": [9.0]}).to_parquet(region.out_dir / "lone.parquet")
+
+    def fake_run(reg, workers, use_lidar, only):
+        assert only == {(1000, 0)}
+        new = {k: np.zeros((40, 40), "float32") for k in features.CELL_FEATURES}
+        for k in new:
+            new[k][20:, 20:] = 2.0  # the south-east square
+        gaps = pd.DataFrame({"x": [1600.0], "y": [400.0], "width_m": [5.0]})
+        return new, gaps, pd.DataFrame({"x": [], "y": [], "height_m": []})
+
+    monkeypatch.setattr(pipeline.features, "run", fake_run)
+    monkeypatch.setattr(pipeline.context, "context_features", lambda r: {"dist_path": np.full((40, 40), 3.0, "float32")})
+    monkeypatch.setattr(pipeline.context, "load_dtm", lambda r: (np.zeros((400, 400), "float32"), "test"))
+    monkeypatch.setattr(pipeline.context, "terrain_features", lambda d: {})
+    cells = pipeline.update_height_tiles(region, [(1000, 0)])
+    assert (cells["gaps"][20:, 20:] == 2).all() and (cells["gaps"][:20] == 1).all() and (cells["gaps"][:, :20] == 1).all()
+    assert (cells["dist_path"] == 3).all()
+    g = pd.read_parquet(region.out_dir / "gaps.parquet")
+    assert sorted(g["x"]) == [500.0, 1600.0]  # the old gap in that square went, the new one came in
+    assert len(pd.read_parquet(region.out_dir / "lone.parquet")) == 0
+    assert (pipeline.load_cells(region)["gaps"][20:, 20:] == 2).all()
+
+
+CTX_KEYS = ["dist_water", "dist_bridge", "dist_bridge_fly", "dist_footbridge", "dist_bando", "dist_beach", "dist_sea",
+            "dist_cliff", "dist_quarry", "dist_landmark", "dist_icon", "dist_hero", "dist_hazard", "dist_parking",
+            "dist_path", "dist_road_minor", "dist_road_busy", "public_frac", "farm_frac", "beach_frac", "inst_frac",
+            "places_n", "bld_n", "a3_frac", "a1_frac", "flags", "dist_a3_edge", "elev", "relief_250", "slope_p90",
+            "steep_frac", "tpi_600"]
+
+
+def _world(H, W, seed=0):
+    """A made-up stretch of country on the 50 m grid: every cells.npz feature, with gaps, lone trees, runs
+    and woods scattered about."""
+    from spotfinder import features
+
+    rng = np.random.default_rng(seed)
+    w = {k: np.zeros((H, W), "float32") for k in features.CELL_FEATURES + CTX_KEYS}
+    for k in ("gaps", "lone", "treeline_m", "edge_tree_m", "edge_w_m", "line5", "linew", "places_n"):
+        w[k] = (rng.random((H, W)) < 0.08).astype("float32") * rng.uniform(1, 20, (H, W)).astype("float32")
+    w["lone_h_max"] = np.where(w["lone"] > 0, 10, 0).astype("float32")
+    w["open_frac"] = rng.uniform(0.3, 1, (H, W)).astype("float32")
+    w["tall_frac"] = (1 - w["open_frac"]) * 0.8
+    w["tree_frac"], w["h_p90"], w["tree_h_p90"] = w["tall_frac"], w["tall_frac"] * 25, w["tall_frac"] * 20
+    w["elev"] = (np.add.outer(np.arange(H), np.arange(W)) * 0.4).astype("float32")
+    w["relief_250"] = rng.uniform(0, 30, (H, W)).astype("float32")
+    for k in [k for k in CTX_KEYS if k.startswith("dist_")]:
+        w[k] = rng.uniform(0, 800, (H, W)).astype("float32")
+    w["a3_frac"] = w["a1_frac"] = np.ones((H, W), "float32")
+    w["lidar_frac"] = np.ones((H, W), "float32")
+    return w
+
+
+def test_seam_scores_near_the_edge_like_the_middle(monkeypatch, tmp_path):
+    """Two abutting regions cut from one world: with the neighbour's cells as a halo, every component of a
+    cell next to the seam comes out exactly as it does scoring the whole world in one go."""
+    from spotfinder import config, derived, pipeline, scoring, seams
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    H, W = 140, 120
+    world = _world(H, W)
+    a = config.Region("a", "a", (0, 0, 3000, 7000))      # west half: columns 0..59
+    b = config.Region("b", "b", (3000, 0, 6000, 7000))   # east half
+    regions = {"a": a, "b": b}
+    monkeypatch.setattr(seams, "load_regions", lambda grid=True: regions if grid else {})
+    np.savez_compressed(b.out_dir / "cells.npz", **{k: v[:, 60:] for k, v in world.items()})
+    np.savez_compressed(a.out_dir / "cells.npz", **{k: v[:, :60] for k, v in world.items()})
+    whole = derived.add_derived(world, config.Region("w", "w", (0, 0, 6000, 7000)))
+
+    import pandas as pd
+
+    pd.DataFrame({"x": [3025.0], "y": [3525.0], "width_m": [5.0], "flank_h_m": [15.0], "through": [True]}).to_parquet(
+        b.out_dir / "gaps.parquet")  # a gap just over the seam, in b's first column
+    cells_h, core = pipeline.scoring_cells(a)
+    assert cells_h["gaps"].shape == (H + 2 * seams.HALO, 60 + 2 * seams.HALO)
+    assert cells_h["gq5"][69 + seams.HALO, 60 + seams.HALO] == 1.0 and cells_h["gq5"].sum() == 1.0
+    whole["gq5"][69, 60] = whole["gqw"][69, 60] = 1.0  # the same gap, scoring the whole world
+    for p in scoring.PROFILES.values():
+        got = seams.crop(scoring.components(cells_h, p, legal_only=False), core)
+        ref = scoring.components(whole, p, legal_only=False)
+        mid = (slice(45, 95), slice(45, 60))  # the 2 km look-around from here stays inside the world
+        for k in got:
+            assert np.allclose(got[k][mid], ref[k][mid]), (p.key, k)
+        # without the halo the cells by the seam come out differently (lower, for the window sums)
+        cut = derived.add_derived({k: v[:, :60] for k, v in world.items()}, a)
+        naive = scoring.components(cut, p, legal_only=False)
+        if p.key == "freestyle5":
+            assert (naive["lone"][45:95, 58:60] < ref["lone"][45:95, 58:60] - 1e-9).any()
+            assert (naive["lone"][45:95, 58:60] <= ref["lone"][45:95, 58:60] + 1e-9).all()
+    # the sunset skyline sees over the seam too
+    assert np.allclose(seams.crop(cells_h, core)["sunset_horizon"][45:95, 45:], whole["sunset_horizon"][45:95, 45:60])
+
+    # No neighbour computed: the edge is mirrored, not left empty
+    (b.out_dir / "cells.npz").unlink()
+    cells_h, core = pipeline.scoring_cells(a)
+    edge = cells_h["gaps"][core[0], 60 + seams.HALO:60 + seams.HALO + 3]  # first cells past the east edge
+    assert np.array_equal(edge, world["gaps"][:, 59:56:-1])
+
+
+def test_overlapping_regions_each_place_listed_once(monkeypatch, tmp_path):
+    from spotfinder import config, export, seams
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    hand = config.Region("hand", "hand", (0, 0, 4000, 4000))
+    g1 = config.Region("gx", "gx", (2000, 0, 6000, 4000))  # a grid box overlapping the hand one by 2 km
+    g2 = config.Region("gy", "gy", (6000, 0, 10000, 4000))  # and the next grid box along, abutting
+    regions = {"hand": hand, "gx": g1, "gy": g2}
+    for r in regions.values():
+        np.savez_compressed(r.out_dir / "cells.npz", gaps=np.zeros((80, 80), "float32"))
+    mine = {k: seams.owned(r, (80, 80), regions, {"hand"}) for k, r in regions.items()}
+    assert mine["hand"].all()  # the hand-made region keeps its whole box
+    assert not mine["gx"][:, :40].any() and mine["gx"][:, 40:].all()  # the grid box loses the overlap
+    assert mine["gy"].all()
+    # every cell centre in the three boxes is owned exactly once
+    xs = np.arange(25, 10000, 50)
+    count = np.zeros(len(xs), int)
+    for k, r in regions.items():
+        c = ((xs - r.bbox[0]) // 50).astype(int)
+        inside = (xs >= r.bbox[0]) & (xs < r.bbox[2])
+        count[inside] += mine[k][40, c[inside]]
+    assert (count == 1).all()
+    # an uncomputed hand region doesn't take ground away
+    (hand.out_dir / "cells.npz").unlink()
+    assert seams.owned(g1, (80, 80), regions, {"hand"}).all()
+    # the national map uses the same rule
+    assert seams.owner(2500, 100, list(regions.values()), regions, {"hand"}).key == "hand"
+    assert seams.owner(6500, 100, list(regions.values()), regions, {"hand"}).key == "gy"
+    two_hand = {"hand": hand, "h2": config.Region("h2", "h2", (3000, 0, 7000, 4000))}
+    assert seams.owner(3400, 100, list(two_hand.values()), two_hand, {"hand", "h2"}).key == "hand"  # nearer centre
+    assert seams.owner(3600, 100, list(two_hand.values()), two_hand, {"hand", "h2"}).key == "h2"
+
+
+def test_tile_margin_reads_over_the_seam(monkeypatch, tmp_path):
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from spotfinder import config, heights
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    a = config.Region("a", "a", (0, 0, 1000, 1000))
+    b = config.Region("b", "b", (1000, 0, 2000, 1000))
+    c = config.Region("c", "c", (0, 1000, 1000, 2000))  # to the north, never prepared here
+    monkeypatch.setattr(config, "load_regions", lambda grid=True: {"a": a, "b": b, "c": c})
+    for r, val in ((a, 3), (b, 7)):
+        for name in ("chm_1m.tif", "bld_dm_1m.tif", "water_1m.tif", "ways_1m.tif"):
+            with rasterio.open(r.cache_dir / name, "w", driver="GTiff", width=1000, height=1000, count=1, dtype="uint8",
+                               crs=config.BNG, transform=from_origin(r.bbox[0], r.bbox[3], 1, 1)) as dst:
+                dst.write(np.full((1000, 1000), val if name == "chm_1m.tif" else 0, "uint8"), 1)
+    t = heights.HeightReader(a, use_lidar=False).tile(0, 0, 1000, 40)
+    assert t.ohm.shape == (1080, 1080)
+    assert (t.ohm[40:1040, 40:1040] == 3).all()       # a's own ground
+    assert (t.ohm[40:1040, 1040:] == 7).all()          # the margin over the seam is b's trees, not empty
+    assert (t.ohm[:40, :] == 0).all() and (t.ohm[:, :40] == 0).all()  # nothing computed north or west
+    assert not (tmp_path / "cache" / "c").exists()

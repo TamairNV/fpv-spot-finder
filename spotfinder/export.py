@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import json
 import logging
 import math
@@ -1061,10 +1062,29 @@ def write_regions_index() -> list[dict]:
 NATIONAL_TOP = 60  # spots per region and drone in the zoomed-out, whole-country layer
 
 
+@functools.lru_cache(maxsize=4)
+def _owner_index(keys: tuple[str, ...]):
+    from .config import load_regions
+
+    regions = load_regions()
+    return regions, set(load_regions(grid=False)), [regions.get(k) for k in keys]
+
+
 def owner_of(regions: list[dict], lon: float, lat: float) -> int | None:
-    """Index of the region a point belongs to on the one big map: the one whose centre is nearest, of
-    those whose box holds it. Hand-made regions overlap the grid and each other, so without this a spot
-    in an overlap would show twice. web/src/national.js does the same sum."""
+    """Index of the region a point belongs to on the one big map. For configured regions it's
+    seams.owner on their BNG boxes (hand-made before grid, then the nearest centre), the same rule
+    score_and_export picks spots by, so a spot is never shown twice. Otherwise (or outside every BNG box)
+    the one whose centre is nearest, of those whose lon/lat box holds it, as web/src/national.js does."""
+    from . import seams
+    from .config import lonlat_to_bng
+
+    all_regions, hand, boxes = _owner_index(tuple(r.get("key", "") for r in regions))
+    known = [b for b in boxes if b is not None]
+    if known:
+        x, y = lonlat_to_bng(lon, lat)
+        got = seams.owner(x, y, known, all_regions, hand)
+        if got is not None:
+            return boxes.index(got)
     best, best_d = None, math.inf
     k = math.cos(math.radians(lat))
     for i, r in enumerate(regions):

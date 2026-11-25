@@ -370,13 +370,18 @@ def _work(args) -> TileResult:
     return TileResult(ix, iy, cells, gaps, lone)
 
 
-def run(region: Region, workers: int = 4, use_lidar: bool = True) -> tuple[dict[str, np.ndarray], pd.DataFrame, pd.DataFrame]:
-    """Region-wide (rows, cols) arrays per feature at 50 m (row 0 = north), plus gap and lone-tree points."""
+def run(region: Region, workers: int = 4, use_lidar: bool = True,
+        only: set[tuple[int, int]] | None = None) -> tuple[dict[str, np.ndarray], pd.DataFrame, pd.DataFrame]:
+    """Region-wide (rows, cols) arrays per feature at 50 m (row 0 = north), plus gap and lone-tree points.
+    With `only` (1 km squares by their south-west corner, as lidar_wcs names them), just those tiles are
+    computed and the rest of the arrays stay zero (pipeline.update_height_tiles patches them in)."""
     xmin, ymin, xmax, ymax = region.bbox
     nx, ny = (xmax - xmin) // TILE, (ymax - ymin) // TILE
     per = TILE // CELL
     out = {k: np.zeros((ny * per, nx * per), dtype="float32") for k in CELL_FEATURES}
     jobs = [(ix, iy, xmin + ix * TILE, ymax - (iy + 1) * TILE) for iy in range(ny) for ix in range(nx)]
+    if only is not None:
+        jobs = [j for j in jobs if (j[2], j[3]) in only]
     gaps, lone = [], []
     with ProcessPoolExecutor(max_workers=workers, initializer=_init, initargs=(region, use_lidar)) as pool:
         for res in tqdm(pool.map(_work, jobs, chunksize=4), total=len(jobs), desc="height features"):

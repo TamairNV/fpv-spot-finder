@@ -145,7 +145,8 @@ def terrain_features(dtm: np.ndarray) -> dict[str, np.ndarray]:
 
 
 def context_features(region: Region) -> dict[str, np.ndarray]:
-    shape_, transform = legal.grid(region)
+    # On the padded grid, so a path, a river or a bridge just over the region's edge counts (legal.SEAM_PAD_M).
+    shape_, transform = legal.grid(region, legal.SEAM_PAD_M)
     o = osm.extract(region)
     areas, lines, nodes = o["areas"], o["lines"], o["nodes"]
     polys = lambda g: g[g.geom_type.isin(["Polygon", "MultiPolygon"])]
@@ -263,7 +264,9 @@ def context_features(region: Region) -> dict[str, np.ndarray]:
         beaches = beaches[~beaches.intersects(golf.union_all())]
     # The sea: whatever in the box isn't land (Overture's land polygons follow the coastline, so the
     # Tyne stops being sea at its mouth).
-    box_ = box(*region.bbox)
+    xmin, ymin, xmax, ymax = region.bbox
+    pad = legal.SEAM_PAD_M
+    box_ = box(xmin - pad, ymin - pad, xmax + pad, ymax + pad)
     landmass = land[land["class"].isin(["land", "island"])].geometry.intersection(box_).union_all()
     sea = [box_.difference(landmass)] if not landmass.is_empty else []
 
@@ -293,6 +296,7 @@ def context_features(region: Region) -> dict[str, np.ndarray]:
         "beach_frac": frac_of(beaches),
         "inst_frac": frac_of(institutions),
     }
+    out = {k: np.ascontiguousarray(legal.crop_pad(v, pad, CELL)) for k, v in out.items()}
 
     # Busyness: shops/cafes/etc. and buildings nearby, as counts per cell.
     places = overture.load_layer(region, "places")

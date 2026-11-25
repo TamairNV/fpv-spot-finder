@@ -490,3 +490,39 @@ def soft_cap(x: np.ndarray, knee: float = 0.9) -> np.ndarray:
     still rank above each other instead of all tying at 100."""
     x = np.clip(x, 0, None)
     return np.where(x <= knee, x, knee + (1 - knee) * (1 - np.exp(-(x - knee) / (1 - knee))))
+
+
+# --- How far to trust the obstacle detail where there's no LiDAR (see lidar_confidence).
+LIDAR_DETAIL = ("gaps", "lone", "flow", "under")  # components found on the 1 m height grid
+CANOPY_TRUST = 0.5  # share of a detail score kept where the heights are all the canopy model's
+LIDAR_FULL = 0.8    # a spot this much under LiDAR is trusted in full
+LIDAR_MIN = 0.02    # a region with less LiDAR than this has nothing to be more sure of: left as it is
+
+
+def lidar_confidence(c: dict[str, np.ndarray], f: dict[str, np.ndarray], p: Profile,
+                     valid: np.ndarray | None = None, keys=LIDAR_DETAIL, trust: float = CANOPY_TRUST,
+                     full: float = LIDAR_FULL) -> dict[str, np.ndarray]:
+    """The obstacle-detail components (gaps, lone trees, runs, room under trees) shrunk towards a neutral
+    value where the spot has little LiDAR. Gap, orbit and run finding is tuned for 1 m LiDAR; on the smooth
+    canopy model (open country under `--lidar built`) it finds some gaps that aren't there and misses
+    others, so a canopy-only place keeps `trust` of how far it sits from the neutral value and a LiDAR one
+    all of it, in proportion to the spot's LiDAR cover (win_mean of lidar_frac, full marks at `full`).
+    Neutral is the component's mean over the region's (valid) cells weighted by how little LiDAR they
+    have: the canopy model's own average, so a canopy place neither gains nor loses on average, it just
+    stops ranking on detail the model can't see. Returns a new dict; other components are untouched."""
+    if "lidar_frac" not in f:
+        return c
+    valid = np.ones(f["lidar_frac"].shape, bool) if valid is None else valid
+    if not valid.any() or float(f["lidar_frac"][valid].mean()) < LIDAR_MIN:
+        return c
+    conf = np.clip(win_mean(f["lidar_frac"], p.radius_cells) / full, 0.0, 1.0)
+    w = (1.0 - conf)[valid]
+    if w.sum() <= 0:
+        return c
+    keep = trust + (1.0 - trust) * conf
+    out = dict(c)
+    for k in keys:
+        if k in c:
+            neutral = float((c[k][valid] * w).sum() / w.sum())
+            out[k] = neutral + keep * (c[k] - neutral)
+    return out

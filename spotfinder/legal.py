@@ -37,6 +37,10 @@ from .sources import airspace, osm, overture
 log = logging.getLogger(__name__)
 
 RES = 5.0  # metres
+# The legal and context grids are worked out over the region's box plus this much (the OSM and Overture
+# extracts already carry a 1 km pad) and cropped back, so a house or a path just across a region's edge
+# still counts: without it every distance was cut off at the seam between two regions.
+SEAM_PAD_M = 1000.0
 
 A3_AREA_M = 150.0
 A3_BUILDING_M = 50.0
@@ -162,10 +166,18 @@ def load_airspace(region: Region) -> tuple[gpd.GeoDataFrame, str]:
     return gdf.cx[xmin - pad: xmax + pad, ymin - pad: ymax + pad].reset_index(drop=True), label
 
 
-def grid(region: Region):
+def grid(region: Region, pad_m: float = 0.0):
+    """The region's 5 m grid (shape, transform), optionally padded by pad_m on every side."""
     xmin, ymin, xmax, ymax = region.bbox
+    xmin, ymin, xmax, ymax = xmin - pad_m, ymin - pad_m, xmax + pad_m, ymax + pad_m
     w, h = int((xmax - xmin) / RES), int((ymax - ymin) / RES)
     return (h, w), from_origin(xmin, ymax, RES, RES)
+
+
+def crop_pad(a: np.ndarray, pad_m: float, res: float = RES) -> np.ndarray:
+    """A grid computed with grid(region, pad_m) cut back to the region's own box."""
+    p = int(round(pad_m / res))
+    return a[p:a.shape[0] - p, p:a.shape[1] - p] if p else a
 
 
 def burn(geoms, shape_, transform, value=1, dtype="uint8", all_touched=True) -> np.ndarray:
@@ -236,7 +248,7 @@ def classify_areas(areas: gpd.GeoDataFrame) -> pd.DataFrame:
 
 
 def build_legal(region: Region) -> LegalGrids:
-    shape_, transform = grid(region)
+    shape_, transform = grid(region, SEAM_PAD_M)  # cropped back at the end
     o = osm.extract(region)
     areas = o["areas"][o["areas"].geom_type.isin(["Polygon", "MultiPolygon"])]
     cls = classify_areas(areas)
@@ -296,10 +308,11 @@ def build_legal(region: Region) -> LegalGrids:
     flags[dist(burn(power.geometry, shape_, transform).astype(bool)) <= 30] |= FLAG_POWER_LINE
 
     log.info("legal grids: computing distances")
+    c = lambda a: np.ascontiguousarray(crop_pad(a, SEAM_PAD_M))
     return LegalGrids(
-        nofly=nofly, nofly_id=nofly_id, nofly_name=names, airspace_label=air_label, zones=air,
-        dist_res=dist(res_mask), dist_com=dist(com_mask), dist_rec=dist(rec_mask),
-        dist_bld=dist(bld_mask), dist_road=dist(road_mask), flags=flags, transform=transform,
+        nofly=c(nofly), nofly_id=c(nofly_id), nofly_name=names, airspace_label=air_label, zones=air,
+        dist_res=c(dist(res_mask)), dist_com=c(dist(com_mask)), dist_rec=c(dist(rec_mask)),
+        dist_bld=c(dist(bld_mask)), dist_road=c(dist(road_mask)), flags=c(flags), transform=grid(region)[1],
     )
 
 
