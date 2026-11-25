@@ -92,6 +92,16 @@ class Profile:
     style_features: list[str] = field(default_factory=list)
     anchors: dict[str, float] = field(default_factory=dict)  # what a pin snaps onto: distance feature -> metres,
                                                               # strongest subject first
+    # What the spot is about (a bando, a viaduct, a beach, a landmark). These don't add up: one great subject
+    # carries a spot, a second one adds less (noisy-OR, see rule_parts). Each subject's weight in `weights` is
+    # its strength relative to the strongest; together they're worth `subject_weight`.
+    subjects: tuple[str, ...] = ()
+    subject_weight: float = 0.0
+    # Obstacles the best line (`flow`) already flies through: at full flow they count only this much less.
+    flow_overlap: dict[str, float] = field(default_factory=dict)
+    # Things at the spot's very middle that sink it whatever else is there (a power line across the field,
+    # a dual carriageway): component -> how much of the score goes at full strength (multiplied, not added).
+    caps: dict[str, float] = field(default_factory=dict)
 
     def anchor(self, f: dict[str, np.ndarray]) -> np.ndarray | None:
         """Cells on something worth flying, for pick_spots: 0 for none, else higher for a stronger subject."""
@@ -117,6 +127,13 @@ PROFILES = {
                  "remote": -0.10, "farm": -0.05, "road": -0.12},
         style_features=["flow", "gaps", "lone", "edges", "space", "mix", "vertical", "relief", "water", "public"],
         anchors={"dist_bridge_fly": 50, "dist_bando": 50, "dist_landmark": 50, "dist_beach": 25},
+        # a bando, a viaduct or a beach is a spot on its own; two of them aren't twice the spot
+        subjects=("bando", "bridge", "beach"), subject_weight=0.22,
+        # the line is made of the gaps, orbits round lone trees and skims along edges: what's left over
+        # (more of them than the line uses, a second way through) still counts
+        flow_overlap={"gaps": 0.5, "lone": 0.5, "edges": 0.4},
+        # a power line or a main road through the middle: a crash or a fall onto it, whatever else is there
+        caps={"hazard_core": 0.6, "road_core": 0.4},
     ),
     "cine5": Profile(
         key="cine5", label="5\" cinematic", short="5\" cine", drone="5 inch, 800 g (no class mark)",
@@ -128,6 +145,10 @@ PROFILES = {
                  "busy": -0.06, "hazard": -0.2, "permission": -0.08, "wet": -0.2, "remote": -0.08, "road": -0.10},
         style_features=["water", "relief", "bridge", "landmark", "sunset", "space", "edges", "bando"],
         anchors={"dist_icon": 50, "dist_bridge": 50, "dist_bando": 50, "dist_beach": 25},
+        # the shot is built round one subject: a lighthouse on the coast is a lighthouse, a landmark and the
+        # coast at once, and the Angel needs no beach (hero and landmark overlap: one icon, one subject)
+        subjects=("landmark", "hero", "coast", "bridge", "bando"), subject_weight=0.34,
+        caps={"hazard_core": 0.5},
     ),
     "cine85": Profile(
         key="cine85", label="85 mm cinematic", short="85 mm", drone="85 mm whoop, under 250 g", category="Open A1",
@@ -139,6 +160,8 @@ PROFILES = {
                  "busy": -0.06, "crowds": -0.08, "permission": -0.08, "wet": -0.2, "remote": -0.04},
         style_features=["architecture", "flow", "gaps", "trees", "under", "water", "bridge", "plaza", "relief"],
         anchors={"dist_bridge": 25, "dist_landmark": 25},
+        subjects=("bridge", "landmark", "bando"), subject_weight=0.16,
+        flow_overlap={"gaps": 0.5},
     ),
 }
 
@@ -193,19 +216,28 @@ def components(f: dict[str, np.ndarray], p: Profile, legal_only: bool = True) ->
 
     c: dict[str, np.ndarray] = {}
     c["permission"] = permission(flags, r)
-    # Power lines and main roads: full marks off if the middle of the spot is on one, otherwise up to half,
-    # by how much of the spot is near one. One crossing a corner doesn't sink a viaduct.
-    share = lambda d, full, zero: np.maximum(near(d, full, zero), 0.5 * win_mean(near(d, full, zero), r))
+    # Power lines and main roads: one through the middle of the spot caps its score (Profile.caps), one
+    # crossing a corner only costs up to half its weight, by how much of the spot is near it: a pylon in
+    # the next field doesn't sink a viaduct.
     # The things a spot is about (a bridge, a bando, a beach, a landmark) are measured from its middle,
     # so the best cell, and the pin, is on the viaduct rather than in the field next to it.
     wet = ramp(np.clip(f["water_frac"] - f.get("beach_frac", 0), 0, 1), 0.3, 0.8)  # the beach isn't the sea
-    # Golden hour: either you look down on the sunset (or the sunrise: the coast here faces east), or
-    # there's a tree line / wall facing the sunset with open ground in front to film from.
+    # Golden hour: either you look down on the sunset, or there's a tree line / wall facing the sunset with
+    # open ground in front to film from. The sunrise counts half (any open hill sees one, and few fly at
+    # dawn) except on the coast, which here faces east: sunrise over the sea is the shot.
+    dawn = 0.5 + 0.5 * near(win_min(f["dist_sea"], r), 500, 2000)
     c["sunset"] = np.maximum.reduce([ramp(-win_min(f["sunset_horizon"], r), 0.0, 3.0),
-                                     ramp(-win_min(f["sunrise_horizon"], r), 0.0, 3.0),
+                                     dawn * ramp(-win_min(f["sunrise_horizon"], r), 0.0, 3.0),
                                      0.6 * sat(win_sum(f["edge_w_m"], r), 600 * (2 * r + 1))])
+    # Paths mean you can walk in (this), not that it's crowded (busy is shops, cafés and pedestrian areas).
     c["remote"] = ramp(win_min(f["dist_access"], r), 250, 600)
-    c["hazard"] = share(f["dist_hazard"], 15, 50)
+    # A power line or mast at the middle caps the score (Profile.caps); one in the corner costs a bit.
+    c["hazard"] = 0.5 * win_mean(near(f["dist_hazard"], 15, 50), r)
+    c["hazard_core"] = near(f["dist_hazard"], 15, 50)
+    # Crowds: shops, cafés, pubs... weighted by how many people they bring (an office or a plumber's
+    # registered address brings none), and pedestrianised streets and squares.
+    places = f["places_w"] if "places_w" in f else f["places_n"]
+    ped = win_mean(((flags & legal.FLAG_CROWDS) > 0).astype("float64"), r)
     if p.key == "freestyle5":
         c["flow"] = ramp(win_max(f["line5"], r), 5, 13)  # (runs got longer when links could bend, and skim wood edges)
         c["gaps"] = sat(win_sum(f["gq5"], r), 20)
@@ -226,10 +258,11 @@ def components(f: dict[str, np.ndarray], p: Profile, legal_only: bool = True) ->
         c["bridge"] = near(f.get("dist_bridge_fly", f["dist_bridge"]), 20, 250)  # not one still carrying trains
         c["beach"] = near(f["dist_beach"], 0, 200)
         c["public"] = ramp(win_mean(np.maximum(f["public_frac"], f["beach_frac"]), r), 0.1, 0.5)
-        c["busy"] = sat(win_sum(f["places_n"], r + 1), 3) * 0.6 + sat(win_sum(f["path_frac"], r), 1.5) * 0.4
+        c["busy"] = 0.75 * sat(win_sum(places, r + 1), 5) + 0.25 * ramp(ped, 0.0, 0.3)
         c["wet"] = wet
         c["farm"] = ramp(win_mean(f["farm_frac"], r), 0.3, 0.9)
-        c["road"] = share(f["dist_road_busy"], 30, 120)
+        c["road"] = 0.5 * win_mean(near(f["dist_road_busy"], 30, 120), r)
+        c["road_core"] = near(f["dist_road_busy"], 30, 90)
     elif p.key == "cine5":
         # a river or the sea in shot, and how much of it: a big river or the sea fills the frame, a burn doesn't
         c["water"] = (0.6 * near(win_min(f["dist_water"], r), 30, 300)
@@ -245,7 +278,7 @@ def components(f: dict[str, np.ndarray], p: Profile, legal_only: bool = True) ->
         c["bando"] = near(f["dist_bando"], 40, 400)
         # a beach by the sea (a river's shingle isn't the coast), or the sea itself
         c["coast"] = np.maximum(near(f["dist_beach"], 0, 300) * near(f["dist_sea"], 300, 1000), near(f["dist_sea"], 50, 500))
-        c["busy"] = sat(win_sum(f["places_n"], r + 1), 4) * 0.6 + sat(win_sum(f["path_frac"], r), 2.5) * 0.4
+        c["busy"] = 0.75 * sat(win_sum(places, r + 1), 6) + 0.25 * ramp(ped, 0.0, 0.3)
         c["wet"] = wet
         # filming from the air, a main road beside the subject only matters as far as it fills the spot
         c["road"] = win_mean(near(f["dist_road_busy"], 30, 120), r)
@@ -269,16 +302,65 @@ def components(f: dict[str, np.ndarray], p: Profile, legal_only: bool = True) ->
         c["relief"] = ramp(win_max(f["relief_250"], r), 8, 40)
         c["bando"] = near(win_min(f["dist_bando"], r), 40, 200)
         c["public"] = ramp(win_mean(f["public_frac"], r), 0.1, 0.5)
-        c["busy"] = sat(win_sum(f["places_n"], r + 1), 6) * 0.7 + sat(win_sum(f["road_frac"], r), 2) * 0.3
+        c["busy"] = sat(win_sum(places, r + 1), 8) * 0.7 + sat(win_sum(f["road_frac"], r), 2) * 0.3
         c["crowds"] = ((win_or(flags, r) & legal.FLAG_CROWDS) > 0).astype("float64")
         c["wet"] = ramp(f["water_frac"], 0.5, 0.9)
     return c
 
 
+def rule_total(p: Profile) -> float:
+    """What a perfect cell scores before normalising: the flight terms' weights plus the subjects' budget."""
+    add = sum(w for k, w in p.weights.items() if w > 0 and k not in p.subjects)
+    return add + (p.subject_weight if p.subjects else 0.0)
+
+
+def rule_parts(c: dict, p: Profile) -> dict[str, np.ndarray]:
+    """The rule score taken apart, one term per weight, in the same units: rule_score is their sum / rule_total.
+
+    - Flight terms (flow, space, relief...) and penalties add, weight x component; the obstacles the best
+      line already flies through (Profile.flow_overlap) count only the part it doesn't explain.
+    - Subjects don't add: their combined strength is 1 - prod(1 - a_k c_k) (noisy-OR, a_k = weight over the
+      strongest subject's), worth subject_weight, shared out between them by a_k c_k. One brilliant bando
+      is worth as much as a bando, a bridge and a beach together.
+    - Caps: something at the very middle (a power line, a main road) takes a share of all the good points,
+      booked against that component's own term, so `why` shows it as one big minus."""
+    a = {k: np.asarray(v, dtype="float64") for k, v in c.items()}
+    flow = a.get("flow", 0.0)
+    out: dict[str, np.ndarray] = {}
+    for k, w in p.weights.items():
+        if k in p.subjects:
+            continue
+        v = a[k]
+        if w > 0 and k in p.flow_overlap:
+            v = v * (1 - p.flow_overlap[k] * flow)
+        out[k] = w * v
+    if p.subjects:
+        top = max(p.weights[k] for k in p.subjects)
+        strength = {k: (p.weights[k] / top) * np.clip(a[k], 0, 1) for k in p.subjects}
+        miss = np.ones(np.broadcast(*strength.values()).shape)
+        for v in strength.values():
+            miss = miss * (1 - v)
+        tot = sum(strength.values())
+        share = np.where(tot > 0, p.subject_weight * (1 - miss) / np.where(tot > 0, tot, 1), 0.0)
+        for k, v in strength.items():
+            out[k] = share * v
+    if p.caps:
+        good = sum(v for k, v in out.items() if p.weights.get(k, 0) > 0)
+        keep = {k: 1 - cut * np.clip(a.get(k, 0.0), 0, 1) for k, cut in p.caps.items()}
+        f = 1.0
+        for v in keep.values():
+            f = f * v
+        logs = {k: np.log(np.maximum(v, 1e-9)) for k, v in keep.items()}
+        lsum = sum(logs.values())
+        for k in p.caps:
+            book = k.removesuffix("_core")  # hazard_core is booked against hazard
+            lost = np.where(lsum < 0, (f - 1) * good * logs[k] / np.where(lsum < 0, lsum, -1), 0.0)
+            out[book] = out.get(book, 0.0) + lost
+    return out
+
+
 def rule_score(c: dict[str, np.ndarray], p: Profile) -> np.ndarray:
-    pos = sum(w for w in p.weights.values() if w > 0)
-    s = sum(p.weights[k] * c[k] for k in p.weights)
-    return np.clip(s / pos, 0, 1)
+    return np.clip(sum(rule_parts(c, p).values()) / rule_total(p), 0, 1)
 
 
 def similarity(c: dict[str, np.ndarray], p: Profile, groups, valid: np.ndarray) -> np.ndarray | None:

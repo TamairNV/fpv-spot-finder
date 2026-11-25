@@ -132,8 +132,8 @@ def grade(region: Region, known: list[KnownSpot] | None = None) -> list[dict]:
             rank = min(near)[0] if near else None
             park = any(math.hypot(*(np.subtract(export.cell_center(region, *s), (x, y)))) <= reach
                        for s in res["park_spots"])
-            pos = sum(w for w in p.weights.values() if w > 0)
-            contrib = {k: float(p.weights[k] * res["comps"][k][r, c] / pos) for k in p.weights}
+            parts = scoring.rule_parts({k: v[r, c] for k, v in res["comps"].items()}, p)
+            contrib = {k: float(v) / scoring.rule_total(p) for k, v in parts.items()}
             rows.append(dict(
                 spot=spot.name, profile=key, kinds=list(spot.kinds), source=spot.source,
                 status="found" if rank and rank <= TOP else "listed" if rank else "park" if park else "missed",

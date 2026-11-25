@@ -861,3 +861,54 @@ def test_owner_of_picks_nearest_centre_of_boxes_holding_the_point():
     assert owner_of(regions, 1.9, 1) == 1  # in both boxes, nearer b's middle
     assert owner_of(regions, 3, 1) == 1
     assert owner_of(regions, 5, 1) is None
+
+
+def _comps(p, v=0.0, **kw):
+    out = {k: np.array(v) for k in p.weights}
+    out.update(hazard_core=np.array(0.0), road_core=np.array(0.0))
+    out.update({k: np.array(x) for k, x in kw.items()})
+    return out
+
+
+def test_one_great_subject_beats_several_middling_ones():
+    p = scoring.PROFILES["freestyle5"]
+    base = dict(flow=0.5, space=0.5, public=0.5)
+    great_bando = scoring.rule_score(_comps(p, **base, bando=1.0), p)
+    bits = scoring.rule_score(_comps(p, **base, bando=0.5, bridge=0.5, beach=0.5), p)
+    assert great_bando > bits
+    # ...and a second subject on top of a perfect one adds nothing: subjects don't stack
+    assert abs(float(scoring.rule_score(_comps(p, **base, bando=1.0, bridge=1.0), p)) - float(great_bando)) < 1e-9
+    # cine5: the Angel (hero + landmark) isn't counted twice for being one icon
+    c5 = scoring.PROFILES["cine5"]
+    angel = scoring.rule_score(_comps(c5, hero=1.0, landmark=1.0), c5)
+    assert float(angel) * scoring.rule_total(c5) <= c5.subject_weight + 1e-9
+
+
+def test_power_line_through_the_middle_caps_the_score():
+    p = scoring.PROFILES["freestyle5"]
+    good = dict(flow=0.8, space=0.8, public=0.8, relief=0.8, bando=1.0)
+    clean = float(scoring.rule_score(_comps(p, **good), p))
+    middle = float(scoring.rule_score(_comps(p, **good, hazard=0.5, hazard_core=1.0), p))
+    corner = float(scoring.rule_score(_comps(p, **good, hazard=0.15), p))
+    assert middle <= 0.45 * clean
+    assert 0.9 * clean < corner < clean
+    # why() books the cap against hazard, and the parts still add up to the score
+    parts = scoring.rule_parts(_comps(p, **good, hazard=0.5, hazard_core=1.0), p)
+    assert min(parts, key=lambda k: parts[k]) == "hazard"
+    assert abs(sum(float(v) for v in parts.values()) / scoring.rule_total(p) - middle) < 1e-9
+
+
+def test_the_line_and_its_obstacles_are_not_counted_twice():
+    p = scoring.PROFILES["freestyle5"]
+    gain = lambda flow: float(scoring.rule_score(_comps(p, flow=flow, gaps=1.0, lone=1.0, edges=1.0), p)
+                              - scoring.rule_score(_comps(p, flow=flow), p))
+    # gaps, orbits and skims add less once the line already flies through them
+    assert gain(1.0) < 0.65 * gain(0.0)
+
+
+def test_busy_counts_cafes_not_offices():
+    from spotfinder import context
+
+    assert context.place_weight("cafe") == 1.0 and context.place_weight("fashion_and_apparel_store") == 1.0
+    assert context.place_weight("home_service") < 0.5 and context.place_weight("storage_facility") < 0.5
+    assert context.place_weight("cafe", 0.2) < context.place_weight("cafe", 0.9)
