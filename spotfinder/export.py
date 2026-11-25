@@ -928,7 +928,8 @@ def _gpx(feats: list[dict], title: str) -> str:
 
 
 def _drivers(comp_vals: dict[str, float], profile: scoring.Profile) -> list[str]:
-    pos = [(k, comp_vals[k] * w) for k, w in profile.weights.items() if w > 0 and k in scoring.COMPONENT_TEXT]
+    parts = scoring.rule_parts(comp_vals, profile)
+    pos = [(k, float(v)) for k, v in parts.items() if profile.weights.get(k, 0) > 0 and k in scoring.COMPONENT_TEXT]
     pos.sort(key=lambda kv: -kv[1])
     return [scoring.COMPONENT_TEXT[k] for k, v in pos[:3] if v > 0.02]
 
@@ -980,8 +981,8 @@ def _why_text(k: str, key: str, s: dict) -> str:
         if s["sunset_deg"] <= s["sunrise_deg"]
         else f"Looks down on the sunrise: the skyline east is {-s['sunrise_deg']:.0f}° below you",
         "public": "Public open space to fly from",
-        "busy": f"Busy: {s['places']} shops, cafés and the like nearby, plus paths" if s["places"]
-        else "Busy footpaths: expect walkers",
+        "busy": f"Busy: {s['places']} shops, cafés and the like nearby" if s["places"]
+        else "Pedestrian streets or squares nearby: expect people",
         "hazard": f"Power line, mast or crane {away(s['hazard_m'])}",
         "permission": "Land that needs the owner's permission",
         "wet": "Mostly water",
@@ -995,13 +996,13 @@ def _why_text(k: str, key: str, s: dict) -> str:
 
 def why(comp_vals: dict[str, float], profile: scoring.Profile, stats: dict, res: dict, r: int, c: int) -> list[dict]:
     """The score taken apart: points (out of 100) per reason, biggest first, penalties last.
-    The rule part is 1 - TASTE of the score when there are seed spots (all of it without), shared out by weight."""
-    pos = sum(w for w in profile.weights.values() if w > 0)
+    The rule part is 1 - TASTE of the score when there are seed spots (all of it without), shared out as
+    scoring.rule_parts does: subjects share one budget, and a cap at the middle shows as one big minus."""
     has_taste = res["sim"] is not None
-    scale = 100 * (1 - scoring.TASTE if has_taste else 1.0) / (pos * max(res["top"], 1e-6))
+    scale = 100 * (1 - scoring.TASTE if has_taste else 1.0) / (scoring.rule_total(profile) * max(res["top"], 1e-6))
     out = []
-    for k, w in profile.weights.items():
-        pts = scale * w * comp_vals.get(k, 0.0)
+    for k, part in scoring.rule_parts(comp_vals, profile).items():
+        pts = scale * float(part)
         if abs(pts) >= 0.5:
             out.append({"key": k, "text": _why_text(k, profile.key, stats), "pts": round(pts, 1)})
     if has_taste:
@@ -1282,6 +1283,9 @@ def write_all(region: Region, cells: dict, results: dict, meta: dict, seeds: lis
                     "gaps_all": int(ws("gaps_all")), "west_edge_m": int(ws("edge_w_m")), "treeline_m": int(ws("treeline_m")),
                     "open_r_m": int(wmax("open_r_m")), "sunset_deg": round(wmin("sunset_horizon"), 1),
                     "sunrise_deg": round(wmin("sunrise_horizon"), 1),
+                    # exposure hint, not scored: how far the middle sits above the ground within 300 m (+ on a
+                    # hilltop or ridge, in the wind; - in a dip or valley, sheltered)
+                    "exposure_m": round(float(cells["tpi_600"][r, c]), 1) if "tpi_600" in cells else None,
                     "access_m": int(wmin("dist_access")), "road_busy_m": int(wmin("dist_road_busy")),
                     "beach_m": int(min(wmin("dist_beach"), 99999)), "sea_m": int(min(wmin("dist_sea"), 99999)),
                     "landmark_m": int(wmin("dist_landmark")),

@@ -54,6 +54,25 @@ PUBLIC_LEISURE = {"park", "common", "recreation_ground", "nature_reserve", "dog_
 PUBLIC_LANDUSE = {"recreation_ground", "village_green"}
 FARM_LANDUSE = {"farmland", "farmyard", "orchard", "greenhouse_horticulture", "plant_nursery", "allotments"}
 HAZARD_MAN_MADE = {"mast", "communications_tower", "crane"}
+# Places that bring people to a spot (Overture basic_category), for busy: somewhere to eat, drink, shop, watch
+# or play. Anything else (an office, a plumber's or a hairdresser's registered at a house, a garage) counts
+# PLACE_QUIET_W as much.
+PLACE_CROWD_WORDS = {"restaurant", "bar", "cafe", "coffee", "eatery", "food", "pub", "store", "shop", "shopping",
+                     "market", "attraction", "museum", "gallery", "zoo", "stadium", "arena", "venue", "entertainment",
+                     "cinema", "theatre", "theater", "hotel", "lodging", "sport", "gym", "fitness", "playground",
+                     "beach", "historic", "tourist", "landmark", "school", "college", "university", "worship",
+                     "community", "leisure", "amusement", "swimming", "event"}  # words of the category name
+PLACE_QUIET_W = 0.25
+
+
+def place_weight(category, confidence=None) -> float:
+    """How much one Overture place says "people about": 1 for a café, pub or shop, PLACE_QUIET_W for an
+    office or a trade, and less again when Overture isn't sure the place is real."""
+    cat = str(category or "")
+    w = 1.0 if PLACE_CROWD_WORDS & set(cat.split("_")) else PLACE_QUIET_W
+    if confidence is not None and np.isfinite(confidence):
+        w *= float(np.clip(confidence, 0.3, 1.0))
+    return w
 
 
 def is_public(t: dict) -> bool:
@@ -279,6 +298,10 @@ def context_features(region: Region) -> dict[str, np.ndarray]:
     places = overture.load_layer(region, "places")
     places = places[places["operating_status"].fillna("open") != "permanently_closed"]
     out["places_n"] = _counts(places.geometry, region)
+    cat = places["basic_category"] if "basic_category" in places else places.get("category", pd.Series(None, index=places.index))
+    conf = places["confidence"] if "confidence" in places else pd.Series(np.nan, index=places.index)
+    out["places_w"] = _counts(places.geometry, region,
+                              np.array([place_weight(k, v) for k, v in zip(cat, conf)], dtype="float32"))
     b = overture.load_layer(region, "buildings")
     out["bld_n"] = _counts(b.geometry.centroid, region)
     return out
@@ -331,17 +354,19 @@ def _bridge_spans(region: Region, segs: gpd.GeoDataFrame) -> gpd.GeoSeries:
     return gpd.GeoSeries(pieces, crs=segs.crs)
 
 
-def _counts(points: gpd.GeoSeries, region: Region) -> np.ndarray:
+def _counts(points: gpd.GeoSeries, region: Region, weights: np.ndarray | None = None) -> np.ndarray:
     xmin, ymin, xmax, ymax = region.bbox
     n = int((xmax - xmin) / CELL)
     m = int((ymax - ymin) / CELL)
-    pts = points[~points.is_empty]
+    ok = ~points.is_empty.to_numpy()
+    pts = points[ok]
+    wts = np.ones(len(pts), dtype="float32") if weights is None else np.asarray(weights, dtype="float32")[ok]
     xs, ys = pts.x.to_numpy(), pts.y.to_numpy()
     keep = (xs >= xmin) & (xs < xmax) & (ys > ymin) & (ys <= ymax)
     c = ((xs[keep] - xmin) // CELL).astype(int)
     r = ((ymax - ys[keep]) // CELL).astype(int)
     out = np.zeros((m, n), dtype="float32")
-    np.add.at(out, (np.clip(r, 0, m - 1), np.clip(c, 0, n - 1)), 1)
+    np.add.at(out, (np.clip(r, 0, m - 1), np.clip(c, 0, n - 1)), wts[keep])
     return out
 
 
