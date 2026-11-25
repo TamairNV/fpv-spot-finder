@@ -22,8 +22,10 @@ SCORING_VERSION = 2
 TASTE = 0.4       # most of the final score that is "like your seed spots and ratings"; the rest is the rules...
 TASTE_MIN = 0.15  # ...with seed spots alone it's this much, rising to TASTE once a profile has TASTE_FULL_AT ratings
 TASTE_FULL_AT = 10
-SIM_SIGMA = 0.25  # style distance (RMS over the 0..1 style components) at which taste has fallen to ~60%
-MIN_LIST = 0.5    # a spot needs at least this final score (0..1) to be listed: a dull region lists few
+SIM_SIGMA = 0.18  # style distance (RMS over the 0..1 style components) at which taste has fallen to ~60%:
+                  # in Newcastle that leaves the median cell 0.05-0.14 and the top 1% 0.6-0.87
+MIN_LIST = 0.4    # a spot needs at least this final score (0..1) to be listed: a dull region lists few
+                  # (Newcastle, the reference, still fills all 250 per drone at 0.4; at 0.5 cine5 only listed 127)
 INSTITUTION_MAX = 0.25  # a cell this much school, hospital or prison ground is never a spot or a take-off
 ANCHOR_REACH = 0.85   # a spot's pin moves onto a viaduct, landmark... up to this much of the spacing away
 ANCHOR_MARGIN = 0.06  # ...if it scores at most this much less there

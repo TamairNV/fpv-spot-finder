@@ -316,9 +316,9 @@ change.
    (taste: 15% with seeds alone, up to 40% with 10+ ratings for that drone). Similarity is measured
    on the 0..1 style components with a fixed width (`SIM_SIGMA`), the same in every region: a cell
    just like a seed gets 1, a typical cell next to nothing, so taste lifts the places that look like
-   your spots rather than half the map. A spot needs a final score of at least 50 to be listed (up to
+   your spots rather than half the map. A spot needs a final score of at least 40 to be listed (up to
    250 per drone), so a dull region lists fewer, and the heat layer shows the same absolute score as
-   the cards (coloured from 50), not each region's own percentile. For the 5",
+   the cards (coloured from 40), not each region's own percentile. For the 5",
    public land (parks, commons, country parks, beaches), bridges and viaducts, and bandos most of all
    weigh in, and public land is part of the taste match too: without it the taste part filled the top
    with private fields that happen to look like the Town Moor. Height to dive (tall trees or walls, a

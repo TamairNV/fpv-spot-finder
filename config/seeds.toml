@@ -28,9 +28,9 @@ note = "Whoop lines around modern buildings, plazas and gaps at Newcastle Helix.
 
 # cine5 seeds: coordinates and radii copied from config/known_spots.toml (2026-11-25), picked as places
 # a 5" cine can fly from open ground that isn't National Trust / English Heritage land, and spanning
-# the styles: coast and a landmark, a viaduct over a river, a bridge over a river, a pier and a town beach. (Marsden and Souter
+# the styles: coast and a landmark, a viaduct over a river, a bridge over a river, a pier and a town beach, a sculpture on a mound. (Marsden and Souter
 # were left out: the Leas is National Trust.)
-# (These four now grade themselves in `eval`; judge taste by the other cine5 known spots.)
+# (These five now grade themselves in `eval`; judge taste by the other cine5 known spots.)
 
 [[seed]]
 name = "St Mary's Lighthouse and island"
@@ -63,3 +63,11 @@ lat = 54.92645
 lon = -1.36443
 radius_m = 200
 note = "Long pier with a lighthouse, sandy beach and Roker cliff park, from known_spots.toml."
+
+[[seed]]
+name = "Angel of the North"
+profile = "cine5"
+lat = 54.91412
+lon = -1.58952
+radius_m = 120
+note = "20 m steel sculpture on a mound, the classic orbit-and-reveal, from known_spots.toml. The one inland hero-on-a-hill seed, so taste doesn't only favour coast and rivers."
