@@ -43,8 +43,11 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("--country", default="england", choices=["england", "wales", "scotland"])
             p.add_argument("--index", help="a saved copy of Geofabrik's index-v1.json (default: download it)")
         if name == "queue":
-            p.add_argument("--lidar", default="all", choices=["all", "built", "none"],
-                           help="LiDAR for every 1 km square, only built-up ones (much faster), or none")
+            p.add_argument("--lidar", default="all", choices=["all", "built", "built+top", "none"],
+                           help="LiDAR for every 1 km square, only built-up ones (much faster), built-up ones "
+                                "plus the squares under the best spots of a first pass (built+top), or none")
+            p.add_argument("--lidar-top", type=int, default=50,
+                           help="built+top: spots per profile whose 1 km squares get LiDAR in the second pass")
             p.add_argument("--save-to", type=Path, help="copy each finished region's data here and free local disk")
             p.add_argument("--redo", action="store_true", help="redo regions that are already done")
             p.add_argument("--skip", default="", help="comma-separated regions to leave out (e.g. done elsewhere)")
@@ -59,6 +62,8 @@ def main(argv: list[str] | None = None) -> None:
         if name == "lidar":
             p.add_argument("--top", type=int, default=0,
                            help="only fetch the 1 km squares under the best N spots per profile (0 = whole region)")
+            p.add_argument("--built", action="store_true",
+                           help="fetch the built-up 1 km squares (with --top N, those plus the squares under the spots)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.cmd == "grid":
@@ -87,7 +92,8 @@ def main(argv: list[str] | None = None) -> None:
             i, n = (int(v) for v in args.shard.split("/"))
             regions = regions[i::n]
         queue.run(regions, lidar=args.lidar, save_to=args.save_to, redo=args.redo,
-                  workers=args.workers, fetch_ahead=args.fetch_ahead, lidar_workers=args.lidar_workers)
+                  workers=args.workers, fetch_ahead=args.fetch_ahead, lidar_workers=args.lidar_workers,
+                  lidar_top=args.lidar_top)
         return
     for region in regions:
         t0 = time.time()
@@ -102,7 +108,7 @@ def _run(args, region) -> None:
     if args.cmd == "lidar":
         from .sources import lidar_wcs
 
-        lidar_wcs.fetch_region(region, workers=min(args.workers, 6), top=args.top)
+        lidar_wcs.fetch_region(region, workers=min(args.workers, 6), top=args.top, built=args.built)
     if args.cmd in ("prepare", "run"):
         pipeline.prepare(region)
     if args.cmd in ("features", "run"):

@@ -1,6 +1,6 @@
 """Work through many regions unattended, resumably.
 
-    python -m spotfinder queue --region all --lidar built --save-to /mnt/somewhere
+    python -m spotfinder queue --region all --lidar built+top --save-to /mnt/somewhere
 
 Per region: prepare -> LiDAR -> features -> score, then a done.json marker in
 data/out/<region>/ so a rerun skips it. Fetching (network, the bottleneck: LiDAR
@@ -8,6 +8,11 @@ is ~0.9 s per request) runs `fetch_ahead` regions at a time alongside the featur
 (CPU, all `workers`) of the current one. With --save-to, each
 finished region's LiDAR rasters and caches are copied there and the local
 1 km LiDAR squares deleted, so disk use stays at about one region.
+
+--lidar built+top: built-up squares first; after the first score, the squares
+under each profile's best `lidar_top` spots (fields, lone trees, wood edges out
+in the country, scored on the canopy model) are fetched too, just those tiles'
+height features recomputed, and the region scored again (top_up_pass).
 """
 
 from __future__ import annotations
@@ -35,11 +40,27 @@ def done_path(region: Region) -> Path:
     return region.out_dir / "done.json"
 
 
+LIDAR_MODES = ("all", "built", "built+top", "none")
+LIDAR_TOP = 50  # built+top: spots per profile whose squares get LiDAR in the second pass
+
+
 def fetch(region: Region, lidar: str, lidar_workers: int = 6) -> None:
-    """The network-bound part: map data, then LiDAR (all / built-up squares only / none)."""
+    """The network-bound part: map data, then LiDAR (all / built-up squares only / none). built+top fetches
+    the built-up squares here and the ones under the best spots after the first score (top_up_pass)."""
     pipeline.prepare(region)
     if lidar != "none":
-        lidar_wcs.fetch_region(region, workers=lidar_workers, built=lidar == "built")
+        lidar_wcs.fetch_region(region, workers=lidar_workers, built=lidar in ("built", "built+top"))
+
+
+def top_up_pass(region: Region, top: int = LIDAR_TOP, workers: int = 4, lidar_workers: int = 6) -> int:
+    """built+top's second pass, after a first score: LiDAR for the squares under the best `top` spots of each
+    profile, their height features recomputed, and the region scored again. Returns how many squares got
+    LiDAR (0: nothing new, and no rescore)."""
+    new = lidar_wcs.top_up(region, top, workers=lidar_workers)
+    if new:
+        pipeline.update_height_tiles(region, new, workers=workers)
+        pipeline.score_and_export(region)
+    return len(new)
 
 
 def save(region: Region, dest: Path) -> None:
@@ -59,7 +80,8 @@ def save(region: Region, dest: Path) -> None:
 
 
 def run(regions: list[Region], lidar: str = "all", save_to: Path | None = None, redo: bool = False,
-        workers: int = 4, fetch_ahead: int = 1, lidar_workers: int = 6, retry: bool = True) -> None:
+        workers: int = 4, fetch_ahead: int = 1, lidar_workers: int = 6, retry: bool = True,
+        lidar_top: int = LIDAR_TOP) -> None:
     todo = [r for r in regions if redo or not done_path(r).exists()]
     log.info("queue: %d regions to do, %d already done", len(todo), len(regions) - len(todo))
     if not todo:
@@ -78,6 +100,8 @@ def run(regions: list[Region], lidar: str = "all", save_to: Path | None = None, 
                 fut.result()
                 pipeline.compute_cells(region, workers=workers)
                 pipeline.score_and_export(region)
+                if lidar == "built+top":
+                    top_up_pass(region, lidar_top, workers, lidar_workers)
             except Exception:
                 log.exception("%s: failed, skipping it", region.key)
                 failed.append(region)
@@ -91,7 +115,7 @@ def run(regions: list[Region], lidar: str = "all", save_to: Path | None = None, 
     if failed and retry:
         # Failures so far have all been dropped downloads, so one more go usually clears them.
         log.info("queue: retrying %d failed regions: %s", len(failed), [r.key for r in failed])
-        run(failed, lidar, save_to, redo, workers, fetch_ahead, lidar_workers, retry=False)
+        run(failed, lidar, save_to, redo, workers, fetch_ahead, lidar_workers, retry=False, lidar_top=lidar_top)
 
 
 def run_jobs(argv: list[str], jobs: int) -> None:

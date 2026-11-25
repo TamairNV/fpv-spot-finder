@@ -60,8 +60,62 @@ class HeightReader:
             if "porosity" in lp:
                 self.ds["porosity"] = rasterio.open(lp["porosity"])
 
+        # Neighbouring regions' rasters, for the margin of a tile on the region's edge (seams.py): opened
+        # on first use, (region, {key: dataset or None}).
+        self._nbs = None
+        self._use_lidar = use_lidar
+
+    _FILES = {"chm": "chm_1m.tif", "bld": "bld_dm_1m.tif", "water": "water_1m.tif", "ways": "ways_1m.tif",
+              "land": "land_1m.tif"}
+
+    def _neighbour_ds(self, nb: Region, cache: dict, key: str):
+        if key not in cache:
+            from . import config
+
+            if not (config.DATA_DIR / "cache" / nb.key).is_dir():  # never computed here (and don't create it)
+                cache[key] = None
+            elif key in ("ndsm", "porosity"):
+                lp = lidar_paths(nb) if self._use_lidar else None
+                path = lp.get(key) if lp else None
+            else:
+                path = nb.cache_dir / self._FILES[key]
+            cache[key] = rasterio.open(path) if path is not None and path.exists() else None
+        return cache[key]
+
     def _read(self, key: str, win: Window, fill) -> np.ndarray:
-        return self.ds[key].read(1, window=win, boundless=True, fill_value=fill)
+        a = self.ds[key].read(1, window=win, boundless=True, fill_value=fill)
+        xmin, ymin, xmax, ymax = self.region.bbox
+        c0, r0 = int(win.col_off), int(win.row_off)
+        c1, r1 = c0 + int(win.width), r0 + int(win.height)
+        if c0 >= 0 and r0 >= 0 and c1 <= xmax - xmin and r1 <= ymax - ymin:
+            return a
+        # A tile on the region's edge: its margin reaches over the seam, so read that from whichever
+        # neighbouring regions have their rasters here, instead of leaving it empty.
+        if self._nbs is None:
+            from .config import load_regions
+
+            pad = 200
+            self._nbs = [(r, {}) for r in load_regions().values()
+                         if r.key != self.region.key and r.bbox[0] < xmax + pad and r.bbox[2] > xmin - pad
+                         and r.bbox[1] < ymax + pad and r.bbox[3] > ymin - pad]
+        cols = np.arange(c0, c1)
+        rows = np.arange(r0, r1)
+        outside = ~(((rows >= 0) & (rows < ymax - ymin))[:, None] & ((cols >= 0) & (cols < xmax - xmin))[None, :])
+        for nb, cache in self._nbs:
+            if not outside.any():
+                break
+            ds = self._neighbour_ds(nb, cache, key)
+            if ds is None:
+                continue
+            dc, dr = nb.bbox[0] - xmin, ymax - nb.bbox[3]  # the neighbour's top-left in our pixels
+            inside_nb = (((rows >= dr) & (rows < dr + nb.height))[:, None]
+                         & ((cols >= dc) & (cols < dc + nb.width))[None, :])
+            take = outside & inside_nb
+            if take.any():
+                b = ds.read(1, window=Window(c0 - dc, r0 - dr, win.width, win.height), boundless=True, fill_value=fill)
+                a = np.where(take, b, a)
+                outside &= ~take
+        return a
 
     def tile(self, x0: int, y0: int, size: int, margin: int) -> Tile:
         """Tile whose core is [x0, x0+size) x [y0, y0+size) in BNG, padded by `margin` metres."""

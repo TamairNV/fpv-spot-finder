@@ -9,9 +9,10 @@ import logging
 import time
 
 import numpy as np
+import pandas as pd
 from scipy import ndimage
 
-from . import basemap, context, derived, export, features, legal, parks, rasterize, scoring
+from . import basemap, context, derived, export, features, legal, parks, rasterize, scoring, seams
 from .config import CONFIG_DIR, Region, load_regions, load_seeds
 from .heights import lidar_paths
 from .sources import canopy, osm, overture, terrain
@@ -59,6 +60,53 @@ def compute_cells(region: Region, use_lidar: bool = True, workers: int = 4) -> d
     }
     (out / "cells_meta.json").write_text(json.dumps(meta, indent=2))
     export.save_legal_grids(region, g)
+    return cells
+
+
+def update_height_tiles(region: Region, tiles: list[tuple[int, int]], use_lidar: bool = True,
+                        workers: int = 4) -> dict[str, np.ndarray]:
+    """Recompute the height features of just these 1 km squares (south-west corners, e.g. ones that have
+    just got LiDAR from lidar_wcs.top_up) and patch them into cells.npz, gaps and lone trees; then the
+    map-context and terrain features, which read the LiDAR too (bridge decks, the DTM). Much quicker than
+    `features` for the few hundred squares under the best spots."""
+    if not tiles:
+        return load_cells(region)
+    cells = load_cells(region)
+    out = region.out_dir
+    t0 = time.time()
+    new, gaps, lone = features.run(region, workers=workers, use_lidar=use_lidar, only=set(tiles))
+    log.info("height features for %d squares in %.0fs", len(tiles), time.time() - t0)
+    xmin, _, _, ymax = region.bbox
+    per = features.TILE // features.CELL
+    for x0, y0 in tiles:
+        r0, c0 = (ymax - (y0 + features.TILE)) // features.CELL, (x0 - xmin) // features.CELL
+        sl = (slice(r0, r0 + per), slice(c0, c0 + per))
+        for k in features.CELL_FEATURES:
+            cells[k][sl] = new[k][sl]
+
+    def patch(path, fresh):
+        old = pd.read_parquet(path) if path.exists() else fresh.iloc[:0]
+        if len(old) and "x" in old:
+            gone = np.zeros(len(old), bool)
+            for x0, y0 in tiles:
+                gone |= ((old["x"] >= x0) & (old["x"] < x0 + features.TILE) & (old["y"] >= y0)
+                         & (old["y"] < y0 + features.TILE)).to_numpy()
+            old = old[~gone]
+        both = [d for d in (old, fresh) if len(d)]
+        (pd.concat(both, ignore_index=True) if both else fresh).to_parquet(path)
+
+    patch(out / "gaps.parquet", gaps)
+    patch(out / "lone.parquet", lone)
+    cells.update(context.context_features(region))
+    dtm, dtm_src = context.load_dtm(region)
+    cells.update(context.terrain_features(dtm))
+    np.savez_compressed(out / "cells.npz", **cells)
+    meta_path = out / "cells_meta.json"
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    meta["lidar_coverage"] = float(cells["lidar_frac"].mean())
+    meta["terrain"] = dtm_src
+    meta["lidar_top_up"] = len(tiles)
+    meta_path.write_text(json.dumps(meta, indent=2))
     return cells
 
 
@@ -113,13 +161,37 @@ def _inside(region: Region, seed, shape) -> list | None:
     return cells if all(0 <= r < shape[0] and 0 <= c < shape[1] for r, c in cells) else None
 
 
+def scoring_cells(region: Region) -> tuple[dict[str, np.ndarray], tuple[slice, slice]]:
+    """The region's cells plus derived features, over its box and a halo of the neighbouring regions'
+    cells (seams.with_halo), so window scores near the edge see what's over the seam. Returns (cells with
+    halo, the slices of the region's own box)."""
+    base = load_cells(region)
+    base.update(derived.gap_quality(region, base["gaps"].shape))
+    cells, core = seams.with_halo(region, base, extra=derived.gap_quality)
+    return derived.add_derived(cells, region), core
+
+
+def land_cells(cells: dict[str, np.ndarray]) -> np.ndarray:
+    return ((cells["water_frac"] - cells["beach_frac"]) < 0.6) & (cells["elev"] > -2)  # a beach is land
+
+
+def region_components(cells_h: dict, core, cells: dict, profile, legal_only: bool, valid) -> dict[str, np.ndarray]:
+    """Component scores for the region's own box, worked out with the halo round it, then the obstacle
+    detail shrunk where there's little LiDAR (scoring.lidar_confidence)."""
+    c = seams.crop(scoring.components(cells_h, profile, legal_only=legal_only), core)
+    return scoring.lidar_confidence(c, cells, profile, valid)
+
+
 @functools.cache
 def _region_style(key: str, profile_key: str) -> tuple[dict, tuple[int, int]] | None:
-    """Another region's style features for a profile, if it has been through `features`."""
+    """Another region's style features for a profile, if it has been through `features`. (No halo: a seed
+    sits well inside a region; this keeps loading every region cheap.)"""
     other = load_regions()[key]
     if not (other.out_dir / "cells.npz").exists():
         return None
-    style = scoring.components(derived.add_derived(load_cells(other), other), scoring.PROFILES[profile_key], legal_only=False)
+    cells = derived.add_derived(load_cells(other), other)
+    full = (slice(None), slice(None))
+    style = region_components(cells, full, cells, scoring.PROFILES[profile_key], False, land_cells(cells))
     return style, next(iter(style.values())).shape
 
 
@@ -189,13 +261,17 @@ def score_and_export(region: Region, n_spots: int = 250, previews: int = 100_000
     the app lists potential places and says which rules they meet. No-fly zones, MOD land and danger areas
     stay out either way. strict=True only lists spots each drone may fly under its Open subcategory."""
     rasterize.build_land_raster(region)  # the lines keep off its homes, car parks and school grounds
-    cells = derived.add_derived(load_cells(region), region)
+    # Window scores are worked out with the neighbouring regions' cells round the box, then cropped to it.
+    cells_h, core = scoring_cells(region)
+    cells = seams.crop(cells_h, core)
     meta = json.loads((region.out_dir / "cells_meta.json").read_text())
     seeds = load_seeds()
     results = {}
-    land = ((cells["water_frac"] - cells["beach_frac"]) < 0.6) & (cells["elev"] > -2)  # a beach is land
+    land = land_cells(cells)
     rated = load_ratings(region)
     H, W = land.shape
+    # Each place is one region's: no spots where an overlapping region that's been computed owns the ground.
+    mine = seams.owned(region, (H, W))
 
     def _near(rc):  # a rated spot's own cell and its neighbours
         r, c = rc
@@ -208,19 +284,21 @@ def score_and_export(region: Region, n_spots: int = 250, previews: int = 100_000
     meta["ratings_other_regions"] = {k: {"up": len(u), "down": len(d)} for k, (u, d) in foreign.items()}
     meta["legal_mode"] = "strict" if strict else "label"
     for key, profile in scoring.PROFILES.items():
-        style = scoring.components(cells, profile, legal_only=False)
-        comps = scoring.components(cells, profile) if strict else style
+        style = region_components(cells_h, core, cells, profile, False, land)
+        comps = region_components(cells_h, core, cells, profile, True, land) if strict else style
         rule = scoring.rule_score(comps, profile)
         # MOD land and live danger areas are out whatever the score.
-        keep_out = (cells["flags"].astype("int64") & (legal.FLAG_MILITARY | legal.FLAG_DANGER_AREA)) > 0
-        # ...and so is anywhere the spot itself would reach onto them.
-        keep_out = ndimage.binary_dilation(keep_out, structure=np.ones((3, 3)), iterations=profile.radius_cells + 1)
+        keep_out = (cells_h["flags"].astype("int64") & (legal.FLAG_MILITARY | legal.FLAG_DANGER_AREA)) > 0
+        # ...and so is anywhere the spot itself would reach onto them (over the seam too).
+        keep_out = ndimage.binary_dilation(keep_out, structure=np.ones((3, 3)), iterations=profile.radius_cells + 1)[core]
         if strict:
             eligible = land & (cells[profile.legal_key] >= profile.legal_min) & ~keep_out
             if profile.legal_window_min:
-                eligible &= scoring.win_mean(cells[profile.legal_key], profile.radius_cells) >= profile.legal_window_min
+                eligible &= (scoring.win_mean(cells_h[profile.legal_key], profile.radius_cells)[core]
+                             >= profile.legal_window_min)
         else:  # anywhere outside flight restriction zones
             eligible = land & (cells["a1_frac"] >= 0.9) & ~keep_out
+        eligible &= mine
         if "inst_frac" in cells:  # never a spot on a school, hospital or prison's grounds
             eligible &= cells["inst_frac"] < scoring.INSTITUTION_MAX
         groups = [seed_group(region, s, profile, (H, W)) for s in seeds if s.profile == key]
