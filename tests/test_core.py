@@ -876,12 +876,15 @@ def test_one_great_subject_beats_several_middling_ones():
     great_bando = scoring.rule_score(_comps(p, **base, bando=1.0), p)
     bits = scoring.rule_score(_comps(p, **base, bando=0.5, bridge=0.5, beach=0.5), p)
     assert great_bando > bits
-    # ...and a second subject on top of a perfect one adds nothing: subjects don't stack
-    assert abs(float(scoring.rule_score(_comps(p, **base, bando=1.0, bridge=1.0), p)) - float(great_bando)) < 1e-9
-    # cine5: the Angel (hero + landmark) isn't counted twice for being one icon
+    # ...and a second subject on top of a perfect one adds less than the first did
+    plain = float(scoring.rule_score(_comps(p, **base), p))
+    both = float(scoring.rule_score(_comps(p, **base, bando=1.0, bridge=1.0), p))
+    assert both - float(great_bando) < 0.5 * (float(great_bando) - plain)
+    # cine5: the Angel is a hero and a landmark, one icon: the second label adds less than the first
     c5 = scoring.PROFILES["cine5"]
-    angel = scoring.rule_score(_comps(c5, hero=1.0, landmark=1.0), c5)
-    assert float(angel) * scoring.rule_total(c5) <= c5.subject_weight + 1e-9
+    one = float(scoring.rule_score(_comps(c5, landmark=1.0), c5))
+    angel = float(scoring.rule_score(_comps(c5, hero=1.0, landmark=1.0), c5))
+    assert one < angel < 2 * one
 
 
 def test_power_line_through_the_middle_caps_the_score():

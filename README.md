@@ -307,13 +307,13 @@ change.
    bridges) more than by water, hills and sunsets, which every river valley has, a hero most of all
    (a nameless bend of the Browney no longer outranks the Angel), and being busy only
    costs it a little: you film at first light. The rule score isn't a plain sum: the subjects (bando,
-   bridge, beach for the 5"; landmark, hero, coast, bridge, bando for cine; bridge, landmark, bando for
-   the whoop) share one budget as a noisy-OR, so one brilliant subject carries a spot and a second adds
-   little; gaps, lone trees and edges count less where the best line (`flow`) already flies through them;
+   bridge, beach for the 5"; landmark, hero, coast, bridge, bando for cine) share one budget as a
+   noisy-OR, so one brilliant subject alone earns 1.5 times its weight and a second adds less than its
+   own (the whoop's subjects are light and still add); gaps, lone trees and edges count less where the best line (`flow`) already flies through them;
    and a power line (or, for the 5", a main road) through the very middle multiplies the score down
    (`Profile.caps`), while one crossing a corner only costs a few points. Busy is shops, cafés, pubs and
    the like (an office or a trade counts a quarter) plus pedestrian streets; paths only mean you can walk
-   in. Sunrise views count half, except near the east-facing coast. `scoring.rule_parts` takes the score
+   in. Sunrise views count half, except near the east-facing coast and for 5" cine (first light). `scoring.rule_parts` takes the score
    apart, and the spot card's reasons and `eval` use it, so they add up to the score. Spots are
    suggestions to go and look at, so legality is a label rather than a filter: anywhere outside
    flight restriction zones and away from MOD land can be picked, and each spot says how much of it
