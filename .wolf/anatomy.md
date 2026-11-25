@@ -11,7 +11,7 @@
 
 - `.dockerignore` — Docker ignore rules (~37 tok)
 - `.gitignore` — Git ignore rules (~110 tok)
-- `AGENT.md` — FPV Spotter (prod): AGENT.md (~1362 tok)
+- `AGENT.md` — FPV Spotter (prod): AGENT.md (~1502 tok)
 - `AGENTS.md` — OpenWolf (~75 tok)
 - `CLAUDE.md` — OpenWolf (~102 tok)
 - `GEMINI.md` — OpenWolf (~75 tok)
