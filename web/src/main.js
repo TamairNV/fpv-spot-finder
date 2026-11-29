@@ -693,6 +693,7 @@ function initMap() {
   });
   map.getCanvas().addEventListener('webglcontextlost', () => {
     console.warn('MapLibre WebGL context lost');
+    reportError(new Error(`MapLibre WebGL context lost ${mapDiag()}`), 'contextlost');
     let restored = false;
     map.getCanvas().addEventListener('webglcontextrestored', () => { restored = true; }, { once: true });
     setTimeout(() => {
@@ -760,7 +761,47 @@ function initMap() {
     showCheck(e.lngLat, e.point);
   }, 'contextmenu'));
   wireLongPress();
+  wireFreezeProbe();
   if (liteActive) loadPlaceLabels();
+}
+
+// What the map is doing, for error reports (reads a few MapLibre internals; all optional).
+function mapDiag() {
+  try {
+    return JSON.stringify({
+      queueStuck: !!map._renderTaskQueue?._currentlyRunning, lost: !!map.painter?.context?.gl?.isContextLost?.(),
+      moving: map.isMoving(), loaded: map.loaded(), terrain: !!map.getTerrain(), zoom: +map.getZoom().toFixed(2),
+      pitch: Math.round(map.getPitch()), dragPan: map.dragPan.isEnabled(), spotOpen: !$('#view-spot').hidden,
+      p3d: document.body.classList.contains('p3d-full'),
+    });
+  } catch (e) {
+    return `diag failed: ${e.message}`;
+  }
+}
+
+// If you drag the map and it doesn't move, say what state it's in (once per page), so a freeze we
+// can't reproduce reports itself. If MapLibre's frame queue was left stuck by an earlier error,
+// clear it so the map comes back to life instead of staying frozen until a reload.
+function wireFreezeProbe() {
+  const box = map.getCanvasContainer();
+  let down = null, moved = false, sent = false;
+  map.on('move', () => { moved = true; });
+  box.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, checked: false }; moved = false; });
+  box.addEventListener('pointermove', (e) => {
+    if (!down || down.checked || !e.buttons || Math.hypot(e.clientX - down.x, e.clientY - down.y) < 40) return;
+    down.checked = true;
+    setTimeout(() => {
+      if (moved || sent) return;
+      sent = true;
+      const diag = mapDiag();
+      reportError(new Error(`map did not move on drag ${diag}`), 'freeze-probe');
+      if (map._renderTaskQueue?._currentlyRunning) {
+        map._renderTaskQueue._currentlyRunning = false;
+        map.triggerRepaint();
+      }
+    }, 900);
+  });
+  window.addEventListener('pointerup', () => { down = null; });
 }
 
 // Long-press on a touch screen = "can I fly here?" at that point.
@@ -865,9 +906,9 @@ function addOverlays() {
       id: 'b3d', type: 'fill-extrusion', source: 'b3d', 'source-layer': 'b', minzoom: B3D_FROM,
       layout: { visibility: state.b3d ? 'visible' : 'none' },
       paint: {
-        'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'h'], 3, '#dedbd4', 12, '#cfcac0', 30, '#bdb7ab'],
+        'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'h'], 0], 3, '#dedbd4', 12, '#cfcac0', 30, '#bdb7ab'],
         // grow out of the ground as you zoom in, rather than popping up
-        'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], B3D_FROM, 0, B3D_FROM + 0.6, ['get', 'h']],
+        'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], B3D_FROM, 0, B3D_FROM + 0.6, ['coalesce', ['get', 'h'], 0]],
         'fill-extrusion-base': 0,
         'fill-extrusion-opacity': 0.88,
       },
