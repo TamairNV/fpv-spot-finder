@@ -469,8 +469,10 @@ function buildProfileSwitch() {
   const box = $('#profile-switch');
   box.replaceChildren(...profiles().map((k) => {
     const p = state.meta.profiles[k];
-    return el('button', { 'data-profile': k, role: 'tab', title: p.drone || p.label },
-      el('span', { class: 'long' }, p.label), el('span', { class: 'short' }, p.short || p.label));
+    // "cinematic" -> "cine" so all three tabs and the Bandos button fit one row at any font size
+    const label = String(p.label).replace(/\bcinematic\b/i, 'cine');
+    return el('button', { 'data-profile': k, role: 'tab', title: [p.label, p.drone].filter(Boolean).join(' · ') },
+      el('span', { class: 'long' }, label), el('span', { class: 'short' }, p.short || label));
   }));
   $$('#profile-switch button').forEach((b) => b.addEventListener('click', () => setProfile(b.dataset.profile)));
 }

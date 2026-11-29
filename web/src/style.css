@@ -157,9 +157,12 @@ svg { fill: currentColor; }
 .logo { flex: none; width: 20px; height: 20px; color: var(--volt); display: grid; place-items: center; }
 .logo svg { width: 20px; height: 20px; }
 
-.hud-row3 { display: flex; align-items: center; gap: 6px; }
-.hud-row3 .seg { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
-.hud-row3 .seg button { padding: 5px 6px; font-size: 12px; text-align: center; }
+.hud-row3 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* the drone tabs take their natural widths and may shrink, so a wider font (Chrome, Windows, zoom)
+   never pushes the Bandos button out of the panel */
+.hud-row3 .seg { flex: 1 1 auto; min-width: 0; display: flex; }
+.hud-row3 .seg button { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 6px; font-size: 12px; text-align: center; }
+.hud-row3 #btn-bandos { flex: none; }
 
 .hud-capsule {
   position: fixed; top: 14px; right: 14px; z-index: 20;
