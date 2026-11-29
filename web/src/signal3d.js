@@ -290,7 +290,7 @@ export class SignalPlanner {
         el('span', {}, el('i', { class: 'z2' }), 'Video likely lost')),
       this.licence,
       el('p', { class: 'p3d-sig-note' }, 'Drag the white ball to turn. Estimate: ignores reflections and interference. Beyond this square isn’t modelled.'));
-    (this.p.ui || this.p.wrap).append(this.panel);
+    this.p.wrap.append(this.panel);
     this.syncPanel();
   }
 

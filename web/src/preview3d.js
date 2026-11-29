@@ -1,14 +1,14 @@
-// Photoreal & playable 3D LiDAR engine:
+// Photoreal 3D LiDAR spot preview:
 // - Live Esri satellite texture draped onto 2 m LiDAR terrain (+ Sat/LiDAR toggle)
 // - Stylized organic trees, architectural buildings, viaduct arches, shimmering water
 // - Physical sky dome + visible sun disc driven by real SunCalc azimuth/altitude
 // - Banking 3D FPV quad with spinning props & glowing race gates
-// - VTX Line-of-Sight signal shadow overlay + draggable/clickable take-off pad
-// - Betaflight OSD Fly-It sim (USB radio acro, keyboard, touch twin-sticks) + Gate Time-Trial + WebM Clip Recorder
+// - Signal planner (signal3d.js): pilot, heading and antennas -> where you keep video; movable take-off pad
+// - Watch line flythrough (quad-like attitude, smoothed chase camera) + WebM Clip Recorder
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import SunCalc from 'suncalc';
-import { el, store, save, SANDBOXED } from './util.js';
+import { el, SANDBOXED } from './util.js';
 import { svgMarkup } from './icons.js';
 import { loadSatelliteTexture } from './sat3d.js';
 import { SignalPlanner, ZONE_HEX } from './signal3d.js';
@@ -28,19 +28,12 @@ const BUILDING = new THREE.Color('#ded9ce');
 const DECK_COL = new THREE.Color('#b3a99b');
 const OTHER = new THREE.Color('#9b8f80');
 
-const DRONES = {
-  freestyle5: { name: '5"', twr: 4.5, drag: 0.035, rate: 670, expo: 0.45, uptilt: 25, radius: 0.15 },
-  cine5: { name: '5" CINE', twr: 3.8, drag: 0.045, rate: 480, expo: 0.4, uptilt: 20, radius: 0.15 },
-  cine85: { name: '85MM', twr: 2.4, drag: 0.15, rate: 450, expo: 0.35, uptilt: 12, radius: 0.06 },
-};
-const G = 9.81;
 const MOVE_COLOUR = { gap: '#ff3b7f', orbit: '#ffb800', dive: '#b36bff', skim: '#38bdf8', edge: '#38bdf8', wall: '#38bdf8', arch: '#fb923c' };
 const DECK = 6;
 const DECK_T = 2.5;
 const WEAVE_OUT = 9;
 const LINE_SPEED = { freestyle5: 15, cine5: 11, cine85: 6 };
 const COARSE = matchMedia('(pointer: coarse)');
-const AXES_KEY = 'fpvspots:gamepad-axes';
 const PIXEL_CACHE_MAX = 6;
 const pixelCache = new Map();
 
@@ -84,28 +77,6 @@ function acquireRenderer(owner) {
   return { renderer: sharedRenderer, canvas: sharedCanvas };
 }
 
-// Reusable scratch math objects to eliminate per-frame GC churn in play/fly loops
-const _axisX = new THREE.Vector3(1, 0, 0);
-const _tiltQ = new THREE.Quaternion();
-const _eul = new THREE.Euler(0, 0, 0, 'YXZ');
-const _wEul = new THREE.Euler(0, 0, 0, 'XYZ');
-const _tEul = new THREE.Euler(0, 0, 0, 'YXZ');
-const _dq = new THREE.Quaternion();
-const _targetQ = new THREE.Quaternion();
-const _up = new THREE.Vector3();
-const _acc = new THREE.Vector3();
-const _prevPos = new THREE.Vector3();
-const _tmpV = new THREE.Vector3();
-const _want = new THREE.Vector3();
-
-function firstPad() {
-  try {
-    return navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) ?? null : null;
-  } catch {
-    return null;
-  }
-}
-
 async function loadPixels(url) {
   if (pixelCache.has(url)) {
     const cached = pixelCache.get(url);
@@ -143,31 +114,6 @@ async function loadPixels(url) {
   return p;
 }
 
-function playTone(freqs) {
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    playTone._ctx ||= new Ctx();
-    const ctx = playTone._ctx;
-    if (ctx.state === 'suspended') ctx.resume();
-    let t = ctx.currentTime;
-    for (const [f0, f1, dur] of freqs) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f0, t);
-      osc.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.7);
-      gain.gain.setValueAtTime(0.08, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + dur + 0.01);
-      t += dur * 0.75;
-    }
-  } catch { /* audio blocked */ }
-}
-
 export class Preview3D {
   constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, onClose }) {
     this.host = host;
@@ -179,13 +125,10 @@ export class Preview3D {
     this.radiusM = radiusM;
     this.autoPlay = autoPlay;
     this.disposed = false;
-    this.fly = null;
     this.rec = null;
     this.sat = null;
     this.satMode = false;
     this.movingPad = false;
-    this.keys = new Set();
-    this.touchSticks = { lx: 0, ly: 0, rx: 0, ry: 0 };
     this.date = new Date();
     this.build();
   }
@@ -210,7 +153,7 @@ export class Preview3D {
     this.wrap.append(this.stage, close);
     this.host.append(this.wrap);
     this.onEsc = (e) => {
-      if (e.key !== 'Escape' || this.fly) return;
+      if (e.key !== 'Escape') return;
       if (this.movingPad) return this.toggleMovePad(false);
       if (this.planner?.placing) return this.planner.setPlacing(false);
       if (this.play) this.stopLine();
@@ -223,7 +166,7 @@ export class Preview3D {
     const full = this.wrap.classList.contains('full');
     if (this.controls) {
       this.controls.enableZoom = full;
-      this.controls.enabled = !this.fly && !this.play && (full || !COARSE.matches);
+      this.controls.enabled = !this.play && (full || !COARSE.matches);
     }
     this.canvas.style.touchAction = full ? 'none' : 'pan-y';
   }
@@ -306,7 +249,7 @@ export class Preview3D {
     if (this.renderer?.shadowMap) this.renderer.shadowMap.needsUpdate = true;
   }
 
-  setFlyPixelRatio(flying) {
+  setPlayPixelRatio(flying) {
     if (!this.renderer) return;
     const dpr = window.devicePixelRatio || 1;
     this.renderer.setPixelRatio(Math.min(dpr, flying ? (COARSE.matches ? 1.0 : 1.25) : (COARSE.matches ? 1.25 : 1.5)));
@@ -314,7 +257,6 @@ export class Preview3D {
   }
 
   onContextLost() {
-    if (this.fly) this.stopFly();
     if (this.play) this.stopLine();
     if (this.tag) this.tag.textContent = '3D paused (GPU reset)';
   }
@@ -686,8 +628,6 @@ export class Preview3D {
     this.gateMats = {
       core: new THREE.MeshBasicMaterial({ color: 0xff3b7f, transparent: true, opacity: 0.95 }),
       halo: new THREE.MeshBasicMaterial({ color: 0xff3b7f, transparent: true, opacity: 0.25 }),
-      coreHit: new THREE.MeshBasicMaterial({ color: 0xc6ff33, transparent: true, opacity: 0.95 }),
-      haloHit: new THREE.MeshBasicMaterial({ color: 0xc6ff33, transparent: true, opacity: 0.25 }),
     };
     for (const g of this.spot.gaps_list || []) {
       const [, , width, flank, dx, dy] = g;
@@ -705,7 +645,7 @@ export class Preview3D {
       ring.rotation.y = halo.rotation.y = -axis + Math.PI / 2;
       grp.add(ring, halo);
       const normal = new THREE.Vector3(0, 0, 1).applyEuler(ring.rotation);
-      this.gates.push({ ring, halo, centre: ring.position.clone(), normal, r, hit: false });
+      this.gates.push({ ring, halo, centre: ring.position.clone(), normal, r });
     }
     const yellow = new THREE.LineBasicMaterial({ color: 0xffb800 });
     const unitPts = [];
@@ -1002,7 +942,7 @@ export class Preview3D {
   }
 
   playLine(recordClip = false) {
-    if (!this.line || this.fly) return;
+    if (!this.line) return;
     if (this.play) return this.stopLine();
     if (this.movingPad) this.toggleMovePad(false);
     if (!this.wrap.classList.contains('full')) this.toggleFull(true);
@@ -1031,7 +971,7 @@ export class Preview3D {
     const basis = new THREE.Matrix4(), qWant = new THREE.Quaternion();
     const H = 2, ACC_MAX = 25;
     let first = true, last = performance.now(), lift = 0;
-    this.setFlyPixelRatio(true);
+    this.setPlayPixelRatio(true);
     const loop = () => {
       if (!this.play || this.disposed || contextLost || activePreview !== this) return;
       const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
@@ -1162,7 +1102,7 @@ export class Preview3D {
     this.applyMode();
     this.controls.target.set(0, this.groundAt(0, 0), 0);
     this.camera.lookAt(this.controls.target);
-    this.setFlyPixelRatio(false);
+    this.setPlayPixelRatio(false);
   }
 
   // ---------- sun & physical sky dome
@@ -1241,12 +1181,6 @@ export class Preview3D {
     this.tools.prepend(this.signalBtn);
     this.tools.prepend(this.satBtn);
 
-    this.flyBtn = el('button', {
-      class: 'p3d-pill hero-fly',
-      html: `${svgMarkup('fly')}<span>Fly it</span>`,
-      onclick: () => (this.fly ? this.stopFly() : this.startFly()),
-    });
-    this.tools.prepend(this.flyBtn);
 
     if (this.line) {
       this.playLabel = this.shotLook ? 'Watch shot' : 'Watch line';
@@ -1294,7 +1228,6 @@ export class Preview3D {
     }
     this.wrap.classList.toggle('full', on);
     document.body.classList.toggle('p3d-full', on);
-    if (!on && this.fly) this.stopFly();
     if (!on && this.play) this.stopLine();
     if (!on && this.movingPad) this.toggleMovePad(false);
     this.applyMode();
@@ -1304,7 +1237,7 @@ export class Preview3D {
 
   render() {
     if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
-    if (this.fly || this.play) return;
+    if (this.play) return;
     cancelAnimationFrame(this.raf);
     this.raf = requestAnimationFrame(() => {
       if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
@@ -1313,401 +1246,9 @@ export class Preview3D {
     });
   }
 
-  // ---------- fly mode + Betaflight OSD + Gate Time Trial + Touch Twin-Sticks
-
-  pbKey() {
-    return `fpvspots:pb:${this.spot.id || this.spot.title || 'spot'}`;
-  }
-
-  startFly() {
-    this.stopLine();
-    if (this.movingPad) this.toggleMovePad(false);
-    const spec = DRONES[this.profile] || DRONES.freestyle5;
-    this.controls.enabled = false;
-    this.wrap?.classList.add('flying');
-    this.flyBtn?.classList.add('on');
-    if (this.flyBtn) this.flyBtn.innerHTML = `${svgMarkup('stop')}<span>Exit sim</span>`;
-    if (!this.wrap.classList.contains('full')) this.toggleFull(true);
-    this.camera.fov = 85;
-    this.camera.near = 0.05;
-    this.camera.updateProjectionMatrix();
-    this.setFlyPixelRatio(true);
-    this.axes = store(AXES_KEY, { roll: 0, pitch: 1, thr: 2, yaw: 3, inv: [false, true, false, false] });
-    this.fly = {
-      spec, acro: !!firstPad(), pos: new THREE.Vector3(), vel: new THREE.Vector3(),
-      q: new THREE.Quaternion(), heading: 0, crashes: 0, gatesHit: 0, last: performance.now(), armed: false,
-      gateFlashUntil: 0, trialStart: null, trialFinish: null, trialBanner: '',
-      pb: store(this.pbKey(), null), lastOsd: 0, prevMode: '', prevState: '', prevGates: '', prevBot: '', prevWarn: '', prevHintMode: '',
-    };
-    this.resetDrone();
-    this.buildOSD();
-    if (COARSE.matches) this.buildTouchSticks();
-    this.onKey = (e) => {
-      if (e.type === 'keydown') {
-        this.keys.add(e.code);
-        if (e.code === 'KeyR') this.resetDrone();
-        if (e.code === 'KeyM') this.fly.acro = !this.fly.acro;
-        if (e.code === 'Escape') this.stopFly();
-        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
-      } else this.keys.delete(e.code);
-    };
-    window.addEventListener('keydown', this.onKey);
-    window.addEventListener('keyup', this.onKey);
-    const loop = () => {
-      if (!this.fly || this.disposed || contextLost || activePreview !== this) return;
-      this.stepFly();
-      this.renderer.render(this.scene, this.camera);
-      this.raf = requestAnimationFrame(loop);
-    };
-    this.raf = requestAnimationFrame(loop);
-  }
-
-  buildOSD() {
-    this.osd = el('div', { class: 'osd-layer' });
-    this.osdModeEl = el('span', { class: 'osd-tag' });
-    this.osdStateEl = el('span', { class: 'osd-state warn' });
-    this.osdTopL = el('div', { class: 'osd-tl' }, this.osdModeEl, this.osdStateEl);
-    this.osdTopR = el('div', { class: 'osd-tr' });
-    this.osdHorizon = el('div', { class: 'osd-horizon' });
-    this.osdCenter = el('div', { class: 'osd-center' },
-      this.osdHorizon,
-      el('div', { class: 'osd-cross' }));
-    this.osdWarn = el('div', { class: 'osd-warn', hidden: true });
-    this.osdSpdVal = el('b', {}, '0');
-    this.osdAglVal = el('b', {}, '0');
-    this.osdBotL = el('div', { class: 'osd-bl' },
-      el('span', {}, 'SPD ', this.osdSpdVal, ' KM/H'),
-      el('span', {}, 'AGL ', this.osdAglVal, ' M'));
-    this.osdDotL = el('i', { class: 'osd-sdot' });
-    this.osdDotR = el('i', { class: 'osd-sdot' });
-    this.osdHint = el('div', { class: 'osd-hint' });
-    this.osdBotR = el('div', { class: 'osd-br' },
-      el('div', { class: 'osd-sticks' },
-        el('div', { class: 'osd-sbox' }, this.osdDotL),
-        el('div', { class: 'osd-sbox' }, this.osdDotR)),
-      this.osdHint);
-    this.osd.append(this.osdTopL, this.osdTopR, this.osdCenter, this.osdWarn, this.osdBotL, this.osdBotR);
-    this.wrap.append(this.osd);
-  }
-
-  buildTouchSticks() {
-    this.touchSticks = { lx: 0, ly: 0, rx: 0, ry: 0 };
-    const makePad = (side, onMove) => {
-      const knob = el('div', { class: 'ts-knob' });
-      const pad = el('div', { class: `ts-pad ts-${side}` }, el('div', { class: 'ts-ring' }, knob));
-      let activeId = null;
-      const update = (e) => {
-        const r = pad.getBoundingClientRect();
-        const cx = r.left + r.width / 2, cy = r.top + r.height / 2, maxR = r.width * 0.38;
-        let dx = (e.clientX - cx) / maxR, dy = (e.clientY - cy) / maxR;
-        const len = Math.hypot(dx, dy);
-        if (len > 1) { dx /= len; dy /= len; }
-        knob.style.transform = `translate(${dx * maxR}px, ${dy * maxR}px)`;
-        onMove(dx, dy);
-      };
-      pad.addEventListener('pointerdown', (e) => {
-        if (activeId != null) return;
-        e.preventDefault();
-        activeId = e.pointerId;
-        try { pad.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-        update(e);
-      });
-      pad.addEventListener('pointermove', (e) => { if (e.pointerId === activeId) update(e); });
-      const end = (e) => {
-        if (e.pointerId !== activeId) return;
-        activeId = null;
-        knob.style.transform = '';
-        onMove(0, 0);
-      };
-      pad.addEventListener('pointerup', end);
-      pad.addEventListener('pointercancel', end);
-      return pad;
-    };
-    const left = makePad('left', (x, y) => { this.touchSticks.lx = x; this.touchSticks.ly = y; });
-    const right = makePad('right', (x, y) => { this.touchSticks.rx = x; this.touchSticks.ry = y; });
-    const resetBtn = el('button', { class: 'ts-reset', onclick: () => this.resetDrone() }, 'Reset');
-    this.touchLayer = el('div', { class: 'ts-layer' }, left, right, resetBtn);
-    this.wrap.append(this.touchLayer);
-  }
-
-  stopFly() {
-    if (!this.fly) return;
-    this.fly = null;
-    cancelAnimationFrame(this.raf);
-    window.removeEventListener('keydown', this.onKey);
-    window.removeEventListener('keyup', this.onKey);
-    this.osd?.remove();
-    this.touchLayer?.remove();
-    this.wrap?.classList.remove('flying');
-    this.flyBtn?.classList.remove('on');
-    if (this.flyBtn) this.flyBtn.innerHTML = `${svgMarkup('fly')}<span>Fly it</span>`;
-    this.camera.fov = 45;
-    this.camera.near = 0.1;
-    this.camera.updateProjectionMatrix();
-    this.camera.position.set(170, 190, 230);
-    this.applyMode();
-    this.controls.target.set(0, this.groundAt(0, 0), 0);
-    this.camera.lookAt(this.controls.target);
-    this.gates.forEach((g) => {
-      g.hit = false;
-      if (this.gateMats) {
-        g.ring.material = this.gateMats.core;
-        if (g.halo) g.halo.material = this.gateMats.halo;
-      }
-    });
-    this.setFlyPixelRatio(false);
-  }
-
-  resetDrone() {
-    const f = this.fly;
-    f.pos.copy(this.takeoff).add(new THREE.Vector3(0, 0.5, 0));
-    f.vel.set(0, 0, 0);
-    f.heading = Math.atan2(-(0 - f.pos.x), -(0 - f.pos.z));
-    if (!isFinite(f.heading)) f.heading = 0;
-    f.q.setFromEuler(new THREE.Euler(0, f.heading, 0, 'YXZ'));
-    f.armed = COARSE.matches ? true : false;
-    f.crashMsg = '';
-    f.trialStart = null;
-    f.trialFinish = null;
-    f.trialBanner = '';
-    f.gatesHit = 0;
-    this.gates.forEach((g) => {
-      g.hit = false;
-      if (this.gateMats) {
-        g.ring.material = this.gateMats.core;
-        if (g.halo) g.halo.material = this.gateMats.halo;
-      }
-    });
-  }
-
-  readSticks() {
-    const k = (c) => (this.keys.has(c) ? 1 : 0);
-    let roll = k('KeyD') - k('KeyA') + this.touchSticks.rx;
-    let pitch = k('KeyW') - k('KeyS') - this.touchSticks.ry;
-    let yaw = k('ArrowRight') - k('ArrowLeft') + this.touchSticks.lx;
-    roll = Math.max(-1, Math.min(1, roll));
-    pitch = Math.max(-1, Math.min(1, pitch));
-    yaw = Math.max(-1, Math.min(1, yaw));
-    let thr = null, pad = false;
-    const gp = firstPad();
-    if (gp && gp.axes.length >= 4) {
-      const a = this.axes;
-      const ax = (i, inv) => (gp.axes[i] ?? 0) * (inv ? -1 : 1);
-      roll = ax(a.roll, a.inv[0]);
-      pitch = ax(a.pitch, a.inv[1]);
-      thr = (ax(a.thr, a.inv[2]) + 1) / 2;
-      yaw = ax(a.yaw, a.inv[3]);
-      pad = true;
-    }
-    const climb = thr == null ? 5 * k('ArrowUp') - 4 * k('ArrowDown') + 3 * k('Space') - 6 * this.touchSticks.ly : null;
-    return { roll, pitch, yaw, thr: thr == null ? null : Math.max(0, Math.min(1, thr)), climb, pad };
-  }
-
-  stepFly() {
-    const f = this.fly, s = f.spec;
-    const now = performance.now();
-    let left = Math.min((now - f.last) / 1000, 0.1);
-    f.last = now;
-    const st = this.readSticks();
-    if (!f.armed && (st.thr == null || st.thr < 0.08)) f.armed = true;
-    while (left > 1e-4) {
-      const h = Math.min(left, 1 / 120);
-      this.physics(st, h);
-      left -= h;
-    }
-    if (f.crashMsg && !f.armed && st.pad && st.thr < 0.05) this.resetDrone();
-    this.camera.position.copy(f.pos);
-    _tiltQ.setFromAxisAngle(_axisX, (s.uptilt * Math.PI) / 180 * (f.acro && st.pad ? 1 : 0.3));
-    this.camera.quaternion.copy(f.q).multiply(_tiltQ);
-
-    // Horizon & stick dots stay at full 60 fps via GPU transforms
-    _eul.setFromQuaternion(f.q, 'YXZ');
-    const rollDeg = -(_eul.z * 180) / Math.PI;
-    const pitchPx = Math.max(-44, Math.min(44, ((_eul.x * 180) / Math.PI) * 0.9));
-    this.osdHorizon.style.transform = `translate3d(0, ${pitchPx.toFixed(1)}px, 0) rotate(${rollDeg.toFixed(1)}deg)`;
-    const ly = st.thr != null ? (0.5 - st.thr) * 2 : -Math.max(-1, Math.min(1, (st.climb || 0) / 6));
-    this.osdDotL.style.transform = `translate3d(${(st.yaw * 10).toFixed(1)}px, ${(ly * 10).toFixed(1)}px, 0)`;
-    this.osdDotR.style.transform = `translate3d(${(st.roll * 10).toFixed(1)}px, ${(-st.pitch * 10).toFixed(1)}px, 0)`;
-
-    const pulse = now < f.gateFlashUntil;
-    this.osdTopR.classList.toggle('osd-pulse', pulse);
-
-    // Text telemetry updates throttled to 10 Hz with dirty checks (no 60 Hz innerHTML parsing)
-    if (now - f.lastOsd < 100 && !pulse) return;
-    f.lastOsd = now;
-
-    const modeTxt = `${s.name} ${f.acro && st.pad ? 'ACRO' : 'ANGLE'}`;
-    if (modeTxt !== f.prevMode) {
-      f.prevMode = modeTxt;
-      this.osdModeEl.textContent = modeTxt;
-    }
-    const stateCls = f.crashMsg ? 'bad' : f.armed ? 'ok' : 'warn';
-    const stateTxt = f.crashMsg ? 'CRASHED' : f.armed ? 'ARMED' : 'DISARMED';
-    const stateKey = `${stateCls}:${stateTxt}`;
-    if (stateKey !== f.prevState) {
-      f.prevState = stateKey;
-      this.osdStateEl.className = `osd-state ${stateCls}`;
-      this.osdStateEl.textContent = stateTxt;
-    }
-
-    const elapsed = f.trialStart ? ((f.trialFinish || now) - f.trialStart) / 1000 : 0;
-    const timeBit = f.trialStart ? ` · ${elapsed.toFixed(1)}s` : '';
-    const pbBit = f.pb != null ? ` · PB ${f.pb.toFixed(1)}s` : '';
-    const gatesStr = `GATES ${f.gatesHit}/${this.gates.length}${timeBit}${pbBit} · CRASHES ${f.crashes}`;
-    if (gatesStr !== f.prevGates) {
-      f.prevGates = gatesStr;
-      this.osdTopR.textContent = gatesStr;
-    }
-
-    const banner = f.crashMsg || f.trialBanner || '';
-    const warnKey = `${banner}|${!f.crashMsg && !!f.trialBanner}`;
-    if (warnKey !== f.prevWarn) {
-      f.prevWarn = warnKey;
-      this.osdWarn.hidden = !banner;
-      this.osdWarn.classList.toggle('win', !f.crashMsg && !!f.trialBanner);
-      if (banner) this.osdWarn.textContent = banner;
-    }
-
-    const kmh = String(Math.round(f.vel.length() * 3.6));
-    const agl = String(Math.round(Math.max(0, f.pos.y - this.groundAt(f.pos.x, f.pos.z))));
-    const botKey = `${kmh}|${agl}`;
-    if (botKey !== f.prevBot) {
-      f.prevBot = botKey;
-      this.osdSpdVal.textContent = kmh;
-      this.osdAglVal.textContent = agl;
-    }
-
-    const hintMode = st.pad ? 'pad' : COARSE.matches ? 'touch' : 'kbd';
-    if (hintMode !== f.prevHintMode) {
-      f.prevHintMode = hintMode;
-      if (hintMode === 'pad') {
-        const link = el('a', { href: '#', onclick: (e) => { e.preventDefault(); this.mapSticks(); } }, 'Remap sticks');
-        this.osdHint.replaceChildren('USB Radio · M mode · R reset · Esc exit · ', link);
-      } else if (hintMode === 'touch') {
-        this.osdHint.textContent = 'Twin sticks: left climb/yaw · right pitch/roll';
-      } else {
-        this.osdHint.textContent = 'WASD pitch/roll · ←→ yaw · ↑↓ climb · R reset · Esc exit (or plug USB radio)';
-      }
-    }
-  }
-
-  physics(st, dt) {
-    const f = this.fly, s = f.spec;
-    const rate = (x) => (s.rate * Math.PI / 180) * (x * (1 - s.expo) + x * x * x * s.expo);
-    if (f.acro && st.pad) {
-      _wEul.set(-rate(st.pitch) * dt, -rate(st.yaw) * dt, -rate(st.roll) * dt, 'XYZ');
-      _dq.setFromEuler(_wEul);
-      f.q.multiply(_dq).normalize();
-    } else {
-      f.heading -= rate(st.yaw) * 0.6 * dt;
-      _tEul.set(-st.pitch * 0.75, f.heading, -st.roll * 0.75, 'YXZ');
-      _targetQ.setFromEuler(_tEul);
-      f.q.slerp(_targetQ, 1 - Math.exp(-dt * 9));
-    }
-    _up.set(0, 1, 0).applyQuaternion(f.q);
-    let thr = st.thr;
-    if (thr == null) {
-      const tiltCos = Math.max(_up.y, 0.35);
-      thr = (G + 2.5 * (st.climb - f.vel.y)) / tiltCos / (s.twr * G);
-      thr = Math.max(0, Math.min(1, thr));
-    }
-    const thrust = f.armed ? thr * s.twr * G : 0;
-    _acc.copy(_up).multiplyScalar(thrust);
-    _acc.y -= G;
-    _acc.addScaledVector(f.vel, -s.drag * f.vel.length());
-    f.vel.addScaledVector(_acc, dt);
-    _prevPos.copy(f.pos);
-    f.pos.addScaledVector(f.vel, dt);
-    for (const g of this.gates) {
-      if (g.hit) continue;
-      _tmpV.copy(f.pos).sub(g.centre);
-      const side = Math.sign(_tmpV.dot(g.normal));
-      _tmpV.copy(_prevPos).sub(g.centre);
-      const was = Math.sign(_tmpV.dot(g.normal));
-      if (side && was && side !== was) {
-        _tmpV.copy(f.pos).sub(g.centre);
-        _tmpV.addScaledVector(g.normal, -_tmpV.dot(g.normal));
-        if (_tmpV.length() < g.r) {
-          g.hit = true;
-          const now = performance.now();
-          if (!f.trialStart) f.trialStart = now;
-          f.gatesHit++;
-          f.gateFlashUntil = now + 450;
-          g.ring.material = this.gateMats.coreHit;
-          if (g.halo) g.halo.material = this.gateMats.haloHit;
-          if (f.gatesHit === this.gates.length) {
-            f.trialFinish = now;
-            const sec = (now - f.trialStart) / 1000;
-            const isPb = f.pb == null || sec < f.pb;
-            if (isPb) {
-              f.pb = sec;
-              save(this.pbKey(), sec);
-            }
-            f.trialBanner = `COURSE CLEAR · ${sec.toFixed(1)}s${isPb ? ' (NEW PB!)' : ''}`;
-            playTone([[660, 880, 0.12], [880, 1100, 0.12], [1100, 1320, 0.22]]);
-          } else {
-            playTone([[660, 990, 0.14]]);
-          }
-        }
-      }
-    }
-    const top = this.topAt(f.pos.x, f.pos.z, f.pos.y + s.radius);
-    if (f.pos.y < top + s.radius) {
-      const hard = f.vel.length() > 3 || top - this.groundAt(f.pos.x, f.pos.z) > 0.5;
-      if (hard && f.armed && thr > 0.02) {
-        f.crashes++;
-        f.crashMsg = COARSE.matches ? 'CRASHED — TAP RESET' : 'CRASHED — PRESS R (OR THROTTLE DOWN)';
-        f.vel.set(0, 0, 0);
-        f.armed = false;
-      }
-      f.pos.y = top + s.radius;
-      if (f.vel.y < 0) f.vel.y = 0;
-      f.vel.multiplyScalar(0.8);
-    }
-    if (Math.abs(f.pos.x) > this.half || Math.abs(f.pos.z) > this.half) {
-      this.resetDrone();
-      f.crashMsg = 'OUT OF BOUNDS — RESET';
-    }
-  }
-
-  async mapSticks() {
-    const steps = [['roll', 'Move ROLL (aileron) left and right'], ['pitch', 'Move PITCH (elevator) up and down'],
-      ['thr', 'Move THROTTLE all the way up and down'], ['yaw', 'Move YAW (rudder) left and right']];
-    const map = { inv: [false, false, false, false] };
-    const box = el('div', { class: 'p3d-help', style: 'top:auto;bottom:120px;right:8px' });
-    this.wrap.append(box);
-    for (const [name, text] of steps) {
-      box.textContent = `${text}…`;
-      const lo = [], hi = [], firstUp = [];
-      const t0 = performance.now();
-      await new Promise((resolve) => {
-        const tick = () => {
-          const gp = firstPad();
-          if (gp) gp.axes.forEach((v, i) => {
-            lo[i] = Math.min(lo[i] ?? v, v);
-            hi[i] = Math.max(hi[i] ?? v, v);
-            if (firstUp[i] == null && Math.abs(v) > 0.6) firstUp[i] = v;
-          });
-          if (performance.now() - t0 > 3000) resolve();
-          else requestAnimationFrame(tick);
-        };
-        tick();
-      });
-      let best = 0;
-      hi.forEach((h, i) => { if (h - lo[i] > hi[best] - lo[best]) best = i; });
-      map[name] = best;
-    }
-    map.inv = [false, true, false, false];
-    save(AXES_KEY, map);
-    this.axes = map;
-    box.textContent = `Saved: roll ${map.roll}, pitch ${map.pitch}, throttle ${map.thr}, yaw ${map.yaw}`;
-    setTimeout(() => box.remove(), 2500);
-  }
-
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    this.stopFly();
     this.stopLine();
     if (this.onPadClick) this.canvas?.removeEventListener('click', this.onPadClick);
     this.sat?.texture.dispose();

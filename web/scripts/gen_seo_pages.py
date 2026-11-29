@@ -374,10 +374,10 @@ def write_robots_sitemap_llms(entries: list[dict]) -> None:
     )
     llms = f"""# FPV Spot Finder UK
 
-> Interactive UK FPV drone spot finder powered by 1 m Environment Agency LiDAR heights, OpenStreetMap features, NATS UAS restriction zones, and playable 3D terrain previews across {len(entries)} England regions.
+> Interactive UK FPV drone spot finder powered by 1 m Environment Agency LiDAR heights, OpenStreetMap features, NATS UAS restriction zones, and 3D terrain previews with a video signal planner across {len(entries)} England regions.
 
 ## Core Pages
-- [Interactive Map & 3D Sim]({BASE_URL}/): National search by town/UK postcode, drone profiles (5" freestyle, 5" cine, 85 mm sub-250 g), live Open-Meteo wind flyability, VTX Line-of-Sight shadow preview, and "Can I fly here?" point legality checker.
+- [Interactive Map & 3D Previews]({BASE_URL}/): National search by town/UK postcode, drone profiles (5" freestyle, 5" cine, 85 mm sub-250 g), live Open-Meteo wind flyability, 3D signal planner (where you keep video for your antennas), and "Can I fly here?" point legality checker.
 - [All {len(entries)} England Regions Directory]({BASE_URL}/spots/): Regional landing pages with top scored spots, gap/tree metrics, standing bandos, and direct 3D previews.
 
 ## Sample Regional Pages
