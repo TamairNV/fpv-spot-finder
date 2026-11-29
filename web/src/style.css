@@ -690,6 +690,24 @@ details.box[open] summary::after { transform: rotate(180deg); }
 .p3d-chips button:hover { border-color: var(--amber); }
 .p3d-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 11.5px; }
 .p3d-legend b { font-weight: 800; }
+.p3d-signal { display: grid; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.p3d-signal[hidden] { display: none; }
+.p3d-sig-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; min-width: 0; }
+.p3d-sig-sel { flex: 1 1 120px; min-width: 0; font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); }
+.p3d-wrap.full .p3d-sig-sel { background: rgba(255,255,255,.08); color: #f0f4f8; border-color: rgba(255,255,255,.22); }
+.p3d-wrap.full .p3d-sig-sel option { color: #111; }
+.p3d-sig-lab { font-weight: 700; }
+.p3d-sig-alt { flex: 1 1 90px; min-width: 70px; accent-color: #ff3b7f; }
+.p3d-sig-val { font-variant-numeric: tabular-nums; min-width: 36px; }
+.p3d-sig-btn { flex: none; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; color: var(--text); }
+.p3d-wrap.full .p3d-sig-btn { background: rgba(255,255,255,.08); color: #f0f4f8; border-color: rgba(255,255,255,.22); }
+.p3d-sig-btn.on { background: #ff3b7f; border-color: #ff3b7f; color: #fff; }
+.p3d-sig-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; font-weight: 600; }
+.p3d-sig-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.p3d-sig-legend .z0 { background: #4ade80; } .p3d-sig-legend .z1 { background: #ffb800; } .p3d-sig-legend .z2 { background: #ff3b5c; }
+.p3d-sig-note { margin: 0; font-size: 11px; line-height: 1.35; opacity: .75; }
+.p3d-sig-note.warn { color: #ffb800; opacity: 1; font-weight: 600; }
+.p3d-sig-note[hidden] { display: none; }
 
 .p3d-wrap.full { position: fixed; inset: 0; z-index: 1000; border-radius: 0; margin: 0; border: 0; display: block; }
 .p3d-wrap.full .p3d-stage { position: absolute; inset: 0; }

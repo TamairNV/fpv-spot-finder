@@ -11,6 +11,7 @@ import SunCalc from 'suncalc';
 import { el, store, save, SANDBOXED } from './util.js';
 import { svgMarkup } from './icons.js';
 import { loadSatelliteTexture } from './sat3d.js';
+import { SignalPlanner } from './signal3d.js';
 
 const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
@@ -181,7 +182,6 @@ export class Preview3D {
     this.rec = null;
     this.sat = null;
     this.satMode = false;
-    this.vtxOn = false;
     this.movingPad = false;
     this.keys = new Set();
     this.touchSticks = { lx: 0, ly: 0, rx: 0, ry: 0 };
@@ -211,6 +211,7 @@ export class Preview3D {
     this.onEsc = (e) => {
       if (e.key !== 'Escape' || this.fly) return;
       if (this.movingPad) return this.toggleMovePad(false);
+      if (this.planner?.placing) return this.planner.setPlacing(false);
       if (this.play) this.stopLine();
       else if (this.wrap.classList.contains('full')) this.toggleFull(false);
     };
@@ -759,113 +760,22 @@ export class Preview3D {
     this.takeoff = new THREE.Vector3(x, g + 0.3, z);
   }
 
-  // ---------- VTX Line-of-Sight signal shadow overlay
+  // ---------- signal planner (signal3d.js): pilot + antennas -> green / amber / red ground
 
-  toggleVTX() {
-    this.vtxOn = !this.vtxOn;
-    this.vtxBtn?.classList.toggle('on', this.vtxOn);
-    if (!this.vtxOn) {
-      if (this.vtxMesh) this.vtxMesh.visible = false;
-      this.updateTag();
-      this.render();
-      return;
-    }
-    this.computeVTX();
+  toggleSignal() {
+    (this.planner ||= new SignalPlanner(this)).toggle();
   }
 
-  computeVTX() {
-    const { n, res, half } = this;
-    const idxs = this.meshIdxs || (() => {
-      const out = [];
-      for (let q = 0; q < n; q++) out.push(q);
-      return out;
-    })();
-    const m = idxs.length;
-    if (!this.vtxMesh) {
-      const pos = new Float32Array(m * m * 3);
-      const uv = new Float32Array(m * m * 2);
-      for (let ri = 0; ri < m; ri++) {
-        const i = idxs[ri];
-        for (let rj = 0; rj < m; rj++) {
-          const j = idxs[rj];
-          const k = i * n + j;
-          const vk = ri * m + rj;
-          pos[vk * 3] = (j + 0.5) * res - half;
-          pos[vk * 3 + 1] = this.g[k] + 0.35;
-          pos[vk * 3 + 2] = (i + 0.5) * res - half;
-          uv[vk * 2] = rj / Math.max(1, m - 1);
-          uv[vk * 2 + 1] = 1 - ri / Math.max(1, m - 1);
-        }
-      }
-      const index = [];
-      for (let ri = 0; ri < m - 1; ri++) {
-        for (let rj = 0; rj < m - 1; rj++) {
-          const a = ri * m + rj, b = a + 1, d = a + m, e = d + 1;
-          index.push(a, d, b, b, d, e);
-        }
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      geo.setIndex(index);
-      this.vtxCanvas = document.createElement('canvas');
-      this.vtxCanvas.width = this.vtxCanvas.height = m;
-      this.vtxTex = new THREE.CanvasTexture(this.vtxCanvas);
-      this.vtxTex.minFilter = THREE.LinearFilter;
-      this.vtxMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-        map: this.vtxTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-      }));
-      this.scene.add(this.vtxMesh);
-    }
+  get signalOn() {
+    return !!this.planner?.on;
+  }
 
-    const ctx = this.vtxCanvas.getContext('2d');
-    const img = (this._vtxImg ||= ctx.createImageData(m, m));
-    const sx = this.takeoff.x, sz = this.takeoff.z;
-    const sy = this.groundAt(sx, sz) + 1.8; // pilot goggle/antenna height
-    let clearCount = 0;
+  signalAt(x, y, z) {
+    return this.signalOn ? this.planner.signalAt(x, y, z) : null;
+  }
 
-    for (let ri = 0; ri < m; ri++) {
-      const i = idxs[ri];
-      for (let rj = 0; rj < m; rj++) {
-        const j = idxs[rj];
-        const k = i * n + j;
-        const tx = (j + 0.5) * res - half, tz = (i + 0.5) * res - half;
-        const ty = this.g[k] + 4.0; // low-cruise flying altitude above ground
-        const dist = Math.hypot(tx - sx, tz - sz);
-        let minClear = 10;
-        if (dist > res * 1.5) {
-          const steps = Math.min(60, Math.ceil(dist / res));
-          for (let s = 1; s < steps; s++) {
-            const u = s / steps;
-            const mx = sx + (tx - sx) * u, mz = sz + (tz - sz) * u;
-            const mk = this.idx(mx, mz);
-            if (mk < 0) continue;
-            const rayY = sy + (ty - sy) * u;
-            const obsY = this.g[mk] + (this.h[mk] >= 0.75 ? this.h[mk] : 0);
-            const cl = rayY - obsY;
-            if (cl < minClear) {
-              minClear = cl;
-              if (minClear < -1.0) break;
-            }
-          }
-        }
-        const p = (ri * m + rj) * 4;
-        if (minClear >= 1.5) {
-          clearCount++;
-          img.data[p] = 74; img.data[p + 1] = 222; img.data[p + 2] = 128; img.data[p + 3] = 78;
-        } else if (minClear >= -0.8) {
-          img.data[p] = 255; img.data[p + 1] = 184; img.data[p + 2] = 0; img.data[p + 3] = 105;
-        } else {
-          img.data[p] = 255; img.data[p + 1] = 59; img.data[p + 2] = 92; img.data[p + 3] = 135;
-        }
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-    this.vtxTex.needsUpdate = true;
-    this.vtxMesh.visible = true;
-    const pct = Math.round((clearCount / (m * m)) * 100);
-    this.updateTag(`VTX LOS · ${pct}% clear from pad`);
-    this.render();
+  onSignalChanged() {
+    this.colourLine?.();
   }
 
   toggleMovePad(want) {
@@ -885,14 +795,13 @@ export class Preview3D {
           const hit = rc.intersectObject(this.terrainMesh)[0];
           if (!hit) return;
           this.placeTakeoffPad(hit.point.x, hit.point.z);
-          if (!this.vtxOn) this.toggleVTX();
-          else this.computeVTX();
           this.toggleMovePad(false);
         };
         this.canvas.addEventListener('click', this.onPadClick);
       }
     } else {
-      this.updateTag(this.vtxOn ? undefined : '');
+      if (this.signalOn) this.planner.compute();
+      else this.updateTag();
     }
   }
 
@@ -1272,20 +1181,20 @@ export class Preview3D {
       html: `${svgMarkup('sat')}<span>Sat 3D</span>`,
       onclick: () => this.setSatMode(!this.satMode),
     });
-    this.vtxBtn = el('button', {
+    this.signalBtn = el('button', {
       class: 'p3d-pill',
-      title: 'Show VTX Line-of-Sight signal shadow from take-off pad',
-      html: `${svgMarkup('vtx')}<span>VTX</span>`,
-      onclick: () => this.toggleVTX(),
+      title: 'Stand somewhere, face a way, pick your antennas: see where you\u2019ll keep video',
+      html: `${svgMarkup('vtx')}<span>Signal</span>`,
+      onclick: () => this.toggleSignal(),
     });
     this.moveBtn = el('button', {
       class: 'p3d-pill',
-      title: 'Click terrain to reposition take-off pad & recalculate VTX',
+      title: 'Tap the ground to move the take-off pad',
       html: `${svgMarkup('move')}<span>Pad</span>`,
       onclick: () => this.toggleMovePad(),
     });
     this.tools.prepend(this.moveBtn);
-    this.tools.prepend(this.vtxBtn);
+    this.tools.prepend(this.signalBtn);
     this.tools.prepend(this.satBtn);
 
     this.flyBtn = el('button', {
@@ -1758,13 +1667,7 @@ export class Preview3D {
     this.stopLine();
     if (this.onPadClick) this.canvas?.removeEventListener('click', this.onPadClick);
     this.sat?.texture.dispose();
-    this.vtxTex?.dispose();
-    if (this.vtxCanvas) {
-      this.vtxCanvas.width = 0;
-      this.vtxCanvas.height = 0;
-      this.vtxCanvas = null;
-      this._vtxImg = null;
-    }
+    this.planner?.dispose();
     this.sun?.shadow?.map?.dispose();
     window.removeEventListener('keydown', this.onEsc);
     document.body.classList.remove('p3d-full');
