@@ -11,7 +11,8 @@ import SunCalc from 'suncalc';
 import { el, store, save, SANDBOXED } from './util.js';
 import { svgMarkup } from './icons.js';
 import { loadSatelliteTexture } from './sat3d.js';
-import { SignalPlanner } from './signal3d.js';
+import { SignalPlanner, ZONE_HEX } from './signal3d.js';
+import { damp, dampFactor, quadAttitude } from './linemotion.js';
 
 const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
@@ -902,6 +903,30 @@ export class Preview3D {
     this.tube = new THREE.Mesh(new THREE.TubeGeometry(this.line, Math.max(80, pts.length * 12), 0.36, 6, false),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.88 }));
     this.markers.add(this.tube);
+    this.colourLine();
+  }
+
+  // with the signal planner on, colour the line green / amber / red by the signal along it
+  colourLine() {
+    if (!this.tube) return;
+    const geo = this.tube.geometry, mat = this.tube.material;
+    if (!this.signalOn) {
+      mat.vertexColors = false;
+      mat.color.set(0x38bdf8);
+      mat.needsUpdate = true;
+      return;
+    }
+    const { tubularSegments: segs, radialSegments: rad } = geo.parameters;
+    const col = new Float32Array((segs + 1) * (rad + 1) * 3), c = new THREE.Color(), pt = new THREE.Vector3();
+    for (let i = 0; i <= segs; i++) {
+      this.line.getPointAt(i / segs, pt);
+      c.setHex(ZONE_HEX[this.signalAt(pt.x, pt.y, pt.z) ?? 0]);
+      for (let j = 0; j <= rad; j++) c.toArray(col, (i * (rad + 1) + j) * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    mat.vertexColors = true;
+    mat.color.set(0xffffff);
+    mat.needsUpdate = true;
   }
 
   buildShot(s) {
@@ -1000,37 +1025,56 @@ export class Preview3D {
     }
 
     const at = (m, out) => this.line.getPointAt(Math.min(1, Math.max(0, m / len)), out);
-    const cam = new THREE.Vector3();
-    let first = true;
-    const t1 = new THREE.Vector3(), t2 = new THREE.Vector3();
-    const _p = new THREE.Vector3(), _ahead = new THREE.Vector3(), _ahead2 = new THREE.Vector3(), _behind = new THREE.Vector3();
+    const cam = new THREE.Vector3(), look = new THREE.Vector3(), want = new THREE.Vector3();
+    const _p = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _ahead = new THREE.Vector3(), _behind = new THREE.Vector3();
+    const right = new THREE.Vector3(), upV = new THREE.Vector3(), fwdV = new THREE.Vector3();
+    const basis = new THREE.Matrix4(), qWant = new THREE.Quaternion();
+    const H = 2, ACC_MAX = 25;
+    let first = true, last = performance.now(), lift = 0;
     this.setFlyPixelRatio(true);
     const loop = () => {
       if (!this.play || this.disposed || contextLost || activePreview !== this) return;
-      const u = Math.min(1, (performance.now() - this.play.t0) / this.play.dur), m = u * len;
-      const p = at(m, _p), ahead = at(m + 4, _ahead), ahead2 = at(m + 9, _ahead2);
+      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const u = Math.min(1, (now - this.play.t0) / this.play.dur), m = u * len;
+      const p = at(m, _p), ahead = at(m + 6, _ahead);
       if (this.shotLook) {
         this.camera.position.copy(p);
-        this.camera.lookAt(this.shotLook(p));
+        const tgt = this.shotLook(p);
+        if (first) look.copy(tgt);
+        else look.lerp(tgt, dampFactor(6, dt));
+        this.camera.lookAt(look);
       } else {
-        t1.subVectors(ahead, p).normalize();
-        t2.subVectors(ahead2, ahead).normalize();
-        const turn = t1.x * t2.z - t1.z * t2.x;
-        const bank = Math.max(-0.85, Math.min(0.85, -turn * 6.5));
+        // velocity and acceleration along the path at the playback speed (central differences)
+        const a = at(m - H, _a), b = at(m + H, _b);
+        const vel = { x: (b.x - a.x) / (2 * H) * speed, y: (b.y - a.y) / (2 * H) * speed, z: (b.z - a.z) / (2 * H) * speed };
+        const k = (speed * speed) / (H * H);
+        const acc = { x: (b.x - 2 * p.x + a.x) * k, y: (b.y - 2 * p.y + a.y) * k, z: (b.z - 2 * p.z + a.z) * k };
+        const am = Math.hypot(acc.x, acc.y, acc.z);
+        if (am > ACC_MAX) { acc.x *= ACC_MAX / am; acc.y *= ACC_MAX / am; acc.z *= ACC_MAX / am; }
+        const att = quadAttitude(vel, acc);
+        upV.set(att.up.x, att.up.y, att.up.z);
+        fwdV.set(att.fwd.x, att.fwd.y, att.fwd.z);
+        right.crossVectors(upV, fwdV);
+        basis.makeBasis(right, upV, fwdV);
+        qWant.setFromRotationMatrix(basis);
         this.quad.position.copy(p);
-        this.quad.lookAt(ahead);
-        this.quad.rotateZ(bank);
-        for (const pr of this.props || []) pr.rotation.y += 0.65;
+        if (first) this.quad.quaternion.copy(qWant);
+        else this.quad.quaternion.slerp(qWant, dampFactor(8, dt));
+        for (const pr of this.props || []) pr.rotation.y += 40 * dt;
 
-        _want.copy(at(m - 8.5, _behind));
-        _want.y += 3.2;
-        _want.y = Math.max(_want.y, this.topAt(_want.x, _want.z, _want.y) + 1.5);
-        if (first) cam.copy(_want);
-        else cam.lerp(_want, 0.22);
-        first = false;
+        // chase camera: behind and above, lifted smoothly over trees instead of jumping
+        want.copy(at(m - 8.5, _behind));
+        want.y += 3.2;
+        const need = Math.max(0, this.topAt(want.x, want.z, want.y) + 1.5 - want.y);
+        lift = first ? need : damp(lift, need, need > lift ? 3 : 1.2, dt);
+        want.y += lift;
+        if (first) { cam.copy(want); look.copy(ahead); }
+        else { cam.lerp(want, dampFactor(4, dt)); look.lerp(ahead, dampFactor(6, dt)); }
         this.camera.position.copy(cam);
-        this.camera.lookAt(ahead);
+        this.camera.lookAt(look);
       }
+      first = false;
       this.renderer.render(this.scene, this.camera);
       if (recState) this.drawClipFrame(recState);
       if (u >= 1) return this.stopLine();
