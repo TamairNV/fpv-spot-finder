@@ -424,10 +424,38 @@ export class Preview3D {
     this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
 
-    const base = new THREE.Mesh(new THREE.BoxGeometry(n * res, 4, n * res), new THREE.MeshStandardMaterial({ color: 0x1d2328, roughness: 0.95 }));
+    this.buildBase(pos, m);
+  }
+
+  // A solid block under the terrain: walls that follow the terrain's own edge down to a flat floor,
+  // plus the floor itself, so from a low angle there's no gap and no seeing up through the ground.
+  buildBase(pos, m) {
     let gmin = Infinity;
     for (const v of this.g) gmin = Math.min(gmin, v);
-    base.position.y = gmin - 2.05;
+    const floor = gmin - 4;
+    const ring = [];
+    for (let rj = 0; rj < m; rj++) ring.push(rj);
+    for (let ri = 1; ri < m; ri++) ring.push(ri * m + m - 1);
+    for (let rj = m - 2; rj >= 0; rj--) ring.push((m - 1) * m + rj);
+    for (let ri = m - 2; ri > 0; ri--) ring.push(ri * m);
+    const v = [], index = [];
+    ring.forEach((vk) => {
+      const x = pos[vk * 3], y = pos[vk * 3 + 1], z = pos[vk * 3 + 2];
+      v.push(x, y, z, x, floor, z);
+    });
+    const L = ring.length;
+    for (let q = 0; q < L; q++) {
+      const t0 = q * 2, b0 = t0 + 1, t1 = ((q + 1) % L) * 2, b1 = t1 + 1;
+      index.push(t0, b0, t1, t1, b0, b1);
+    }
+    const c0 = L * 2, corners = [0, m - 1, m * m - 1, (m - 1) * m];
+    for (const vk of corners) v.push(pos[vk * 3], floor, pos[vk * 3 + 2]);
+    index.push(c0, c0 + 1, c0 + 2, c0, c0 + 2, c0 + 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    geo.setIndex(index);
+    geo.computeVertexNormals();
+    const base = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x1d2328, roughness: 0.95, side: THREE.DoubleSide }));
     this.scene.add(base);
   }
 
