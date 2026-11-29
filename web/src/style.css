@@ -215,6 +215,9 @@ svg { fill: currentColor; }
 .seg button:hover { color: var(--text); }
 .seg button.on { background: var(--text); color: var(--bg); }
 .seg.small button { padding: 4px 10px; font-size: 12px; }
+#list-sort .tab-n { margin-left: 3px; opacity: .7; font-variant-numeric: tabular-nums; }
+#list-sort .tab-n:empty { display: none; }
+#list-sort button[hidden] { display: none; }
 .seg .short { display: none; }
 
 .pop {

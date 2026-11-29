@@ -33,6 +33,8 @@ const DECK = 6;
 const DECK_T = 2.5;
 const WEAVE_OUT = 9;
 const LINE_SPEED = { freestyle5: 15, cine5: 11, cine85: 6 };
+// quadratic drag per drone: sets how far it leans forward at cruise (~39° / ~35° / ~29°)
+const LINE_DRAG = { freestyle5: 0.035, cine5: 0.045, cine85: 0.15 };
 const CLEAR_RING = [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, 3], [3, -3], [-3, -3]];
 const COARSE = matchMedia('(pointer: coarse)');
 const PIXEL_CACHE_MAX = 6;
@@ -633,20 +635,47 @@ export class Preview3D {
     }
   }
 
+  // Axis joining the two sides of a gap (the hoop faces across it). Each candidate scores how close
+  // something tall is on both sides, plus how clear the way through is, so dense woodland, where
+  // every direction has trees, still picks the line you'd actually fly.
   gapAxis(x, z, width) {
-    let best = 0, bestScore = -1;
-    for (let a = 0; a < 180; a += 15) {
+    let best = 0, bestScore = -Infinity;
+    const reach = width / 2 + 5;
+    for (let a = 0; a < 180; a += 10) {
       const t = (a * Math.PI) / 180, dx = Math.cos(t), dz = Math.sin(t);
       let score = 0;
       for (const s of [-1, 1]) {
-        for (let d = width / 2; d <= width / 2 + 4; d += 1) {
+        for (let d = Math.max(0.5, width / 2 - 1); d <= reach; d += 0.5) {
           const k = this.idx(x + s * dx * d, z + s * dz * d);
-          if (k >= 0 && this.h[k] >= 4) { score++; break; }
+          if (k >= 0 && this.h[k] >= 3) { score += 1 - d / (reach + 1); break; }
+        }
+        for (let d = 1; d <= 8; d += 1) {
+          const k = this.idx(x - s * dz * d, z + s * dx * d);
+          if (k >= 0 && this.h[k] < 1.5) score += 0.08;
         }
       }
       if (score > bestScore) { bestScore = score; best = t; }
     }
     return best;
+  }
+
+  // a hoop the line flies through faces along the line there
+  alignGatesToLine(gates) {
+    if (!this.line || !gates.length) return;
+    const p = new THREE.Vector3(), tan = new THREE.Vector3(), look = new THREE.Vector3();
+    for (const g of new Set(gates)) {
+      let bu = 0, bd = Infinity;
+      for (let i = 0; i <= 400; i++) {
+        this.line.getPointAt(i / 400, p);
+        const d = p.distanceToSquared(g.centre);
+        if (d < bd) { bd = d; bu = i / 400; }
+      }
+      this.line.getTangentAt(bu, tan);
+      look.copy(g.centre).add(tan);
+      g.ring.lookAt(look);
+      g.halo.lookAt(look);
+      g.normal.copy(tan);
+    }
   }
 
   buildMarkers() {
@@ -814,6 +843,7 @@ export class Preview3D {
     const moves = (this.spot.line?.moves || []).filter((m) => Math.abs(m[3]) <= this.half && Math.abs(m[4]) <= this.half);
     if (!moves.length) return;
     const pts = [this.takeoff.clone().add(new THREE.Vector3(0, 2, 0))];
+    const lineGates = [];
     let weave = 0;
     moves.forEach(([kind, , , dx, dy, bend], i) => {
       if (bend) {
@@ -854,6 +884,7 @@ export class Preview3D {
           return d < (b?.d ?? 6) ? { g, d } : b;
         }, null);
         const p = gate ? gate.g.centre.clone() : new THREE.Vector3(x, ground + 2.5, z);
+        if (gate) lineGates.push(gate.g);
         pts.push(p);
         mark = p.clone().add(new THREE.Vector3(0, (gate?.g.r ?? 2) + 3, 0));
       } else {
@@ -865,6 +896,7 @@ export class Preview3D {
       this.markers.add(sp);
     });
     this.drawLine(pts);
+    this.alignGatesToLine(lineGates);
   }
 
   drawLine(pts) {
@@ -1022,7 +1054,7 @@ export class Preview3D {
         const acc = { x: (b.x - 2 * p.x + a.x) * k, y: (b.y - 2 * p.y + a.y) * k, z: (b.z - 2 * p.z + a.z) * k };
         const am = Math.hypot(acc.x, acc.y, acc.z);
         if (am > ACC_MAX) { acc.x *= ACC_MAX / am; acc.y *= ACC_MAX / am; acc.z *= ACC_MAX / am; }
-        const att = quadAttitude(vel, acc);
+        const att = quadAttitude(vel, acc, 9.81, LINE_DRAG[this.profile] ?? 0.04);
         upV.set(att.up.x, att.up.y, att.up.z);
         fwdV.set(att.fwd.x, att.fwd.y, att.fwd.z);
         right.crossVectors(upV, fwdV);

@@ -13,6 +13,45 @@ import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
 import { svgIcon, svgMarkup } from './icons.js';
 
 const params = new URLSearchParams(location.search);
+
+// ---------------------------------------------------------------- errors
+// MapLibre runs camera animation frames from a task queue; if anything thrown inside one escapes,
+// the queue stays marked "running" and every later frame fails with "Attempting to run(), but is
+// already running", so the map freezes for good. So: our map event handlers never let errors out
+// (safe), the first few errors on a page are sent to /api/feedback as kind "error" (with the stack)
+// so we can see the real cause, and if the map does lock up the page says so and offers a reload.
+let errorsSent = 0, mapStuck = false;
+function reportError(err, where = 'window') {
+  const msg = String(err?.message || err || 'unknown');
+  if (/already running/.test(msg)) return showMapStuck();
+  if (SANDBOXED || errorsSent >= 3) return;
+  errorsSent++;
+  const stack = String(err?.stack || '').split('\n').slice(0, 8).join('\n');
+  const message = `[${where}] ${msg}\n${stack}\nUA: ${navigator.userAgent}`.slice(0, 1990);
+  fetch('/api/feedback', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ kind: 'error', message, page: (location.pathname + location.search + location.hash).slice(0, 200) }),
+  }).catch(() => {});
+}
+function showMapStuck() {
+  if (mapStuck) return;
+  mapStuck = true;
+  const note = $('#taste-note');
+  if (!note) return;
+  note.hidden = false;
+  note.replaceChildren('The map got stuck. ', el('button', { class: 'linklike', onclick: () => location.reload() }, 'Tap to reload'));
+}
+window.addEventListener('error', (e) => reportError(e.error || e.message, 'error'));
+window.addEventListener('unhandledrejection', (e) => reportError(e.reason, 'promise'));
+const safe = (fn, where) => (...args) => {
+  try {
+    return fn(...args);
+  } catch (err) {
+    console.error(err);
+    reportError(err, where || fn.name || 'map handler');
+    return undefined;
+  }
+};
 const DATA = `${import.meta.env.BASE_URL}data`;
 // The region the list, ratings and overlays are for. The map follows you from one to the next
 // (national.js), so this changes without a reload; ?region= in the address says where to start.
@@ -123,6 +162,9 @@ const state = {
   listScroll: 0,
   ...store(PREFS_KEY, {}),
 };
+// Bandos are a big part of the app, so they start on the map. Settings saved before 2026-11-29 had them off
+// by default, not by choice, so turn them on once; switching them off after that sticks.
+if (state.prefsV !== 2) state.bandos = true;
 let map, lookup, ratings, checkPopup;
 const lookupReady = (l = lookup) => (l.ready ||= l.load(l.url).catch(() => {
   l.failed = true;
@@ -689,34 +731,34 @@ function initMap() {
   };
   const timer = offline ? null : setTimeout(fallback, 6000);
   map.on('error', () => fallback());
-  map.on('style.load', () => {
+  map.on('style.load', safe(() => {
     loaded = true;
     terrainActive = false;
     clearTimeout(timer);
     addOverlays();
     updatePlaceLabels();
     syncTerrain();
-  });
-  map.on('zoom', updatePlaceLabels);
-  map.on('zoomend', syncTerrain);
-  map.on('pitchend', syncTerrain);
-  map.on('zoomend', syncHiRasters);
-  map.on('click', onMapClick);
+  }, 'style.load'));
+  map.on('zoom', safe(updatePlaceLabels));
+  map.on('zoomend', safe(syncTerrain));
+  map.on('pitchend', safe(syncTerrain));
+  map.on('zoomend', safe(syncHiRasters));
+  map.on('click', safe(onMapClick));
   // Wait for the map to settle before swapping regions or dots, so a drag across the country (lots
   // of short moves) doesn't rebuild the overlays for every box it passes through.
   let settle = null;
   map.on('movestart', () => clearTimeout(settle));
   map.on('moveend', () => {
     clearTimeout(settle);
-    settle = setTimeout(() => {
+    settle = setTimeout(safe(() => {
       followRegion();
       updateOthers();
-    }, 350);
+    }, 'moveend settle'), 350);
   });
-  map.on('contextmenu', (e) => {
+  map.on('contextmenu', safe((e) => {
     e.preventDefault();
     showCheck(e.lngLat, e.point);
-  });
+  }, 'contextmenu'));
   wireLongPress();
   if (liteActive) loadPlaceLabels();
 }
@@ -1061,7 +1103,7 @@ async function setProfile(key) {
 }
 
 function savePrefs() {
-  save(PREFS_KEY, { profile: state.profile, sort: state.sort === 'near' ? 'score' : state.sort, base: state.base, a3only: state.a3only, bandos: state.bandos, b3d: state.b3d, terrain: state.terrain });
+  save(PREFS_KEY, { profile: state.profile, sort: state.sort === 'near' ? 'score' : state.sort, base: state.base, a3only: state.a3only, bandos: state.bandos, b3d: state.b3d, terrain: state.terrain, prefsV: 2 });
 }
 
 // ---------------------------------------------------------------- list
@@ -1227,7 +1269,6 @@ function renderFilters() {
     isA3() ? chip('a3', state.a3only, 'Only spots that are mostly 150 m clear of houses and parks', 'A3-clear only') : null,
     nStarred ? chip('starred', state.starred, 'Only your saved spots and places (all of them are on the Saved page)', 'Saved', nStarred) : null,
     saved ? chip('saved', state.saved, 'Spots you rated 👍', 'Your 👍', saved) : null,
-    hasBandos() ? chip('bandos', state.bandoList, 'List the derelict buildings themselves', 'Bandos', bandoCount()) : null,
     ...kindsFor(state.profile).map(([k, n]) => chip(`kind:${k}`, state.kind === k, `Spots with ${KINDS[k].toLowerCase()}`, KINDS[k], n)),
   ].filter(Boolean));
   box.hidden = !box.children.length;
@@ -1319,6 +1360,7 @@ function upgradeRenderedRows() {
 }
 
 function renderList() {
+  syncControls();
   if (state.bandoList && hasBandos()) return renderBandoList();
   const { list, note, label } = orderedSpots();
   renderFilters();
@@ -1882,10 +1924,10 @@ function openPlace(p) {
   if (!cur.ll) return;
   if (PHONE.matches && state.sheet !== 'peek') setSheet('peek');
   map.flyTo({ center: cur.ll, zoom: Math.max(map.getZoom(), 15), essential: true, duration: 900, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
-  map.once('moveend', () => {
+  map.once('moveend', safe(() => {
     const [lng, lat] = cur.ll;
     showCheck({ lng, lat }, map.project(cur.ll), cur);
-  });
+  }, 'place moveend'));
 }
 
 function closeCheck() {
@@ -2300,7 +2342,17 @@ function showBandoSelection(f) {
 
 function syncControls() {
   $$('#profile-switch button').forEach((b) => b.classList.toggle('on', b.dataset.profile === state.profile));
-  $$('#list-sort button').forEach((b) => b.classList.toggle('on', b.dataset.sort === state.sort && !state.like));
+  $$('#list-sort button').forEach((b) => {
+    const on = b.dataset.tab === 'bandos' ? !!state.bandoList : b.dataset.sort === state.sort && !state.like && !state.bandoList;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  const bt = $('#tab-bandos');
+  if (bt) {
+    bt.hidden = !hasBandos();
+    const n = bandoCount();
+    bt.querySelector('.tab-n').textContent = n ? String(n) : '';
+  }
   $$('#basemap-switch button').forEach((b) => b.classList.toggle('on', b.dataset.base === state.base));
   const bb = $('#btn-bandos');
   if (bb) {
@@ -2316,7 +2368,13 @@ function wireUI() {
     $('#basemap-switch')?.remove();
   }
   $$('#list-sort button').forEach((b) => b.addEventListener('click', () => {
-    state.sort = b.dataset.sort;
+    if (b.dataset.tab === 'bandos') {
+      state.bandoList = true;
+      bandosOnMap();
+    } else {
+      state.bandoList = false;
+      state.sort = b.dataset.sort;
+    }
     state.like = null;
     savePrefs();
     syncControls();
@@ -2344,7 +2402,6 @@ function wireUI() {
       savePrefs();
     } else if (f === 'saved') state.saved = !state.saved;
     else if (f === 'starred') state.starred = !state.starred;
-    else if (f === 'bandos') state.bandoList = !state.bandoList;
     else if (f.startsWith('kind:')) state.kind = state.kind === f.slice(5) ? null : f.slice(5);
     renderList();
     $('#list-scroll').scrollTop = 0;

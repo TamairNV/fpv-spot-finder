@@ -37,3 +37,13 @@ test('degenerate tangent', () => {
   const r2 = quadAttitude({ x: 0, y: 5, z: 0 }, { x: 0, y: 0, z: 0 });
   assert.ok(finite(r2.up) && finite(r2.fwd));
 });
+
+test('cruising at constant speed pitches forward against drag', () => {
+  // 5" freestyle at 15 m/s: thrust must cancel drag (0.035·v²) as well as gravity -> ~39° nose down
+  const { up } = quadAttitude({ x: 0, y: 0, z: 15 }, { x: 0, y: 0, z: 0 }, 9.81, 0.035);
+  const tilt = (Math.acos(up.y) * 180) / Math.PI;
+  assert.ok(up.z > 0, 'leans into the direction of travel');
+  assert.ok(tilt > 33 && tilt < 45, `tilt ${tilt}`);
+  // no drag argument keeps the old behaviour (level at constant speed)
+  assert.ok(Math.abs(quadAttitude({ x: 0, y: 0, z: 15 }, { x: 0, y: 0, z: 0 }).up.y - 1) < 1e-9);
+});

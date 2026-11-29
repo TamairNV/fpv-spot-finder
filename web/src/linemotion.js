@@ -19,8 +19,11 @@ const flatten = (v, up) => {
   return norm({ x: v.x - up.x * d, y: v.y - up.y * d, z: v.z - up.z * d });
 };
 
-export function quadAttitude(vel, acc, g = 9.81) {
-  const up = norm({ x: acc.x, y: acc.y + g, z: acc.z }) || { x: 0, y: 1, z: 0 };
+// drag: quadratic drag coefficient (per metre). At cruise the thrust has to cancel drag as well as gravity,
+// which is why a real quad flies nose-down even at constant speed.
+export function quadAttitude(vel, acc, g = 9.81, drag = 0) {
+  const sp = Math.hypot(vel.x, vel.y, vel.z) * drag;
+  const up = norm({ x: acc.x + vel.x * sp, y: acc.y + g + vel.y * sp, z: acc.z + vel.z * sp }) || { x: 0, y: 1, z: 0 };
   const fwd = flatten(vel, up) || flatten({ x: 0, y: 0, z: 1 }, up) || flatten({ x: 1, y: 0, z: 0 }, up);
   return { up, fwd };
 }
