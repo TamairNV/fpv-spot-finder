@@ -3,13 +3,20 @@
 // (video likely lost) from the link estimate in signal.js. A see-through wedge shows a patch's 90° beam.
 import * as THREE from 'three';
 import { el, store, save } from './util.js';
+import { svgMarkup } from './icons.js';
 import { ANTENNAS, SYSTEMS, POWERS_MW, DEFAULTS, linkMargin, hasPatch } from './signal.js';
 
 const KEY = 'fpvspots:signal';
 const PILOT_H = 1.7;
 const TREE = 4;
 const MAX_STEPS = 60;
-const HANDLE_D = 14;
+const HINTS_KEY = 'fpvspots:signal-hints';
+const PINK = 0xff3b7f, PINK_HI = 0xffffff;
+const DIAL_PX = 84; // dial radius on screen, px
+const PUCK_R = 0.3; // move puck radius, as a fraction of the dial
+const ARC = 28; // the bold arc runs this many degrees either side of where you face
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const MOVE_PATH = 'M12 2l3 3h-2v4h4V7l3 3-3 3v-2h-4v4h2l-3 3-3-3h2v-4H7v2l-3-3 3-3v2h4V5H9l3-3Z';
 // green / amber / red, RGBA for the ground overlay
 const ZONE_RGBA = [[74, 222, 128, 105], [255, 184, 0, 135], [255, 59, 92, 150]];
 export const ZONE_HEX = [0x4ade80, 0xffb800, 0xff3b5c];
@@ -45,6 +52,8 @@ export class SignalPlanner {
       if (this.group) this.group.visible = false;
       if (this.panel) this.panel.hidden = true;
       this.setPlacing(false);
+      this.setHover(null);
+      this.frame();
       this.p.updateTag();
       this.p.onSignalChanged?.();
       this.p.render();
@@ -60,6 +69,9 @@ export class SignalPlanner {
     this.removeListeners();
     this.tex?.dispose();
     this.wedgeMat?.dispose();
+    this.puckTex?.dispose();
+    this.hintMove?.remove();
+    this.hintTurn?.remove();
     this.edgeMat?.dispose();
     if (this.cv) { this.cv.width = this.cv.height = 0; this.cv = null; }
     this.img = null;
@@ -140,27 +152,10 @@ export class SignalPlanner {
     goggles.position.set(0, 1.58, -0.2);
     fig.add(torso, head, goggles);
     fig.scale.setScalar(2.5);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(2.2, 3, 32), new THREE.MeshBasicMaterial({ color: 0xff3b7f, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthTest: false }));
-    ring.rotation.x = -Math.PI / 2;
-    ring.renderOrder = 3;
-    this.ring = ring;
-
-    // heading arrow on the ground + a ball at its tip you drag to turn
-    const shaft = new THREE.Shape();
-    shaft.moveTo(-0.5, 0); shaft.lineTo(0.5, 0); shaft.lineTo(0.5, HANDLE_D - 3);
-    shaft.lineTo(1.8, HANDLE_D - 3); shaft.lineTo(0, HANDLE_D); shaft.lineTo(-1.8, HANDLE_D - 3);
-    shaft.lineTo(-0.5, HANDLE_D - 3); shaft.closePath();
-    const arrow = new THREE.Mesh(new THREE.ShapeGeometry(shaft), new THREE.MeshBasicMaterial({ color: 0xff3b7f, side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.95 }));
-    arrow.rotation.x = -Math.PI / 2; // shape +y -> world -z (north) before heading rotation
-    arrow.renderOrder = 3;
-    this.arrow = arrow;
-    this.handle = new THREE.Mesh(new THREE.SphereGeometry(1.7, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
-    this.handle.renderOrder = 4;
-
+    this.group.add(fig);
+    this.buildGizmo();
     this.wedgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     this.edgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
-
-    this.group.add(fig, ring, arrow, this.handle);
     p.scene.add(this.group);
     this.buildPanel();
     this.addListeners();
@@ -172,13 +167,92 @@ export class SignalPlanner {
     const r = (-heading * Math.PI) / 180;
     this.figure.position.set(x, g, z);
     this.figure.rotation.y = r;
-    this.ring.position.set(x, g + 0.4, z);
-    this.arrow.position.set(x, g + 0.5, z);
-    this.arrow.rotation.set(-Math.PI / 2, 0, 0);
-    this.arrow.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), r);
-    const hx = x + Math.sin((heading * Math.PI) / 180) * HANDLE_D, hz = z - Math.cos((heading * Math.PI) / 180) * HANDLE_D;
-    this.handle.position.set(hx, Math.max(g, this.p.groundAt(hx, hz)) + 1.8, hz);
+    this.giz.position.set(x, g + 0.6, z);
+    this.giz.rotation.y = r;
+    const patch = hasPatch(this.settings.antenna);
+    this.dial.visible = patch;
     this.buildWedge();
+    this.syncPanel();
+    this.frame();
+  }
+
+  // ---------- on-screen handles: a move puck under the pilot and, for a patch, a dial to turn them.
+  // Built at unit size in the pilot's frame (north = -z) and scaled every frame to a fixed on-screen size.
+
+  buildGizmo() {
+    const giz = (this.giz = new THREE.Group());
+    const flat = (geo) => geo.rotateX(-Math.PI / 2);
+    const mat = (opacity) => new THREE.MeshBasicMaterial({ color: PINK, transparent: true, opacity, depthTest: false, side: THREE.DoubleSide });
+    const hit = new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide });
+
+    // move puck: pink disc with the four-way move arrows
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ff3b7f';
+    ctx.beginPath(); ctx.arc(64, 64, 58, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = 7; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+    ctx.save(); ctx.translate(24, 24); ctx.scale(80 / 24, 80 / 24);
+    ctx.fillStyle = '#ffffff'; ctx.fill(new Path2D(MOVE_PATH)); ctx.restore();
+    this.puckTex = new THREE.CanvasTexture(c);
+    this.puckTex.colorSpace = THREE.SRGBColorSpace;
+    this.puck = new THREE.Mesh(flat(new THREE.CircleGeometry(PUCK_R, 40)),
+      new THREE.MeshBasicMaterial({ map: this.puckTex, transparent: true, depthTest: false }));
+    this.puckHit = new THREE.Mesh(flat(new THREE.CircleGeometry(PUCK_R * 1.35, 24)), hit);
+
+    // turn dial: faint full track (it turns all the way round), a bold arc either side of where
+    // you face with arrowheads at both ends, and a pointer from the puck to it
+    const dial = (this.dial = new THREE.Group());
+    const deg = Math.PI / 180;
+    const ringAt = (a0, len, r0, r1) => flat(new THREE.RingGeometry(r0, r1, 64, 1, (90 - a0 - len) * deg, len * deg));
+    this.track = new THREE.Mesh(ringAt(0, 360, 0.97, 1.03), mat(0.35));
+    this.arc = new THREE.Mesh(ringAt(-ARC, ARC * 2, 0.92, 1.08), mat(0.95));
+    const head = (bearing, dir) => {
+      // arrowhead at `bearing` on the unit circle, pointing along the circle in direction `dir` (+1 cw)
+      const b = bearing * deg, t = (bearing + dir * 90) * deg;
+      const px = Math.sin(b), pz = -Math.cos(b), tx = Math.sin(t) * 0.16, tz = -Math.cos(t) * 0.16;
+      const nx = Math.sin(b) * 0.13, nz = -Math.cos(b) * 0.13;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute([
+        px + tx, 0, pz + tz, px + nx, 0, pz + nz, px - nx, 0, pz - nz], 3));
+      return new THREE.Mesh(g, this.arc.material);
+    };
+    const pointer = new THREE.Mesh(flat(new THREE.PlaneGeometry(0.05, 0.92 - PUCK_R).translate(0, (0.92 + PUCK_R) / 2, 0)), mat(0.9));
+    this.dialHit = new THREE.Mesh(ringAt(0, 360, 0.78, 1.26), hit);
+    dial.add(this.track, this.arc, head(ARC, 1), head(-ARC, -1), pointer, this.dialHit);
+    for (const o of [this.puck, this.track, this.arc, pointer, ...dial.children]) o.renderOrder = 5;
+    this.puck.renderOrder = 6;
+    giz.add(dial, this.puck, this.puckHit);
+    this.group.add(giz);
+
+    // labels next to the handles until each has been used once
+    this.hints = { ...{ moved: false, turned: false }, ...store(HINTS_KEY, {}) };
+    this.hintMove = el('div', { class: 'p3d-hint' }, 'Drag to move');
+    this.hintTurn = el('div', { class: 'p3d-hint' }, 'Drag the ring to turn');
+    this.p.stage.append(this.hintMove, this.hintTurn);
+  }
+
+  // keep the handles a fixed size on screen, and pin the hint labels to them
+  frame() {
+    if (!this.giz) return;
+    const cam = this.p.camera, h = this.p.canvas.clientHeight || 1;
+    const show = this.on && !this.p.play;
+    this.hintMove.hidden = !show || this.hints.moved || this.placing;
+    this.hintTurn.hidden = !show || this.hints.turned || !this.dial.visible || this.placing;
+    if (!show) return;
+    const d = cam.position.distanceTo(this.giz.position);
+    const perPx = (2 * d * Math.tan((cam.fov * Math.PI) / 360)) / h;
+    this.giz.scale.setScalar(DIAL_PX * perPx);
+    this.giz.updateMatrixWorld(true);
+    const at = (lx, lz, label) => {
+      if (label.hidden) return;
+      const v = new THREE.Vector3(lx, 0, lz).applyMatrix4(this.giz.matrixWorld).project(cam);
+      if (v.z > 1) { label.hidden = true; return; }
+      label.style.left = `${((v.x + 1) / 2) * this.p.canvas.clientWidth}px`;
+      label.style.top = `${((1 - v.y) / 2) * h}px`;
+    };
+    at(0, PUCK_R + 0.25, this.hintMove);
+    at(0, -1.55, this.hintTurn);
   }
 
   // a patch's half-power beam (±45°) draped on the ground out to the edge of the square
@@ -265,6 +339,24 @@ export class SignalPlanner {
     this.schedule();
   }
 
+  turnTo(heading) {
+    this.pilot.heading = ((Math.round(heading) % 360) + 360) % 360;
+    this.placeFigure();
+    this.schedule();
+  }
+
+  turnBy(deg) {
+    this.turnTo(this.pilot.heading + deg);
+    this.used('turned');
+  }
+
+  used(what) {
+    if (this.hints[what]) return;
+    this.hints[what] = true;
+    save(HINTS_KEY, this.hints);
+    this.frame();
+  }
+
   // ---------- panel
 
   buildPanel() {
@@ -280,25 +372,47 @@ export class SignalPlanner {
     this.altOut = el('span', { class: 'p3d-sig-val' }, `${s.altM} m`);
     const alt = el('input', { type: 'range', min: 2, max: 30, step: 1, value: s.altM, class: 'p3d-sig-alt', 'aria-label': 'Flying height above ground' });
     alt.addEventListener('input', () => { this.altOut.textContent = `${alt.value} m`; this.set('altM', Number(alt.value)); });
-    this.placeBtn = el('button', { class: 'p3d-sig-btn', onclick: () => this.setPlacing(!this.placing) }, 'Move you');
-    const top = el('button', { class: 'p3d-sig-btn', onclick: () => this.topDown() }, 'Top-down');
+
+    const iconBtn = (icon, label, onclick, extra = {}) => el('button', { class: 'p3d-sig-btn', type: 'button', onclick, ...extra, html: `${svgMarkup(icon)}<span>${label}</span>` });
+    this.placeBtn = iconBtn('pin', 'Pick on map', () => this.setPlacing(!this.placing), { title: 'Then tap the ground where you\u2019ll stand (Esc cancels)' });
+    const home = iconBtn('home', 'Take-off', () => { const t = this.p.takeoff; if (t) this.moveTo(t.x, t.z); }, { title: 'Stand back on the take-off pad' });
+    const turnBtn = (icon, deg, label) => el('button', {
+      class: 'p3d-sig-btn icon', type: 'button', 'aria-label': label, title: `${label} (${deg < 0 ? 'Q' : 'E'})`,
+      onclick: () => this.turnBy(deg), html: svgMarkup(icon),
+    });
+    this.faceOut = el('output', { class: 'p3d-sig-face', 'aria-live': 'polite' });
+    this.faceRow = el('div', { class: 'p3d-sig-row' }, el('span', { class: 'p3d-sig-lab' }, 'Face'),
+      turnBtn('rotl', -15, 'Turn left 15°'), this.faceOut, turnBtn('rotr', 15, 'Turn right 15°'));
+    this.omniNote = el('p', { class: 'p3d-sig-note' }, 'Omni antennas hear all round, so the way you face doesn\u2019t matter.');
     this.licence = el('p', { class: 'p3d-sig-note warn' }, 'Over 25 mW on 5.8 GHz needs a UK amateur radio licence.');
     this.panel = el('div', { class: 'p3d-signal', hidden: true },
-      el('div', { class: 'p3d-sig-row' }, antenna, power, system),
-      el('div', { class: 'p3d-sig-row' }, el('span', { class: 'p3d-sig-lab' }, 'Height'), alt, this.altOut, this.placeBtn, top),
+      el('div', { class: 'p3d-sig-row' }, el('span', { class: 'p3d-sig-lab' }, 'Stand'), this.placeBtn, home),
+      this.faceRow,
+      el('div', { class: 'p3d-sig-row' }, el('span', { class: 'p3d-sig-lab' }, 'Kit'), antenna, power),
+      el('div', { class: 'p3d-sig-row' }, el('span', { class: 'p3d-sig-lab' }, 'Video'), system),
+      el('div', { class: 'p3d-sig-row' }, el('span', { class: 'p3d-sig-lab' }, 'Height'), alt, this.altOut,
+        el('button', { class: 'p3d-sig-btn', type: 'button', onclick: () => this.topDown() }, 'Top-down')),
       el('div', { class: 'p3d-sig-legend' },
         el('span', {}, el('i', { class: 'z0' }), 'Fly freely'),
         el('span', {}, el('i', { class: 'z1' }), 'Watch out'),
         el('span', {}, el('i', { class: 'z2' }), 'Video likely lost')),
+      this.omniNote,
       this.licence,
-      el('p', { class: 'p3d-sig-note' }, 'Drag the white ball to turn. Estimate: ignores reflections and interference. Beyond this square isn’t modelled.'));
+      el('p', { class: 'p3d-sig-note' }, 'Estimate: ignores reflections and interference. Beyond this square isn\u2019t modelled.'));
     this.p.wrap.append(this.panel);
     this.syncPanel();
   }
 
   syncPanel() {
-    if (this.licence) this.licence.hidden = Number(this.settings.powerMw) <= 25;
-    if (this.placeBtn) this.placeBtn.classList.toggle('on', this.placing);
+    if (!this.panel) return;
+    const patch = hasPatch(this.settings.antenna);
+    this.licence.hidden = Number(this.settings.powerMw) <= 25;
+    this.faceRow.hidden = !patch;
+    this.omniNote.hidden = patch;
+    const h = this.pilot.heading;
+    this.faceOut.textContent = `${COMPASS[Math.round(h / 45) % 8]} \u00b7 ${h}\u00b0`;
+    this.placeBtn.classList.toggle('on', this.placing);
+    this.placeBtn.querySelector('span').textContent = this.placing ? 'Tap the ground\u2026' : 'Pick on map';
   }
 
   setPlacing(on) {
@@ -306,9 +420,11 @@ export class SignalPlanner {
     this.p.canvas.style.cursor = on ? 'crosshair' : '';
     if (on) {
       if (!this.p.wrap.classList.contains('full')) this.p.toggleFull(true);
-      this.p.updateTag('Tap the ground where you’ll stand');
-    }
+      this.p.updateTag('Tap the ground where you\u2019ll stand \u00b7 Esc to cancel');
+    } else if (this.on) this.compute();
     this.syncPanel();
+    this.frame();
+    this.p.render();
   }
 
   topDown() {
@@ -321,60 +437,89 @@ export class SignalPlanner {
     p.render();
   }
 
-  // ---------- dragging the pilot and the heading ball
+  // ---------- pointer: hover feedback, drag the puck to move, drag the ring to turn
 
   pick(e, objects) {
     const rect = this.p.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     this.ray.setFromCamera(ndc, this.p.camera);
-    return this.ray.intersectObjects(objects, true)[0] || null;
+    return this.ray.intersectObjects(objects, false)[0] || null;
   }
 
   ground(e) {
     return this.p.terrainMesh ? this.pick(e, [this.p.terrainMesh])?.point : null;
   }
 
+  handleAt(e) {
+    const hit = this.pick(e, this.dial.visible ? [this.puckHit, this.dialHit] : [this.puckHit]);
+    return hit ? (hit.object === this.puckHit ? 'move' : 'turn') : null;
+  }
+
+  setHover(what) {
+    if (this.hover === what) return;
+    this.hover = what;
+    this.puck.scale.setScalar(what === 'move' ? 1.12 : 1);
+    this.arc.material.color.setHex(what === 'turn' ? PINK_HI : PINK);
+    this.track.material.opacity = what === 'turn' ? 0.6 : 0.35;
+    if (!this.placing) this.p.canvas.style.cursor = what === 'move' ? 'move' : what === 'turn' ? 'grab' : '';
+    this.p.render();
+  }
+
+  bearingTo(pt) {
+    return (Math.atan2(pt.x - this.pilot.x, -(pt.z - this.pilot.z)) * 180) / Math.PI;
+  }
+
   addListeners() {
     const c = this.p.canvas;
     this.onDown = (e) => {
-      if (!this.on || this.p.play) return;
+      if (!this.on || this.p.play || e.button > 0) return;
       if (this.placing) {
         const pt = this.ground(e);
-        if (pt) this.moveTo(pt.x, pt.z);
+        if (pt) { this.moveTo(pt.x, pt.z); this.used('moved'); }
         this.setPlacing(false);
         e.stopImmediatePropagation();
         return;
       }
-      const hit = this.pick(e, [this.handle, this.figure, this.ring]);
-      if (!hit) return;
-      this.drag = hit.object === this.handle ? 'turn' : 'move';
+      const what = this.handleAt(e);
+      if (!what) return;
+      const pt = this.ground(e) || { x: this.pilot.x, z: this.pilot.z };
+      this.drag = what === 'move'
+        ? { what, dx: this.pilot.x - pt.x, dz: this.pilot.z - pt.z }
+        : { what, h0: this.pilot.heading, b0: this.bearingTo(pt) };
       this.p.controls.enabled = false;
+      c.style.cursor = what === 'move' ? 'move' : 'grabbing';
       c.setPointerCapture?.(e.pointerId);
       e.stopImmediatePropagation();
       e.preventDefault();
     };
     this.onMove = (e) => {
-      if (!this.drag) return;
+      if (!this.on || this.p.play) return;
+      if (!this.drag) {
+        if (e.pointerType === 'mouse' && !this.placing) this.setHover(this.handleAt(e));
+        return;
+      }
       const pt = this.ground(e);
       if (!pt) return;
-      if (this.drag === 'move') this.moveTo(pt.x, pt.z);
-      else {
-        const dx = pt.x - this.pilot.x, dz = pt.z - this.pilot.z;
-        if (Math.hypot(dx, dz) < 1) return;
-        this.pilot.heading = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
-        this.placeFigure();
-        this.schedule();
-      }
+      if (this.drag.what === 'move') this.moveTo(pt.x + this.drag.dx, pt.z + this.drag.dz);
+      else if (Math.hypot(pt.x - this.pilot.x, pt.z - this.pilot.z) > 0.5) this.turnTo(this.drag.h0 + this.bearingTo(pt) - this.drag.b0);
     };
     this.onUp = (e) => {
       if (!this.drag) return;
+      this.used(this.drag.what === 'move' ? 'moved' : 'turned');
       this.drag = null;
       c.releasePointerCapture?.(e.pointerId);
+      c.style.cursor = this.hover === 'move' ? 'move' : this.hover === 'turn' ? 'grab' : '';
       this.p.applyMode();
+    };
+    this.onKey = (e) => {
+      if (!this.on || this.p.play || e.target.closest?.('input, select, textarea') || !this.dial.visible) return;
+      if (e.key === 'q' || e.key === 'Q') this.turnBy(-15);
+      else if (e.key === 'e' || e.key === 'E') this.turnBy(15);
     };
     c.addEventListener('pointerdown', this.onDown, { capture: true });
     c.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
+    window.addEventListener('keydown', this.onKey);
   }
 
   removeListeners() {
@@ -383,7 +528,8 @@ export class SignalPlanner {
     c?.removeEventListener('pointerdown', this.onDown, { capture: true });
     c?.removeEventListener('pointermove', this.onMove);
     window.removeEventListener('pointerup', this.onUp);
-    this.onDown = this.onMove = this.onUp = null;
+    window.removeEventListener('keydown', this.onKey);
+    this.onDown = this.onMove = this.onUp = this.onKey = null;
   }
 
   moveTo(x, z) {
@@ -393,5 +539,6 @@ export class SignalPlanner {
     this.placeFigure();
     this.schedule();
   }
+
 }
 

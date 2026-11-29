@@ -14,7 +14,7 @@ const FOLIAGE_CAP = 40;
 
 export const ANTENNAS = {
   stubby: { label: 'Stubby omni', parts: [{ kind: 'omni', gain: 1.5 }] },
-  pagoda: { label: 'Pagoda / lollipop omni', parts: [{ kind: 'omni', gain: 2.5 }] },
+  pagoda: { label: 'Pagoda/lolli omni', parts: [{ kind: 'omni', gain: 2.5 }] },
   patch: { label: '90° patch', parts: [{ kind: 'patch', gain: 8 }] },
   combo: { label: 'Patch + omni', parts: [{ kind: 'patch', gain: 8 }, { kind: 'omni', gain: 2.5 }] },
 };

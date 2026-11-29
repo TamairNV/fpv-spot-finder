@@ -1279,6 +1279,7 @@ export class Preview3D {
     this.raf = requestAnimationFrame(() => {
       if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
       this.controls.update();
+      this.planner?.frame();
       this.renderer.render(this.scene, this.camera);
     });
   }
