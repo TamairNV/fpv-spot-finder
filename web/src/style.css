@@ -694,7 +694,7 @@ details.box[open] summary::after { transform: rotate(180deg); }
   position: absolute; left: 10px; top: calc(54px + env(safe-area-inset-top)); z-index: 3; width: min(360px, calc(100% - 20px));
   border-radius: 14px; background: rgba(9, 12, 16, .92); border: 1px solid rgba(255,255,255,.14); color: #f0f4f8;
 }
-.p3d-signal[hidden] { display: none; }
+.p3d-signal[hidden], .p3d-wrap.playing .p3d-signal { display: none; }
 .p3d-sig-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; min-width: 0; }
 .p3d-sig-sel { flex: 1 1 120px; min-width: 0; font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); }
 .p3d-wrap.full .p3d-sig-sel { background: rgba(255,255,255,.08); color: #f0f4f8; border-color: rgba(255,255,255,.22); }

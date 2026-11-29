@@ -33,6 +33,7 @@ const DECK = 6;
 const DECK_T = 2.5;
 const WEAVE_OUT = 9;
 const LINE_SPEED = { freestyle5: 15, cine5: 11, cine85: 6 };
+const CLEAR_RING = [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, 3], [3, -3], [-3, -3]];
 const COARSE = matchMedia('(pointer: coarse)');
 const PIXEL_CACHE_MAX = 6;
 const pixelCache = new Map();
@@ -957,6 +958,7 @@ export class Preview3D {
     if (!this.shotLook) this.scene.add(this.quad);
     else this.tube.visible = false;
     this.playBtn?.classList.add('on');
+    this.wrap.classList.add('playing');
     if (this.playBtn) this.playBtn.innerHTML = `${svgMarkup('stop')}<span>Stop</span>`;
 
     let recState = null;
@@ -1006,8 +1008,14 @@ export class Preview3D {
         // chase camera: behind and above, lifted smoothly over trees instead of jumping
         want.copy(at(m - 8.5, _behind));
         want.y += 3.2;
-        const need = Math.max(0, this.topAt(want.x, want.z, want.y) + 1.5 - want.y);
-        lift = first ? need : damp(lift, need, need > lift ? 3 : 1.2, dt);
+        // clearance over whatever the camera will pass in the next ~15 m, so it climbs before a tree, not inside it
+        let need = 0;
+        for (let d = 0; d <= 15; d += 3) {
+          const q = at(m - 8.5 + d, _b), cy = q.y + 3.2;
+          // drawn tree crowns are wider than one LiDAR cell, so look around the camera, not just under it
+          for (const [ox, oz] of CLEAR_RING) need = Math.max(need, this.topAt(q.x + ox, q.z + oz, cy) + 2.5 - cy);
+        }
+        lift = first ? need : damp(lift, need, need > lift ? 6 : 1.2, dt);
         want.y += lift;
         if (first) { cam.copy(want); look.copy(ahead); }
         else { cam.lerp(want, dampFactor(4, dt)); look.lerp(ahead, dampFactor(6, dt)); }
@@ -1094,6 +1102,7 @@ export class Preview3D {
     if (this.quad) this.scene.remove(this.quad);
     if (this.tube) this.tube.visible = true;
     this.playBtn?.classList.remove('on');
+    this.wrap.classList.remove('playing');
     if (this.playBtn) this.playBtn.innerHTML = `${svgMarkup('play')}<span>${this.playLabel}</span>`;
     this.camera.fov = 45;
     this.camera.near = 0.1;

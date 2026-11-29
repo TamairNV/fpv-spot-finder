@@ -11,7 +11,7 @@ const TREE = 4;
 const MAX_STEPS = 60;
 const HANDLE_D = 14;
 // green / amber / red, RGBA for the ground overlay
-const ZONE_RGBA = [[74, 222, 128, 82], [255, 184, 0, 112], [255, 59, 92, 140]];
+const ZONE_RGBA = [[74, 222, 128, 105], [255, 184, 0, 135], [255, 59, 92, 150]];
 export const ZONE_HEX = [0x4ade80, 0xffb800, 0xff3b5c];
 
 export class SignalPlanner {
@@ -59,6 +59,8 @@ export class SignalPlanner {
   dispose() {
     this.removeListeners();
     this.tex?.dispose();
+    this.wedgeMat?.dispose();
+    this.edgeMat?.dispose();
     if (this.cv) { this.cv.width = this.cv.height = 0; this.cv = null; }
     this.img = null;
   }
