@@ -12,7 +12,7 @@ services:
       - "127.0.0.1:${SPOTTER_PORT:-8098}:80"
     depends_on: [api]
     volumes:
-      - ${SPOTTER_DATA_DIR:-../../fpv-spot-finder-data}/mine:/srv/mine:ro
+      - ${SPOTTER_DATA_DIR:-../../../data/fpv-spot-finder-data}/mine:/srv/mine:ro
       - ../web/public/data:/usr/share/nginx/html/data:ro
   api:
     build:
@@ -25,7 +25,7 @@ services:
         required: false
     user: "${SPOTTER_UID:-1000}:${SPOTTER_GID:-1000}"  # files in the data folder belong to tnv, not root
     volumes:
-      - ${SPOTTER_DATA_DIR:-../../fpv-spot-finder-data}:/data
+      - ${SPOTTER_DATA_DIR:-../../../data/fpv-spot-finder-data}:/data
       # the pipeline's sources, caches and features for each region (a full `spotfinder run`)
-      - ${SPOTTER_PIPELINE_DIR:-../../fpv-spot-finder-data/pipeline}:/data/pipeline
+      - ${SPOTTER_PIPELINE_DIR:-../../../data/fpv-spot-finder-data/pipeline}:/data/pipeline
       - ../web/public/data:/data/web_data:ro

@@ -12,7 +12,7 @@ new=$(git rev-parse "origin/$branch")
 echo "$(date -Is) deploying $branch $(git rev-parse --short "$new")"
 git reset -q --hard "$new"
 # made here so they belong to tnv: docker would create a missing bind-mount folder as root
-mkdir -p "${SPOTTER_DATA_DIR:-../fpv-spot-finder-data}/mine" "${SPOTTER_PIPELINE_DIR:-../fpv-spot-finder-data/pipeline}"
+mkdir -p "${SPOTTER_DATA_DIR:-../../data/fpv-spot-finder-data}/mine" "${SPOTTER_PIPELINE_DIR:-../../data/fpv-spot-finder-data/pipeline}"
 docker compose -f deploy/docker-compose.yml up -d --build --remove-orphans
 docker image prune -f --filter label=app=fpv-spotter >/dev/null
 echo "$(date -Is) done"
