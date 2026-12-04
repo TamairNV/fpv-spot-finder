@@ -1152,7 +1152,7 @@ function renderMapLegend() {
       el('span', { class: 'sp-key' }, el('span', { class: 'sp-key-pin' }, '1')),
       el('span', {}, 'Best spots')));
   }
-  if (bandosWanted()) {
+  if ((hasBandos() || national) && (state.bandos || state.bandoList || state.more.bando != null)) {
     items.push(el('li', {},
       el('span', { class: 'sp-key', html: legalShapeSvg('bando', 12) }),
       el('span', {}, 'Bando')));
@@ -1333,8 +1333,9 @@ function spotRow(f, i) {
   const on = state.selected === p.id;
   const metaTxt = [place, dist, subline(p)].filter(Boolean).join(' · ');
 
+  const isTop = p.rank != null ? p.rank === 1 : i === 0;
   return el('li', {
-    class: `row-item${on ? ' on sp-osd' : ''}${i === 0 ? ' is-top' : ''}${r < 0 ? ' rated-down' : ''}`,
+    class: `row-item${on ? ' on' : ''}${isTop ? ' is-top' : ''}${r < 0 ? ' rated-down' : ''}`,
     'data-id': p.id,
   },
   el('span', { class: 'sp-row-rank' }, String(i + 1)),
@@ -1580,28 +1581,28 @@ function drawPins() {
     const on = state.selected === p.id;
     const status = legalStatusOf(p, a3);
     const statusLabel = LEGAL_LABEL[status] || '';
-    const node = el('button', {
+    const btn = el('button', {
       type: 'button',
-      class: `mk sp-pin${on ? ' on' : ''}`,
+      class: 'sp-pin',
       title: p.title,
       'aria-label': `Spot ${i + 1}, ${p.title}, ${statusLabel}`,
       'aria-pressed': String(on),
-      'data-id': p.id,
     },
     el('span', { class: 'sp-pin-disc' },
       el('span', {}, String(i + 1)),
       el('span', { class: 'sp-pin-legal', html: legalShapeSvg(status, 10) }),
       pinMark(ratings.savedItem(state.profile, p.id))),
     el('span', { class: 'sp-pin-label' }, p.title));
-    if (on) prevSelectedPinEl = node;
-    node.addEventListener('click', (e) => {
+    const wrap = el('div', { class: `mk${on ? ' on' : ''}`, 'data-id': p.id }, btn);
+    if (on) prevSelectedPinEl = wrap;
+    wrap.addEventListener('click', (e) => {
       e.stopPropagation();
       if (state.checking) return;
       select(p.id, false);
     });
-    if (!show) node.style.display = 'none';
-    pinById.set(p.id, node);
-    state.pins.push(new maplibregl.Marker({ element: node, anchor: 'top', offset: [0, -14] }).setLngLat(f.geometry.coordinates).addTo(map));
+    if (!show) wrap.style.display = 'none';
+    pinById.set(p.id, wrap);
+    state.pins.push(new maplibregl.Marker({ element: wrap, anchor: 'center' }).setLngLat(f.geometry.coordinates).addTo(map));
   });
 }
 
@@ -1755,17 +1756,16 @@ function flyToSpot(f, zoom) {
 
 function markSelected(id) {
   const ul = $('#spot-list');
-  const prevRow = ul?.querySelector('.row-item.on');
-  prevRow?.classList.remove('on', 'sp-osd');
-  if (id) ul?.querySelector(`.row-item[data-id="${id}"]`)?.classList.add('on', 'sp-osd');
+  ul?.querySelector('.row-item.on')?.classList.remove('on');
+  if (id) ul?.querySelector(`.row-item[data-id="${id}"]`)?.classList.add('on');
   if (prevSelectedPinEl) {
     prevSelectedPinEl.classList.remove('on');
-    prevSelectedPinEl.setAttribute('aria-pressed', 'false');
+    prevSelectedPinEl.querySelector('.sp-pin')?.setAttribute('aria-pressed', 'false');
   }
   prevSelectedPinEl = id ? (pinById.get(id) || null) : null;
   if (prevSelectedPinEl) {
     prevSelectedPinEl.classList.add('on');
-    prevSelectedPinEl.setAttribute('aria-pressed', 'true');
+    prevSelectedPinEl.querySelector('.sp-pin')?.setAttribute('aria-pressed', 'true');
   }
 }
 

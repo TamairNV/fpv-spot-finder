@@ -133,7 +133,7 @@ svg { fill: currentColor; }
   background: var(--signal); color: var(--on-signal);
 }
 .sp-seg-sm button, .seg.small button { height: 26px; padding: 0 9px; font-size: 11.5px; }
-#list-sort button { padding: 0 7px; font-size: 11px; }
+#list-sort button { padding: 0 6px; font-size: 11px; }
 .seg .short { display: none; }
 #list-sort .tab-n { margin-left: 3px; opacity: .75; font-family: var(--font-mono); font-size: 10.5px; font-variant-numeric: tabular-nums; }
 #list-sort .tab-n:empty { display: none; }
@@ -175,11 +175,11 @@ svg { fill: currentColor; }
 #app {
   display: grid;
   grid-template-rows: var(--top-h) 1fr;
-  grid-template-columns: 328px 1fr;
+  grid-template-columns: 340px 1fr;
   width: 100vw; height: 100dvh; overflow: hidden;
   background: var(--surface);
 }
-body.spot-open #app { grid-template-columns: 328px 1fr 408px; }
+body.spot-open #app { grid-template-columns: 340px 1fr 408px; }
 body.deck-collapsed #app { grid-template-columns: 0px 1fr; }
 body.deck-collapsed.spot-open #app { grid-template-columns: 0px 1fr 408px; }
 
@@ -343,13 +343,27 @@ body.deck-collapsed #view-list.ms-list { display: none; }
 /* SpotRow */
 .row-item {
   display: grid; grid-template-columns: 26px 46px 1fr auto; gap: 10px; align-items: center;
-  padding: 9px 10px; border-radius: var(--radius-md); cursor: pointer; position: relative;
-  border: 1.5px solid transparent; background: transparent;
+  padding: 9px 10px; border: 0; border-radius: var(--radius-md); cursor: pointer; position: relative;
+  background: transparent;
   content-visibility: auto; contain-intrinsic-size: auto 70px;
   transition: background-color .1s ease;
 }
 .row-item:hover { background: var(--surface-sunken); }
-.row-item.on { background: var(--surface-raised); border-color: var(--line); --osd-inset: -2px; }
+.row-item.on { background: var(--surface-raised); content-visibility: visible; }
+.row-item.on::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+  --c: var(--ink); --l: 10px; --w: 2px;
+  background:
+    linear-gradient(var(--c) 0 0) top left / var(--l) var(--w),
+    linear-gradient(var(--c) 0 0) top left / var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) top right / var(--l) var(--w),
+    linear-gradient(var(--c) 0 0) top right / var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) bottom left / var(--l) var(--w),
+    linear-gradient(var(--c) 0 0) bottom left / var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) bottom right / var(--l) var(--w),
+    linear-gradient(var(--c) 0 0) bottom right / var(--w) var(--l);
+  background-repeat: no-repeat;
+}
 .row-item.seed-row, .row-item.bando-row { grid-template-columns: 46px 1fr auto; }
 
 .sp-row-rank {
@@ -452,11 +466,13 @@ body.deck-collapsed #view-list.ms-list { display: none; }
   display: inline-flex; align-items: center; justify-content: center;
 }
 .sp-key-zone {
-  width: 24px; height: 13px; border: 2px solid var(--nofly); border-radius: 2px;
-  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--nofly) 3px 4.5px);
+  width: 26px; height: 14px; border: 2px solid var(--nofly); border-radius: 4px;
+  background: repeating-linear-gradient(135deg, var(--nofly) 0 1.5px, transparent 1.5px 5px);
 }
 .sp-key-notclear {
-  width: 24px; height: 13px; border-radius: 2px; background: rgba(95, 103, 115, .45); border: 1px solid var(--sub250);
+  width: 26px; height: 14px; border-radius: 4px;
+  background: repeating-linear-gradient(90deg, var(--sub250) 0 1px, transparent 1px 3px);
+  opacity: .7;
 }
 
 /* Floating map tools (Fly it + Can I fly here? + Verdict) */
@@ -498,9 +514,12 @@ body.deck-collapsed #view-list.ms-list { display: none; }
 .hover-tip .maplibregl-popup-content b { color: var(--ink); font-weight: 700; }
 
 /* MapPin: prop-guard ring round a numbered disc */
-.mk { cursor: pointer; }
+.maplibregl-marker { position: absolute; top: 0; left: 0; }
+.mk { width: 26px; height: 26px; cursor: pointer; }
+.mk.hover { z-index: 4; }
+.mk.on { width: 34px; height: 34px; z-index: 5; }
 .sp-pin, .sp-pin-bando {
-  position: relative; display: inline-flex; flex-direction: column; align-items: center; gap: 7px;
+  position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
   padding: 0; border: 0; background: transparent; cursor: pointer; font: inherit; color: var(--ink);
 }
 .sp-pin-disc {
@@ -511,10 +530,8 @@ body.deck-collapsed #view-list.ms-list { display: none; }
   box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--surface-raised), 0 0 0 5.5px var(--ink), var(--shadow-float);
   transition: transform .1s;
 }
-.sp-pin:hover .sp-pin-disc, .sp-pin.hover .sp-pin-disc { transform: scale(1.1); }
-.mk.hover { z-index: 4; }
-.mk.on { z-index: 5; }
-.sp-pin.on .sp-pin-disc {
+.mk:hover .sp-pin-disc, .mk.hover .sp-pin-disc { transform: scale(1.1); }
+.mk.on .sp-pin-disc {
   width: 34px; height: 34px; font-size: 17px; background: var(--signal); color: var(--on-signal);
   box-shadow: 0 0 0 2.5px var(--on-signal), 0 0 0 5px var(--signal), 0 0 0 7px var(--on-signal), var(--shadow-float);
 }
@@ -523,10 +540,11 @@ body.deck-collapsed #view-list.ms-list { display: none; }
   border-radius: var(--radius-pill); background: var(--surface-raised); border: 1px solid var(--line);
 }
 .sp-pin-label {
-  display: none; font-size: 12px; font-weight: 700; line-height: 16px; white-space: nowrap; padding: 3px 9px;
+  display: none; position: absolute; top: calc(100% + 9px); left: 50%; transform: translateX(-50%);
+  pointer-events: none; font-size: 12px; font-weight: 700; line-height: 16px; white-space: nowrap; padding: 3px 9px;
   border-radius: var(--radius-pill); background: var(--ink); color: var(--surface); box-shadow: var(--shadow-float);
 }
-.sp-pin.on .sp-pin-label { display: inline-block; }
+.mk.on .sp-pin-label { display: inline-block; }
 .sp-pin .pin-fav {
   position: absolute; top: -7px; left: -7px; width: 15px; height: 15px; border-radius: 50%;
   background: var(--pop); display: grid; place-items: center; box-shadow: 0 0 0 2px var(--surface-raised);
