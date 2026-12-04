@@ -3,7 +3,7 @@
 // - Static /data/*.json and /data/*.geojson use instant stale-while-revalidate.
 // - External map/terrain/satellite tiles (Esri, AWS Terrarium, OpenFreeMap) cache in a bounded store.
 // - HTML navigation & /mine/ copies use network-first with a short timeout fallback.
-const CACHE = 'fpv-spots-v4';
+const CACHE = 'fpv-spots-v5';
 const TILE_CACHE = 'fpv-tiles-v1';
 const MAX_TILES = 300;
 const SLOW_MS = 2500;

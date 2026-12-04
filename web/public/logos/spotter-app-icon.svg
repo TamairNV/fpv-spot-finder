@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Spotter">
+  <title>Spotter</title>
+  <rect width="512" height="512" rx="112" fill="#c6f432"/>
+  <g transform="translate(96 96) scale(8)">
+    <path d="M11 11 L29 29 M29 11 L11 29" stroke="#241f1a" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="9" cy="9" r="6.5" fill="#fdf6e8" stroke="#241f1a" stroke-width="3"/>
+    <circle cx="31" cy="9" r="6.5" fill="#fdf6e8" stroke="#241f1a" stroke-width="3"/>
+    <circle cx="9" cy="31" r="6.5" fill="#fdf6e8" stroke="#241f1a" stroke-width="3"/>
+    <circle cx="31" cy="31" r="6.5" fill="#fdf6e8" stroke="#241f1a" stroke-width="3"/>
+    <rect x="14" y="14" width="12" height="12" rx="3.5" fill="#ff8ac4" stroke="#241f1a" stroke-width="3"/>
+  </g>
+</svg>

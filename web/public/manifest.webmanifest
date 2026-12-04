@@ -1,13 +1,14 @@
 {
-  "name": "FPV Spot Finder",
-  "short_name": "FPV Spots",
-  "description": "Legal, interesting FPV spots from height and map data.",
+  "name": "Spotter — FPV Spot Finder",
+  "short_name": "Spotter",
+  "description": "Find somewhere fun to fly, and know it's allowed.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0f1417",
-  "theme_color": "#0f1417",
+  "background_color": "#fdf6e8",
+  "theme_color": "#fdf6e8",
   "icons": [
+    { "src": "logos/spotter-app-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ]

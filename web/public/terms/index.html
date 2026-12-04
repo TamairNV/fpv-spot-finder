@@ -3,30 +3,50 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Terms of Use &amp; Flight Safety Disclaimer — FPV Spot Finder UK</title>
-  <meta name="description" content="Terms of use and UK CAA Drone Code safety notice for FPV Spot Finder UK. Map data and A3/A1 checks are scouting aids, not legal permission." />
+  <title>Terms of Use &amp; Flight Safety Disclaimer — Spotter (FPV Spot Finder UK)</title>
+  <meta name="description" content="Terms of use and UK CAA Drone Code safety notice for Spotter (FPV Spot Finder UK). Map data and A3/A1 checks are scouting aids, not legal permission." />
   <link rel="canonical" href="https://spotter.tamairnv.co.uk/terms/" />
+  <link rel="icon" type="image/svg+xml" href="/logos/spotter-app-icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap" rel="stylesheet" />
   <style>
-    :root { color-scheme: dark; --bg:#090c10; --line:rgba(148,163,184,.2); --text:#f0f4f8; --muted:#93a4b6; --volt:#c6ff33; --accent:#38bdf8; }
+    :root { --surface:#fdf6e8; --surface-raised:#ffffff; --line:#e3d6bf; --ink:#241f1a; --ink-muted:#6a6158; --signal:#c6f432; --clear:#0b6e99; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.65; }
-    a { color: var(--accent); }
-    .wrap { max-width: 760px; margin: 0 auto; padding: 28px 18px 64px; }
-    h1 { font-size: 30px; margin: 8px 0 6px; }
-    h2 { font-size: 19px; margin: 26px 0 8px; color: var(--volt); }
-    p, li { color: #cbd5e1; font-size: 15px; }
-    .top { display: flex; justify-content: space-between; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
-    .muted { color: var(--muted); font-size: 13.5px; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--surface); color: var(--ink); line-height: 1.65; }
+    ::selection { background: var(--signal); color: var(--ink); }
+    a { color: var(--clear); text-decoration: none; font-weight: 600; }
+    a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 24px 20px 64px; }
+    .top { display: flex; justify-content: space-between; align-items: center; padding-bottom: 14px; border-bottom: 1.5px solid var(--line); margin-bottom: 22px; }
+    .back { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-family: "Bricolage Grotesque", ui-rounded, sans-serif; font-weight: 800; font-size: 18px; }
+    h1 { font-family: "Bricolage Grotesque", ui-rounded, system-ui, sans-serif; font-size: 34px; font-weight: 800; letter-spacing: -.02em; margin: 8px 0 6px; }
+    h2 { font-family: "Bricolage Grotesque", ui-rounded, system-ui, sans-serif; font-size: 20px; font-weight: 800; margin: 28px 0 8px; }
+    p, li { font-size: 15px; }
+    .muted { color: var(--ink-muted); font-size: 13.5px; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="top"><a href="/">← Back to FPV Spot Finder</a><a href="/privacy/">Privacy Policy</a></div>
+    <div class="top">
+      <a class="back" href="/">
+        <svg width="24" height="24" viewBox="0 0 40 40" aria-hidden="true">
+          <path d="M11 11 L29 29 M29 11 L11 29" stroke="#241f1a" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="9" cy="9" r="6.5" fill="#fdf6e8" stroke="#241f1a" stroke-width="3"/>
+          <circle cx="31" cy="9" r="6.5" fill="#fdf6e8" stroke="#241f1a" stroke-width="3"/>
+          <circle cx="9" cy="31" r="6.5" fill="#fdf6e8" stroke="#241f1a" stroke-width="3"/>
+          <circle cx="31" cy="31" r="6.5" fill="#fdf6e8" stroke="#241f1a" stroke-width="3"/>
+          <rect x="14" y="14" width="12" height="12" rx="3.5" fill="#c6f432" stroke="#241f1a" stroke-width="3"/>
+        </svg>
+        <span>Spotter</span>
+      </a>
+      <a href="/privacy/">Privacy Policy</a>
+    </div>
     <h1>Terms of Use &amp; Safety Notice</h1>
     <p class="muted">Last updated: 24 November 2026 · spotter.tamairnv.co.uk</p>
 
     <h2>1. Scouting suggestions, not permission to fly</h2>
-    <p>FPV Spot Finder highlights locations automatically from public Environment Agency 1 m LiDAR, OpenStreetMap land use, and NATS UAS restriction zones. Data can be incomplete or outdated. A green score or “A3 Clear” badge is <strong>not</strong> landowner permission, airspace clearance, or legal advice.</p>
+    <p>Spotter (FPV Spot Finder) highlights locations automatically from public Environment Agency 1 m LiDAR, OpenStreetMap land use, and NATS UAS restriction zones. Data can be incomplete or outdated. A green score or “A3 Clear” badge is <strong>not</strong> landowner permission, airspace clearance, or legal advice.</p>
 
     <h2>2. Pilot responsibilities (UK CAA Drone Code)</h2>
     <ul>

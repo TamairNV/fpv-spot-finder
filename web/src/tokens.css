@@ -1,0 +1,67 @@
+/* Spotter - generated from tokens.json. Paste into your app, or load before components/bundle.css. */
+:root, [data-theme="light"] {
+  --surface: #fdf6e8;
+  --surface-raised: #ffffff;
+  --surface-sunken: #f3e9d6;
+  --line: #e3d6bf;
+  --ink: #241f1a;
+  --ink-muted: #6a6158;
+  --signal: #c6f432;
+  --on-signal: #241f1a;
+  --pop: #ff8ac4;
+  --pop-soft: #ffe3f0;
+  --focus: #241f1a;
+  --clear: #0b6e99;
+  --partly: #9a5b00;
+  --sub250: #5f6773;
+  --nofly: #c21f4e;
+  --bando: #6d3fc0;
+  --heat-1: #eef6c4;
+  --heat-2: #dcf27f;
+  --heat-3: var(--signal);
+  --map-land: #e6edd2;
+  --map-water: #b7dcef;
+  --map-built: #ece3d2;
+  --map-road: #ffffff;
+  --shadow-float: 0 1px 2px rgba(36, 31, 26, 0.14), 0 6px 18px rgba(36, 31, 26, 0.12);
+}
+[data-theme="dark"] {
+  --surface: #201d1a;
+  --surface-raised: #2b2723;
+  --surface-sunken: #171513;
+  --line: #3d3832;
+  --ink: #fbf3e4;
+  --ink-muted: #b9ad9d;
+  --signal: #d4ff3f;
+  --on-signal: #201d1a;
+  --pop: #ff9ccf;
+  --pop-soft: #4a2a3a;
+  --focus: #d4ff3f;
+  --clear: #5cc3ee;
+  --partly: #f0a830;
+  --sub250: #9aa3ae;
+  --nofly: #ff5c7f;
+  --bando: #b08cff;
+  --heat-1: #3a4416;
+  --heat-2: #7a9a1c;
+  --heat-3: var(--signal);
+  --map-land: #2a2e22;
+  --map-water: #1f3644;
+  --map-built: #302b26;
+  --map-road: #3b362f;
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.45), 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+  --font-display: "Bricolage Grotesque", ui-rounded, system-ui, sans-serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+}

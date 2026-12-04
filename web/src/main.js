@@ -1,16 +1,18 @@
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import './tokens.css';
 import './style.css';
 import { $, $$, el, esc, circlePolygon, scoreColour, haversine, metres, store, save, SANDBOXED } from './util.js';
 import { LegalLookup, verdicts } from './legal.js';
 import { Ratings, learnTaste, likeThis, savedList } from './ratings.js';
-import { renderSpot, renderBando, bandoId, legalBadge, nice, BANDO_STATE, starsText, savedIcon, spotArchetype, missionTag } from './detail.js';
+import { renderSpot, renderBando, bandoId, nice, BANDO_STATE, starsText, savedIcon } from './detail.js';
 import { nowConditions, sunTimes } from './conditions.js';
 import { watchThumbs } from './thumbs.js';
 import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal } from './server.js';
 import { toggleTheme, themePref, setTheme } from './theme.js';
 import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
 import { svgIcon, svgMarkup } from './icons.js';
+import { legalStatusOf, legalShapeSvg, LEGAL_LABEL, raceGatesSvg } from './shapes.js';
 
 const params = new URLSearchParams(location.search);
 
@@ -68,6 +70,7 @@ setRegionVars(params.get('region') || (SANDBOXED ? null : store(LAST_REGION, nul
 let national = null;  // every region, once regions.json is in
 const PREFS_KEY = 'fpvspots:prefs';
 const PHONE = matchMedia('(max-width: 820px)');
+const WIDE = matchMedia('(min-width: 1180px)');
 const TOUCH = matchMedia('(hover: none)');
 
 const abs = (path) => new URL(path, location.href).href;
@@ -78,7 +81,7 @@ const basemapUrl = () => 'https://tiles.openfreemap.org/styles/positron';
 // The bundled basemap: water, woods, built-up land, main roads and place names from the pipeline.
 // Used offline, when the tile server can't be reached, and in sandboxed hosts.
 const LITE = {
-  light: { bg: '#f2f2ee', built: '#e7e4de', green: '#e0eadb', wood: '#d2e2c8', water: '#c2d8e8', rail: '#a9a9a9', roadCase: '#d3cfc8', road1: '#f7dca6', road2: '#fbefcf', road: '#ffffff' },
+  light: { bg: '#e6edd2', built: '#ece3d2', green: '#e6edd2', wood: '#dce6c3', water: '#b7dcef', rail: '#b9ad9d', roadCase: '#e3d6bf', road1: '#ffffff', road2: '#ffffff', road: '#ffffff' },
 };
 function liteStyle() {
   const c = LITE.light;
@@ -671,6 +674,10 @@ function wireSheet() {
     applySheet();
     map?.resize();
   });
+  WIDE.addEventListener('change', () => {
+    if (!$('#view-spot').hidden) $('#view-list').hidden = !WIDE.matches;
+    requestAnimationFrame(() => map?.resize());
+  });
 }
 
 // ---------------------------------------------------------------- map
@@ -709,7 +716,6 @@ function initMap() {
   });
   // On a phone the list sheet covers the bottom half, so centre the region in the part you can see.
   if (PHONE.matches) map.setPadding({ top: 0, right: 0, bottom: sheetHeights().half, left: 0 });
-  else if (state.deckOpen) map.setPadding({ top: 0, right: 0, bottom: 0, left: 410 });
   if (params.has('bench')) window.__map = map;  // for scripts/bench.mjs
   map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Heights © Environment Agency (OGL)' }), 'bottom-right');
   if (!PHONE.matches) map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
@@ -862,10 +868,30 @@ function firstSymbolId() {
   return map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
 }
 
+function addNoFlyHatchPattern() {
+  if (map.hasImage('nofly-hatch')) return;
+  const s = 8;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d');
+  ctx.strokeStyle = '#c21f4e';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-2, s);
+  ctx.lineTo(s, -2);
+  ctx.moveTo(0, s + 2);
+  ctx.lineTo(s + 2, 0);
+  ctx.stroke();
+  const img = ctx.getImageData(0, 0, s, s);
+  map.addImage('nofly-hatch', { width: s, height: s, data: new Uint8Array(img.data.buffer) });
+}
+
 function addOverlays() {
   lastSpotsSig = null;
   const m = state.meta.region;
   const before = firstSymbolId();
+  addNoFlyHatchPattern();
   if (!SANDBOXED && !liteActive && !map.getSource('terrain-dem')) {
     map.addSource('terrain-dem', {
       type: 'raster-dem',
@@ -892,11 +918,13 @@ function addOverlays() {
   map.addSource('zones', { type: 'geojson', data: `${BASE}/zones.geojson` });
   map.addLayer({
     id: 'zones-fill', type: 'fill', source: 'zones',
-    paint: { 'fill-color': ['match', ['get', 'kind'], 'Danger area', '#ff9f1c', '#e5383b'], 'fill-opacity': 0.06 },
+    paint: map.hasImage('nofly-hatch')
+      ? { 'fill-pattern': 'nofly-hatch', 'fill-opacity': 0.35 }
+      : { 'fill-color': ['match', ['get', 'kind'], 'Danger area', '#9a5b00', '#c21f4e'], 'fill-opacity': 0.08 },
   });
   map.addLayer({
     id: 'zones-line', type: 'line', source: 'zones',
-    paint: { 'line-color': ['match', ['get', 'kind'], 'Danger area', '#ff9f1c', '#e5383b'], 'line-width': 1.5, 'line-dasharray': [3, 2] },
+    paint: { 'line-color': ['match', ['get', 'kind'], 'Danger area', '#9a5b00', '#c21f4e'], 'line-width': 2 },
   });
   // Every building raised to its LiDAR height, from street level up (spotfinder/buildings3d.py).
   if (has3D()) {
@@ -908,7 +936,7 @@ function addOverlays() {
       id: 'b3d', type: 'fill-extrusion', source: 'b3d', 'source-layer': 'b', minzoom: B3D_FROM,
       layout: { visibility: state.b3d ? 'visible' : 'none' },
       paint: {
-        'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'h'], 0], 3, '#dedbd4', 12, '#cfcac0', 30, '#bdb7ab'],
+        'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'h'], 0], 3, '#ece3d2', 12, '#e3d6bf', 30, '#d2c2a8'],
         // grow out of the ground as you zoom in, rather than popping up
         'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], B3D_FROM, 0, B3D_FROM + 0.6, ['coalesce', ['get', 'h'], 0]],
         'fill-extrusion-base': 0,
@@ -930,28 +958,28 @@ function addOverlays() {
       id: 'bandos-dots', type: 'circle', source: 'bandos', filter: ['==', ['get', 's'], 1],
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2.5, 12, 4.5, 15, 7], 'circle-color': BANDO_COLOUR,
-        'circle-stroke-color': '#1b1030', 'circle-stroke-width': 1,
+        'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.2,
       },
     });
     for (const id of ['bandos-site', 'bandos-dots']) pointerOn(id);
   }
   map.addSource('sel', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  map.addLayer({ id: 'sel-area', type: 'fill', source: 'sel', filter: ['==', ['get', 'k'], 'area'], paint: { 'fill-color': '#ffffff', 'fill-opacity': 0.1 } });
-  map.addLayer({ id: 'sel-halo', type: 'line', source: 'sel', filter: ['==', ['get', 'k'], 'area'], paint: { 'line-color': '#ffffff', 'line-width': 3.5, 'line-opacity': 0.8 } });
-  map.addLayer({ id: 'sel-line', type: 'line', source: 'sel', filter: ['==', ['get', 'k'], 'area'], paint: { 'line-color': '#1b2328', 'line-width': 1.5, 'line-dasharray': [3, 2] } });
+  map.addLayer({ id: 'sel-area', type: 'fill', source: 'sel', filter: ['==', ['get', 'k'], 'area'], paint: { 'fill-color': '#c6f432', 'fill-opacity': 0.12 } });
+  map.addLayer({ id: 'sel-halo', type: 'line', source: 'sel', filter: ['==', ['get', 'k'], 'area'], paint: { 'line-color': '#ffffff', 'line-width': 3.5, 'line-opacity': 0.85 } });
+  map.addLayer({ id: 'sel-line', type: 'line', source: 'sel', filter: ['==', ['get', 'k'], 'area'], paint: { 'line-color': '#241f1a', 'line-width': 2, 'line-dasharray': [2, 6] } });
   map.addLayer({
     id: 'sel-path', type: 'line', source: 'sel', filter: ['==', ['get', 'k'], 'path'], minzoom: 12.5,
     layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': '#5cc8ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.5, 17, 4], 'line-opacity': 0.9 },
+    paint: { 'line-color': '#241f1a', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2, 17, 4], 'line-dasharray': [6, 5], 'line-opacity': 0.9 },
   });
   map.addLayer({
     id: 'sel-pts', type: 'circle', source: 'sel', filter: ['==', ['geometry-type'], 'Point'], minzoom: 12.5,
     paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, ['match', ['get', 'k'], 'takeoff', 5, 'move', 4, 2], 17, ['match', ['get', 'k'], 'takeoff', 9, 'move', 8, 5.5]],
-      'circle-color': ['match', ['get', 'k'], 'gap', '#ff3d7f', 'lone', '#ffc400', 'takeoff', '#22c55e',
-        'move', ['match', ['get', 'kind'], 'gap', '#ff3d7f', 'orbit', '#ffc400', 'dive', '#a78bfa', 'arch', '#fb923c', '#22d3ee'], '#fff'],
-      'circle-stroke-color': ['match', ['get', 'k'], 'takeoff', '#ffffff', '#1b2328'],
-      'circle-stroke-width': ['match', ['get', 'k'], 'takeoff', 2.5, 1],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, ['match', ['get', 'k'], 'takeoff', 5.5, 'move', 4, 2.5], 17, ['match', ['get', 'k'], 'takeoff', 9, 'move', 8, 5.5]],
+      'circle-color': ['match', ['get', 'k'], 'gap', '#ff8ac4', 'lone', '#9a5b00', 'takeoff', '#c6f432',
+        'move', ['match', ['get', 'kind'], 'gap', '#ff8ac4', 'orbit', '#c6f432', 'dive', '#6d3fc0', 'arch', '#9a5b00', '#0b6e99'], '#ffffff'],
+      'circle-stroke-color': '#241f1a',
+      'circle-stroke-width': ['match', ['get', 'k'], 'takeoff', 2.5, 1.5],
     },
   });
   // The other regions' spots sit under this region's, a little smaller (national.js).
@@ -962,9 +990,9 @@ function addOverlays() {
       paint: {
         // big enough at country scale to read as "lots here / nothing there"; the best spots a bit bigger
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['case', ['>=', ['get', 'score'], 85], 2.8, 1.9], 8, ['case', ['>=', ['get', 'score'], 85], 3.4, 2.4], 12, 3.5, 15, 6],
-        'circle-color': ['interpolate', ['linear'], ['get', 'score'], 65, '#ffc400', 80, '#ff7030', 95, '#d6246e'],
-        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 12, 0.9],
-        'circle-stroke-color': '#14191d', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 6, 0.4, 12, 1],
+        'circle-color': ['interpolate', ['linear'], ['get', 'score'], 65, '#eef6c4', 80, '#dcf27f', 95, '#c6f432'],
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.78, 12, 0.92],
+        'circle-stroke-color': '#241f1a', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 12, 1.2],
       },
     });
     pointerOn('others-dots');
@@ -981,7 +1009,7 @@ function addOverlays() {
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'],
           5, ['case', ['<', ['get', 'rank'], 150], 3.2, 1.8], 9, ['case', ['<', ['get', 'rank'], 150], 4.5, 3], 12, 4.5, 15, 7],
-        'circle-color': BANDO_COLOUR, 'circle-stroke-color': '#1b1030', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 0.6, 12, 1.2],
+        'circle-color': BANDO_COLOUR, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 0.8, 12, 1.2],
       },
     });
     pointerOn('others-bandos-dots');
@@ -991,10 +1019,10 @@ function addOverlays() {
   map.addLayer({
     id: 'spots-dots', type: 'circle', source: 'spots',
     paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2.2, 12, 4, 15, 6.5],
-      'circle-color': ['interpolate', ['linear'], ['get', 'score'], 65, '#ffc400', 80, '#ff7030', 95, '#d6246e'],
-      'circle-opacity': ['interpolate', ['linear'], ['zoom'], 8, 0.75, 12, 1],
-      'circle-stroke-color': '#14191d', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 12, 1.2],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2.5, 12, 4.2, 15, 6.5],
+      'circle-color': ['interpolate', ['linear'], ['get', 'score'], 65, '#eef6c4', 80, '#dcf27f', 95, '#c6f432'],
+      'circle-opacity': ['interpolate', ['linear'], ['zoom'], 8, 0.82, 12, 1],
+      'circle-stroke-color': '#241f1a', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 1.4],
     },
   });
   pointerOn('spots-dots');
@@ -1106,6 +1134,48 @@ function applyLayerToggles() {
   $('#lyr-legal-row').hidden = !isA3();
   $('#lyr-bandos-row').hidden = !hasBandos() && !national;
   syncBandos();
+  renderMapLegend();
+}
+
+function renderMapLegend() {
+  const box = $('#map-legend');
+  if (!box) return;
+  const items = [];
+  if ($('#lyr-heat')?.checked) {
+    items.push(el('li', {},
+      el('span', { class: 'sp-key' },
+        el('span', { class: 'sp-key-heat' }, el('i', { class: 'h1' }), el('i', { class: 'h2' }), el('i', { class: 'h3' }))),
+      el('span', {}, 'Better ground')));
+  }
+  if ($('#lyr-spots')?.checked) {
+    items.push(el('li', {},
+      el('span', { class: 'sp-key' }, el('span', { class: 'sp-key-pin' }, '1')),
+      el('span', {}, 'Best spots')));
+  }
+  if (bandosWanted()) {
+    items.push(el('li', {},
+      el('span', { class: 'sp-key', html: legalShapeSvg('bando', 12) }),
+      el('span', {}, 'Bando')));
+  }
+  if (isA3() && $('#lyr-legal')?.checked) {
+    items.push(el('li', {},
+      el('span', { class: 'sp-key' }, el('span', { class: 'sp-key-notclear' })),
+      el('span', {}, 'Not A3-clear')));
+  }
+  if ($('#lyr-zones')?.checked) {
+    items.push(el('li', {},
+      el('span', { class: 'sp-key' }, el('span', { class: 'sp-key-zone' })),
+      el('span', {}, 'Flight restriction zone')));
+  }
+  if (!items.length) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  box.hidden = false;
+  box.replaceChildren(
+    el('div', { class: 'sp-legend-title' }, 'Map key'),
+    el('ul', {}, ...items));
 }
 
 async function setProfile(key) {
@@ -1240,8 +1310,7 @@ function spotRow(f, i) {
   const p = f.properties;
   const r = ratings.get(state.profile, p.id);
   const a3 = isA3();
-  const arch = spotArchetype(p, a3);
-  const mission = missionTag(p, a3);
+  const status = legalStatusOf(p, a3);
   const place = p.park && !p.title.includes(p.park) ? `in ${p.park}` : p.locality;
   const dist = state.me ? metres(haversine(state.me, f.geometry.coordinates)) : null;
   const ov = (p.gaps_list?.length || p.lone_list?.length || p.line?.moves?.length || p.takeoff)
@@ -1261,28 +1330,32 @@ function spotRow(f, i) {
       },
     })
     : null;
+  const on = state.selected === p.id;
+  const metaTxt = [place, dist, subline(p)].filter(Boolean).join(' · ');
 
-  return el('li', { class: `row-item mission-row${state.selected === p.id ? ' on' : ''}${r < 0 ? ' rated-down' : ''}`, 'data-id': p.id },
-    thumbBox(p.preview, el('i', {}, i + 1), ov),
-    el('div', {},
-      el('div', { class: 'spot-mission' },
-        arch ? el('span', { class: `arch-pill ${arch.cls}` }, arch.label) : null,
-        el('span', { class: 'mission-txt' }, mission)),
-      el('div', { class: 'spot-name' }, p.title,
-        ...savedMarks(ratings.savedItem(state.profile, p.id)),
-        r > 0 ? el('span', { class: 'rated-up', title: 'You rated it good' }, '▲') : null,
-        ratings.note(p.id) ? svgIcon('note', 'has-note') : null),
-      el('div', { class: 'spot-sub' },
-        [place, dist, subline(p)].filter(Boolean).join(' · ')),
-      mine || crowd ? el('div', { class: 'spot-stars' },
-        mine ? el('span', { title: 'Your rating' }, el('span', { class: 'stars' }, starsText(mine.stars)), ' you') : null,
-        crowd ? el('span', { title: `${crowd[1]} pilot${crowd[1] > 1 ? 's' : ''} rated it` }, el('span', { class: 'stars crowd' }, '★'), ` ${crowd[0]} (${crowd[1]})`) : null) : null),
-    el('div', { class: 'row-side' },
-      el('span', { class: 'score', style: `--c:${scoreColour(p.score)}` }, p.score),
-      playBtn || (a3 ? legalBadge(p, true) : null)));
+  return el('li', {
+    class: `row-item${on ? ' on sp-osd' : ''}${i === 0 ? ' is-top' : ''}${r < 0 ? ' rated-down' : ''}`,
+    'data-id': p.id,
+  },
+  el('span', { class: 'sp-row-rank' }, String(i + 1)),
+  thumbBox(p.preview, null, ov),
+  el('div', { class: 'sp-row-main' },
+    el('span', { class: 'sp-row-name' }, p.title,
+      ...savedMarks(ratings.savedItem(state.profile, p.id)),
+      r > 0 ? el('span', { class: 'rated-up', title: 'You rated it good' }, '▲') : null,
+      ratings.note(p.id) ? svgIcon('note', 'has-note') : null),
+    el('span', { class: 'sp-row-meta' },
+      el('span', { html: legalShapeSvg(status, 12) }),
+      el('span', { class: 'sp-row-meta-txt' }, metaTxt)),
+    mine || crowd ? el('div', { class: 'spot-stars' },
+      mine ? el('span', { title: 'Your rating' }, el('span', { class: 'stars' }, starsText(mine.stars)), ' you') : null,
+      crowd ? el('span', { title: `${crowd[1]} pilot${crowd[1] > 1 ? 's' : ''} rated it` }, el('span', { class: 'stars crowd' }, '★'), ` ${crowd[0]} (${crowd[1]})`) : null) : null),
+  el('div', { class: 'row-side' },
+    el('span', { class: 'sp-row-score' }, p.score),
+    playBtn));
 }
 
-// The spot's tactical radar thumbnail, with the rank or a star on it.
+// The spot's tactical radar thumbnail.
 function thumbBox(preview, tag, overlay = null) {
   let img = null;
   if (preview) {
@@ -1295,8 +1368,10 @@ function thumbBox(preview, tag, overlay = null) {
 function renderFilters() {
   const box = $('#filters');
   const x = box.scrollLeft;
+  const tickSvg = '<svg class="sp-chip-tick" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.5 L5 9 L9.5 3.5"/></svg>';
   const chip = (key, on, title, label, n) => el('button', { class: 'fchip', 'data-filter': key, 'aria-pressed': String(on), title },
-    label, n != null ? el('span', { class: 'n' }, n) : null);
+    on ? el('span', { html: tickSvg }) : null,
+    label, n != null ? el('span', { class: 'n sp-chip-count' }, n) : null);
   const saved = state.spots[state.profile].features.filter(liked).length;
   const nStarred = state.spots[state.profile].features.filter(starred).length + ratings.placeList().length;
   // shut, the chip says which filters are on; open, the panel does
@@ -1309,9 +1384,9 @@ function renderFilters() {
   more.classList.add('more');
   box.replaceChildren(...[
     more,
-    isA3() ? chip('a3', state.a3only, 'Only spots that are mostly 150 m clear of houses and parks', 'A3-clear only') : null,
+    isA3() ? chip('a3', state.a3only, 'Only spots that are mostly 150 m clear of houses and parks', 'A3 clear') : null,
     nStarred ? chip('starred', state.starred, 'Only your saved spots and places (all of them are on the Saved page)', 'Saved', nStarred) : null,
-    saved ? chip('saved', state.saved, 'Spots you rated 👍', 'Your 👍', saved) : null,
+    saved ? chip('saved', state.saved, 'Spots you rated Good', 'Good spots', saved) : null,
     ...kindsFor(state.profile).map(([k, n]) => chip(`kind:${k}`, state.kind === k, `Spots with ${KINDS[k].toLowerCase()}`, KINDS[k], n)),
   ].filter(Boolean));
   box.hidden = !box.children.length;
@@ -1380,18 +1455,15 @@ function ensureRenderedIndex(targetCount) {
   watchThumbs(ul, $('#list-scroll'), false);
 }
 
-// Upgrade already-rendered Mission Cards in place when background spot_details_<profile>.json lands
+// Upgrade already-rendered rows when background spot_details_<profile>.json lands
 function upgradeRenderedRows() {
   const ul = $('#spot-list');
   if (!ul) return;
-  const a3 = isA3();
   let needsThumbWatch = false;
   ul.querySelectorAll('.row-item[data-id]').forEach((li) => {
     const f = feature(li.dataset.id);
     if (!f) return;
     const p = f.properties;
-    const mTxt = li.querySelector('.mission-txt');
-    if (mTxt) mTxt.textContent = missionTag(p, a3);
     const img = li.querySelector('img[data-thumb]');
     if (img && !img._overlay && (p.gaps_list?.length || p.lone_list?.length || p.line?.moves?.length || p.takeoff)) {
       img._overlay = { gaps: p.gaps_list, lone: p.lone_list, moves: p.line?.moves, takeoff: p.takeoff };
@@ -1444,14 +1516,14 @@ function renderList() {
   empty.hidden = list.length > 0;
   if (!list.length) {
     empty.replaceChildren(state.query ? `No spots match “${state.query}”.`
-      : state.starred && !moreActive() && !state.kind ? 'No saved spots for this drone yet: open one and press Want to go, Been here or Favourite.' : 'No spots with these filters.',
-      el('br'), el('button', { class: 'linklike', onclick: clearFilters }, 'Clear filters'));
+      : state.starred && !moreActive() && !state.kind ? 'Nothing here yet. Go find a field.' : 'No spots match these filters.',
+      el('button', { class: 'linklike', onclick: clearFilters }, 'Clear filters'));
   }
   const total = state.spots[state.profile].features.length;
   $('#list-count').textContent = list.length === total ? `${total} spots` : `${list.length} of ${total}`;
   if (!state.deckOpen) {
     const dl = $('#btn-deck .lbl');
-    if (dl) dl.textContent = `Deck (${list.length})`;
+    if (dl) dl.textContent = `List (${list.length})`;
   }
   renderFoot();
   state.order = list;
@@ -1502,11 +1574,25 @@ function drawPins() {
   prevSelectedPinEl = null;
   prevHoverPinEl = null;
   const show = $('#lyr-spots').checked;
+  const a3 = isA3();
   (state.order || []).slice(0, 20).forEach((f, i) => {
     const p = f.properties;
     const on = state.selected === p.id;
-    const node = el('div', { class: `mk${on ? ' on' : ''}`, title: p.title, 'data-id': p.id },
-      el('div', { class: 'pin', style: `--c:${scoreColour(p.score)}` }, i + 1), pinMark(ratings.savedItem(state.profile, p.id)));
+    const status = legalStatusOf(p, a3);
+    const statusLabel = LEGAL_LABEL[status] || '';
+    const node = el('button', {
+      type: 'button',
+      class: `mk sp-pin${on ? ' on' : ''}`,
+      title: p.title,
+      'aria-label': `Spot ${i + 1}, ${p.title}, ${statusLabel}`,
+      'aria-pressed': String(on),
+      'data-id': p.id,
+    },
+    el('span', { class: 'sp-pin-disc' },
+      el('span', {}, String(i + 1)),
+      el('span', { class: 'sp-pin-legal', html: legalShapeSvg(status, 10) }),
+      pinMark(ratings.savedItem(state.profile, p.id))),
+    el('span', { class: 'sp-pin-label' }, p.title));
     if (on) prevSelectedPinEl = node;
     node.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1515,7 +1601,7 @@ function drawPins() {
     });
     if (!show) node.style.display = 'none';
     pinById.set(p.id, node);
-    state.pins.push(new maplibregl.Marker({ element: node }).setLngLat(f.geometry.coordinates).addTo(map));
+    state.pins.push(new maplibregl.Marker({ element: node, anchor: 'top', offset: [0, -14] }).setLngLat(f.geometry.coordinates).addTo(map));
   });
 }
 
@@ -1557,10 +1643,10 @@ function renderSeeds(label) {
   box.replaceChildren(...[
     places.length ? el('div', { class: 'section-label' }, 'Your places') : null,
     places.length ? el('ol', { class: 'seed-list' }, places.map((p) => {
-      const li = el('li', { class: 'row-item', title: 'A place you saved off the map' },
+      const li = el('li', { class: 'row-item seed-row', title: 'A place you saved off the map' },
         el('span', { class: 'thumb none' }, svgIcon('pin', 'star-ico')),
-        el('div', {}, el('div', { class: 'spot-name' }, p.name),
-          el('div', { class: 'spot-sub' }, [p.note, state.me && p.ll ? metres(haversine(state.me, p.ll)) : null].filter(Boolean).join(' · ') || 'Your place')),
+        el('div', { class: 'sp-row-main' }, el('span', { class: 'sp-row-name' }, p.name),
+          el('span', { class: 'sp-row-meta' }, [p.note, state.me && p.ll ? metres(haversine(state.me, p.ll)) : null].filter(Boolean).join(' · ') || 'Your place')),
         el('div', { class: 'row-side' }));
       li.addEventListener('click', () => openPlace(p));
       return li;
@@ -1568,12 +1654,15 @@ function renderSeeds(label) {
     showSeeds ? el('div', { class: 'section-label' }, 'Your spots') : null,
     showSeeds ? el('ol', { class: 'seed-list' }, seeds.map((s) => {
       const f = seedSpot(s);
-      const li = el('li', { class: 'row-item', title: 'One of your favourite spots: the ranking looks for places like it' },
+      const st = legalStatusOf(f.properties, isA3());
+      const li = el('li', { class: 'row-item seed-row', title: 'One of your favourite spots: the ranking looks for places like it' },
         thumbBox(s.preview, el('i', { class: 'star' }, '★')),
-        el('div', {}, el('div', { class: 'spot-name' }, s.name), el('div', { class: 'spot-sub' }, 'Your spot · the style it looks for')),
+        el('div', { class: 'sp-row-main' }, el('span', { class: 'sp-row-name' }, s.name),
+          el('span', { class: 'sp-row-meta' },
+            el('span', { html: legalShapeSvg(st, 12) }),
+            el('span', { class: 'sp-row-meta-txt' }, 'Your spot · the style it looks for'))),
         el('div', { class: 'row-side' },
-          el('span', { class: 'score', style: `--c:${scoreColour(s.score ?? 0)}` }, s.score ?? '–'),
-          isA3() ? legalBadge(f.properties, true) : null));
+          el('span', { class: 'sp-row-score' }, s.score ?? '–')));
       li.addEventListener('click', () => openSeed(s));
       return li;
     })) : null,
@@ -1614,10 +1703,10 @@ function setDeck(open) {
   if (b) {
     b.setAttribute('aria-expanded', String(open));
     const lbl = b.querySelector('.lbl');
-    if (lbl) lbl.textContent = open ? 'Deck' : `Deck (${state.order?.length || 0})`;
+    if (lbl) lbl.textContent = open ? 'List' : `List (${state.order?.length || 0})`;
   }
   if (!PHONE.matches && map) {
-    map.setPadding({ top: 0, right: 0, bottom: 0, left: open ? 410 : 0 });
+    requestAnimationFrame(() => map.resize());
   }
 }
 
@@ -1659,18 +1748,25 @@ function flyToSpot(f, zoom) {
   const H = sheetHeights();
   map.flyTo({
     center: f.geometry.coordinates, zoom, pitch: PHONE.matches ? 28 : 42, essential: true,
-    padding: PHONE.matches ? { top: 60, bottom: H.half, left: 0, right: 0 } : { top: 60, bottom: 20, left: state.deckOpen ? 410 : 20, right: 20 },
+    padding: PHONE.matches ? { top: 60, bottom: H.half, left: 0, right: 0 } : { top: 40, bottom: 40, left: 40, right: 40 },
     duration: 750,
   });
 }
 
 function markSelected(id) {
   const ul = $('#spot-list');
-  ul?.querySelector('.row-item.on')?.classList.remove('on');
-  if (id) ul?.querySelector(`.row-item[data-id="${id}"]`)?.classList.add('on');
-  prevSelectedPinEl?.classList.remove('on');
+  const prevRow = ul?.querySelector('.row-item.on');
+  prevRow?.classList.remove('on', 'sp-osd');
+  if (id) ul?.querySelector(`.row-item[data-id="${id}"]`)?.classList.add('on', 'sp-osd');
+  if (prevSelectedPinEl) {
+    prevSelectedPinEl.classList.remove('on');
+    prevSelectedPinEl.setAttribute('aria-pressed', 'false');
+  }
   prevSelectedPinEl = id ? (pinById.get(id) || null) : null;
-  prevSelectedPinEl?.classList.add('on');
+  if (prevSelectedPinEl) {
+    prevSelectedPinEl.classList.add('on');
+    prevSelectedPinEl.setAttribute('aria-pressed', 'true');
+  }
 }
 
 // The moves as a path on the map. Between two arches side by side the line swings out round the pier,
@@ -1723,9 +1819,11 @@ function showSelection(f) {
 function showSpot(f, isSeed, opts = {}) {
   if ($('#view-spot').hidden) state.listScroll = $('#list-scroll').scrollTop;
   state.detail?.dispose();
-  $('#view-list').hidden = true;
+  $('#view-list').hidden = !WIDE.matches;
   $('#view-spot').hidden = false;
+  document.body.classList.add('spot-open');
   $('#panel').dataset.view = 'spot';
+  requestAnimationFrame(() => map?.resize());
   const order = state.order || [];
   const i = isSeed ? -1 : order.findIndex((g) => g.properties.id === f.properties.id);
   const stepTo = (j) => (j >= 0 && j < order.length ? () => select(order[j].properties.id, false) : null);
@@ -1769,7 +1867,9 @@ function showList() {
   state.bandoSel = null;
   $('#view-spot').hidden = true;
   $('#view-list').hidden = false;
+  document.body.classList.remove('spot-open');
   $('#panel').dataset.view = 'list';
+  requestAnimationFrame(() => map?.resize());
   const sc = $('#list-scroll');
   sc.scrollTop = state.listScroll || 0;
   // after stepping through spots, keep the last one looked at in view
@@ -1870,8 +1970,7 @@ function clearPanel() {
   showList();
 }
 
-// The answer goes in a card under the button (a popup on the map gets cut off on phones),
-// with a dot where you checked.
+// The answer goes in a Verdict card in the map corner, with a dot where you checked.
 function showCheck(lngLat, point, place = null) {
   if (lookup && !lookup.px) {  // not read yet: read it, then answer
     const l = lookup;
@@ -1883,17 +1982,34 @@ function showCheck(lngLat, point, place = null) {
   const zones = map.getLayer('zones-fill') ? map.queryRenderedFeatures(point, { layers: ['zones-fill'] }).map((z) => z.properties.name) : [];
   const v = verdicts(state.meta, lookup?.at(lng, lat), [...new Set(zones)]);
   const card = $('#check-card');
+  const coordText = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+  const rows = v
+    ? v.verdicts.map((x) => {
+      const care = x.ok && v.flags.length > 0;
+      const ansCls = !x.ok ? 'no' : care ? 'care' : 'yes';
+      const shape = !x.ok ? 'nofly' : care ? 'partly' : 'clear';
+      const word = !x.ok ? 'No' : care ? 'With care' : 'Yes';
+      const reasons = [x.text, ...(care ? v.flags : [])].filter(Boolean).join('. ');
+      return el('li', { class: `sp-verdict-row sp-verdict-${ansCls}` },
+        el('span', { class: 'sp-verdict-ans' }, el('span', { html: legalShapeSvg(shape, 14) }), el('span', {}, word)),
+        el('span', { class: 'sp-verdict-body' },
+          el('span', { class: 'sp-verdict-drone' }, x.who),
+          reasons ? el('span', { class: 'sp-verdict-why' }, reasons) : null));
+    })
+    : [];
+
   card.replaceChildren(...[
     el('button', { class: 'x', 'aria-label': 'Close', onclick: () => (state.checking ? closeCheck() : setChecking(false)) }, '×'),
-    place ? el('h4', { class: 'place-name' }, svgIcon('pin', 'inline-ico'), ' ', place.name) : el('h4', {}, 'Can I fly here?'),
+    el('header', { class: 'sp-verdict-head' },
+      place
+        ? el('h4', { class: 'sp-verdict-title place-name' }, svgIcon('pin', 'inline-ico'), ' ', place.name)
+        : el('h4', { class: 'sp-verdict-title' }, 'Can I fly here?'),
+      el('span', { class: 'sp-verdict-place' }, coordText)),
     placeBits(lngLat, place),
     ...(v
-      ? [...v.verdicts.map((x) => el('div', { class: 'check-row' },
-        el('span', { class: `ico ${x.ok ? 'ok' : 'bad'}` }, x.ok ? '✓' : '✕'),
-        el('span', {}, el('b', {}, x.who), el('br'), x.text))),
-      v.flags.length ? el('ul', { class: 'legal-flags' }, v.flags.map((t) => el('li', {}, t))) : null,
-      el('div', { class: 'check-note' }, 'From OpenStreetMap land use and the NATS restriction zones, at 20 m. Always check on the ground.')]
-      : [el('div', { class: 'muted' }, 'Outside the area this region covers.')]),
+      ? [el('ul', { class: 'sp-verdict-list' }, ...rows),
+        el('p', { class: 'sp-verdict-foot' }, 'Check the rules and any land-owner permission before you fly.')]
+      : [el('div', { class: 'muted small' }, 'Outside the area this region covers.')]),
   ].filter(Boolean));
   card.hidden = false;
   $('#map-tools')?.classList.add('check-open');
@@ -1981,7 +2097,7 @@ function closeCheck() {
 
 // ---------------------------------------------------------------- bandos
 
-const BANDO_COLOUR = '#c084fc';
+const BANDO_COLOUR = '#6d3fc0';
 const hasBandos = () => !!state.meta.sources?.bandos;
 // A sandboxed host can't serve the .pbf tiles, and they're too many files to pack.
 const has3D = () => !SANDBOXED && !!state.meta.sources?.buildings3d;
@@ -2010,10 +2126,12 @@ function loadBandos(entry = activeEntry) {
 // Shown when ticked in Layers, or while the Bandos chip or the bando filter is on.
 function syncBandos() {
   syncOtherBandos();
-  if (!map?.getLayer('bandos-dots')) return;
-  const on = bandosWanted();
-  if (on) loadBandos();
-  for (const id of ['bandos-site', 'bandos-dots']) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  if (map?.getLayer('bandos-dots')) {
+    const on = bandosWanted();
+    if (on) loadBandos();
+    for (const id of ['bandos-site', 'bandos-dots']) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  }
+  renderMapLegend();
 }
 
 // The other regions' bandos go with the Bandos layer (or the Bandos list), whether or not this region has any.
@@ -2090,9 +2208,12 @@ function renderBandoList() {
     const p = f.properties;
     return el('li', { class: 'row-item bando-row', title: 'Show it on the map', onclick: () => showBandoOnMap(f) },
       thumbBox(p.p, el('i', { class: `bdot s${p.s}` })),
-      el('div', {},
-        el('div', { class: 'spot-name' }, p.n || p.k),
-        el('div', { class: 'spot-sub' }, [state.me ? metres(haversine(state.me, f.geometry.coordinates)) : null, bandoSub(p)].filter(Boolean).join(' · '))));
+      el('div', { class: 'sp-row-main' },
+        el('span', { class: 'sp-row-name' }, p.n || p.k),
+        el('span', { class: 'sp-row-meta' },
+          el('span', { html: legalShapeSvg('bando', 12) }),
+          el('span', { class: 'sp-row-meta-txt' }, [state.me ? metres(haversine(state.me, f.geometry.coordinates)) : null, bandoSub(p)].filter(Boolean).join(' · ')))),
+      el('div', { class: 'row-side' }));
   }));
   const empty = $('#list-empty');
   empty.hidden = list.length > 0;
@@ -2120,14 +2241,14 @@ function renderRegionHits() {
   const items = matches.map((r) => el('li', {
     class: 'region-hit',
     onclick: () => jumpToRegion(r),
-  }, svgIcon('locate', 'rh-ico'), el('div', {}, el('div', { class: 'spot-name' }, r.name), el('div', { class: 'spot-sub' }, 'Jump to region'))));
+  }, svgIcon('locate', 'rh-ico'), el('div', { class: 'sp-row-main' }, el('span', { class: 'sp-row-name' }, r.name), el('span', { class: 'sp-row-meta-txt muted' }, 'Jump to region'))));
 
   items.push(el('li', {
     class: 'region-hit uk-lookup',
     onclick: () => geocodeUK(q),
-  }, svgIcon('pin', 'rh-ico'), el('div', {},
-    el('div', { class: 'spot-name' }, `Search UK postcodes / towns for “${q}”`),
-    el('div', { class: 'spot-sub' }, 'Press Enter to jump anywhere in England'))));
+  }, svgIcon('pin', 'rh-ico'), el('div', { class: 'sp-row-main' },
+    el('span', { class: 'sp-row-name' }, `Search UK postcodes / towns for “${q}”`),
+    el('span', { class: 'sp-row-meta-txt muted' }, 'Press Enter to jump anywhere in England'))));
 
   box.replaceChildren(
     el('div', { class: 'section-label' }, 'Places & regions'),
@@ -2241,7 +2362,7 @@ function showOnboard() {
   const locErr = el('div', { class: 'ob-err', hidden: true });
   const locBtn = el('button', {
     type: 'button',
-    class: 'ob-cta',
+    class: 'sp-btn sp-btn-primary ob-cta',
     onclick: () => {
       if (!navigator.geolocation) {
         locErr.hidden = false;
@@ -2263,7 +2384,7 @@ function showOnboard() {
   }, svgIcon('locate', 'ob-ico'), el('span', {}, 'Use my location'));
 
   const pcInput = el('input', { class: 'ob-input', placeholder: 'UK postcode or town (e.g. M1 1AE, Bristol)', autocomplete: 'off' });
-  const pcGo = el('button', { type: 'submit', class: 'ob-go' }, 'Go');
+  const pcGo = el('button', { type: 'submit', class: 'sp-btn sp-btn-sm' }, 'Go');
   const pcForm = el('form', { class: 'ob-form' }, pcInput, pcGo);
   pcForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2281,10 +2402,10 @@ function showOnboard() {
     }
   });
 
-  const card = el('div', { class: 'onboard-card' },
-    el('div', { class: 'ob-badge' }, '1M EA LIDAR · 123 ENGLAND REGIONS'),
-    el('h2', {}, 'Find real UK FPV spots from 1 m LiDAR'),
-    el('p', { class: 'ob-sub' }, 'Fly-through gaps, standing bandos, A3 legality & 3D line previews — private scouting, zero spot-burning.'),
+  const card = el('div', { class: 'onboard-card sp-osd' },
+    el('div', { class: 'ob-art-wrap', html: raceGatesSvg() }),
+    el('h2', {}, 'Find somewhere fun to fly, and know it’s allowed.'),
+    el('p', { class: 'ob-sub' }, '1 m EA LiDAR across 123 England regions: fly-through gaps, standing bandos, A3/A1 checks and 3D line previews.'),
     el('div', { class: 'ob-label' }, '1. Pick your quad'),
     el('div', { class: 'ob-drones' }, cards),
     el('div', { class: 'ob-label' }, '2. Where do you fly?'),
@@ -2318,9 +2439,9 @@ function renderBandoHits() {
       const p = f.properties;
       return el('li', { class: 'bando-hit', title: 'Show it on the map', onclick: () => showBandoOnMap(f) },
         el('i', { class: `bdot s${p.s}` }),
-        el('div', {},
-          el('div', { class: 'spot-name' }, p.n || p.k),
-          el('div', { class: 'spot-sub' }, bandoSub(p))));
+        el('div', { class: 'sp-row-main' },
+          el('span', { class: 'sp-row-name' }, p.n || p.k),
+          el('span', { class: 'sp-row-meta-txt muted' }, bandoSub(p))));
     })));
 }
 
@@ -2358,9 +2479,11 @@ function showBando(f, push = true) {
   markSelected(null);
   showBandoSelection(f);
   setHash(`bando.${bandoId(f)}`, push && !wasOpen);
-  $('#view-list').hidden = true;
+  $('#view-list').hidden = !WIDE.matches;
   $('#view-spot').hidden = false;
+  document.body.classList.add('spot-open');
   $('#panel').dataset.view = 'spot';
+  requestAnimationFrame(() => map?.resize());
   const near = state.spots[state.profile].features
     .map((s) => ({ f: s, d: haversine(f.geometry.coordinates, s.geometry.coordinates) }))
     .sort((a, b) => a.d - b.d).slice(0, 3);
@@ -2631,7 +2754,7 @@ function closePage() {
   state.page = null;
   $('#page').hidden = true;
   $('#page-body').classList.remove('prose');
-  document.title = 'FPV Spot Finder';
+  document.title = 'Spotter — FPV Spot Finder UK';
   setTab('map');
   map?.resize();
   if (wasOpen && !$('#view-spot').hidden && state.selected) {
