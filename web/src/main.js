@@ -13,6 +13,7 @@ import { toggleTheme, themePref, setTheme } from './theme.js';
 import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
 import { svgIcon, svgMarkup } from './icons.js';
 import { legalStatusOf, legalShapeSvg, LEGAL_LABEL, raceGatesSvg } from './shapes.js';
+import { registerHeatProtocol, setHeatContext, heatBounds } from './heat.js';
 
 const params = new URLSearchParams(location.search);
 
@@ -175,11 +176,9 @@ const lookupReady = (l = lookup) => (l.ready ||= l.load(l.url).catch(() => {
 let server = null;  // sync, flight log and forecast, when the app runs with its server
 let liteActive = false;
 let placeLabels = [];
-let heatHiLoaded = false;
 let legalLoaded = false;
 let terrainActive = false;
 let lastSpotsSig = null;
-const heatHiWanted = () => !!($('#lyr-heat')?.checked) && map.getZoom() >= 11.2;
 const legalWanted = () => isA3() && !!($('#lyr-legal')?.checked) && map.getZoom() >= 11.2;
 const BLANK_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
@@ -527,7 +526,6 @@ function switchRegion(key) {
     state.like = null;
     for (const k of Object.keys(kindCache)) delete kindCache[k];
     liteTileSet = null;
-    heatHiLoaded = false;
     legalLoaded = false;
     lastSpotsSig = null;
     useRegion(got);
@@ -556,9 +554,9 @@ function switchRegion(key) {
   return switching;
 }
 
-const REGION_LAYERS = ['sat', 'heatlo', 'heat', 'legal', 'zones-fill', 'zones-line', 'b3d', 'bandos-site', 'bandos-dots',
+const REGION_LAYERS = ['sat', 'heat', 'legal', 'zones-fill', 'zones-line', 'b3d', 'bandos-site', 'bandos-dots',
   'sel-area', 'sel-halo', 'sel-line', 'sel-path', 'sel-pts', 'spots-dots'];
-const REGION_SOURCES = ['heatlo', 'heat', 'legal', 'zones', 'b3d', 'bandos', 'sel', 'spots'];
+const REGION_SOURCES = ['heat', 'legal', 'zones', 'b3d', 'bandos', 'sel', 'spots'];
 function removeOverlays() {
   for (const id of REGION_LAYERS) if (map.getLayer(id)) map.removeLayer(id);
   for (const id of REGION_SOURCES) if (map.getSource(id)) map.removeSource(id);
@@ -683,6 +681,7 @@ function wireSheet() {
 // ---------------------------------------------------------------- map
 
 function initMap() {
+  registerHeatProtocol(maplibregl);
   const [lon, lat] = state.meta.region.center;
   const offline = SANDBOXED || navigator.onLine === false;
   liteActive = offline;
@@ -887,6 +886,12 @@ function addNoFlyHatchPattern() {
   map.addImage('nofly-hatch', { width: s, height: s, data: new Uint8Array(img.data.buffer) });
 }
 
+function heatOpacityExpr() {
+  return state.base === 'satellite'
+    ? ['interpolate', ['linear'], ['zoom'], 12, 0.75, 16, 0.45]
+    : ['interpolate', ['linear'], ['zoom'], 12, 0.9, 16, 0.55];
+}
+
 function addOverlays() {
   lastSpotsSig = null;
   const m = state.meta.region;
@@ -905,13 +910,28 @@ function addOverlays() {
     if (!map.getSource('sat')) map.addSource('sat', SATELLITE);
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat', layout: { visibility: state.base === 'satellite' ? 'visible' : 'none' } }, before);
   }
-  // Zoomed out: a coarse heatmap (max of 4 x 4 cells) so good areas stay visible.
-  // Zoomed in: the fine heatmap and legal overlay, fetched only when zoomed in and toggled on.
-  map.addSource('heatlo', { type: 'image', url: `${BASE}/heatlo_${state.profile}.png`, coordinates: m.heat_lo_corners || m.heat_corners });
-  map.addLayer({ id: 'heatlo', type: 'raster', source: 'heatlo', maxzoom: 12, paint: { 'raster-opacity': 0.85, 'raster-fade-duration': 0 } }, before);
-  heatHiLoaded = heatHiWanted();
-  map.addSource('heat', { type: 'image', url: heatHiLoaded ? `${BASE}/heat_${state.profile}.png` : BLANK_PNG, coordinates: m.heat_corners });
-  map.addLayer({ id: 'heat', type: 'raster', source: 'heat', minzoom: 12, paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 12, 0.8, 16, 0.3], 'raster-fade-duration': 0 } }, before);
+  // Rounded lime-square heatmap tiles decoded from the region's heat raster.
+  const heatGen = setHeatContext({
+    base: BASE,
+    profile: state.profile,
+    corners: m.heat_corners,
+    loCorners: m.heat_lo_corners || m.heat_corners,
+  });
+  map.addSource('heat', {
+    type: 'raster',
+    tiles: [`spotter-heat://${heatGen}/{z}/{x}/{y}`],
+    tileSize: 256,
+    minzoom: 8,
+    maxzoom: 16,
+    bounds: heatBounds(m.heat_corners),
+  });
+  map.addLayer({
+    id: 'heat',
+    type: 'raster',
+    source: 'heat',
+    layout: { visibility: $('#lyr-heat')?.checked ? 'visible' : 'none' },
+    paint: { 'raster-opacity': heatOpacityExpr(), 'raster-fade-duration': 0 },
+  }, before);
   legalLoaded = legalWanted();
   map.addSource('legal', { type: 'image', url: legalLoaded ? `${BASE}/legal_${state.profile}.png` : BLANK_PNG, coordinates: m.legal_corners });
   map.addLayer({ id: 'legal', type: 'raster', source: 'legal', minzoom: 11.5, paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.5, 0.85], 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } }, before);
@@ -1081,10 +1101,6 @@ function hoverTip(layer, html) {
 function syncHiRasters() {
   if (!map || !state.meta?.region) return;
   const m = state.meta.region;
-  if (!heatHiLoaded && heatHiWanted() && map.getSource('heat')) {
-    heatHiLoaded = true;
-    map.getSource('heat').updateImage({ url: `${BASE}/heat_${state.profile}.png`, coordinates: m.heat_corners });
-  }
   if (!legalLoaded && legalWanted() && map.getSource('legal')) {
     legalLoaded = true;
     map.getSource('legal').updateImage({ url: `${BASE}/legal_${state.profile}.png`, coordinates: m.legal_corners });
@@ -1104,7 +1120,7 @@ function syncTerrain() {
 function applyLayerToggles() {
   const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   vis('heat', $('#lyr-heat').checked);
-  vis('heatlo', $('#lyr-heat').checked);
+  if (map.getLayer('heat')) map.setPaintProperty('heat', 'raster-opacity', heatOpacityExpr());
   vis('legal', $('#lyr-legal').checked);
   vis('zones-fill', $('#lyr-zones').checked);
   vis('zones-line', $('#lyr-zones').checked);
@@ -1192,13 +1208,15 @@ async function setProfile(key) {
   showList();
   const m = state.meta.region;
   if (map.getSource('heat')) {
-    if (heatHiLoaded && $('#lyr-heat')?.checked) {
-      map.getSource('heat').updateImage({ url: `${BASE}/heat_${key}.png`, coordinates: m.heat_corners });
-    } else {
-      heatHiLoaded = false;
-      map.getSource('heat').updateImage({ url: BLANK_PNG, coordinates: m.heat_corners });
-    }
-    map.getSource('heatlo').updateImage({ url: `${BASE}/heatlo_${key}.png`, coordinates: m.heat_lo_corners || m.heat_corners });
+    const heatGen = setHeatContext({
+      base: BASE,
+      profile: key,
+      corners: m.heat_corners,
+      loCorners: m.heat_lo_corners || m.heat_corners,
+    });
+    map.getSource('heat').setTiles([`spotter-heat://${heatGen}/{z}/{x}/{y}`]);
+  }
+  if (map.getSource('legal')) {
     if (legalLoaded && isA3(key) && $('#lyr-legal')?.checked) {
       map.getSource('legal').updateImage({ url: `${BASE}/legal_${key}.png`, coordinates: m.legal_corners });
     } else {

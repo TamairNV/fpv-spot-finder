@@ -362,6 +362,94 @@ try {
   assert.equal(/Bando/.test(await page.locator('#map-legend').textContent()), !hadBandoLegend, 'Legend must reflect Bandos toggle');
   await page.click('#btn-bandos');
 
+  // ------------------------------------------------------------ 7b. Heatmap Design Spec
+  console.log('7b. Testing Heatmap Design Spec...');
+  await page.click('#btn-layers');
+  await page.waitForSelector('#layers-pop:not([hidden])');
+  const swatchCheck = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll('#layers-pop .sw-heat-cells i')];
+    return {
+      count: cells.length,
+      classes: cells.map((c) => c.className),
+      bgImgs: cells.map((c) => getComputedStyle(c).backgroundImage),
+    };
+  });
+  assert.equal(swatchCheck.count, 3, 'Heatmap layer swatch should render 3 rounded-square cells');
+  assert.deepEqual(swatchCheck.classes, ['h1', 'h2', 'h3']);
+  for (const bg of swatchCheck.bgImgs) {
+    assert.equal(bg, 'none', `Heatmap swatch cell should use flat token fill, not gradient (${bg})`);
+  }
+  await page.click('#btn-layers');
+
+  await page.waitForTimeout(500);
+  const heatOnShot = await page.locator('#map').screenshot();
+  await shot(page, 'e2e-heat-overview');
+
+  await page.click('#btn-layers');
+  await page.waitForSelector('#layers-pop:not([hidden])');
+  await page.click('#lyr-heat');
+  await page.waitForTimeout(400);
+  assert.doesNotMatch(await page.locator('#map-legend').textContent(), /Better ground/);
+  await page.click('#btn-layers');
+  const heatOffShot = await page.locator('#map').screenshot();
+  await shot(page, 'e2e-heat-off');
+
+  const heatPixelStats = await page.evaluate(async ([onB64, offB64]) => {
+    const loadRgba = async (b64) => {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const c = document.createElement('canvas');
+      c.width = bmp.width;
+      c.height = bmp.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(bmp, 0, 0);
+      const data = ctx.getImageData(0, 0, c.width, c.height).data;
+      bmp.close();
+      return { w: c.width, h: c.height, data };
+    };
+    const a = await loadRgba(onB64);
+    const b = await loadRgba(offB64);
+    let diff = 0;
+    let limeDiff = 0;
+    let orangeMagentaDiff = 0;
+    for (let i = 0; i < a.data.length; i += 4) {
+      const dr = Math.abs(a.data[i] - b.data[i]);
+      const dg = Math.abs(a.data[i + 1] - b.data[i + 1]);
+      const db = Math.abs(a.data[i + 2] - b.data[i + 2]);
+      if (dr + dg + db > 18) {
+        diff++;
+        const r = a.data[i], g = a.data[i + 1], bl = a.data[i + 2];
+        if (g >= r && g - bl > 20) limeDiff++;
+        if (r > g + 25) orangeMagentaDiff++;
+      }
+    }
+    return { diff, limeDiff, orangeMagentaDiff };
+  }, [heatOnShot.toString('base64'), heatOffShot.toString('base64')]);
+
+  assert.ok(heatPixelStats.diff > 1000, `Expected visible heatmap pixels on map, diff=${heatPixelStats.diff}`);
+  assert.ok(heatPixelStats.limeDiff > heatPixelStats.diff * 0.6, `Expected lime-hued heatmap pixels, got ${JSON.stringify(heatPixelStats)}`);
+  assert.ok(heatPixelStats.orangeMagentaDiff < heatPixelStats.diff * 0.05, `Unexpected old orange/magenta pixels: ${JSON.stringify(heatPixelStats)}`);
+
+  await page.click('#btn-layers');
+  await page.waitForSelector('#layers-pop:not([hidden])');
+  await page.click('#lyr-heat');
+  await page.waitForTimeout(300);
+  assert.match(await page.locator('#map-legend').textContent(), /Better ground/);
+  await page.click('#btn-layers');
+
+  await page.click('.maplibregl-ctrl-zoom-in');
+  await page.waitForTimeout(450);
+  await page.click('.maplibregl-ctrl-zoom-in');
+  await page.waitForTimeout(800);
+  await shot(page, 'e2e-heat-zoomed');
+
+  await page.click('#profile-switch button[data-profile="cine5"]');
+  await page.waitForTimeout(600);
+  await page.click('#profile-switch button[data-profile="freestyle5"]');
+  await page.waitForTimeout(600);
+
   // ------------------------------------------------------------ 8. Daylight <-> Night Theme
   console.log('8. Testing Daylight <-> Night Theme...');
   await page.click('#btn-theme');

@@ -243,11 +243,10 @@ body.deck-collapsed.spot-open #app { grid-template-columns: 0px 1fr 408px; }
   font-size: 11px; font-family: var(--font-mono); text-transform: uppercase; letter-spacing: .06em;
   color: var(--ink-muted); margin: 8px 0 4px; font-weight: 600;
 }
-.pop label { display: grid; grid-template-columns: 18px 20px 1fr; gap: 8px; align-items: center; padding: 5px 0; cursor: pointer; font-size: 13px; }
+.pop label { display: grid; grid-template-columns: 18px 28px 1fr; gap: 8px; align-items: center; padding: 5px 0; cursor: pointer; font-size: 13px; }
 .pop label small { color: var(--ink-muted); font-size: 11.5px; }
 .pop input { margin: 0; accent-color: var(--ink); width: 16px; height: 16px; }
-.sw { width: 16px; height: 16px; border-radius: 4px; display: inline-block; }
-.sw-heat { background: linear-gradient(135deg, var(--heat-1), var(--heat-2), var(--signal)); border: 1px solid var(--line); }
+.sw { width: 16px; height: 16px; border-radius: 4px; display: inline-block; justify-self: center; }
 .sw-a3 { background: rgba(95, 103, 115, .55); }
 .sw-frz {
   border: 1.5px solid var(--nofly);
