@@ -1,6 +1,7 @@
 // The spot sheet: sticky header, ScoreBlock (OSD brackets + BatteryCells), instant readout strip,
 // 3D LiDAR stage, Spotter pill action bar, FactGrid, WindStrip, and segmented detail tabs.
 import { nudge } from './nudge.js';
+import { foreground } from './settle.js';
 import { el, metres, compass, SANDBOXED } from './util.js';
 import { savedList } from './ratings.js';
 import { goldenSun, sunBox, sunTimes, nowConditions, weatherBox } from './conditions.js';
@@ -485,7 +486,9 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
           }
           return { preview: m.preview, url: m.url };
         });
-      return Promise.all([model, import('./preview3d.js')]).then(([m, { Preview3D }]) => {
+      // start the spot's own model (~15 KB) now, alongside the 3D engine, not after it (slow links)
+      const modelEarly = model.then((m) => { if (m?.url) fetch(m.url).catch(() => {}); return m; });
+      return foreground(Promise.all([modelEarly, import('./preview3d.js')]).then(([m, { Preview3D }]) => {
         if (gone) return;
         if (!m) {
           note('No 3D model for this spot yet.');
@@ -497,7 +500,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
           radiusM: meta.profiles[profile].radius_m, autoPlay,
         });
         return preview.load(m.url);
-      });
+      }));
     }).catch((e) => {
       if (!gone) note(`3D view unavailable (${e.message || e}).`);
     });

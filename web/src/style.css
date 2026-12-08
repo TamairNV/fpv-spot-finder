@@ -1281,3 +1281,6 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 @keyframes nudge-in { from { opacity: 0; transform: translate(-50%, 10px); } }
 @media (max-width: 820px) { .nudge { bottom: calc(68px + env(safe-area-inset-bottom)); } }
 @media (prefers-reduced-motion: reduce) { .nudge { animation: none; } }
+
+/* a list tap made before the map engine has loaded (main.js replays it) */
+.row-item.row-waiting { opacity: .6; cursor: progress; }

@@ -10,7 +10,8 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules/maplibre-gl')) return 'maplibre';
+          if (id.includes('commonjsHelpers')) return 'cjs';  // tiny shared helper: in the maplibre chunk it made the entry wait for MapLibre
+          if (id.includes('node_modules/maplibre-gl') && !id.endsWith('.css')) return 'maplibre';  // CSS stays in the entry, so the engine can load lazily
           if (id.includes('node_modules/three')) return 'three';
         },
       },

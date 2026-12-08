@@ -49,9 +49,26 @@
       if (m) m.content = resolved === 'dark' ? '#201d1a' : '#fdf6e8';
     } catch (e) {}
   </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap" rel="stylesheet" />
+  <script>
+    // Low-signal start: begin the first data downloads now, in parallel with the JS bundle, instead of
+    // after it has downloaded and run. main.js picks these up through pfetch() (src/settle.js).
+    (function () {
+      try {
+        var q = new URLSearchParams(location.search);
+        var ls = function (k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } };
+        var pf = window.__pf = {};
+        var go = function (u) { var a = new URL(u, location.href).href; if (!pf[a]) pf[a] = fetch(a).catch(function () { return null; }); };
+        go('./data/regions.json');
+        var reg = q.get('region') || ls('fpvspots:region') || 'newcastle';
+        if (!/^[a-z0-9-]+$/.test(reg) || ls('fpvspots:' + reg + ':mine')) return;
+        var prof = (ls('fpvspots:prefs') || {}).profile || 'freestyle5';
+        go('./data/' + reg + '/meta.json');
+        go('./data/' + reg + '/spots_' + prof + '.geojson');
+        var h = location.hash.slice(1).split(/[./]/)[0];
+        if (/^(freestyle5|cine5|cine85)$/.test(h) && h !== prof) go('./data/' + reg + '/spots_' + h + '.geojson');
+      } catch (e) { /* the app fetches them itself */ }
+    })();
+  </script>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./logos/spotter-app-icon.svg" />

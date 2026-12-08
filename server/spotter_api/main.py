@@ -517,6 +517,42 @@ def _region_json(region: str, name: str) -> dict:
         return {}
 
 
+_DETAILS_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+
+
+@app.get("/api/spotdetail")
+def spot_detail(region: str, drone: str, spot: str):
+    """One spot's extras (gap/tree positions, why, links, line) from spot_details_<drone>.json.
+
+    Opening a spot on a slow phone link used to pull the whole region's file (~1 MB, ~230 KB gzipped)
+    before the 3D view could show its gaps; this is a few KB. Cached per file, refreshed when the
+    Mac's pipeline sync replaces the file (mtime).
+    """
+    region_ok(region)
+    if not DRONE_RE.match(drone) or len(spot) > 100:
+        raise HTTPException(400, "bad spot")
+    path = WEB_DATA_DIR / region / f"spot_details_{drone}.json"
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        raise HTTPException(404, "no details")
+    ck = (region, drone)
+    hit = _DETAILS_CACHE.get(ck)
+    if not hit or hit[0] != mtime:
+        try:
+            hit = (mtime, json.loads(path.read_text(encoding="utf-8")))
+        except Exception:
+            raise HTTPException(404, "no details")
+        if len(_DETAILS_CACHE) >= 8 and ck not in _DETAILS_CACHE:
+            _DETAILS_CACHE.pop(next(iter(_DETAILS_CACHE)))
+        _DETAILS_CACHE[ck] = hit
+    v = hit[1].get(spot)
+    if v is None:
+        raise HTTPException(404, "no such spot")
+    return Response(json.dumps(v, separators=(",", ":")), media_type="application/json",
+                    headers={"Cache-Control": "public, max-age=300, stale-while-revalidate=86400"})
+
+
 @app.get("/s/og/{region}/{profile_key}/{spot_id}.png")
 def spot_share_image(region: str, profile_key: str, spot_id: str):
     """Per-spot 1200x630 share image (see ogcard.py); falls back to the generic og-image.png."""

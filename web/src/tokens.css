@@ -1,3 +1,13 @@
+/* Self-hosted display font: Latin subset of Bricolage Grotesque (OFL, public/fonts/OFL.txt), opsz pinned
+   to 32, weights 400-800, 34 KB. Replaces the render-blocking Google Fonts stylesheet (two extra origins). */
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("/fonts/bricolage-latin.woff2") format("woff2");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Spotter - generated from tokens.json. Paste into your app, or load before components/bundle.css. */
 :root, [data-theme="light"] {
   --surface: #fdf6e8;

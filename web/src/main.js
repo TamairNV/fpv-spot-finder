@@ -1,5 +1,37 @@
 import { nudge } from './nudge.js';
-import maplibregl from 'maplibre-gl';
+import { mapSettled, markMapSettled, pfetch, slowNet, whenForegroundIdle } from './settle.js';
+// MapLibre (~215 KB gzipped) loads alongside, not ahead of, the first screen: on a slow phone link the
+// spot list renders from the head-prefetched data seconds before the map engine has arrived.
+let maplibregl = null;
+const maplibreReady = import('maplibre-gl').then((m) => { maplibregl = m.default; return maplibregl; });
+let mapIsReady;
+const mapReady = new Promise((r) => { mapIsReady = r; });
+// A tap on the list before the map exists waits for it, then replays (rows fly the map to the spot).
+document.addEventListener('click', (e) => {
+  if (map) return;
+  const t = e.target.closest?.('#list li, #seeds-box li, .row-item');
+  if (!t) return;
+  // a spot row opens its sheet (and 3D) right away; only the map's camera move waits (select())
+  if (t.dataset.id && !t.classList.contains('seed-row')) {
+    if (e.target.closest('button')) return;  // the row's own 3D button handles itself
+    e.stopPropagation();
+    select(t.dataset.id, true);
+    return;
+  }
+  e.stopPropagation();
+  e.preventDefault();
+  t.classList.add('row-waiting');
+  // the list is re-rendered once the map is up, so find the same row again (by data-id, else position)
+  const id = t.dataset.id;
+  const all = [...document.querySelectorAll('#list li, #seeds-box li, .row-item')];
+  const idx = all.indexOf(t);
+  mapReady.then(() => {
+    t.classList.remove('row-waiting');
+    const again = (id && document.querySelector(`.row-item[data-id="${CSS.escape(id)}"]`))
+      || (t.isConnected ? t : [...document.querySelectorAll('#list li, #seeds-box li, .row-item')][idx]);
+    again?.click();
+  });
+}, true);
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './tokens.css';
 import './style.css';
@@ -82,6 +114,13 @@ const abs = (path) => new URL(path, location.href).href;
 // The basemap stays light in both themes: the dark one paints buildings near-black, which hides them
 // and reads as clutter (Tamair, 8 Nov). Only the panels and pages follow the theme.
 const basemapUrl = () => 'https://tiles.openfreemap.org/styles/positron';
+function oneLabelFont(style) {
+  for (const l of style.layers || []) {
+    const f = l.layout?.['text-font'];
+    if (Array.isArray(f) && f.some((x) => typeof x === 'string' && x !== 'Noto Sans Regular')) l.layout['text-font'] = ['Noto Sans Regular'];
+  }
+  return style;
+}
 // The bundled basemap: water, woods, built-up land, main roads and place names from the pipeline.
 // Used offline, when the tile server can't be reached, and in sandboxed hosts.
 const LITE = {
@@ -266,7 +305,7 @@ function indexProfileFeatures(entry, key, geo) {
 function ensureProfile(key, entry = activeEntry) {
   if (!entry || !entry.meta.profiles?.[key]) return Promise.resolve(false);
   if (entry.spots[key]) return Promise.resolve(true);
-  entry.profilePromises[key] ||= fetch(`${entry.base}/spots_${key}.geojson`)
+  entry.profilePromises[key] ||= pfetch(`${entry.base}/spots_${key}.geojson`)
     .then((r) => (r.ok ? r.json() : null))
     .then((geo) => {
       if (!geo) return false;
@@ -290,8 +329,8 @@ async function fetchRegion(targetKey = REGION, targetBase = BASE, targetMine = M
     return hit;
   }
   const wantProfile = state.profile;
-  const earlySpot = fetch(`${targetBase}/spots_${wantProfile}.geojson`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  const metaRes = await fetch(`${targetBase}/meta.json`).catch(() => null);
+  const earlySpot = pfetch(`${targetBase}/spots_${wantProfile}.geojson`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const metaRes = await pfetch(`${targetBase}/meta.json`).catch(() => null);
   if (!metaRes?.ok && targetMine) { // your ranking's gone (switched back on another device): use the standard one
     save(MINE_KEY, null);
     setRegionVars(targetKey);
@@ -369,23 +408,26 @@ async function boot() {
   }
   useRegion(got);
   await ensureProfile(state.profile);
-  loadDetails(state.profile);
+  { const k = state.profile, e = activeEntry; mapSettled.then(() => { if (!slowNet()) loadDetails(k, e); }); }
 
   applySheet();
-  initMap();
-  wireUI();
-  wireSheet();
-  renderList();
+  renderList();  // the list first; the map follows when its engine has downloaded
   updateSavedCount();
-  renderNow();
-  syncControls();
-  requestAnimationFrame(() => applySheet());
   const qParam = params.get('q')?.trim();
   if (!SANDBOXED && qParam && !params.get('region')) {
     geocodeUK(qParam);
   } else if (!SANDBOXED && !store('fpvspots:onboarded', false) && !params.get('region') && location.hash.length <= 1) {
     showOnboard();
   }
+  await maplibreReady;
+  initMap();
+  wireUI();
+  wireSheet();
+  renderList();
+  mapIsReady();
+  renderNow();
+  syncControls();
+  requestAnimationFrame(() => applySheet());
   attachServer({
     ratings, region: REGION, meta: state.meta,
     coords: (profile, id) => state.spots[profile]?.features.find((f) => f.properties.id === id)?.geometry.coordinates || null,
@@ -424,6 +466,20 @@ function loadDetails(key, entry = activeEntry) {
       }
     });
   return loadMap[key];
+}
+
+const spotDetailLoads = new Map();
+function loadSpotDetails(key, f) {
+  const id = f.properties.id;
+  if (MINE || SANDBOXED || f.properties.gaps_list) return loadDetails(key);  // your own ranking: no API copy
+  const k = `${REGION}/${key}/${id}`;
+  if (!spotDetailLoads.has(k)) {
+    spotDetailLoads.set(k, fetch(`/api/spotdetail?region=${encodeURIComponent(REGION)}&drone=${key}&spot=${encodeURIComponent(id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d) Object.assign(f.properties, d); else return loadDetails(key); })
+      .catch(() => loadDetails(key)));
+  }
+  return spotDetailLoads.get(k);
 }
 
 // Topbar Flight Window Pill: live wind/flyability + golden hour (click for forecast).
@@ -485,7 +541,7 @@ function buildProfileSwitch() {
 // Other regions, when the pipeline has made more than one: they all go on the one map.
 async function loadRegions() {
   try {
-    const res = await fetch(`${DATA}/regions.json`);
+    const res = await pfetch(`${DATA}/regions.json`);
     if (!res.ok) return;
     const regions = await res.json();
     if (!Array.isArray(regions) || regions.length < 2) return;
@@ -533,7 +589,7 @@ function switchRegion(key) {
     lastSpotsSig = null;
     useRegion(got);
     await ensureProfile(state.profile);
-    loadDetails(state.profile);
+    { const k = state.profile, e = activeEntry; mapSettled.then(() => { if (!slowNet()) loadDetails(k, e); }); }
     for (const m of MORE) if (state.more[m.key] != null && !m.opts().includes(state.more[m.key])) delete state.more[m.key];
     // the bundled basemap is the region's own tiles; diff: false so style.load fires and the overlays go back
     if (liteActive) map.setStyle(liteStyle(), { diff: false });
@@ -690,7 +746,7 @@ function initMap() {
   liteActive = offline;
   map = new maplibregl.Map({
     container: 'map',
-    style: offline ? liteStyle() : basemapUrl(),
+    style: offline ? liteStyle() : undefined,  // the basemap goes in just below, with one label font
     center: [lon, lat],
     zoom: PHONE.matches ? 9.4 : 10.2,
     pitch: 0,
@@ -702,6 +758,11 @@ function initMap() {
     hash: false,
     dragRotate: !TOUCH.matches,
   });
+  // Positron labels use Noto Sans Regular and Italic (water names): one font = one 42 KB glyph file
+  // fewer before the first labels show on a slow link.
+  if (!offline) map.setStyle(basemapUrl(), { transformStyle: (_prev, next) => oneLabelFont(next) });
+  map.once('idle', () => setTimeout(markMapSettled, 400));  // first screen drawn: background data may start (settle.js)
+  mapSettled.then(() => setTimeout(() => import('./preview3d.js').catch(() => {}), 1500));  // the 3D view, ready before the first tap
   guardRenderQueue(map, reportError);
   map.getCanvas().addEventListener('webglcontextlost', () => {
     console.warn('MapLibre WebGL context lost');
@@ -1107,7 +1168,10 @@ function syncHiRasters() {
   const m = state.meta.region;
   if (!legalLoaded && legalWanted() && map.getSource('legal')) {
     legalLoaded = true;
-    map.getSource('legal').updateImage({ url: `${BASE}/legal_${state.profile}.png`, coordinates: m.legal_corners });
+    const url = `${BASE}/legal_${state.profile}.png`;
+    const put = () => { if (legalLoaded && map.getSource('legal')) map.getSource('legal').updateImage({ url, coordinates: m.legal_corners }); };
+    // on a slow link the spot's 3D view goes first; the hatching follows
+    if (slowNet()) whenForegroundIdle().then(put); else put();
   }
 }
 
@@ -1199,6 +1263,7 @@ function renderMapLegend() {
 }
 
 async function setProfile(key) {
+  if (!map) await mapReady;  // first screen (onboarding) can be used before the map engine has loaded
   if (key === state.profile || !state.meta?.profiles?.[key]) return;
   if (!state.spots[key]) {
     const ok = await ensureProfile(key);
@@ -1756,7 +1821,10 @@ function select(id, fromList, push = true, opts = {}) {
   markSelected(id);
   showSelection(f);
   const key = state.profile;
-  const detailsReady = detailsDone.has(key) ? null : loadDetails(key);
+  // Just this spot's extras (a few KB) rather than waiting on the whole region's file; the whole file
+  // still comes in the background on a fast link (rows and "more like this" use it).
+  const detailsReady = detailsDone.has(key) ? null : loadSpotDetails(key, f);
+  if (!detailsDone.has(key) && !slowNet()) loadDetails(key);
   showSpot(f, false, { ...opts, detailsReady });
   if (detailsReady) {
     detailsReady.then(() => {
@@ -1764,6 +1832,10 @@ function select(id, fromList, push = true, opts = {}) {
     });
   }
   if (PHONE.matches) setSheet('half');
+  if (!map) {  // tapped before the map engine arrived (slow link): the sheet is open, the camera follows
+    mapReady.then(() => { if (state.selected === id) { showSelection(f); flyToSpot(f, 15.5); } });
+    return;
+  }
   flyToSpot(f, fromList ? 15.5 : Math.max(map.getZoom(), 14.5));
 }
 
@@ -1835,7 +1907,7 @@ function showSelection(f) {
   }
   if (p.shot) feats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: shotPath(p.shot) }, properties: { k: 'path' } });
   if (p.takeoff) feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.takeoff.lon, p.takeoff.lat] }, properties: { k: 'takeoff' } });
-  map.getSource('sel')?.setData({ type: 'FeatureCollection', features: feats });
+  map?.getSource('sel')?.setData({ type: 'FeatureCollection', features: feats });
 }
 
 function showSpot(f, isSeed, opts = {}) {
@@ -2278,6 +2350,7 @@ function renderRegionHits() {
 }
 
 async function jumpToRegion(r) {
+  if (!map) await mapReady;  // first screen (onboarding) can be used before the map engine has loaded
   $('#search').value = '';
   state.query = '';
   $('#search-clear').hidden = true;
@@ -2299,6 +2372,7 @@ function nearestRegion(lon, lat) {
 }
 
 async function jumpToCoords(lon, lat, label, sortNear = true) {
+  if (!map) await mapReady;  // first screen (onboarding) can be used before the map engine has loaded
   const hit = nearestRegion(lon, lat);
   if (hit) {
     if (hit.region.key !== REGION) await switchRegion(hit.region.key);

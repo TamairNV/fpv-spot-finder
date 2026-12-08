@@ -1,3 +1,4 @@
+import { mapSettled } from './settle.js';
 // The whole country on one map. The pipeline still works region by region (40 km boxes), so the app
 // keeps one region "active" (its list, ratings, heatmap and legal overlay) and follows the map from box
 // to box, while every other region's spots show as dots: the best of each from national_<drone>.json
@@ -44,7 +45,7 @@ export class National {
   }
 
   loadOverview(profile) {
-    this.overview[profile] ||= fetch(`${this.data}/national_${profile}.json`)
+    this.overview[profile] ||= mapSettled.then(() => fetch(`${this.data}/national_${profile}.json`))
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null)
       .then((d) => (d?.spots || []).map(([lon, lat, score, ri, id, title]) => ({ lon, lat, score, region: d.regions[ri], id, title })));
@@ -53,7 +54,7 @@ export class National {
 
   // Every region's bandos (national_bandos.json), for the map at any zoom: there are only a few per region.
   loadBandos() {
-    this.bandos ||= fetch(`${this.data}/national_bandos.json`)
+    this.bandos ||= mapSettled.then(() => fetch(`${this.data}/national_bandos.json`))
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null)
       .then((d) => (d?.bandos || []).map(([lon, lat, ri, s, h, a, n, k, id], rank) => ({ lon, lat, region: d.regions[ri], s, h, a, n, k, id, rank })));

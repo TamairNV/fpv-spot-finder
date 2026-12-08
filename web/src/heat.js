@@ -1,3 +1,4 @@
+import { slowNet } from './settle.js';
 // Spotter heatmap tile renderer: decodes region heat PNGs (via their monotonic alpha channel)
 // into crisp 512x512 @2x raster tiles of rounded squares with small gaps in the 3 lime bands.
 
@@ -332,7 +333,7 @@ export function registerHeatProtocol(maplibregl) {
       const tz = Number(zStr);
       const tx = Number(xStr);
       const ty = Number(yStr);
-      const wantHi = tz >= HI_MIN_TILE_Z;
+      const wantHi = tz >= HI_MIN_TILE_Z && !slowNet();  // slow link: the 14 KB lo-res grid is plenty for squares
 
       let grid = wantHi ? await loadHeatGrid(ctx.hiUrl) : await loadHeatGrid(ctx.loUrl);
       let rect = wantHi ? ctx.hiRect : ctx.loRect;
