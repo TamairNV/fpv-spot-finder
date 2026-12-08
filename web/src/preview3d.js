@@ -27,7 +27,8 @@ const TREE = new THREE.Color('#3b7a36');
 const TREE_TALL = new THREE.Color('#214f24');
 const BUILDING = new THREE.Color('#ded9ce');
 const DECK_COL = new THREE.Color('#b3a99b');
-const OTHER = new THREE.Color('#9b8f80');
+const OTHER = new THREE.Color('#8f8678');
+const BUSH = new THREE.Color('#4d7a36');
 
 const MOVE_COLOUR = { gap: '#ff3b7f', orbit: '#ffb800', dive: '#b36bff', skim: '#38bdf8', edge: '#38bdf8', wall: '#38bdf8', arch: '#fb923c' };
 const DECK = 6;
@@ -118,6 +119,38 @@ async function loadPixels(url) {
   return p;
 }
 
+const REDUCED_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: true };
+
+// Moving ripples on the water: the normal is tilted by a few travelling sine waves in world space, so the
+// sun's highlight glints and drifts across the surface; a faint brightness swell rides along with it.
+function shimmer(mat, uniforms) {
+  mat.customProgramCacheKey = () => 'spotter-water-shimmer';
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = uniforms.uTime;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nuniform float uTime;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { float sw = sin(vWPos.x * 0.21 + uTime * 0.6) * sin(vWPos.z * 0.17 - uTime * 0.45);
+          diffuseColor.rgb *= 1.0 + 0.09 * sw;
+          // small travelling sparkles, so it glints even under a low winter sun
+          float g1 = sin(vWPos.x * 1.7 + vWPos.z * 0.9 + uTime * 2.1) * sin(vWPos.z * 1.9 - vWPos.x * 0.6 - uTime * 1.6);
+          float g2 = sin(vWPos.x * 2.9 - vWPos.z * 1.3 - uTime * 2.6) * sin(vWPos.z * 2.6 + uTime * 1.9);
+          // only in slow-drifting patches, so they read as glints and not a regular grid of dots
+          float patchA = sin(vWPos.x * 0.093 + vWPos.z * 0.061 + uTime * 0.35) * sin(vWPos.z * 0.117 - vWPos.x * 0.043 - uTime * 0.28);
+          float patchB = sin(vWPos.x * 0.151 - vWPos.z * 0.083 - uTime * 0.22);
+          float patchM = pow(max(patchA * 0.7 + patchB * 0.3, 0.0), 3.0);
+          diffuseColor.rgb += vec3(0.55, 0.75, 0.85) * (pow(max(g1, 0.0), 16.0) + pow(max(g2, 0.0), 20.0)) * patchM * 1.4; }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { vec2 p = vWPos.xz; float t = uTime;
+          float dx = sin(p.x * 0.55 + t * 1.3) * 0.6 + sin((p.x + p.y) * 1.1 - t * 1.9) * 0.3 + sin(p.y * 2.3 + t * 2.7) * 0.15;
+          float dz = cos(p.y * 0.6 - t * 1.1) * 0.6 + cos((p.x - p.y) * 1.3 + t * 1.7) * 0.3 + cos(p.x * 2.1 - t * 2.3) * 0.15;
+          normal = normalize(normal + (viewMatrix * vec4(dx * 0.1, 0.0, dz * 0.1, 0.0)).xyz); }`);
+  };
+}
+
 export class Preview3D {
   constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose }) {
     this.host = host;
@@ -191,6 +224,7 @@ export class Preview3D {
     this.buildSky();
     this.buildTerrain();
     this.buildWater();
+    this.startShimmer();
     this.buildObjects();
     this.buildMarkers();
     this.buildLine();
@@ -489,6 +523,7 @@ export class Preview3D {
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
     });
+    shimmer(mat, this.waterU = { uTime: { value: 0 } });
     const water = new THREE.Mesh(geo, mat);
     water.receiveShadow = true;
     water.renderOrder = 1;
@@ -545,6 +580,45 @@ export class Preview3D {
       });
     }
 
+    // Low unclassified clutter on open ground (hedges, shrubs, walls, parked cars) used to be 2 m grey cubes
+    // that read as rocks. Under 5 m it becomes bushes (lines of them read as hedges); taller stays a slim box.
+    const isClutter = (k) => (this.cls[k] === 0 || this.cls[k] === 3);
+    const bushCells = boxCells.filter((k) => isClutter(k) && this.h[k] < 5);
+    boxCells = boxCells.filter((k) => !(isClutter(k) && this.h[k] < 5));
+    if (bushCells.length) {
+      const MAX_BUSH = COARSE.matches ? 900 : 1800;
+      const stride = Math.max(1, Math.ceil(bushCells.length / MAX_BUSH));
+      const cells = stride > 1 ? bushCells.filter((_, q) => q % stride === 0) : bushCells;
+      const geo = new THREE.IcosahedronGeometry(1, 0);
+      const pa = geo.attributes.position;
+      for (let vi = 0; vi < pa.count; vi++) {
+        const vx = pa.getX(vi), vy = pa.getY(vi), vz = pa.getZ(vi);
+        const lump = 1 + 0.16 * Math.sin(vx * 4.3 + vz * 2.9) * Math.cos(vy * 3.1);
+        pa.setXYZ(vi, vx * lump, Math.max(vy, -0.35) * lump, vz * lump);  // flat-ish bottom sits on the ground
+      }
+      geo.translate(0, 0.35, 0);
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true });
+      const inst = new THREE.InstancedMesh(geo, mat, cells.length);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
+      const eul = new THREE.Euler(), c = new THREE.Color();
+      cells.forEach((k, idx) => {
+        const i = Math.floor(k / n), j = k % n, h = Math.max(0.9, this.h[k]);
+        const rnd = ((k * 2654435761) % 1000) / 1000;
+        const w = res * (0.62 + rnd * 0.25) * (stride > 1 ? 1.25 : 1);
+        eul.set(0, rnd * 6.28, 0);
+        q.setFromEuler(eul);
+        sc.set(w, h / 1.35, w);
+        pos.set((j + 0.5) * res - half, this.g[k] - 0.15, (i + 0.5) * res - half);
+        m.compose(pos, q, sc);
+        inst.setMatrixAt(idx, m);
+        inst.setColorAt(idx, c.copy(BUSH).offsetHSL(rnd * 0.03 - 0.015, 0, rnd * 0.06 - 0.03));
+      });
+      inst.castShadow = cells.length <= 1500;
+      inst.receiveShadow = true;
+      this.scene.add(inst);
+    }
+
     // Architectural buildings, viaduct decks & miscellaneous structures
     if (boxCells.length) {
       const geo = new THREE.BoxGeometry(1, 1, 1);
@@ -555,7 +629,8 @@ export class Preview3D {
       boxCells.forEach((k, idx) => {
         const i = Math.floor(k / n), j = k % n, h = this.h[k];
         const slab = this.cls[k] === DECK ? Math.min(h, DECK_T) : h;
-        m.makeScale(res, slab, res);
+        const slim = isClutter(k) ? 0.45 : 1;   // masts, walls, sheds: not a full 2 m block
+        m.makeScale(res * slim, slab, res * slim);
         m.setPosition((j + 0.5) * res - half, this.g[k] + h - slab, (i + 0.5) * res - half);
         inst.setMatrixAt(idx, m);
         if (this.cls[k] === 5) c.copy(BUILDING).offsetHSL(0, 0, Math.min(h, 30) / 320);
@@ -1370,9 +1445,31 @@ export class Preview3D {
     });
   }
 
+  // Water ripples: ~20 fps, only while this view is on screen, the tab is visible and motion is welcome
+  startShimmer() {
+    if (!this.waterU || REDUCED_MOTION.matches) return;
+    if (typeof IntersectionObserver !== 'undefined') {
+      this.onScreen = true;
+      this.shimmerIO = new IntersectionObserver(([e]) => { this.onScreen = e.isIntersecting; });
+      this.shimmerIO.observe(this.canvas);
+    }
+    const tick = (t) => {
+      if (this.disposed) return;
+      this.shimmerRaf = requestAnimationFrame(tick);
+      this.waterU.uTime.value = t / 1000;       // the Watch line loop renders by itself and picks this up
+      if (this.play || document.hidden || this.onScreen === false || activePreview !== this) return;
+      if (t - (this.lastShimmer || 0) < 50) return;
+      this.lastShimmer = t;
+      this.render();
+    };
+    this.shimmerRaf = requestAnimationFrame(tick);
+  }
+
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    cancelAnimationFrame(this.shimmerRaf);
+    this.shimmerIO?.disconnect();
     this.stopLine();
     if (this.onPadClick) this.canvas?.removeEventListener('click', this.onPadClick);
     this.sat?.texture.dispose();

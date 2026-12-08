@@ -157,7 +157,10 @@ try {
   console.log('3. Testing Sidebar Highlight Spec Parity...');
   await page.click('#spot-list .row-item:nth-child(1)');
   await page.waitForSelector('#view-spot:not([hidden])', { timeout: 10000 });
-  // Opening a spot lands in the full-screen Explore view; "Spot details" (or Esc) returns to the list + sheet
+  // Opening a spot shows the sheet with its 3D card; the Explore pill opens the full-screen view
+  await page.waitForSelector('#view-spot .p3d-open', { timeout: 20000 });
+  assert.equal(await page.locator('.p3d-wrap.full').count(), 0, 'Opening a spot must not jump into Explore');
+  await page.click('#view-spot .p3d-open');
   await page.waitForSelector('.p3d-wrap.full', { timeout: 20000 });
   const tipInFull = await page.evaluate(() => {
     const t = document.querySelector('.p3d-wrap.full .p3d-tip');
@@ -219,8 +222,6 @@ try {
   const spot2Name = await page.locator('#spot-list .row-item:nth-child(2) .sp-row-name').textContent();
   await page.click('#spot-list .row-item:nth-child(2)');
   await page.waitForTimeout(1000);
-  await page.waitForSelector('.p3d-wrap.full', { timeout: 20000 });
-  await page.click('.p3d-wrap.full .p3d-close');
 
   const row2Check = await page.evaluate(() => {
     const r1 = document.querySelector('#spot-list .row-item:nth-child(1)');
@@ -292,9 +293,7 @@ try {
   console.log('5. Testing Spot Sheet Flows...');
   await page.click('#spot-list .row-item:first-child');
   await page.waitForSelector('#view-spot:not([hidden])', { timeout: 10000 });
-  await page.waitForSelector('.p3d-wrap.full canvas', { timeout: 20000 });
-  await page.click('.p3d-wrap.full .p3d-close');  // back to the details; the 3D returns to the sheet
-  await page.waitForTimeout(800);
+  await page.waitForSelector('#view-spot .p3d-wrap canvas', { timeout: 20000 });
 
   const sheetStats = await page.evaluate(() => ({
     listVisible: !document.querySelector('#view-list').hidden,
@@ -507,6 +506,8 @@ try {
 
   await page.click('#spot-list .row-item:first-child');
   await page.waitForSelector('#view-spot:not([hidden])', { timeout: 10000 });
+  await page.waitForSelector('#view-spot .p3d-open', { timeout: 20000 });
+  await page.click('#view-spot .p3d-open');
   await page.waitForSelector('.p3d-wrap.full canvas', { timeout: 20000 });
   const mobFull = await page.evaluate(() => {
     const vw = innerWidth;

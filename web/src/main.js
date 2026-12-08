@@ -1834,7 +1834,7 @@ function select(id, fromList, push = true, opts = {}) {
   // still comes in the background on a fast link (rows and "more like this" use it).
   const detailsReady = detailsDone.has(key) ? null : loadSpotDetails(key, f);
   if (!detailsDone.has(key) && !slowNet()) loadDetails(key);
-  showSpot(f, false, { explore: true, ...opts, detailsReady });
+  showSpot(f, false, { ...opts, detailsReady });
   if (detailsReady) {
     detailsReady.then(() => {
       if (state.selected === id && state.profile === key) showSelection(f);
