@@ -5,6 +5,7 @@ import { $, el, store, save, SANDBOXED } from './util.js';
 import { theme } from './theme.js';
 import { svgIcon, svgMarkup } from './icons.js';
 import './server.css';
+import { nudge } from './nudge.js';
 
 const KEY = 'fpvspots:server-key';
 const SEEN = 'fpvspots:server-seen';
@@ -1116,6 +1117,12 @@ export function flightBox(spot, profile, rerender) {
       if (files.files.length) await S.addPhotos(id, [...files.files]);
       draw();
       rerender?.();
+      // first flights are worth keeping: offer an account (signed-out only), else a share
+      if (canAccount() && !signedInAs()) {
+        nudge({ key: 'account-after-flight', max: 2, text: 'Flight logged on this device. Back it up, photos and all: free account, just your email.', action: 'Back it up', onAction: () => openAccount() });
+      } else if (!SANDBOXED) {
+        nudge({ key: 'share-after-flight', max: 2, text: 'Nice flight. Send the spot to your crew?', action: 'Copy link', onAction: () => navigator.clipboard?.writeText(spotShareUrl(profile, p.id)).catch(() => {}) });
+      }
     });
     const add = el('button', { class: 'btn', html: `${svgMarkup('fly')}<span>Log a flight</span>`, onclick: () => { form.hidden = false; add.hidden = true; date.focus(); } });
     box.replaceChildren(
