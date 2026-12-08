@@ -3,6 +3,9 @@ import { slowNet } from './settle.js';
 // into crisp 512x512 @2x raster tiles of rounded squares with small gaps in the 3 lime bands.
 
 export const HEAT_PALETTE = ['#eef6c4', '#dcf27f', '#c6f432'];
+export const HEAT_FILL_ALPHA = [0.22, 0.32, 0.42];
+// rims a step darker than the fill so even the palest band holds an edge on the light street map
+export const HEAT_RIM = ['#c9dc6a', '#b5d93a', '#9cc71a'];
 export const TILE_PX = 512;
 export const CELLS_PER_TILE = 16;
 export const CELL_PITCH = TILE_PX / CELLS_PER_TILE; // 32
@@ -279,8 +282,14 @@ export function renderTileToCanvas(bands, palette = HEAT_PALETTE) {
       }
     }
     if (any) {
+      // see-through "glass" squares: a light tint so the map reads through, and a crisp rim that keeps the shape
       tileCtx.fillStyle = palette[b - 1];
+      tileCtx.globalAlpha = HEAT_FILL_ALPHA[b - 1];
       tileCtx.fill();
+      tileCtx.globalAlpha = 1;
+      tileCtx.lineWidth = 2.5;
+      tileCtx.strokeStyle = HEAT_RIM[b - 1];
+      tileCtx.stroke();
     }
   }
   return tileCanvas;

@@ -48,6 +48,7 @@ import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
 import { svgIcon, svgMarkup } from './icons.js';
 import { legalStatusOf, legalShapeSvg, LEGAL_LABEL, raceGatesSvg } from './shapes.js';
 import { registerHeatProtocol, setHeatContext, heatBounds } from './heat.js';
+import { registerLegalProtocol, setLegalContext, legalTileUrl } from './legalfx.js';
 
 const params = new URLSearchParams(location.search);
 
@@ -222,7 +223,6 @@ let legalLoaded = false;
 let terrainActive = false;
 let lastSpotsSig = null;
 const legalWanted = () => isA3() && !!($('#lyr-legal')?.checked) && map.getZoom() >= 11.2;
-const BLANK_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
 const REGION_CACHE = new Map();
 const REGION_CACHE_MAX = 4;
@@ -741,6 +741,7 @@ function wireSheet() {
 
 function initMap() {
   registerHeatProtocol(maplibregl);
+  registerLegalProtocol(maplibregl);
   const [lon, lat] = state.meta.region.center;
   const offline = SANDBOXED || navigator.onLine === false;
   liteActive = offline;
@@ -951,10 +952,15 @@ function addNoFlyHatchPattern() {
   map.addImage('nofly-hatch', { width: s, height: s, data: new Uint8Array(img.data.buffer) });
 }
 
+function legalTiles(profile) {
+  const m = state.meta.region;
+  return legalTileUrl(setLegalContext({ url: profile ? `${BASE}/legal_${profile}.png` : null, corners: m.legal_corners }));
+}
+
 function heatOpacityExpr() {
   return state.base === 'satellite'
-    ? ['interpolate', ['linear'], ['zoom'], 12, 0.75, 16, 0.45]
-    : ['interpolate', ['linear'], ['zoom'], 12, 0.9, 16, 0.55];
+    ? ['interpolate', ['linear'], ['zoom'], 12, 0.95, 16, 0.8]
+    : ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 0.85];
 }
 
 function addOverlays() {
@@ -998,8 +1004,12 @@ function addOverlays() {
     paint: { 'raster-opacity': heatOpacityExpr(), 'raster-fade-duration': 0 },
   }, before);
   legalLoaded = legalWanted();
-  map.addSource('legal', { type: 'image', url: legalLoaded ? `${BASE}/legal_${state.profile}.png` : BLANK_PNG, coordinates: m.legal_corners });
-  map.addLayer({ id: 'legal', type: 'raster', source: 'legal', minzoom: 11.5, paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.5, 0.85], 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } }, before);
+  // smooth outlined + hatched zones drawn per tile from legal_<profile>.png (legalfx.js), not the raw 20 m grid
+  map.addSource('legal', {
+    type: 'raster', tileSize: 256, minzoom: 8, maxzoom: 17, bounds: heatBounds(m.legal_corners),
+    tiles: [legalTiles(legalLoaded ? state.profile : null)],
+  });
+  map.addLayer({ id: 'legal', type: 'raster', source: 'legal', minzoom: 11.5, paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.5, 1], 'raster-fade-duration': 0 } }, before);
   map.addSource('zones', { type: 'geojson', data: `${BASE}/zones.geojson` });
   map.addLayer({
     id: 'zones-fill', type: 'fill', source: 'zones',
@@ -1165,11 +1175,10 @@ function hoverTip(layer, html) {
 
 function syncHiRasters() {
   if (!map || !state.meta?.region) return;
-  const m = state.meta.region;
   if (!legalLoaded && legalWanted() && map.getSource('legal')) {
     legalLoaded = true;
-    const url = `${BASE}/legal_${state.profile}.png`;
-    const put = () => { if (legalLoaded && map.getSource('legal')) map.getSource('legal').updateImage({ url, coordinates: m.legal_corners }); };
+    const key = state.profile;
+    const put = () => { if (legalLoaded && map.getSource('legal')) map.getSource('legal').setTiles([legalTiles(key)]); };
     // on a slow link the spot's 3D view goes first; the hatching follows
     if (slowNet()) whenForegroundIdle().then(put); else put();
   }
@@ -1287,10 +1296,10 @@ async function setProfile(key) {
   }
   if (map.getSource('legal')) {
     if (legalLoaded && isA3(key) && $('#lyr-legal')?.checked) {
-      map.getSource('legal').updateImage({ url: `${BASE}/legal_${key}.png`, coordinates: m.legal_corners });
+      map.getSource('legal').setTiles([legalTiles(key)]);
     } else {
       legalLoaded = false;
-      map.getSource('legal').updateImage({ url: BLANK_PNG, coordinates: m.legal_corners });
+      map.getSource('legal').setTiles([legalTiles(null)]);
     }
   }
   applyLayerToggles();

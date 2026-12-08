@@ -13,6 +13,7 @@ import { svgMarkup } from './icons.js';
 import { loadSatelliteTexture } from './sat3d.js';
 import { SignalPlanner, ZONE_HEX } from './signal3d.js';
 import { damp, dampFactor, quadAttitude } from './linemotion.js';
+import { waterLevels, waterGeometry } from './water3d.js';
 
 const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
@@ -239,8 +240,10 @@ export class Preview3D {
           c.copy(td.baseCol);
         }
         this.crownInst.setColorAt(idx, c);
+        if (td.lobe >= 0 && this.lobeInst) this.lobeInst.setColorAt(td.lobe, c.offsetHSL(0, 0.02, 0.035));
       });
       if (this.crownInst.instanceColor) this.crownInst.instanceColor.needsUpdate = true;
+      if (this.lobeInst?.instanceColor) this.lobeInst.instanceColor.needsUpdate = true;
     }
     this.satBtn?.classList.toggle('on', on);
     if (this.satBtn) this.satBtn.innerHTML = `${svgMarkup('sat')}<span>${on ? 'Sat 3D' : 'LiDAR'}</span>`;
@@ -391,6 +394,7 @@ export class Preview3D {
     const pos = new Float32Array(m * m * 3);
     const col = new Float32Array(m * m * 3);
     const uv = new Float32Array(m * m * 2);
+    const wl = this.waterLevel = waterLevels(this.cls, this.g, n);
     const c = new THREE.Color();
     for (let ri = 0; ri < m; ri++) {
       const i = idxs[ri];
@@ -399,7 +403,18 @@ export class Preview3D {
         const k = i * n + j;
         const vk = ri * m + rj;
         pos[vk * 3] = (j + 0.5) * res - half;
-        pos[vk * 3 + 1] = this.g[k];
+        let y = this.g[k];
+        if (wl) {  // banks slope down into the water, and the bed sits under the surface
+          let lo = Infinity;
+          for (let di = -step; di <= step; di++) {
+            for (let dj = -step; dj <= step; dj++) {
+              const ii = i + di, jj = j + dj;
+              if (ii >= 0 && jj >= 0 && ii < n && jj < n) { const L = wl[ii * n + jj]; if (L < lo) lo = L; }
+            }
+          }
+          if (lo < Infinity) y = Math.min(y, lo - 0.45);
+        }
+        pos[vk * 3 + 1] = y;
         pos[vk * 3 + 2] = (i + 0.5) * res - half;
         uv[vk * 2] = j / Math.max(1, n - 1);
         uv[vk * 2 + 1] = 1 - i / Math.max(1, n - 1);
@@ -463,48 +478,20 @@ export class Preview3D {
     this.scene.add(base);
   }
 
+  // One smooth surface traced round the shore (marching squares on the cell-corner grid), at a water level
+  // smoothed along the river (waterLevels), shaded from shallow teal at the bank to deep blue mid-channel.
   buildWater() {
     const { n, res, half } = this;
-    const step = n > 100 ? 2 : 1;
-    const pad = res * 0.04;
-    const pos = [], idx = [];
-    let v = 0;
-    for (let i = 0; i < n; i += step) {
-      const z0 = i * res - half - pad;
-      const z1 = Math.min(n, i + step) * res - half + pad;
-      let j = 0;
-      while (j < n) {
-        const k = i * n + j;
-        if (this.cls[k] !== 1) {
-          j += step;
-          continue;
-        }
-        const j0 = j;
-        const y0 = this.g[k] + 0.14;
-        let j1 = j;
-        while (j1 + step < n) {
-          const nk = i * n + (j1 + step);
-          if (this.cls[nk] !== 1 || Math.abs((this.g[nk] + 0.14) - y0) > 0.35) break;
-          j1 += step;
-        }
-        const x0 = j0 * res - half - pad;
-        const x1 = Math.min(n, j1 + step) * res - half + pad;
-        pos.push(x0, y0, z0, x1, y0, z0, x0, y0, z1, x1, y0, z1);
-        idx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
-        v += 4;
-        j = j1 + step;
-      }
-    }
-    if (!v) return;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setIndex(idx);
-    geo.computeVertexNormals();
+    const wl = this.waterLevel;
+    if (!wl) return;
+    const geo = waterGeometry(this.cls, wl, n, res, half);
+    if (!geo) return;
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x185c82, roughness: 0.14, metalness: 0.42, transparent: true, opacity: 0.86,
+      vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
     });
     const water = new THREE.Mesh(geo, mat);
     water.receiveShadow = true;
+    water.renderOrder = 1;
     this.scene.add(water);
   }
 
@@ -595,16 +582,22 @@ export class Preview3D {
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.95 });
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCells.length);
 
-      const crownGeo = new THREE.IcosahedronGeometry(1, 0);
+      // Low-poly crown. The geometry is non-indexed (each face has its own copy of a corner), so the lumps
+      // are keyed by position, not vertex index: every copy moves the same way and the crown stays closed.
+      const crownGeo = new THREE.IcosahedronGeometry(1, 1);
       const pAttr = crownGeo.attributes.position;
       for (let vi = 0; vi < pAttr.count; vi++) {
         const vx = pAttr.getX(vi), vy = pAttr.getY(vi), vz = pAttr.getZ(vi);
-        const lump = 1 + 0.14 * Math.sin(vi * 2.1) * Math.cos(vi * 1.3);
-        pAttr.setXYZ(vi, vx * lump, vy * (vy > 0 ? 1.05 : 0.82), vz * lump);
+        const lump = 1 + 0.13 * Math.sin(vx * 5.1 + vz * 3.7) * Math.cos(vy * 4.3 + vx * 1.7);
+        pAttr.setXYZ(vi, vx * lump, vy * (vy > 0 ? 1.05 : 0.82) * lump, vz * lump);
       }
       crownGeo.computeVertexNormals();
       const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.0, flatShading: true });
       const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCells.length);
+      // a second, smaller lobe on bigger trees so canopies read as foliage, not single balls
+      const bigTrees = treeCells.filter((k) => this.h[k] >= 7).length;
+      const lobes = bigTrees ? new THREE.InstancedMesh(crownGeo, crownMat, bigTrees) : null;
+      let lobeIdx = 0;
 
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
       const eul = new THREE.Euler();
@@ -612,28 +605,49 @@ export class Preview3D {
       treeCells.forEach((k, idx) => {
         const i = Math.floor(k / n), j = k % n, h = this.h[k];
         const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half, g = this.g[k];
-        const trunkH = Math.max(1.2, h * 0.45);
-        m.makeScale(1, trunkH, 1);
-        m.setPosition(x, g, z);
+        const rnd = ((k * 2654435761) % 1000) / 1000;           // stable per-tree variety
+        const rad = Math.max(1.8, Math.min(5.2, 1.3 + h * 0.22)) * (0.9 + rnd * 0.2);
+        const crownH = Math.max(1.8, h * 0.58);
+        const cy = g + h - crownH * 0.45;                         // crown centre
+        // the trunk runs from just under the ground (slopes) up into the middle of the crown, so it always joins
+        const base = g - 0.6;
+        m.makeScale(0.85 + h * 0.012, cy - base, 0.85 + h * 0.012);
+        m.setPosition(x, base, z);
         trunks.setMatrixAt(idx, m);
 
-        const rad = Math.max(1.8, Math.min(5.2, 1.3 + h * 0.22));
-        const crownH = Math.max(1.8, h * 0.58);
-        eul.set(0, ((k * 1.618) % 6.28), 0);
+        const yaw = (k * 1.618) % 6.28;
+        eul.set(0, yaw, 0);
         q.setFromEuler(eul);
         sc.set(rad, crownH * 0.55, rad);
-        pos.set(x, g + h - crownH * 0.45, z);
+        pos.set(x, cy, z);
         m.compose(pos, q, sc);
         crowns.setMatrixAt(idx, m);
 
         const baseCol = TREE.clone().lerp(TREE_TALL, Math.min(h / 25, 1)).offsetHSL(0, 0, ((k * 40503) % 100) / 100 * 0.06 - 0.03);
         crowns.setColorAt(idx, baseCol);
-        this.treeData.push({ u: j / Math.max(1, n - 1), v: 1 - i / Math.max(1, n - 1), baseCol });
+        let lobe = -1;
+        if (lobes && h >= 7) {
+          lobe = lobeIdx++;
+          const a = yaw * 2.3, off = rad * 0.5;
+          eul.set(0, yaw + 1.1, 0);
+          q.setFromEuler(eul);
+          sc.set(rad * 0.62, crownH * 0.36, rad * 0.62);
+          pos.set(x + Math.cos(a) * off, cy + crownH * 0.12, z + Math.sin(a) * off);
+          m.compose(pos, q, sc);
+          lobes.setMatrixAt(lobe, m);
+          lobes.setColorAt(lobe, baseCol.clone().offsetHSL(0, 0.02, 0.035));
+        }
+        this.treeData.push({ u: j / Math.max(1, n - 1), v: 1 - i / Math.max(1, n - 1), baseCol, lobe });
       });
       trunks.castShadow = trunks.receiveShadow = false;
       crowns.castShadow = crowns.receiveShadow = true;
       this.scene.add(trunks, crowns);
       this.crownInst = crowns;
+      if (lobes) {
+        lobes.castShadow = lobes.receiveShadow = true;
+        this.scene.add(lobes);
+        this.lobeInst = lobes;
+      }
     }
   }
 
