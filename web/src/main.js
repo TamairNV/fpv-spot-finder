@@ -1641,7 +1641,7 @@ function seedSpot(s) {
   return {
     type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
     properties: {
-      id: `seed-${s.name}`, title: s.name, locality: 'your spot', score: s.score, rules: null, taste: null,
+      id: `seed-${s.name}`, title: s.name, locality: 'local favourite', score: s.score, rules: null, taste: null,
       components: s.components, drivers: s.note ? [s.note] : [],
       legal: {
         summary: a3
@@ -1672,16 +1672,16 @@ function renderSeeds(label) {
       li.addEventListener('click', () => openPlace(p));
       return li;
     })) : null,
-    showSeeds ? el('div', { class: 'section-label' }, 'Your spots') : null,
+    showSeeds ? el('div', { class: 'section-label' }, 'Local favourites') : null,
     showSeeds ? el('ol', { class: 'seed-list' }, seeds.map((s) => {
       const f = seedSpot(s);
       const st = legalStatusOf(f.properties, isA3());
-      const li = el('li', { class: 'row-item seed-row', title: 'One of your favourite spots: the ranking looks for places like it' },
+      const li = el('li', { class: 'row-item seed-row', title: 'A spot local pilots love: the ranking looks for places like it' },
         thumbBox(s.preview, el('i', { class: 'star' }, '★')),
         el('div', { class: 'sp-row-main' }, el('span', { class: 'sp-row-name' }, s.name),
           el('span', { class: 'sp-row-meta' },
             el('span', { html: legalShapeSvg(st, 12) }),
-            el('span', { class: 'sp-row-meta-txt' }, 'Your spot · the style it looks for'))),
+            el('span', { class: 'sp-row-meta-txt' }, 'Local favourite · the ranking learns from it'))),
         el('div', { class: 'row-side' },
           el('span', { class: 'sp-row-score' }, s.score ?? '–')));
       li.addEventListener('click', () => openSeed(s));
@@ -1694,7 +1694,7 @@ function renderSeeds(label) {
 function drawSeeds() {
   state.seedMarkers.forEach((m) => m.remove());
   state.seedMarkers = seedsFor(state.profile).map((s) => {
-    const node = el('div', { class: 'mk', title: `Your spot: ${s.name}` }, el('div', { class: 'seed-pin' }));
+    const node = el('div', { class: 'mk', title: `Local favourite: ${s.name}` }, el('div', { class: 'seed-pin' }));
     node.addEventListener('click', (e) => {
       e.stopPropagation();
       if (!state.checking) openSeed(s);

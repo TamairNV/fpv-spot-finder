@@ -1242,3 +1242,22 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
   }
   #tabbar .count:empty { display: none; }
 }
+
+/* First-visit tip pointing at the Signal planner (preview3d.js signalTip) */
+.p3d-tip {
+  position: absolute; z-index: 3; left: 8px; right: 8px; top: 44px; margin: 0 auto; max-width: 340px;
+  display: flex; align-items: center; gap: 8px; text-align: left;
+  background: var(--pop); color: var(--on-signal); border: 0; border-radius: 12px;
+  padding: 8px 8px 8px 10px; font-size: 12px; line-height: 1.3; box-shadow: var(--shadow-float);
+  animation: p3d-tip-in .35s ease-out both; cursor: pointer;
+}
+.p3d-tip b { font-weight: 800; }
+.p3d-tip-ico svg, .p3d-tip-x svg { width: 16px; height: 16px; display: block; fill: currentColor; }
+.p3d-tip-ico { flex: none; }
+.p3d-tip-x { flex: none; margin-left: auto; padding: 4px; border-radius: 50%; opacity: .7; }
+.p3d-tip-x:hover { opacity: 1; background: rgba(0, 0, 0, .12); }
+.p3d-wrap.playing .p3d-tip { display: none; }
+@keyframes p3d-tip-in { from { opacity: 0; transform: translateY(6px); } }
+.p3d-pill.p3d-pulse { border-color: var(--pop); animation: p3d-pulse 1.6s ease-in-out infinite; }
+@keyframes p3d-pulse { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--pop) 45%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .p3d-tip, .p3d-pill.p3d-pulse { animation: none; } }

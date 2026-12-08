@@ -92,10 +92,10 @@ export function legalBadge(p, a3, big = false) {
 function scoreBlock(p, label, total, isSeed) {
   const score = p.score;
   if (score == null) return null;
-  const context = isSeed ? 'Your spot' : `#${p.rank}${total ? ` of ${total}` : ''} for ${label}`;
+  const context = isSeed ? 'Local favourite' : `#${p.rank}${total ? ` of ${total}` : ''} for ${label}`;
   const parts = [];
   if (p.rules != null) parts.push({ label: 'Rules', value: p.rules });
-  if (p.taste != null) parts.push({ label: 'Like your spots', value: p.taste });
+  if (p.taste != null) parts.push({ label: 'Like local favourites', value: p.taste });
   return el('section', { class: 'sp-score', 'aria-label': 'Spot score' },
     el('div', { class: 'sp-score-head' },
       el('div', { class: 'sp-score-num sp-osd' }, String(score)),
@@ -306,12 +306,15 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
     nav ? el('div', { class: 'sh-nav' }, step(nav.prev, true), step(nav.next, false)) : el('span'));
 
   // ---- top strip: ScoreBlock -> VerdictStrip -> 3D Stage -> Spotter Actions
+  // On a phone the sheet only shows ~350px: lead with the 3D stage (and its Signal / Explore tools),
+  // so a shared link that promises "Opening in 3D" lands on the 3D, with the score right under it.
   const topKids = [];
+  const p3dHost = el('div');
+  const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 820px)').matches;
+  if (phone) topKids.push(p3dHost);
   topKids.push(scoreBlock(p, label, total, isSeed));
   if (p.legal) topKids.push(verdictStrip(p, a3, lon, lat, profile));
-
-  const p3dHost = el('div');
-  topKids.push(p3dHost);
+  if (!phone) topKids.push(p3dHost);
 
   if (!isSeed) {
     const url = spotShareUrl(profile, p.id);

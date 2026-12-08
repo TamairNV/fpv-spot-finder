@@ -761,7 +761,38 @@ export class Preview3D {
 
   // ---------- signal planner (signal3d.js): pilot + antennas -> green / amber / red ground
 
+  // First visits: point at the Signal planner, which is easy to miss in the tool row.
+  // Shown on up to 3 spot opens, gone for good once Signal is opened or the tip is closed.
+  signalTip() {
+    const KEY = 'fpvspots:tip-signal';
+    let n = 0;
+    try { n = Number(localStorage.getItem(KEY) || 0); } catch { return; }
+    if (n >= 3 || !this.signalBtn) return;
+    try { localStorage.setItem(KEY, String(n + 1)); } catch { /* private mode */ }
+    this.signalBtn.classList.add('p3d-pulse');
+    const close = el('span', { class: 'p3d-tip-x', role: 'button', 'aria-label': 'Hide tip', html: svgMarkup('close') });
+    const tip = el('button', { class: 'p3d-tip', type: 'button' },
+      el('span', { class: 'p3d-tip-ico', html: svgMarkup('vtx') }),
+      el('span', {}, el('b', {}, 'Try Signal: '), 'stand anywhere and see where your video holds up'),
+      close);
+    this.tipDone = (forever = true) => {
+      tip.remove();
+      this.signalBtn?.classList.remove('p3d-pulse');
+      this.tipDone = null;
+      if (forever) try { localStorage.setItem(KEY, '9'); } catch { /* ignore */ }
+    };
+    tip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const x = e.target.closest('.p3d-tip-x');
+      this.tipDone();
+      if (!x) this.toggleSignal();
+    });
+    this.stage.append(tip);
+    setTimeout(() => this.tipDone && tip.isConnected && this.tipDone(false), 14000);
+  }
+
   toggleSignal() {
+    this.tipDone?.();
     (this.planner ||= new SignalPlanner(this)).toggle();
   }
 
@@ -1249,6 +1280,7 @@ export class Preview3D {
     this.tools.prepend(this.moveBtn);
     this.tools.prepend(this.signalBtn);
     this.tools.prepend(this.satBtn);
+    this.signalTip();
 
 
     if (this.line) {
