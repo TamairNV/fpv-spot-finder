@@ -1,4 +1,4 @@
-// Daylight ("light", default) and Night ("dark") themes, plus optional "system" preference.
+// Night ("dark", default) and Daylight ("light") themes, plus optional "system" preference.
 // index.html sets data-theme before first paint so there is no flash of the wrong theme.
 import { store, save } from './util.js';
 
@@ -6,7 +6,7 @@ const KEY = 'fpvspots:theme';
 const SYSTEM_DARK = matchMedia('(prefers-color-scheme: dark)');
 const listeners = new Set();
 
-export const themePref = () => store(KEY, 'light');
+export const themePref = () => store(KEY, 'dark');
 export const theme = () => {
   const p = themePref();
   if (p === 'light' || p === 'dark') return p;

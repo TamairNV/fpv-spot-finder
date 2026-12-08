@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -19,7 +19,7 @@
   <meta name="twitter:title" content="Spotter — FPV Spot Finder UK" />
   <meta name="twitter:description" content="Find real UK FPV drone spots across 123 England regions using 1m LiDAR, fly-through gaps, standing bandos, CAA A3/A1 checks and 3D previews." />
   <meta name="twitter:image" content="https://spotter.tamairnv.co.uk/og-image.png" />
-  <meta name="theme-color" content="#fdf6e8" />
+  <meta name="theme-color" content="#201d1a" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -43,7 +43,7 @@
   <script>
     try {
       var t = JSON.parse(localStorage.getItem('fpvspots:theme'));
-      var resolved = (t === 'dark') ? 'dark' : (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+      var resolved = (t === 'light') ? 'light' : (t === 'system' && !matchMedia('(prefers-color-scheme: dark)').matches) ? 'light' : 'dark';
       document.documentElement.dataset.theme = resolved;
       var m = document.querySelector('meta[name="theme-color"]');
       if (m) m.content = resolved === 'dark' ? '#201d1a' : '#fdf6e8';

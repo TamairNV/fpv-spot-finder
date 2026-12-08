@@ -452,14 +452,16 @@ try {
 
   // ------------------------------------------------------------ 8. Daylight <-> Night Theme
   console.log('8. Testing Daylight <-> Night Theme...');
-  await page.click('#btn-theme');
-  await page.waitForTimeout(200);
+  // Night is the default; first click goes to Daylight, second back to Night.
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
-  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(32, 29, 26)');
   await page.click('#btn-theme');
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(253, 246, 232)');
+  await page.click('#btn-theme');
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(32, 29, 26)');
 
   // ------------------------------------------------------------ 9. Mobile (390x844)
   console.log('9. Testing Mobile (390x844)...');
