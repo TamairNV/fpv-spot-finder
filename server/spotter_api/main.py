@@ -17,12 +17,13 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import forecast, photos
+from . import forecast, ogcard, photos
 from sitestats import Stats
 
 from . import mail, turnstile
@@ -505,6 +506,42 @@ def _load_share_index(region: str, profile_key: str) -> dict[str, dict]:
         return {}
 
 
+_OG_CACHE: dict[tuple[str, str, str], bytes] = {}
+
+
+def _region_json(region: str, name: str) -> dict:
+    path = WEB_DATA_DIR / region / name
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except Exception:
+        return {}
+
+
+@app.get("/s/og/{region}/{profile_key}/{spot_id}.png")
+def spot_share_image(region: str, profile_key: str, spot_id: str):
+    """Per-spot 1200x630 share image (see ogcard.py); falls back to the generic og-image.png."""
+    if not REGION_RE.match(region) or not DRONE_RE.match(profile_key) or len(spot_id) > 80:
+        return RedirectResponse("/og-image.png")
+    key = (region, profile_key, spot_id)
+    png = _OG_CACHE.get(key)
+    if png is None:
+        idx = _load_share_index(region, profile_key)
+        p = idx.get(spot_id)
+        if not p:
+            return RedirectResponse("/og-image.png")
+        prof = (_region_json(region, "meta.json").get("profiles") or {}).get(profile_key) or {}
+        details = _region_json(region, f"spot_details_{profile_key}.json").get(spot_id)
+        try:
+            png = ogcard.render(p, profile_key, prof.get("label") or profile_key, len(idx), details, prof.get("radius_m"))
+        except Exception:
+            log.exception("og card failed for %s", key)
+            return RedirectResponse("/og-image.png")
+        if len(_OG_CACHE) >= 256:
+            _OG_CACHE.pop(next(iter(_OG_CACHE)))
+        _OG_CACHE[key] = png
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/s/{region}/{profile_key}/{spot_id}", response_class=HTMLResponse)
 def spot_share_card(region: str, profile_key: str, spot_id: str):
     if not REGION_RE.match(region) or not DRONE_RE.match(profile_key) or len(spot_id) > 80:
@@ -527,6 +564,7 @@ def spot_share_card(region: str, profile_key: str, spot_id: str):
     pub = mail.PUBLIC_URL
     share_url = f"{pub}/s/{region}/{profile_key}/{spot_id}"
     canonical = f"{pub}/?region={region}#{profile_key}.{spot_id}"
+    og_img = f"{pub}/s/og/{region}/{profile_key}/{quote(spot_id)}.png"
     return HTMLResponse(f"""<!doctype html>
 <html lang="en">
 <head>
@@ -539,11 +577,13 @@ def spot_share_card(region: str, profile_key: str, spot_id: str):
   <meta property="og:title" content="{html_lib.escape(og_title)}" />
   <meta property="og:description" content="{html_lib.escape(og_desc)}" />
   <meta property="og:url" content="{html_lib.escape(share_url)}" />
-  <meta property="og:image" content="{html_lib.escape(pub)}/og-image.png" />
+  <meta property="og:image" content="{html_lib.escape(og_img)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="{html_lib.escape(og_title)}" />
   <meta name="twitter:description" content="{html_lib.escape(og_desc)}" />
-  <meta name="twitter:image" content="{html_lib.escape(pub)}/og-image.png" />
+  <meta name="twitter:image" content="{html_lib.escape(og_img)}" />
   <meta http-equiv="refresh" content="0;url={html_lib.escape(target)}" />
 </head>
 <body style="background:#090c10;color:#f0f4f8;font-family:system-ui,sans-serif;padding:40px;text-align:center;">

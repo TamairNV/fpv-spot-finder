@@ -1,5 +1,6 @@
 // The spot sheet: sticky header, ScoreBlock (OSD brackets + BatteryCells), instant readout strip,
 // 3D LiDAR stage, Spotter pill action bar, FactGrid, WindStrip, and segmented detail tabs.
+import { nudge } from './nudge.js';
 import { el, metres, compass, SANDBOXED } from './util.js';
 import { savedList } from './ratings.js';
 import { goldenSun, sunBox, sunTimes, nowConditions, weatherBox } from './conditions.js';
@@ -327,6 +328,9 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
       down.setAttribute('aria-pressed', String(rating < 0));
       up.setAttribute('aria-pressed', String(rating > 0));
       onRate(rating);
+      if (rating > 0 && !SANDBOXED) {
+        nudge({ key: 'share-after-up', max: 3, text: 'Good one. Know a pilot who\u2019d fly it?', action: 'Share spot', onAction: () => shareBtn.click() });
+      }
     };
     const up = el('button', {
       class: `sp-btn sp-btn-sm ${rating > 0 ? 'sp-btn-pop' : 'sp-btn-pop-outline'}`,

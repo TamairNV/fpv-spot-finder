@@ -1,3 +1,4 @@
+import { nudge } from './nudge.js';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './tokens.css';
@@ -71,6 +72,7 @@ function setRegionVars(key) {
 setRegionVars(params.get('region') || (SANDBOXED ? null : store(LAST_REGION, null)) || 'newcastle');
 let national = null;  // every region, once regions.json is in
 const PREFS_KEY = 'fpvspots:prefs';
+let lastSavedN = null;  // saved count last seen by updateSavedCount (account nudge)
 const PHONE = matchMedia('(max-width: 820px)');
 const WIDE = matchMedia('(min-width: 1180px)');
 const TOUCH = matchMedia('(hover: none)');
@@ -3002,7 +3004,16 @@ function pinMark(item) {
 
 function savedChanged() {
   renderList();
-  updateSavedCount();
+  const n = updateSavedCount();
+  // A few saves in, an account starts to pay for itself: offer it once in a while, never as a wall.
+  if (lastSavedN != null && n > lastSavedN && n >= 3 && !SANDBOXED && canAccount() && !signedInAs()) {
+    nudge({
+      key: 'account-after-saves', max: 2,
+      text: `${n} spots saved on this device. Keep them on your phone and laptop: free, just your email.`,
+      action: 'Keep them', onAction: () => openAccount(),
+    });
+  }
+  lastSavedN = n;
   if (location.hash === '#/saved') savedPage(true);
 }
 
@@ -3010,6 +3021,8 @@ function updateSavedCount() {
   const n = Object.keys(ratings.saved).length + ratings.placeList().length;
   $('#saved-count').textContent = n ? String(n) : '';
   $('#tab-saved-count').textContent = n ? String(n) : '';
+  if (lastSavedN == null) lastSavedN = n;
+  return n;
 }
 
 // Everything you've saved, across the drones: favourites first as big cards, then want to go, been here

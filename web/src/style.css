@@ -1261,3 +1261,23 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 .p3d-pill.p3d-pulse { border-color: var(--pop); animation: p3d-pulse 1.6s ease-in-out infinite; }
 @keyframes p3d-pulse { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--pop) 45%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .p3d-tip, .p3d-pill.p3d-pulse { animation: none; } }
+
+/* nudge.js: one-line, dismissible prompts (account after saves, share after a 👍) */
+.nudge {
+  position: fixed; z-index: 1200; left: 50%; bottom: 24px; transform: translateX(-50%);
+  width: min(560px, calc(100vw - 24px)); display: flex; align-items: center; gap: 10px;
+  background: var(--ink); color: var(--surface); border-radius: 14px; padding: 10px 8px 10px 14px;
+  box-shadow: var(--shadow-float); font-size: 13.5px; line-height: 1.35;
+  animation: nudge-in .25s ease-out both;
+}
+.nudge.out { opacity: 0; transform: translate(-50%, 8px); transition: opacity .2s, transform .2s; }
+.nudge-txt { flex: 1; }
+.nudge-go {
+  flex: none; background: var(--signal); color: var(--on-signal); border: 0; border-radius: var(--radius-pill);
+  padding: 8px 14px; font-weight: 800; font-size: 13px; cursor: pointer;
+}
+.nudge-x { flex: none; background: none; border: 0; color: inherit; opacity: .6; font-size: 20px; line-height: 1; padding: 4px 8px; cursor: pointer; }
+.nudge-x:hover { opacity: 1; }
+@keyframes nudge-in { from { opacity: 0; transform: translate(-50%, 10px); } }
+@media (max-width: 820px) { .nudge { bottom: calc(68px + env(safe-area-inset-bottom)); } }
+@media (prefers-reduced-motion: reduce) { .nudge { animation: none; } }

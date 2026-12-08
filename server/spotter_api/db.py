@@ -163,13 +163,17 @@ class DB:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.executescript(SCHEMA)
-        self.lock = threading.Lock()
+        # One shared connection across FastAPI's threadpool: reads must hold the lock too, or two at once
+        # raise sqlite3.InterfaceError ("bad parameter or other API misuse"). RLock so write(fn) can read.
+        self.lock = threading.RLock()
 
     def q(self, sql, *args):
-        return self.conn.execute(sql, args).fetchall()
+        with self.lock:
+            return self.conn.execute(sql, args).fetchall()
 
     def one(self, sql, *args):
-        return self.conn.execute(sql, args).fetchone()
+        with self.lock:
+            return self.conn.execute(sql, args).fetchone()
 
     def write(self, fn):
         """Run fn(conn) in one transaction."""
