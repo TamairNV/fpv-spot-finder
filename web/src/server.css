@@ -145,3 +145,10 @@ dialog.srv-dialog.wide { max-width: 860px; }
 .gcheck-btn.on b { color: var(--on-signal); }
 .gcheck-btn.warn.on { border-style: solid; border-color: var(--nofly); color: #fff; background: var(--nofly); }
 .gcheck-btn.warn.on b { color: #fff; }
+
+/* "Spotter Pro is coming" card in the signed-in account view (links to /pro/) */
+.srv-pro { display: flex; flex-direction: column; gap: 2px; margin: 14px 0; padding: 12px 14px; border-radius: 14px; text-decoration: none;
+  border: 1.5px solid var(--signal); color: var(--ink); background: color-mix(in srgb, var(--signal) 10%, transparent); }
+.srv-pro b { font-family: var(--font-display, inherit); font-size: 16px; }
+.srv-pro span { font-size: 13px; color: var(--ink-muted); }
+.srv-pro:hover { background: color-mix(in srgb, var(--signal) 18%, transparent); }

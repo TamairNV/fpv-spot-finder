@@ -863,6 +863,8 @@ class Server {
     const n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
     body.push(el('p', {}, `On here: ${n(saved, 'saved spot')}, ${n(places, 'place')} of your own, ${n(reviews, 'review')}, ${n(this.allFlights().length, 'flight')}.`));
     body.push(el('p', { class: 'muted small' }, 'Star reviews show to other pilots under your name. Notes, flights and photos are only yours.'));
+    body.push(el('a', { class: 'srv-pro', href: '/pro/?from=account' },
+      el('b', {}, 'Spotter Pro is coming'), el('span', {}, 'Everything here stays free. See what Pro adds and tell us what you\u2019d use \u2192')));
 
     const old = el('input', { class: 'srv-input plain', type: 'password', autocomplete: 'current-password', placeholder: 'Current password', required: true });
     const neu = el('input', { class: 'srv-input plain', type: 'password', autocomplete: 'new-password', placeholder: 'New password (10+ characters)', required: true, minlength: 10 });

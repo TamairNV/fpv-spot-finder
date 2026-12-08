@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Spotter Pro: coming soon | FPV Spot Finder UK</title>
+  <meta name="description" content="Spotter stays free: the map, 3D, rules checks, weather and the signal planner. Pro will add power tools for pilots who fly a lot. Tell us what you'd use." />
+  <link rel="canonical" href="https://spotter.tamairnv.co.uk/pro/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Spotter: FPV Spot Finder" />
+  <meta property="og:title" content="Spotter Pro is coming" />
+  <meta property="og:description" content="Everything you use today stays free. Pro adds power tools: advanced signal planning, offline packs, weather alerts, exports." />
+  <meta property="og:url" content="https://spotter.tamairnv.co.uk/pro/" />
+  <meta property="og:image" content="https://spotter.tamairnv.co.uk/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="theme-color" content="#201d1a" />
+  <link rel="icon" type="image/svg+xml" href="/logos/spotter-app-icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --surface: #201d1a; --raised: #2c2824; --sunken: #181613; --line: #3d3832;
+      --ink: #fbf3e4; --muted: #b2a898; --signal: #d4ff3f; --on-signal: #201d1a;
+      --pop: #ff9ccf; --clear: #5ec8ff;
+      --font-display: "Bricolage Grotesque", ui-rounded, system-ui, sans-serif;
+      --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--surface); color: var(--ink); font-family: var(--font-sans); line-height: 1.5; }
+    a { color: inherit; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 20px 20px 60px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--font-display); font-weight: 800; font-size: 24px; }
+    .brand svg { width: 34px; height: 34px; }
+    .btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; border-radius: 999px; border: 1.5px solid var(--line);
+      background: transparent; color: var(--ink); text-decoration: none; font-weight: 700; font-size: 14px; cursor: pointer; font-family: inherit; }
+    .btn:hover { border-color: var(--ink); }
+    .btn-primary { background: var(--signal); border-color: var(--signal); color: var(--on-signal); }
+    .btn-primary:hover { border-color: var(--ink); }
+    .btn[disabled] { opacity: .6; cursor: progress; }
+    .kicker { font-family: var(--font-mono); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--pop); margin: 48px 0 8px; }
+    h1 { font-family: var(--font-display); font-weight: 800; font-size: clamp(36px, 6vw, 60px); line-height: 1.02; margin: 0 0 14px; letter-spacing: -.01em; }
+    .lede { font-size: 18px; color: var(--muted); max-width: 640px; margin: 0; }
+    .lede b { color: var(--ink); }
+    h2 { font-family: var(--font-display); font-weight: 800; font-size: 26px; margin: 44px 0 14px; }
+    .free { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; }
+    .free li { border: 1.5px solid var(--line); border-radius: 999px; padding: 6px 12px; font-size: 13.5px; font-weight: 600; }
+    .free li::before { content: "✓ "; color: var(--signal); font-weight: 800; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+    .card { position: relative; display: block; background: var(--raised); border: 1.5px solid var(--line); border-radius: 16px; padding: 16px 16px 16px 52px; cursor: pointer; }
+    .card:hover { border-color: var(--muted); }
+    .card input { position: absolute; left: 16px; top: 18px; width: 22px; height: 22px; accent-color: var(--signal); cursor: pointer; }
+    .card:has(input:checked) { border-color: var(--signal); }
+    .card b { display: block; font-family: var(--font-display); font-size: 18px; margin-bottom: 4px; }
+    .card span { color: var(--muted); font-size: 14px; }
+    .hint { color: var(--muted); font-size: 14px; margin: 0 0 12px; }
+    form.join { background: var(--sunken); border: 1.5px solid var(--line); border-radius: 20px; padding: 20px; margin-top: 18px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    input[type=email] { flex: 1 1 240px; min-width: 0; padding: 12px 16px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--surface);
+      color: var(--ink); font-size: 16px; font-family: inherit; }
+    input[type=email]:focus { outline: 2px solid var(--signal); outline-offset: 1px; }
+    .small { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+    .ok { display: none; font-family: var(--font-display); font-size: 22px; font-weight: 800; color: var(--signal); margin: 0; }
+    form.done .ok { display: block; } form.done .row, form.done .small { display: none; }
+    .err { color: var(--pop); font-weight: 600; font-size: 14px; margin: 8px 0 0; min-height: 1em; }
+    footer { margin-top: 56px; display: flex; gap: 16px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+    footer a { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="/">
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <path d="M11 11 L29 29 M29 11 L11 29" stroke="#fbf3e4" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="9" cy="9" r="6.5" fill="#201d1a" stroke="#fbf3e4" stroke-width="3"/>
+          <circle cx="31" cy="9" r="6.5" fill="#201d1a" stroke="#fbf3e4" stroke-width="3"/>
+          <circle cx="9" cy="31" r="6.5" fill="#201d1a" stroke="#fbf3e4" stroke-width="3"/>
+          <circle cx="31" cy="31" r="6.5" fill="#201d1a" stroke="#fbf3e4" stroke-width="3"/>
+          <rect x="14" y="14" width="12" height="12" rx="3.5" fill="#d4ff3f" stroke="#fbf3e4" stroke-width="3"/>
+        </svg>
+        <span>Spotter</span>
+      </a>
+      <a class="btn btn-primary" href="/">Open the map</a>
+    </header>
+
+    <main>
+      <p class="kicker">Spotter Pro · coming soon</p>
+      <h1>Free to scout.<br>Pro for pilots who fly a lot.</h1>
+      <p class="lede"><b>Everything you use today stays free, with no account needed.</b> Pro will add power tools on top. Tick the ones you'd actually use: that decides what gets built first.</p>
+      <ul class="free" aria-label="Always free">
+        <li>Spot map &amp; rankings</li><li>3D LiDAR model</li><li>A3 / A1 rules checks</li><li>No-fly zones</li><li>Weather &amp; golden hour</li><li>Signal planner</li><li>Sharing</li>
+      </ul>
+
+      <h2>What Pro would add</h2>
+      <p class="hint">Pick any that you'd use.</p>
+      <form class="join" id="join" novalidate>
+        <div class="grid">
+          <label class="card"><input type="checkbox" name="want" value="signal-pro" /><b>Signal Pro</b><span>Your own VTX power and antennas, several stand points, and saved setups for each quad.</span></label>
+          <label class="card"><input type="checkbox" name="want" value="offline" /><b>Offline packs</b><span>Take a region's spots, 3D models and rules with you into fields with no signal.</span></label>
+          <label class="card"><input type="checkbox" name="want" value="alerts" /><b>Good-weather alerts</b><span>A ping when the wind and light line up at any of your saved spots.</span></label>
+          <label class="card"><input type="checkbox" name="want" value="export" /><b>GPX / KML export</b><span>Spots, take-offs and flight lines into your goggles' map or Google Earth.</span></label>
+          <label class="card"><input type="checkbox" name="want" value="regions" /><b>New regions first</b><span>Early access as new areas of the UK are scanned and scored.</span></label>
+          <label class="card"><input type="checkbox" name="want" value="support" /><b>Just support it</b><span>You like the free tool and want it to keep going.</span></label>
+        </div>
+        <h2 style="margin-top:26px">Get one email when Pro launches</h2>
+        <div class="row">
+          <input type="email" name="email" placeholder="you@example.com" autocomplete="email" required aria-label="Email" />
+          <button class="btn btn-primary" type="submit">Notify me</button>
+        </div>
+        <p class="err" id="err" role="alert"></p>
+        <p class="small">One email when Pro is ready, nothing else. No card, no account. <a href="/privacy/">Privacy</a></p>
+        <p class="ok">You're on the list. Thanks! Now go fly something.</p>
+      </form>
+    </main>
+
+    <footer>
+      <a href="/">Map</a><a href="/welcome/">About</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a>
+    </footer>
+  </div>
+  <script>
+    (function () {
+      var f = document.getElementById('join'), err = document.getElementById('err');
+      f.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var email = f.email.value.trim();
+        var wants = Array.prototype.map.call(f.querySelectorAll('input[name=want]:checked'), function (i) { return i.value; });
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = 'That email doesn’t look right.'; f.email.focus(); return; }
+        err.textContent = '';
+        var btn = f.querySelector('button[type=submit]'); btn.disabled = true;
+        fetch('/api/feedback', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ kind: 'pro', message: 'pro waitlist; wants: ' + (wants.join(', ') || 'none ticked'), email: email, page: '/pro/' + (location.search || '') }),
+        }).then(function (r) {
+          if (!r.ok) throw new Error(r.status === 429 ? 'Too many tries. Give it a minute.' : 'Couldn’t save that. Try again?');
+          f.classList.add('done');
+        }).catch(function (x) { err.textContent = x.message; btn.disabled = false; });
+      });
+    })();
+  </script>
+</body>
+</html>

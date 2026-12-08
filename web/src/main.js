@@ -2882,6 +2882,8 @@ function aboutPage() {
   const body = $('#page-body');
   body.classList.add('prose');
   body.innerHTML = aboutHtml().replace('<h2>How it works</h2>', '');
+  body.append(el('p', { class: 'about-pro' }, 'Spotter is free and stays free. ',
+    el('a', { href: '/pro/?from=about' }, 'Spotter Pro'), ' is coming with extra tools for pilots who fly a lot: tell us what you\u2019d use.'));
   body.querySelector('[data-export]')?.addEventListener('click', exportRatings);
   body.querySelector('[data-import]')?.addEventListener('change', importRatings);
   document.title = 'How it works · FPV Spot Finder';
