@@ -1825,7 +1825,7 @@ function select(id, fromList, push = true, opts = {}) {
   // still comes in the background on a fast link (rows and "more like this" use it).
   const detailsReady = detailsDone.has(key) ? null : loadSpotDetails(key, f);
   if (!detailsDone.has(key) && !slowNet()) loadDetails(key);
-  showSpot(f, false, { ...opts, detailsReady });
+  showSpot(f, false, { explore: true, ...opts, detailsReady });
   if (detailsReady) {
     detailsReady.then(() => {
       if (state.selected === id && state.profile === key) showSelection(f);
@@ -1924,7 +1924,7 @@ function showSpot(f, isSeed, opts = {}) {
   state.detail = renderSpot({
     head: $('#spot-head'), body: $('#detail-body'),
     spot: f, meta: state.meta, profile: state.profile, ratings, base: BASE, isSeed,
-    compact: !isSeed, autoPlay: !!opts.autoPlay, detailsReady: opts.detailsReady || null,
+    compact: !isSeed, autoPlay: !!opts.autoPlay, explore: !!opts.explore, detailsReady: opts.detailsReady || null,
     onOpen: () => navigate(`#/spot/${state.profile}/${f.properties.id}`),
     total: state.spots[state.profile].features.length,
     nav: i < 0 ? null : { prev: stepTo(i - 1), next: stepTo(i + 1) },

@@ -280,7 +280,7 @@ function takeoffBox(p) {
       el('a', { href: `https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}`, target: '_blank', rel: 'noopener' }, 'Directions to take-off')));
 }
 
-export function renderSpot({ head, body, spot, meta, profile, ratings, base, isSeed = false, total, nav, nearBandos, onRate, onLike, onBack, onNote, onBando, onSave, compact = false, autoPlay = false, detailsReady = null, onOpen, backLabel = 'Back to the list' }) {
+export function renderSpot({ head, body, spot, meta, profile, ratings, base, isSeed = false, total, nav, nearBandos, onRate, onLike, onBack, onNote, onBando, onSave, compact = false, autoPlay = false, explore = false, detailsReady = null, onOpen, backLabel = 'Back to the list' }) {
   const p = spot.properties;
   const [lon, lat] = spot.geometry.coordinates;
   let rating = ratings.get(profile, p.id);
@@ -497,7 +497,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
         p3dHost.replaceChildren();
         preview = new Preview3D(p3dHost, {
           spot: p, preview: m.preview, center: m.preview.center, profile,
-          radiusM: meta.profiles[profile].radius_m, autoPlay,
+          radiusM: meta.profiles[profile].radius_m, autoPlay, explore,
         });
         return preview.load(m.url);
       }));

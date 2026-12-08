@@ -118,7 +118,7 @@ async function loadPixels(url) {
 }
 
 export class Preview3D {
-  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, onClose }) {
+  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose }) {
     this.host = host;
     this.onClose = onClose;
     this.spot = spot;
@@ -134,6 +134,8 @@ export class Preview3D {
     this.movingPad = false;
     this.date = new Date();
     this.build();
+    // opening a spot lands straight in the full-screen Explore view; Close returns to the spot's details
+    if (explore) this.toggleFull(true);
   }
 
   build() {
@@ -148,7 +150,7 @@ export class Preview3D {
       }));
     const close = el('button', {
       class: 'p3d-close',
-      html: `${svgMarkup('close')}<span>Close</span>`,
+      html: `${svgMarkup('close')}<span>Spot details</span>`,
       onclick: () => this.toggleFull(false),
     });
     this.stage = el('div', { class: 'p3d-stage' }, this.canvas, this.tag, this.tools);
@@ -767,7 +769,8 @@ export class Preview3D {
     const KEY = 'fpvspots:tip-signal';
     let n = 0;
     try { n = Number(localStorage.getItem(KEY) || 0); } catch { return; }
-    if (n >= 3 || !this.signalBtn) return;
+    if (n >= 3 || !this.signalBtn || this.tipShown) return;
+    this.tipShown = true;
     try { localStorage.setItem(KEY, String(n + 1)); } catch { /* private mode */ }
     this.signalBtn.classList.add('p3d-pulse');
     const close = el('span', { class: 'p3d-tip-x', role: 'button', 'aria-label': 'Hide tip', html: svgMarkup('close') });
@@ -1280,7 +1283,7 @@ export class Preview3D {
     this.tools.prepend(this.moveBtn);
     this.tools.prepend(this.signalBtn);
     this.tools.prepend(this.satBtn);
-    this.signalTip();
+    if (this.wrap.classList.contains('full')) this.signalTip();
 
 
     if (this.line) {
@@ -1302,6 +1305,9 @@ export class Preview3D {
         this.tools.prepend(this.clipBtn);
       }
     }
+    // Explore leads the small view's tool row (on a phone that row scrolls sideways; it was off-screen at the end)
+    const openBtn = this.tools.querySelector('.p3d-open');
+    if (openBtn) this.tools.prepend(openBtn);
 
     const rowJump = el('div', { class: 'p3d-row p3d-chips' },
       jump('Golden AM', mid(t.sunrise, t.goldenHourEnd)), jump('Midday', t.solarNoon),
@@ -1331,6 +1337,8 @@ export class Preview3D {
     document.body.classList.toggle('p3d-full', on);
     if (!on && this.play) this.stopLine();
     if (!on && this.movingPad) this.toggleMovePad(false);
+    if (on) this.signalTip();
+    else this.tipDone?.(false);
     this.applyMode();
     this.resize();
     if (!on) this.onClose?.();

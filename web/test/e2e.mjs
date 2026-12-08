@@ -157,7 +157,23 @@ try {
   console.log('3. Testing Sidebar Highlight Spec Parity...');
   await page.click('#spot-list .row-item:nth-child(1)');
   await page.waitForSelector('#view-spot:not([hidden])', { timeout: 10000 });
-  await page.waitForTimeout(1000);
+  // Opening a spot lands in the full-screen Explore view; "Spot details" (or Esc) returns to the list + sheet
+  await page.waitForSelector('.p3d-wrap.full', { timeout: 20000 });
+  const tipInFull = await page.evaluate(() => {
+    const t = document.querySelector('.p3d-wrap.full .p3d-tip');
+    if (!t) return true;
+    const a = t.getBoundingClientRect();
+    return [...document.querySelectorAll('.p3d-wrap.full .p3d-pill, .p3d-wrap.full .p3d-close')].every((b) => {
+      const r = b.getBoundingClientRect();
+      return r.right <= a.left || r.left >= a.right || r.bottom <= a.top || r.top >= a.bottom;
+    });
+  });
+  assert.ok(tipInFull, 'Signal tip must not cover the 3D tool buttons');
+  await shot(page, 'e2e-spot-1-explore');
+  await page.click('.p3d-wrap.full .p3d-close');
+  await page.waitForSelector('.p3d-wrap.full', { state: 'detached', timeout: 5000 }).catch(() => {});
+  assert.equal(await page.locator('.p3d-wrap.full').count(), 0, 'Spot details should close the Explore view');
+  await page.waitForTimeout(500);
 
   const row1Style = await page.evaluate(() => {
     const row = document.querySelector('#spot-list .row-item:nth-child(1)');
@@ -203,6 +219,8 @@ try {
   const spot2Name = await page.locator('#spot-list .row-item:nth-child(2) .sp-row-name').textContent();
   await page.click('#spot-list .row-item:nth-child(2)');
   await page.waitForTimeout(1000);
+  await page.waitForSelector('.p3d-wrap.full', { timeout: 20000 });
+  await page.click('.p3d-wrap.full .p3d-close');
 
   const row2Check = await page.evaluate(() => {
     const r1 = document.querySelector('#spot-list .row-item:nth-child(1)');
@@ -274,7 +292,9 @@ try {
   console.log('5. Testing Spot Sheet Flows...');
   await page.click('#spot-list .row-item:first-child');
   await page.waitForSelector('#view-spot:not([hidden])', { timeout: 10000 });
-  await page.waitForTimeout(1200);
+  await page.waitForSelector('.p3d-wrap.full canvas', { timeout: 20000 });
+  await page.click('.p3d-wrap.full .p3d-close');  // back to the details; the 3D returns to the sheet
+  await page.waitForTimeout(800);
 
   const sheetStats = await page.evaluate(() => ({
     listVisible: !document.querySelector('#view-list').hidden,
@@ -487,7 +507,22 @@ try {
 
   await page.click('#spot-list .row-item:first-child');
   await page.waitForSelector('#view-spot:not([hidden])', { timeout: 10000 });
-  await page.waitForTimeout(800);
+  await page.waitForSelector('.p3d-wrap.full canvas', { timeout: 20000 });
+  const mobFull = await page.evaluate(() => {
+    const vw = innerWidth;
+    const close = document.querySelector('.p3d-wrap.full .p3d-close').getBoundingClientRect();
+    const tip = document.querySelector('.p3d-wrap.full .p3d-tip')?.getBoundingClientRect();
+    const pills = [...document.querySelectorAll('.p3d-wrap.full .p3d-pill')].map((b) => b.getBoundingClientRect());
+    const hit = (a, r) => !(r.right <= a.left || r.left >= a.right || r.bottom <= a.top || r.top >= a.bottom);
+    return { closeOn: close.right <= vw && close.width > 0, tipClear: !tip || ![close, ...pills].some((r) => hit(tip, r)) };
+  });
+  assert.equal(mobFull.closeOn, true, 'Mobile Explore: "Spot details" must be on screen');
+  assert.equal(mobFull.tipClear, true, 'Mobile Explore: Signal tip must not cover buttons');
+  await shot(page, 'e2e-mobile-explore');
+  await page.click('.p3d-wrap.full .p3d-close');
+  await page.waitForTimeout(600);
+  const firstPill = await page.evaluate(() => document.querySelector('#view-spot .p3d-tools .p3d-pill')?.classList.contains('p3d-open'));
+  assert.equal(firstPill, true, 'Mobile sheet: Explore must lead the 3D tool row');
   await shot(page, 'e2e-mobile-spot');
   await page.click('#spot-head .icon-btn');
   await page.waitForSelector('#view-list:not([hidden])');
