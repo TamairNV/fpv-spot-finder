@@ -8,6 +8,7 @@ import { Ratings, learnTaste, likeThis, savedList } from './ratings.js';
 import { renderSpot, renderBando, bandoId, nice, BANDO_STATE, starsText, savedIcon } from './detail.js';
 import { nowConditions, sunTimes } from './conditions.js';
 import { watchThumbs } from './thumbs.js';
+import { guardRenderQueue } from './mapguard.js';
 import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal } from './server.js';
 import { toggleTheme, themePref, setTheme } from './theme.js';
 import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
@@ -699,6 +700,7 @@ function initMap() {
     hash: false,
     dragRotate: !TOUCH.matches,
   });
+  guardRenderQueue(map, reportError);
   map.getCanvas().addEventListener('webglcontextlost', () => {
     console.warn('MapLibre WebGL context lost');
     reportError(new Error(`MapLibre WebGL context lost ${mapDiag()}`), 'contextlost');
