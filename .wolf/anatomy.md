@@ -1,7 +1,7 @@
 # anatomy.md
 
 > Auto-maintained by OpenWolf. Last scanned: 2026-11-23T20:27:28.349Z
-> Files: 515 tracked | Anatomy hits: 0 | Misses: 0
+> Files: 517 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -11,7 +11,7 @@
 
 - `.dockerignore` — Docker ignore rules (~37 tok)
 - `.gitignore` — Git ignore rules (~110 tok)
-- `AGENT.md` — FPV Spotter (prod): AGENT.md (~1627 tok)
+- `AGENT.md` — FPV Spotter (prod): AGENT.md (~2855 tok)
 - `AGENTS.md` — OpenWolf (~75 tok)
 - `CLAUDE.md` — OpenWolf (~102 tok)
 - `GEMINI.md` — OpenWolf (~75 tok)
@@ -45,6 +45,14 @@
 - `env.example` — deploy/.env on the server (not in git; chmod 600). docker compose reads it for the API. (~186 tok)
 - `nginx.conf` — Nginx configuration (~1267 tok)
 - `update.sh` — Pull the deploy branch and rebuild now. (~28 tok)
+
+## docs/superpowers/plans/
+
+- `2026-11-29-signal-planner.md` — Signal planner, smooth Watch line, sim removal: Implementation Plan (~2613 tok)
+
+## docs/superpowers/specs/
+
+- `2026-11-29-signal-planner-design.md` — Signal planner, smoother Watch line, sim removed (design) (~1606 tok)
 
 ## server/
 
@@ -118,13 +126,13 @@
 
 ## web/
 
-- `index.html` — FPV Spot Finder UK — 1m LiDAR Drone Spots &amp; 3D Map (~4056 tok)
+- `index.html` — FPV Spot Finder UK — 1m LiDAR Drone Spots &amp; 3D Map (~4120 tok)
 - `package.json` — Node.js package manifest (~157 tok)
 - `vite.config.js` — Vite build configuration (~172 tok)
 
 ## web/public/
 
-- `llms.txt` — FPV Spot Finder UK (~679 tok)
+- `llms.txt` — FPV Spot Finder UK (~691 tok)
 - `manifest.webmanifest` (~120 tok)
 - `robots.txt` — Allow search engines and AI search crawlers; keep private/API routes unindexed (~48 tok)
 - `sitemap.xml` (~5625 tok)
