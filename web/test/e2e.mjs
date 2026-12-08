@@ -183,15 +183,19 @@ try {
   assert.equal(row1Style.isOn, true, 'Row 1 should have .on');
   assert.equal(row1Style.isTop, true, 'Rank 1 row should have .is-top');
   assert.equal(row1Style.borderTopWidth, '0px', 'Selected row should have no border');
-  assert.equal(row1Style.bg, 'rgb(255, 255, 255)', 'Selected row bg should be --surface-raised (#ffffff)');
+  // Night is the default theme, so --surface-raised is #2b2723 here (#ffffff in Daylight).
+  const isNight = (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark';
+  const raisedBg = isNight ? 'rgb(43, 39, 35)' : 'rgb(255, 255, 255)';
+  const signalBg = isNight ? 'rgb(212, 255, 63)' : 'rgb(198, 244, 50)'; // --signal: #d4ff3f Night, #c6f432 Daylight
+  assert.equal(row1Style.bg, raisedBg, 'Selected row bg should be --surface-raised');
   assert.notEqual(row1Style.beforeContent, 'none', 'Selected row ::before OSD brackets must render');
   assert.equal(row1Style.beforeTop, '0px', '::before inset top must be 0px');
   assert.equal(row1Style.beforeLeft, '0px', '::before inset left must be 0px');
   assert.equal(row1Style.beforeRight, '0px', '::before inset right must be 0px');
   assert.equal(row1Style.beforeBottom, '0px', '::before inset bottom must be 0px');
   assert.equal((row1Style.beforeBgImg.match(/linear-gradient/g) || []).length, 8, 'OSD brackets need 8 linear-gradient marks');
-  assert.equal(row1Style.scoreBg, 'rgb(198, 244, 50)', 'Selected row score must turn --signal (#c6f432)');
-  assert.equal(row1Style.rankBg, 'rgb(255, 138, 196)', 'Rank #1 bubble must be --pop (#ff8ac4)');
+  assert.equal(row1Style.scoreBg, signalBg, 'Selected row score must turn --signal');
+  assert.equal(row1Style.rankBg, isNight ? 'rgb(255, 156, 207)' : 'rgb(255, 138, 196)', 'Rank #1 bubble must be --pop');
 
   await shot(page, 'e2e-spot-1-selected');
 
@@ -214,7 +218,7 @@ try {
   });
   assert.equal(row2Check.r1On, false, 'Row 1 should lose .on when Row 2 is clicked');
   assert.equal(row2Check.r2On, true, 'Row 2 should gain .on');
-  assert.equal(row2Check.r2ScoreBg, 'rgb(198, 244, 50)', 'Row 2 score should turn --signal');
+  assert.equal(row2Check.r2ScoreBg, signalBg, 'Row 2 score should turn --signal');
   assert.notEqual(row2Check.r2Before, 'none', 'Row 2 ::before brackets should render');
   assert.ok(spot2Name.includes(row2Check.sheetTitle) || row2Check.sheetTitle.length > 0, 'Spot sheet should match spot 2');
   assert.equal(row2Check.pinLabel, row2Check.sheetTitle, 'Selected pin label should match spot 2 title');
