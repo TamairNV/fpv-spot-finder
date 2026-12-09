@@ -131,10 +131,7 @@ PROFILES = {
         # "flow" is the best run you can chain through the spot; gaps, trees and edges still count on their own.
         # Viaducts and bridges are dive and gap spots in their own right, and a derelict building still
         # standing is the classic freestyle spot; public land is where you can turn up.
-        weights={"flow": 0.22, "gaps": 0.12, "lone": 0.08, "edges": 0.10, "space": 0.10, "mix": 0.06, "vertical": 0.08,
-                 "relief": 0.10, "bando": 0.16, "water": 0.04, "bridge": 0.12, "beach": 0.08, "public": 0.12, "sunset": 0.04,
-                 "busy": -0.15, "hazard": -0.2, "permission": -0.08, "wet": -0.2,
-                 "remote": -0.10, "farm": -0.05, "road": -0.12},
+        weights={"flow": 0.146, "gaps": 0.076, "lone": 0.05, "edges": 0.049, "space": 0.033, "mix": 0.108, "vertical": 0.069, "relief": 0.137, "bando": 0.171, "water": 0.075, "bridge": 0.125, "beach": 0.099, "public": 0.195, "sunset": 0.087, "busy": -0.119, "hazard": -0.162, "permission": -0.08, "wet": -0.154, "remote": -0.078, "farm": -0.044, "road": -0.107},
         style_features=["flow", "gaps", "lone", "edges", "space", "mix", "vertical", "relief", "water", "public"],
         anchors={"dist_bridge_fly": 50, "dist_bando": 50, "dist_landmark": 50, "dist_beach": 25},
         # a bando, a viaduct or a beach is a spot on its own; two of them aren't twice the spot
@@ -150,9 +147,7 @@ PROFILES = {
         category="Open A3", radius_cells=3, spacing_m=600, legal_key="a3_frac", legal_min=0.6, legal_window_min=0.5,
         # Long smooth lines over big scenery (rivers, coast, hills, a sunset to fly into) round a subject: a
         # lighthouse, castle, viaduct, bridge or ruin. Busy only costs a little: you film at first light.
-        weights={"water": 0.18, "relief": 0.16, "bridge": 0.14, "landmark": 0.16, "hero": 0.16, "sunset": 0.10,
-                 "space": 0.10, "edges": 0.08, "bando": 0.08, "coast": 0.16,
-                 "busy": -0.06, "hazard": -0.2, "permission": -0.08, "wet": -0.2, "remote": -0.08, "road": -0.10},
+        weights={"water": 0.194, "relief": 0.163, "bridge": 0.138, "landmark": 0.197, "hero": 0.173, "sunset": 0.08, "space": 0.055, "edges": 0.077, "bando": 0.078, "coast": 0.164, "busy": -0.045, "hazard": -0.176, "permission": -0.08, "wet": -0.175, "remote": -0.07, "road": -0.081},
         style_features=["water", "relief", "bridge", "landmark", "sunset", "space", "edges", "bando"],
         anchors={"dist_icon": 50, "dist_bridge": 50, "dist_bando": 50, "dist_beach": 25},
         # the shot is built round one subject: a lighthouse on the coast is a lighthouse, a landmark and the
