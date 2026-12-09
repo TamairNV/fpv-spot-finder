@@ -52,7 +52,7 @@ CELL_FEATURES = [
     "tall_frac", "open_frac", "tree_frac", "bld_frac", "water_frac", "road_frac", "path_frac", "lowobs_frac",
     "h_p90", "tree_h_p90", "bld_h_mean", "bld_h_max", "bld_h_std",
     "edge_tree_m", "edge_bld_m", "gaps", "gaps_whoop", "gap_flank_h", "lone", "lone_h_max",
-    "under_frac", "lidar_frac", "gaps_all", "treeline_m", "edge_w_m",
+    "under_frac", "lidar_frac", "vom_frac", "gaps_all", "treeline_m", "edge_w_m",
     "line5", "line5_m", "line5_n", "linew", "linew_m", "linew_n",
 ]
 
@@ -243,6 +243,7 @@ def analyse(t: Tile, margin: int = MARGIN, size: int = TILE, want_lines: bool = 
         "edge_tree_m": ssum(edge_tree), "edge_bld_m": ssum(edge_bld),
         "under_frac": np.nan_to_num(ssum(under) / np.maximum(ssum(tree_px), 1)),
         "lidar_frac": mean(t.lidar),
+        "vom_frac": mean(t.vom & ~t.lidar if t.vom is not None else np.zeros_like(t.lidar)),  # VOM trees where no 1 m nDSM
         "treeline_m": ssum(treeline), "edge_w_m": ssum(edge_w),
     }
     grid_n = size // n

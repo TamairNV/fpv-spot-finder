@@ -497,6 +497,7 @@ LIDAR_DETAIL = ("gaps", "lone", "flow", "under")  # components found on the 1 m 
 CANOPY_TRUST = 0.5  # share of a detail score kept where the heights are all the canopy model's
 LIDAR_FULL = 0.8    # a spot this much under LiDAR is trusted in full
 LIDAR_MIN = 0.02    # a region with less LiDAR than this has nothing to be more sure of: left as it is
+VOM_TRUST = 0.5     # a pixel with VOM trees but no nDSM counts this much as LiDAR (real crowns, no walls/hedges)
 
 
 def lidar_confidence(c: dict[str, np.ndarray], f: dict[str, np.ndarray], p: Profile,
@@ -512,6 +513,8 @@ def lidar_confidence(c: dict[str, np.ndarray], f: dict[str, np.ndarray], p: Prof
     stops ranking on detail the model can't see. Returns a new dict; other components are untouched."""
     if "lidar_frac" not in f:
         return c
+    if "vom_frac" in f:
+        f = dict(f, lidar_frac=f["lidar_frac"] + VOM_TRUST * f["vom_frac"])
     valid = np.ones(f["lidar_frac"].shape, bool) if valid is None else valid
     if not valid.any() or float(f["lidar_frac"][valid].mean()) < LIDAR_MIN:
         return c

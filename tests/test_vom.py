@@ -226,3 +226,23 @@ def test_preview_marks_hard_things_for_the_3d_view(monkeypatch, tmp_path):
     assert round(export.HARD_R / 40) == 0                      # ...that older web code reads as ground clutter
     assert (px[10, 5:15, 1] == 12).all()                       # with its height (3 m in quarter metres)
     assert (red[30:, :] == 0).all()
+
+
+def test_vom_cover_counts_partly_towards_lidar_confidence():
+    from spotfinder import scoring
+
+    p = scoring.PROFILES["freestyle5"]
+    H, W = 40, 40
+    lid = np.zeros((H, W))
+    lid[:, :20] = 1.0
+    gaps = np.zeros((H, W))
+    gaps[::4, ::4] = 1.0
+    c = {"gaps": gaps.copy()}
+    east = (slice(None), slice(24, 40))
+    spread = lambda out: out["gaps"][east].max() - out["gaps"][east].min()
+    no_vom = scoring.lidar_confidence(c, {"lidar_frac": lid}, p)
+    vom = scoring.lidar_confidence(c, {"lidar_frac": lid, "vom_frac": 1.0 - lid}, p)
+    # the east half has VOM trees but no nDSM: trusted more than the canopy model, less than full LiDAR
+    assert spread(no_vom) < spread(vom) < 1.0
+    conf = min(scoring.VOM_TRUST / scoring.LIDAR_FULL, 1.0)
+    assert np.isclose(spread(vom), scoring.CANOPY_TRUST + (1 - scoring.CANOPY_TRUST) * conf, atol=0.02)
