@@ -201,3 +201,28 @@ def test_region_tile_ids_round_trip(tile, monkeypatch, tmp_path):
     x0, y0, x1, y1 = lidar_laz.os_tile_bounds(tile)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     assert lidar_vom.region_tile_ids(config.Region("q", "q", (x0, y0, x1, y1))) == [tile]
+
+
+def test_preview_marks_hard_things_for_the_3d_view(monkeypatch, tmp_path):
+    from PIL import Image
+
+    from spotfinder import export, legal
+
+    n = 40
+    ndsm = np.zeros((n, n), "uint8")
+    ndsm[4:8, 4:8] = 40       # tree
+    ndsm[20:22, 10:30] = 12   # wall
+    vom = np.zeros((n, n), "uint8")
+    vom[4:8, 4:8] = 40
+    r = _region_with(monkeypatch, tmp_path, ndsm, vom, np.zeros((n, n), "uint8"))
+    dtm = np.zeros((int(n // legal.RES) + 1, int(n // legal.RES) + 1), "float32")
+    out = tmp_path / "p.png"
+    export.write_preview(heights.HeightReader(r), dtm, r, n / 2, n / 2, out, size_m=n, res_m=2)
+    export._flush_pngs()  # saved on a thread pool
+    px = np.asarray(Image.open(out).convert("RGB"))
+    red = px[..., 0]
+    assert (red[2:4, 2:4] == 4 * 40).all()                     # tree
+    assert (red[10, 5:15] == export.HARD_R).all()              # wall: its own code...
+    assert round(export.HARD_R / 40) == 0                      # ...that older web code reads as ground clutter
+    assert (px[10, 5:15, 1] == 12).all()                       # with its height (3 m in quarter metres)
+    assert (red[30:, :] == 0).all()

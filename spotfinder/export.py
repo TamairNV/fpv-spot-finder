@@ -787,10 +787,16 @@ def spot_model(region: Region, r: int, c: int, profile_key: str, path: Path) -> 
     return {"preview": {**pm, "center": [round(lon, 6), round(lat, 6)], "bng": [x, y]}, "line": line}
 
 
+HARD_CLS = 7  # preview class for hard non-building objects (heights.Tile.other)...
+HARD_R = 10   # ...written as R = 10, not 7 * 40 (> 255): round(10 / 40) = 0 for web code that predates it
+
+
 def write_preview(reader: HeightReader, dtm: np.ndarray, region: Region, x: float, y: float, path: Path,
                   size_m: int = PREVIEW_M, res_m: int = PREVIEW_RES, decks: Decks | None = None) -> dict:
     """160 x 160 px at 2 m: R = class*40 (0 ground, 1 water, 2 road, 3 path, 4 tree, 5 building, 6 a bridge or
-    viaduct deck), G = height above ground (0.25 m), B = ground (0.5 m above min)."""
+    viaduct deck), or R = HARD_R for something tall the VOM says isn't vegetation (wall, van, shed, mast:
+    web/src/preview3d.js draws a grey box; older web code rounds it to ground clutter, as before),
+    G = height above ground (0.25 m), B = ground (0.5 m above min)."""
     half = size_m // 2
     x0, y0 = int(round(x - half)), int(round(y - half))
     t = reader.tile(x0, y0, size_m, 0)
@@ -809,6 +815,7 @@ def write_preview(reader: HeightReader, dtm: np.ndarray, region: Region, x: floa
         deck |= bridge
     bld = pool(t.bld.astype("uint8"), np.max) > 0
     tree = pool((t.trees >= 2).astype("uint8"), np.max) > 0
+    hard = (pool((t.other > 0).astype("uint8"), np.max) > 0) if t.other is not None else np.zeros((n, n), bool)
     water = pool(t.water.astype("uint8"), np.mean) > 0.5
     path_ = pool((t.ways == 2).astype("uint8"), np.max) > 0
     road = pool((t.ways == 1).astype("uint8"), np.mean) > 0.4
@@ -816,7 +823,8 @@ def write_preview(reader: HeightReader, dtm: np.ndarray, region: Region, x: floa
     cls[path_] = 3  # paths drawn as their own class
     cls[road] = 2
     cls[water] = 1
-    cls[tree] = 4
+    cls[hard] = HARD_CLS
+    cls[tree] = 4  # a cell with any crown in it stays a tree
     cls[bld] = 5
     cls[deck & (h >= 4)] = 6  # the 3D view draws it as a slab with open air (the arches) below
     xmin, _, _, ymax = region.bbox
@@ -837,7 +845,7 @@ def write_preview(reader: HeightReader, dtm: np.ndarray, region: Region, x: floa
         h = np.where(on, np.maximum(h, top - ground), h)
     gmin = float(np.nanmin(ground))
     rgb = np.stack([
-        cls * 40,
+        np.where(cls == HARD_CLS, HARD_R, cls.astype("int32") * 40),
         np.clip(np.round(h * 4), 0, 255),
         np.clip(np.round((ground - gmin) * 2), 0, 255),
     ], axis=-1).astype("uint8")
