@@ -1184,7 +1184,28 @@ function syncHiRasters() {
   }
 }
 
+// Never add/remove terrain inside a MapLibre event or while the camera moves. MapLibre 4.7.1 fires
+// zoomend/pitchend from inside its gesture handler and then, in the same call, finishes the terrain
+// gesture with transform.recalculateZoom(map.terrain). If a zoomend handler removed the terrain, that is
+// recalculateZoom(null) -> "Cannot read properties of null (reading 'getElevationForLngLatZoom')"
+// (the "[map frame]" reports; before mapguard.js it froze the map). So wait for the stack to unwind
+// and the map to be still, then apply.
+let terrainSyncQueued = false;
+let terrainWaitMove = false;
 function syncTerrain() {
+  if (terrainSyncQueued || !map) return;
+  terrainSyncQueued = true;
+  setTimeout(() => {
+    terrainSyncQueued = false;
+    if (!map) return;
+    if (!map.isMoving()) { applyTerrain(); return; }
+    if (terrainWaitMove) return;
+    terrainWaitMove = true;
+    map.once('moveend', () => { terrainWaitMove = false; setTimeout(syncTerrain, 0); });
+  }, 0);
+}
+
+function applyTerrain() {
   if (!map || SANDBOXED || liteActive || !map.getSource('terrain-dem')) return;
   const want = !!(state.terrain && map.getZoom() >= 13 && map.getPitch() >= 8);
   if (want === terrainActive) return;
