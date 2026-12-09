@@ -173,7 +173,7 @@ class HeightReader:
                 # VOM can. Those keep their height as obstacles but stop counting as trees.
                 veg = vomh > 0
                 if VOM_GROW:
-                    veg = ndimage.binary_dilation(veg, iterations=VOM_GROW)
+                    veg = ndimage.binary_dilation(veg, structure=np.ones((3, 3), bool), iterations=VOM_GROW)
                 hard = lidar & vom_ok & ~bld & ~water & (h >= VOM_MIN) & ~veg
                 other = np.where(hard, h, 0.0).astype("float32")
                 trees = np.where(hard, 0.0, trees).astype("float32")
