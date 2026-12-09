@@ -25,6 +25,7 @@ def main(argv: list[str] | None = None) -> None:
         ("score", "score cells, pick spots and write the web data (fast)"),
         ("run", "prepare + features + score"),
         ("lidar", "fetch EA LiDAR for the region straight from the WCS (needs environment.data.gov.uk)"),
+        ("vom", "fetch the EA Vegetation Object Model (tree heights, 5 km tiles) for the whole region"),
         ("laz-fetch", "fetch EA National LiDAR Programme point-cloud LAZ tiles for top spots"),
         ("laz-derive", "derive 1 m canopy/hard/open-under GeoTIFFs from downloaded LAZ tiles"),
         ("regions", "rewrite web/public/data/regions.json, the app's list of regions"),
@@ -89,6 +90,10 @@ def main(argv: list[str] | None = None) -> None:
                            help="only fetch the 1 km squares under the best N spots per profile (0 = whole region)")
             p.add_argument("--built", action="store_true",
                            help="fetch the built-up 1 km squares (with --top N, those plus the squares under the spots)")
+        if name == "vom":
+            p.add_argument("--tile-dir", type=Path, default=None,
+                           help="cache of 5 km VOM tiles (default: $SPOTFINDER_VOM_DIR or <data>/vom_tiles)")
+            p.add_argument("--overwrite", action="store_true", help="download tiles again even if cached")
         if name == "laz-fetch":
             p.add_argument("--top", type=int, default=10,
                            help="only fetch the 1 km squares under the best N spots per profile (0 = whole region)")
@@ -217,10 +222,16 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def _run(args, region) -> None:
+    from . import pipeline
+
     if args.cmd == "lidar":
         from .sources import lidar_wcs
 
         lidar_wcs.fetch_region(region, workers=min(args.workers, 6), top=args.top, built=args.built)
+    if args.cmd == "vom":
+        from .sources import lidar_vom
+
+        lidar_vom.fetch_region(region, tile_dir=args.tile_dir, workers=args.workers, overwrite=args.overwrite)
     if args.cmd in ("prepare", "run"):
         pipeline.prepare(region)
     if args.cmd in ("features", "run"):

@@ -317,6 +317,8 @@ def leaf_on(t: Tile) -> tuple[np.ndarray, np.ndarray]:
     if not t.lidar.any():
         return t.ohm, t.trees
     filled = ndimage.binary_closing(canopy, structure=np.ones((3, 3)), border_value=0) & ~canopy & t.lidar & ~t.bld
+    if t.other is not None:
+        filled &= ~(t.other > 0)  # don't grow a crown over the wall or van next to it
     if not filled.any():
         return t.ohm, t.trees
     crown = ndimage.grey_closing(t.trees, size=(3, 3))
