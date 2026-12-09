@@ -9,6 +9,7 @@ import {
   fpvCameraBasis,
   autoSlowFactor,
   occluderFadeStep,
+  placeChaseCamera,
 } from '../src/linemotion.js';
 
 const finite = (v) => [v.x, v.y, v.z].every(Number.isFinite);
@@ -131,4 +132,51 @@ test('occluderFadeStep fades to 0.25 when hit and recovers to 1.0 over 0.4 s', (
   assert.ok(Math.abs(half - 0.625) < 1e-9);
   const full = occluderFadeStep(0.25, false, 0.4);
   assert.equal(full, 1);
+});
+
+test('placeChaseCamera keeps chase camera out of tree crowns by shifting sideways or lifting above obstacles', () => {
+  const groundAt = () => 0;
+
+  // 1) Open space: leaves chase position unchanged
+  const openPos = { x: 0, y: 5.2, z: 8.5 };
+  const openRes = placeChaseCamera({
+    pos: openPos,
+    quad: { x: 0, y: 2, z: 0 },
+    vel: { x: 0, y: 0, z: -12 },
+    groundAt,
+    topAt: () => 0,
+  });
+  assert.deepEqual(openRes, openPos);
+
+  // 2) Skim beside a 14 m tree line on the left (x <= -2): chase pos at x = -0.5 sits inside sideRadius=3.0
+  // Should move sideways onto the open flight-path side (x > 1.0) at chase height instead of entering crowns
+  const edgeTop = (x) => (x <= -2 ? 14 : 0);
+  const out = { x: 0, y: 0, z: 0 };
+  const sideRes = placeChaseCamera({
+    pos: { x: -0.5, y: 5.2, z: 8.5 },
+    quad: { x: 0.8, y: 2, z: 0 },
+    vel: { x: 0, y: 0, z: -12 },
+    groundAt,
+    topAt: edgeTop,
+    clearM: 2.5,
+    sideRadius: 3.0,
+    out,
+  });
+  assert.equal(sideRes, out, 'must reuse caller-supplied out object');
+  assert.ok(sideRes.x >= 1.0, `expected sideways shift away from left tree edge (x >= 1.0), got x=${sideRes.x}`);
+  assert.equal(sideRes.y, 5.2, 'expected low chase height preserved when open side clears crowns');
+  assert.equal(edgeTop(sideRes.x), 0, 'camera must not sit inside tree crown');
+
+  // 3) Surrounded on both sides by 14 m canopy: must lift above crown top + clearM (>= 16.5 m)
+  const canopyTop = () => 14;
+  const liftRes = placeChaseCamera({
+    pos: { x: 0, y: 5.2, z: 8.5 },
+    quad: { x: 0, y: 2, z: 0 },
+    vel: { x: 0, y: 0, z: -12 },
+    groundAt,
+    topAt: canopyTop,
+    clearM: 2.5,
+    sideRadius: 3.0,
+  });
+  assert.ok(liftRes.y >= 16.5 - 1e-6, `expected lift above 14+2.5 m canopy, got y=${liftRes.y}`);
 });

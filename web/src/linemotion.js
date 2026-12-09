@@ -21,10 +21,53 @@ const flatten = (v, up) => {
 
 // drag: quadratic drag coefficient (per metre). At cruise the thrust has to cancel drag as well as gravity,
 // which is why a real quad flies nose-down even at constant speed.
-export function quadAttitude(vel, acc, g = 9.81, drag = 0) {
-  const sp = Math.hypot(vel.x, vel.y, vel.z) * drag;
+// prevFwd: optional previous forward vector used as fallback when heading is (nearly) parallel to up.
+export function quadAttitude(vel, acc, g = 9.81, drag = 0, prevFwd = null) {
+  const velLen = Math.hypot(vel.x, vel.y, vel.z);
+  const sp = velLen * drag;
   const up = norm({ x: acc.x + vel.x * sp, y: acc.y + g + vel.y * sp, z: acc.z + vel.z * sp }) || { x: 0, y: 1, z: 0 };
-  const fwd = flatten(vel, up) || flatten({ x: 0, y: 0, z: 1 }, up) || flatten({ x: 1, y: 0, z: 0 }, up);
+
+  // Align yaw with horizontal travel direction projected orthogonal to `up` (so pitching/flaring
+  // during steep climbs or dives never crosses a `vel || ±up` singularity and flips yaw 180 deg).
+  // Fall back smoothly to `prevFwd` when motion is nearly vertical or horizontal heading is nearly || up.
+  let fwd = null;
+  const hLen = Math.hypot(vel.x, vel.z);
+  if (velLen > 1e-6 && hLen > 1e-6) {
+    const hFrac = hLen / velLen;
+    const hx = vel.x / hLen;
+    const hz = vel.z / hLen;
+    const d = hx * up.x + hz * up.z;
+    const px = hx - up.x * d;
+    const py = -up.y * d;
+    const pz = hz - up.z * d;
+    const pLen = Math.hypot(px, py, pz);
+    const quality = Math.min(hFrac, pLen);
+    if (quality >= 0.2) {
+      fwd = { x: px / pLen, y: py / pLen, z: pz / pLen };
+    } else if (quality > 0.05 && prevFwd) {
+      const fVel = { x: px / pLen, y: py / pLen, z: pz / pLen };
+      const fPrev = flatten(prevFwd, up);
+      if (fPrev) {
+        if (dot(fVel, fPrev) < -0.5) {
+          fwd = fPrev;
+        } else {
+          const u = (quality - 0.05) / 0.15;
+          const w = u * u * (3 - 2 * u);
+          fwd = norm({
+            x: fPrev.x * (1 - w) + fVel.x * w,
+            y: fPrev.y * (1 - w) + fVel.y * w,
+            z: fPrev.z * (1 - w) + fVel.z * w,
+          }) || fPrev;
+        }
+      } else {
+        fwd = fVel;
+      }
+    } else if (!prevFwd && pLen > 1e-9) {
+      fwd = { x: px / pLen, y: py / pLen, z: pz / pLen };
+    }
+  }
+  if (!fwd && prevFwd) fwd = flatten(prevFwd, up);
+  if (!fwd) fwd = flatten({ x: 0, y: 0, z: 1 }, up) || flatten({ x: 1, y: 0, z: 0 }, up);
   return { up, fwd };
 }
 
@@ -98,4 +141,125 @@ export function occluderFadeStep(alpha, hit, dt, { minAlpha = 0.25, fadeInS = 0.
     return Math.max(minAlpha, alpha - (span / fadeInS) * dt);
   }
   return Math.min(1, alpha + (span / fadeOutS) * dt);
+}
+
+const CHASE_RING_8 = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+  [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071],
+];
+
+function chaseNeedY(x, z, yRef, groundAt, topAt, clearM, sideRadius) {
+  const g0 = groundAt ? groundAt(x, z) : 0;
+  let need = Number.isFinite(g0) ? g0 + 1.8 : -Infinity;
+  const check = (qx, qz) => {
+    const g = groundAt ? groundAt(qx, qz) : g0;
+    const t = topAt ? topAt(qx, qz, yRef) : g;
+    if (Number.isFinite(t) && Number.isFinite(g) && t > g + 0.75) {
+      const req = t + clearM;
+      if (req > need) need = req;
+    }
+  };
+  check(x, z);
+  if (sideRadius > 0) {
+    const rMid = sideRadius * 0.5;
+    for (let i = 0; i < 8; i++) {
+      const [cx, cz] = CHASE_RING_8[i];
+      check(x + cx * rMid, z + cz * rMid);
+      check(x + cx * sideRadius, z + cz * sideRadius);
+    }
+  }
+  return need;
+}
+
+// Keep Chase camera outside obstacle crowns: if `pos` is inside or below the top of an obstacle
+// (within `sideRadius`), shift sideways toward the open flight-path side away from the edge,
+// or lift above obstacle tops + `clearM` if obstacles enclose both sides. Reuses `out` if passed.
+export function placeChaseCamera({
+  pos,
+  quad,
+  vel,
+  groundAt,
+  topAt,
+  clearM = 2.5,
+  sideRadius = 3.0,
+  maxSideShift = 7.5,
+  out = null,
+}) {
+  const res = out || { x: 0, y: 0, z: 0 };
+  const px = pos.x, py = pos.y, pz = pos.z;
+
+  if (!topAt && !groundAt) {
+    res.x = px; res.y = py; res.z = pz;
+    return res;
+  }
+
+  const baseNeed = chaseNeedY(px, pz, py, groundAt, topAt, clearM, sideRadius);
+  if (py >= baseNeed) {
+    res.x = px; res.y = py; res.z = pz;
+    return res;
+  }
+
+  // Horizontal unit axis perpendicular to flight direction
+  let fx = vel ? vel.x : 0;
+  let fz = vel ? vel.z : 0;
+  let fLen = Math.hypot(fx, fz);
+  if (fLen < 0.25 && quad) {
+    fx = quad.x - px;
+    fz = quad.z - pz;
+    fLen = Math.hypot(fx, fz);
+  }
+  if (fLen < 1e-4) { fx = 0; fz = -1; fLen = 1; }
+  fx /= fLen;
+  fz /= fLen;
+  const rx = -fz;
+  const rz = fx;
+
+  // Prefer the side toward the quad / flight path when both sides tie
+  const toQuadSide = quad ? (quad.x - px) * rx + (quad.z - pz) * rz : 0;
+  const prefSign = toQuadSide >= 0 ? 1 : -1;
+  const signs = [prefSign, -prefSign];
+
+  // 1) Try moving sideways to the open flight-path side while staying at chase height
+  const step = 1.5;
+  for (let d = step; d <= maxSideShift + 1e-6; d += step) {
+    for (let si = 0; si < 2; si++) {
+      const sgn = signs[si];
+      const cx = px + rx * sgn * d;
+      const cz = pz + rz * sgn * d;
+      const need = chaseNeedY(cx, cz, py, groundAt, topAt, clearM, sideRadius);
+      if (py >= need) {
+        res.x = cx;
+        res.y = py;
+        res.z = cz;
+        return res;
+      }
+    }
+  }
+
+  // 2) Obstacles enclose both sides: pick the lowest-ceiling shift + vertical lift above crowns
+  let bestX = px;
+  let bestZ = pz;
+  let bestY = baseNeed;
+  let bestScore = baseNeed - py;
+  for (let d = step; d <= maxSideShift + 1e-6; d += step) {
+    for (let si = 0; si < 2; si++) {
+      const sgn = signs[si];
+      const cx = px + rx * sgn * d;
+      const cz = pz + rz * sgn * d;
+      const need = chaseNeedY(cx, cz, Math.max(py, baseNeed), groundAt, topAt, clearM, sideRadius);
+      const yCand = Math.max(py, need);
+      const score = (yCand - py) + d * 0.25;
+      if (score < bestScore - 1e-6) {
+        bestScore = score;
+        bestX = cx;
+        bestZ = cz;
+        bestY = yCand;
+      }
+    }
+  }
+
+  res.x = bestX;
+  res.y = bestY;
+  res.z = bestZ;
+  return res;
 }

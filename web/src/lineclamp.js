@@ -34,8 +34,10 @@ export function clampLinePoints(samples, {
   deckClear = 1.5,
   gateRadius = 3.0,
   maxSlope = 0.7,
-  smoothPasses = 12,
+  stepM = 1.0,
+  smoothPasses,
 } = {}) {
+  const passes = smoothPasses ?? Math.max(1, Math.round(12 / Math.max(0.05, stepM * stepM)));
   const n = samples?.length || 0;
   if (!n) return [];
 
@@ -130,7 +132,7 @@ export function clampLinePoints(samples, {
 
     // 2) Iterative upper-envelope smoothing to round corners without violating [req[i], maxLift[i]]
     let next = new Float64Array(n);
-    for (let pass = 0; pass < smoothPasses; pass++) {
+    for (let pass = 0; pass < passes; pass++) {
       for (let i = 0; i < n; i++) {
         const prev = lift[i > 0 ? i - 1 : 0];
         const curr = lift[i];
