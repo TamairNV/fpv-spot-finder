@@ -77,6 +77,12 @@ export function skimLateralShift(x, z, away, groundAt, topAt, clearM = SKIM_CROW
   return bestShift;
 }
 
+// Plain move names for moves without v2 trick data (v1 lines, or a v2 move the pipeline left plain).
+export const KIND_NAME = {
+  gap: 'Gap', orbit: 'Orbit', dive: 'Dive', skim: 'Proximity skim', edge: 'Edge run', wall: 'Wall run',
+  arch: 'Arch', weave: 'Arch weave',
+};
+
 export const MOVE_COLOUR = {
   gap: '#ff3b7f',
   gap_spin: '#ff3b7f',
@@ -277,7 +283,7 @@ export function planWaypoints(line, env = {}) {
     if (xMeta) anyV2 = true;
 
     const trick = xMeta?.trick || kind;
-    const name = xMeta?.name || kind;
+    const name = xMeta?.name || KIND_NAME[kind] || kind;
     const diff = xMeta?.diff ?? null;
     const colour = MOVE_COLOUR[trick] || MOVE_COLOUR[kind] || '#ffffff';
 

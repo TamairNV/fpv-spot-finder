@@ -374,3 +374,10 @@ test('v2 skim shifts laterally >= 2.5 m clear of tree crown edges instead of ski
     assert.equal(p.y, 2);
   }
 });
+
+test('moves without trick data get a plain capitalised name, not the raw kind', async () => {
+  const { KIND_NAME } = await import('../src/lineplan.js');
+  assert.equal(KIND_NAME.edge, 'Edge run');
+  assert.equal(KIND_NAME.wall, 'Wall run');
+  assert.equal(KIND_NAME.skim, 'Proximity skim');
+});
