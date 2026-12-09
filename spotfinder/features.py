@@ -47,6 +47,16 @@ ORBIT_MAX_BLOCKED = 0.03
 THROUGH_R = 8     # metres out from a gap's middle that must be open on both sides to fly through it
 TREELINE_MIN_LEN = 40.0  # a tree belt this long and...
 TREELINE_MAX_W = 15.0    # ...this narrow is a tree line / hedgerow to skim
+RAY_MAX = 20             # metres out along a gap's axis we look for open air (its open run is capped here)
+GAP_CAP = 400            # most surviving through gaps kept per tile (highest quality first)
+BARRIER_MIN_M = 8        # a flank reaching this far from the gap, across the axis, makes it a barrier gap
+FLANK_NEAR = 4           # metres of flank beside the gap read for its height and what it is
+CROWN_MAX_M2 = 600.0     # a hole with both sides in one tall blob smaller than this is in a crown or clump
+TREE_PAIR_MIN_H = 8.0    # two separate trees both this tall...
+TREE_PAIR_MAX_W = 8.0    # ...and at most this far apart are a gap too, if not a barrier (worth less)
+HEDGE_MAX_H = 6.0        # vegetation flanks below this are a hedge, above it a tree line
+AXES_BNG = np.stack([np.cos(np.radians(np.arange(8) * 22.5)), np.sin(np.radians(np.arange(8) * 22.5))],
+                    axis=1)  # the 8 axes tried through a gap, (ux, uy): 0, 22.5, ... 157.5 degrees from east
 
 CELL_FEATURES = [
     "tall_frac", "open_frac", "tree_frac", "bld_frac", "water_frac", "road_frac", "path_frac", "lowobs_frac",
@@ -54,6 +64,10 @@ CELL_FEATURES = [
     "edge_tree_m", "edge_bld_m", "gaps", "gaps_whoop", "gap_flank_h", "lone", "lone_h_max",
     "under_frac", "lidar_frac", "vom_frac", "gaps_all", "treeline_m", "edge_w_m",
     "line5", "line5_m", "line5_n", "linew", "linew_m", "linew_n",
+]
+GAP_COLUMNS = [
+    "x", "y", "width_m", "flank_h_m", "area_m2", "through", "tree_frac",
+    "ux", "uy", "gtype", "open_h_m", "open_run_m",
 ]
 
 _reader: HeightReader | None = None
@@ -123,11 +137,15 @@ def analyse(t: Tile, margin: int = MARGIN, size: int = TILE, want_lines: bool = 
     rail = t.ways == 3
     open_ = (ohm < OPEN_M) & ~t.water & ~road & ~rail
     lowobs = (ohm >= OPEN_M) & (ohm < TALL_M)
+    home = np.isin(t.land, KEEP_OFF) if t.land is not None else None
 
     # Distance from every non-tall pixel to the nearest tall one, and which tall pixel that is.
     dt_tall, inds = ndimage.distance_transform_edt(~tall, return_indices=True)
+    tlab, tn = ndimage.label(tall, structure=np.ones((3, 3)))
+    tl = _Labels(tlab, tn) if tn else None
 
-    # --- Gaps: morphological closing of the tall mask, minus the tall mask itself.
+    # --- Gaps: morphological closing of the tall mask, minus the tall mask itself; then each one's axis and
+    # flanks decide whether it's a gap in a barrier you fly through (or between two big trees) or noise.
     dil = dt_tall <= GAP_FILL_R
     closed = _edt(dil) > GAP_FILL_R
     gap = closed & ~tall & (ohm < 2.5) & ~t.water & (dt_tall >= GAP_MIN_W / 2)
@@ -140,17 +158,21 @@ def analyse(t: Tile, margin: int = MARGIN, size: int = TILE, want_lines: bool = 
         flank_src = ndimage.grey_dilation(np.where(tall, ohm, 0), size=(7, 7))
         flank = g.mean(flank_src)
         tree_frac = g.mean(ndimage.grey_dilation((trees >= TALL_M).astype("float32"), size=(7, 7)))
-        com = list(zip(*g.centre()))
-        through = _through(ohm < OPEN_M, com, ohm.shape)  # leaf_on already filled the canopy speckle
-        for a, w, f, (r, c), th, tf in zip(area, width, flank, com, through, tree_frac):
-            if 3 <= a <= 400 and GAP_MIN_W <= w <= GAP_MAX_W and f >= GAP_MIN_FLANK:
-                gaps.append((r, c, float(w), float(f), float(a), bool(th), float(tf)))
+        cr, cc = g.centre()
+        idx = np.flatnonzero((area >= 3) & (area <= 400) & (width >= GAP_MIN_W) & (width <= GAP_MAX_W)
+                             & (flank >= GAP_MIN_FLANK))
+        if home is not None and len(idx):
+            ri = np.clip(np.rint(cr[idx]).astype(int), 0, home.shape[0] - 1)
+            ci = np.clip(np.rint(cc[idx]).astype(int), 0, home.shape[1] - 1)
+            idx = idx[~home[ri, ci]]
+        if len(idx):
+            comp_area = np.r_[0.0, tl.count]
+            gaps = _classify_gaps(np.stack([cr[idx], cc[idx]], axis=1), width[idx], flank[idx], area[idx],
+                                  tree_frac[idx], t, ohm, trees, tall, tlab, comp_area, dt_tall)
 
     # --- Lone tall objects with open space all round (trees to power-loop, pillars, towers).
-    tlab, tn = ndimage.label(tall, structure=np.ones((3, 3)))
     lone = []
     if tn:
-        tl = _Labels(tlab, tn)
         area = tl.count
         hmax = tl.max(ohm)
         nearest = tlab[inds[0], inds[1]]
@@ -160,11 +182,12 @@ def analyse(t: Tile, margin: int = MARGIN, size: int = TILE, want_lines: bool = 
         cand = (area >= 4) & (area <= 300) & (hmax >= 5) & (ring_n > 0) & (ring_open >= 0.8 * np.maximum(ring_n, 1))
         # That ring only covers the ground closer to this crown than to any other, so a tree in a
         # loose clump passes it. An orbit needs a full circle of clear air round the crown.
-        cand &= _orbit_clear(tlab, ohm, cand)
+        ok, clear = _orbit_clear(tlab, ohm, cand)
+        cand &= ok
         if cand.any():
             cr, cc = tl.centre()
-            for r, c, h, a in zip(cr[cand], cc[cand], hmax[cand], area[cand]):
-                lone.append((r, c, float(h), float(a)))
+            for r, c, h, a, cl in zip(cr[cand], cc[cand], hmax[cand], area[cand], clear[cand]):
+                lone.append((r, c, float(h), float(a), float(cl)))
 
     # --- Edges: tall pixels touching open ground (tree lines, building walls).
     nb_open = np.zeros_like(open_)
@@ -250,15 +273,19 @@ def analyse(t: Tile, margin: int = MARGIN, size: int = TILE, want_lines: bool = 
     for key in ("gaps", "gaps_all", "gaps_whoop", "gap_flank_h", "lone", "lone_h_max"):
         cells[key] = np.zeros((grid_n, grid_n), dtype="float32")
     # Nothing in people's gardens, on car parks, in school grounds, playgrounds or by the tracks or a power line
-    # counts, and a viaduct's arches are gaps too.
-    home = np.isin(t.land, KEEP_OFF) if t.land is not None else None
+    # counts, and a viaduct's arches are gaps too. (Gaps already excluded KEEP_OFF before classification.)
     at_home = lambda r, c: home is not None and bool(home[min(int(round(r)), home.shape[0] - 1),
                                                          min(int(round(c)), home.shape[1] - 1)])
-    gaps = [g for g in gaps if not at_home(g[0], g[1])]
     lone = [o for o in lone if not at_home(o[0], o[1])]
-    arch = lines.arches(t.land == VIADUCT_CODE, t.ohm) if t.land is not None else []
+    arch = []
+    if t.land is not None:
+        deck = t.land == VIADUCT_CODE
+        arch = [(r, c, h, *lines.arch_axis(deck, r, c)) for r, c, h in lines.arches(deck, t.ohm)]
+    # an arch is a gap too: (r, c, w, deck h, area, through, tree share, ux, uy, gtype, opening h, open run)
+    arch_gaps = [(r, c, ARCH_W, h, ARCH_W * 10, True, 0.0, ac, -ar, "arch", h, float(RAY_MAX))
+                 for r, c, h, ar, ac in arch]
     keep_gaps, keep_lone = [], []
-    for r, c, w, f, a, th, tf in gaps + [(r, c, ARCH_W, h, ARCH_W * 10, True, 0.0) for r, c, h in arch]:
+    for r, c, w, f, a, th, tf, *rest in gaps + arch_gaps:
         rr, cc = r - m, c - m
         if 0 <= rr < size and 0 <= cc < size:
             i, j = int(rr // n), int(cc // n)
@@ -269,14 +296,14 @@ def analyse(t: Tile, margin: int = MARGIN, size: int = TILE, want_lines: bool = 
                 if w <= 6:
                     cells["gaps_whoop"][i, j] += 1
                 cells["gap_flank_h"][i, j] = max(cells["gap_flank_h"][i, j], f)
-            keep_gaps.append((t.x0 + c + 0.5, t.y1 - r - 0.5, w, f, a, th, tf))
-    for r, c, h, a in lone:
+            keep_gaps.append((t.x0 + c + 0.5, t.y1 - r - 0.5, w, f, a, th, tf, *rest))
+    for r, c, h, a, cl in lone:
         rr, cc = r - m, c - m
         if 0 <= rr < size and 0 <= cc < size:
             i, j = int(rr // n), int(cc // n)
             cells["lone"][i, j] += 1
             cells["lone_h_max"][i, j] = max(cells["lone_h_max"][i, j], h)
-            keep_lone.append((t.x0 + c + 0.5, t.y1 - r - 0.5, h, a))
+            keep_lone.append((t.x0 + c + 0.5, t.y1 - r - 0.5, h, a, cl))
     # --- Flyable lines: chain the obstacles into runs and keep the best run starting in each cell.
     runs = {}
     # Over a river the heights are zeroed (bridges, water noise), but a line flown low along it still can't
@@ -291,8 +318,8 @@ def analyse(t: Tile, margin: int = MARGIN, size: int = TILE, want_lines: bool = 
         nodes = lines.nodes_from(gaps, lone, treeline, style, blocked, arch, lane)
         via: dict = {}
         nb = lines.links(nodes, air, style, blocked, t.land == VIADUCT_CODE if t.land is not None else None, via)
-        scores, paths = lines.all_runs(nodes, nb, via)
-        runs[name] = (nodes, scores, paths, blocked, via)
+        scores, paths = lines.all_runs(nodes, nb, via, gap_spin=style.gap_spin)
+        runs[name] = (nodes, scores, paths, blocked, via, nb)
         for k in (name, name + "_m", name + "_n"):
             cells[k] = np.zeros((grid_n, grid_n), dtype="float32")
         for i in np.argsort(scores):  # best last, so it wins the cell
@@ -300,11 +327,11 @@ def analyse(t: Tile, margin: int = MARGIN, size: int = TILE, want_lines: bool = 
             if 0 <= rr < size and 0 <= cc < size:
                 ci, cj = int(rr // n), int(cc // n)
                 cells[name][ci, cj] = scores[i]
-                cells[name + "_m"][ci, cj] = lines.path_length(nodes, paths[i], via)
+                cells[name + "_m"][ci, cj] = lines.path_length(nodes, paths[i], via, nb=nb)
                 cells[name + "_n"][ci, cj] = len(paths[i])
     out = {k: v.astype("float32") for k, v in cells.items()}
     if want_lines:
-        runs["solid"], runs["open"] = np.where(trees >= lines.CLEAR_H, np.float32(0), ohm), open_
+        runs["solid"], runs["open"], runs["tall"] = np.where(trees >= lines.CLEAR_H, np.float32(0), ohm), open_, tall
         return out, keep_gaps, keep_lone, runs
     return out, keep_gaps, keep_lone
 
@@ -327,10 +354,12 @@ def leaf_on(t: Tile) -> tuple[np.ndarray, np.ndarray]:
     return np.maximum(t.ohm, trees), trees
 
 
-def _orbit_clear(tlab: np.ndarray, ohm: np.ndarray, cand: np.ndarray) -> np.ndarray:
+def _orbit_clear(tlab: np.ndarray, ohm: np.ndarray, cand: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """For each candidate blob: is the band ORBIT_R m round its crown free of anything over ORBIT_BLOCK_H
-    (other trees, bushes, walls)? A 3 m max filter stops LiDAR speckle in a hedge reading as gaps."""
+    (other trees, bushes, walls)? A 3 m max filter stops LiDAR speckle in a hedge reading as gaps. Also how
+    far it is from the crown's edge to anything else TALL_M or taller (capped at ORBIT_R + 2 m)."""
     ok = np.zeros(len(cand), dtype=bool)
+    clear = np.zeros(len(cand))
     blocked_all = ndimage.maximum_filter(ohm, size=3) >= ORBIT_BLOCK_H
     pad = int(ORBIT_R) + 2
     h, w = ohm.shape
@@ -345,25 +374,168 @@ def _orbit_clear(tlab: np.ndarray, ohm: np.ndarray, cand: np.ndarray) -> np.ndar
         band = (d > 1.5) & (d <= ORBIT_R)
         blocked = blocked_all[r0:r1, c0:c1] & band
         ok[i] = blocked.sum() <= ORBIT_MAX_BLOCKED * max(band.sum(), 1)
-    return ok
+        other = (ohm[r0:r1, c0:c1] >= TALL_M) & ~own
+        clear[i] = min(float(d[other].min()), pad) if other.any() else float(pad)
+    return ok, clear
 
 
-def _through(open_: np.ndarray, com, shape) -> np.ndarray:
-    """For each gap centre: is there open ground THROUGH_R m out on both sides along some axis?"""
-    if not com:
-        return np.zeros(0, dtype=bool)
-    rc = np.rint(np.array(com)).astype(int)
-    h, w = shape
-    ok = np.zeros(len(rc), dtype=bool)
-    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
-        k = THROUGH_R if dy == 0 or dx == 0 else int(round(THROUGH_R / 1.414))
-        hit = np.ones(len(rc), dtype=bool)
-        for sgn in (1, -1):
-            rr = np.clip(rc[:, 0] + sgn * dy * k, 0, h - 1)
-            cc = np.clip(rc[:, 1] + sgn * dx * k, 0, w - 1)
-            hit &= open_[rr, cc]
-        ok |= hit
-    return ok
+def _sample(a: np.ndarray, r: np.ndarray, c: np.ndarray, fill) -> np.ndarray:
+    """a at the pixels nearest (r, c) (arrays of any shape), `fill` off the array."""
+    ri, ci = np.rint(r).astype(int), np.rint(c).astype(int)
+    inb = (ri >= 0) & (ri < a.shape[0]) & (ci >= 0) & (ci < a.shape[1])
+    out = np.full(ri.shape, fill, dtype=a.dtype)
+    out[inb] = a[ri[inb], ci[inb]]
+    return out
+
+
+def _gap_axis(rc: np.ndarray, dt_tall: np.ndarray, ohm: np.ndarray):
+    """For each gap centre (rows of row, col): of the 8 AXES_BNG, the one with the longest open run on both
+    sides (open: local half-width clearance dt_tall >= GAP_MIN_W / 2 at each step and nothing CLEAR_H tall on
+    the ray), ties to the one with the most room. Returns the axis as (row, col) unit vectors (K, 2) and the
+    open run on each side, m up to RAY_MAX (K, 2)."""
+    d_rc = np.stack([-AXES_BNG[:, 1], AXES_BNG[:, 0]], axis=1)
+    s = (np.array([1.0, -1.0])[:, None] * np.arange(1, RAY_MAX + 1))[None, None]  # (1, 1, 2, S)
+    r = rc[:, 0, None, None, None] + s * d_rc[None, :, None, None, 0]           # (K, 8, 2, S)
+    c = rc[:, 1, None, None, None] + s * d_rc[None, :, None, None, 1]
+    dt = _sample(dt_tall, r, c, 0.0)
+    open_ = (dt >= GAP_MIN_W / 2) & (_sample(ohm, r, c, np.float32(99)) < lines.CLEAR_H)
+    run = np.where(open_.all(-1), RAY_MAX, np.argmin(open_, axis=-1)).astype(float)  # (K, 8, 2)
+    room = np.minimum(dt[..., :THROUGH_R], 10.0).mean(axis=(-1, -2))
+    best = np.argmax(run.min(-1) * 100 + room, axis=1)
+    k = np.arange(len(rc))
+    return d_rc[best], run[k, best]
+
+
+def _gap_flanks(rc: np.ndarray, axis: np.ndarray, hw: np.ndarray, tall: np.ndarray, tlab: np.ndarray):
+    """For each gap and side (K, 2): the first tall pixel straight across the axis within hw + 3 m (on the
+    centre line, else a metre either way along the axis), as (row, col) (K, 2, 2), and its blob label (0:
+    nothing there)."""
+    perp = np.stack([axis[:, 1], -axis[:, 0]], axis=1)
+    s = np.arange(0.5, GAP_MAX_W / 2 + 3.01, 0.5)
+    side = np.array([1.0, -1.0])[None, :, None, None, None]
+    off = np.array([0.0, -1.0, 1.0])[None, None, :, None, None]
+    pos = (rc[:, None, None, None, :] + side * s[None, None, None, :, None] * perp[:, None, None, None, :]
+           + off * axis[:, None, None, None, :])                                   # (K, 2, 3, S, 2)
+    hit = _sample(tall, pos[..., 0], pos[..., 1], False) & (s <= hw[:, None, None, None] + 3)
+    first = np.where(hit.any(-1), np.argmax(hit, axis=-1), len(s))                 # (K, 2, 3)
+    o = np.argmin(first, axis=-1)                                                   # (K, 2)
+    k, sd = np.meshgrid(np.arange(len(rc)), [0, 1], indexing="ij")
+    f = first[k, sd, o]
+    pt = np.rint(pos[k, sd, o, np.minimum(f, len(s) - 1)])
+    lab = np.where(f < len(s), _sample(tlab, pt[..., 0], pt[..., 1], 0), 0)
+    return pt, lab
+
+
+def _pct95(vals: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Vectorized 95th percentile along the last axis over pixels where `mask` is True (0 where none)."""
+    m = vals.shape[-1]
+    v = np.sort(np.where(mask, vals, np.float32(-np.inf)), axis=-1)
+    cnt = mask.sum(axis=-1)
+    pos = np.where(cnt > 0, (m - cnt) + 0.95 * (cnt - 1), 0.0)
+    lo = np.floor(pos).astype(int)
+    hi = np.minimum(lo + 1, m - 1)
+    frac = pos - lo
+    v_lo = np.take_along_axis(v, lo[..., None], axis=-1)[..., 0]
+    v_hi = np.take_along_axis(v, hi[..., None], axis=-1)[..., 0]
+    with np.errstate(invalid="ignore"):
+        return np.where(cnt > 0, v_lo + frac * (v_hi - v_lo), 0.0)
+
+
+def _flank_stats(hit: np.ndarray, out: np.ndarray, axis: np.ndarray, lab: np.ndarray,
+                 tlab: np.ndarray, ohm: np.ndarray, trees: np.ndarray, bld: np.ndarray, other: np.ndarray | None):
+    """Per gap and side (K, 2), from the flank's first pixel `hit` going `out` (away from the gap, across the
+    axis): does the flank's own component (`tlab == lab`) carry on BARRIER_MIN_M m (within 2 m either way
+    along the axis)? And of the flank's own blob within FLANK_NEAR m: its 95th percentile height and the
+    share of it that's building, hard non-building object, combined solid (building|hard) and vegetation."""
+    a = np.arange(-2.0, 3.0)
+    s = np.arange(0.0, BARRIER_MIN_M + 1)
+    pos = (hit[:, :, None, None, :] + s[None, None, :, None, None] * out[:, :, None, None, :]
+           + a[None, None, None, :, None] * axis[:, None, None, None, :])          # (K, 2, S, A, 2)
+    own_all = (_sample(tlab, pos[..., 0], pos[..., 1], 0) == lab[:, :, None, None]) & (lab[:, :, None, None] > 0)
+    cov = own_all.any(-1)
+    long_ = (cov.mean(-1) >= 0.75) & cov[..., -2:].any(-1)
+    nr, nc = pos[:, :, :FLANK_NEAR + 1, :, 0], pos[:, :, :FLANK_NEAR + 1, :, 1]
+    own = own_all[:, :, :FLANK_NEAR + 1, :]
+    n_own = np.maximum(own.sum(axis=(-1, -2)), 1)
+    share = lambda m: (own & m).sum(axis=(-1, -2)) / n_own
+    h = _pct95(_sample(ohm, nr, nc, np.float32(0)).reshape(*lab.shape, -1), own.reshape(*lab.shape, -1))
+    bld_m = _sample(bld, nr, nc, False)
+    hard_m = (_sample(other, nr, nc, np.float32(0)) > 0) if other is not None else np.zeros(nr.shape, dtype=bool)
+    return {"long": long_, "h": h, "bld": share(bld_m), "hard": share(hard_m), "solid": share(bld_m | hard_m),
+            "veg": share(_sample(trees, nr, nc, np.float32(0)) >= TALL_M)}
+
+
+def _gtype(long_, bld, hard, veg, h, same: bool, blob_area: float, w: float) -> str | None:
+    """What a gap is from its two flanks (per-side arrays: carries on BARRIER_MIN_M, mostly building, mostly
+    a hard object, mostly vegetation, height), or None when it's not one to fly: a hole in one crown or
+    clump, or two small things that happen to stand close."""
+    solid = bld | hard
+    if same and blob_area < CROWN_MAX_M2 and not solid.any():
+        return None
+    if np.all(long_ | solid):
+        if bld.any():
+            return "building"
+        if hard.any():
+            return "wall"
+        if veg.all():
+            return "hedge" if h.min() < HEDGE_MAX_H else "tree_line"
+        return "mixed"
+    if not same and veg.all() and h.min() >= TREE_PAIR_MIN_H and w <= TREE_PAIR_MAX_W:
+        return "tree_pair"
+    return None
+
+
+def _gap_rank(g: tuple) -> tuple[float, float, float]:
+    """Sort key (ascending = best) for capping surviving through gaps to GAP_CAP by quality."""
+    q = float(np.clip((g[3] - 4) / 8, 0.2, 1.0)) * (lines.TREE_PAIR_Q if g[9] == "tree_pair" else 1.0)
+    return -q, -g[3], -g[11]
+
+
+def _classify_gaps(rc, width, flank, area, tree_frac, t: Tile, ohm, trees, tall, tlab, blob_area, dt_tall) -> list[tuple]:
+    """The through gap candidates worth keeping, as (r, c, width, flank, area, through, tree share, ux, uy,
+    gtype, opening h, open run): axis (BNG unit vector) by _gap_axis, filtered to through (open THROUGH_R m
+    both ways along it with open ground there), type by _gtype, opening height the lower flank's, capped to
+    GAP_CAP highest-quality survivors."""
+    # Fast pre-filter: a candidate can only be through if at least one axis has open ground at +/-THROUGH_R.
+    d_rc = np.stack([-AXES_BNG[:, 1], AXES_BNG[:, 0]], axis=1)
+    ends8 = rc[:, None, None, :] + (np.array([1.0, -1.0])[None, None, :, None] * THROUGH_R
+                                    * d_rc[None, :, None, :])
+    may_through = (_sample(ohm, ends8[..., 0], ends8[..., 1], np.float32(99)) < OPEN_M).all(-1).any(-1)
+    if not may_through.any():
+        return []
+    rc, width, flank, area, tree_frac = (a[may_through] for a in (rc, width, flank, area, tree_frac))
+    axis, run = _gap_axis(rc, dt_tall, ohm)
+    ends = rc[:, None, :] + np.array([1.0, -1.0])[None, :, None] * THROUGH_R * axis[:, None, :]
+    through = (run.min(axis=1) >= THROUGH_R) & (_sample(ohm, ends[..., 0], ends[..., 1], np.float32(99)) < OPEN_M).all(1)
+    if not through.any():
+        return []
+    rc, width, flank, area, tree_frac, axis, run = (
+        a[through] for a in (rc, width, flank, area, tree_frac, axis, run)
+    )
+    hw = width / 2
+    hit, lab = _gap_flanks(rc, axis, hw, tall, tlab)
+    perp = np.stack([axis[:, 1], -axis[:, 0]], axis=1)
+    out = np.array([1.0, -1.0])[None, :, None] * perp[:, None, :]
+    st = _flank_stats(hit, out, axis, lab, tlab, ohm, trees, t.bld | (t.bldh > 0), t.other)
+    gaps = []
+    for k in range(len(rc)):
+        if (lab[k] == 0).any():
+            continue  # open on one side: not between two things
+        solid = st["solid"][k] >= 0.5
+        is_bld = solid & (st["bld"][k] >= st["hard"][k])
+        is_hard = solid & (st["hard"][k] > st["bld"][k])
+        gt = _gtype(st["long"][k], is_bld, is_hard, st["veg"][k] > 0.5, st["h"][k],
+                    bool(lab[k, 0] == lab[k, 1]), float(blob_area[lab[k, 0]]), float(width[k]))
+        if gt is None:
+            continue
+        h = float(st["h"][k].min()) or float(flank[k])
+        gaps.append((float(rc[k, 0]), float(rc[k, 1]), float(width[k]), float(flank[k]), float(area[k]),
+                     True, float(tree_frac[k]), float(axis[k, 1]), float(-axis[k, 0]), gt, h,
+                     float(run[k].min())))
+    if len(gaps) > GAP_CAP:
+        gaps.sort(key=_gap_rank)
+        gaps = gaps[:GAP_CAP]
+    return gaps
 
 
 def _work(args) -> TileResult:
@@ -393,6 +565,6 @@ def run(region: Region, workers: int = 4, use_lidar: bool = True,
                 out[k][sl] = res.cells[k]
             gaps.extend(res.gaps)
             lone.extend(res.lone)
-    gaps_df = pd.DataFrame(gaps, columns=["x", "y", "width_m", "flank_h_m", "area_m2", "through", "tree_frac"])
-    lone_df = pd.DataFrame(lone, columns=["x", "y", "height_m", "area_m2"])
+    gaps_df = pd.DataFrame(gaps, columns=GAP_COLUMNS)
+    lone_df = pd.DataFrame(lone, columns=["x", "y", "height_m", "area_m2", "clear_m"])
     return out, gaps_df, lone_df

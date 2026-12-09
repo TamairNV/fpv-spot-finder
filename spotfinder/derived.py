@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage
 
+from . import lines
 from .config import Region
 
 CELL = 50
@@ -87,8 +88,9 @@ def gap_quality(region: Region, shape) -> dict[str, np.ndarray]:
     keep = (r >= 0) & (r < shape[0]) & (c >= 0) & (c < shape[1])
     w, f = g["width_m"].to_numpy(), g["flank_h_m"].to_numpy()
     tall = np.clip((f - 5) / 8, 0, 1)  # 5 m sides barely count, 13 m+ full marks
-    q5 = tall * np.where((w >= 3) & (w <= 9), 1.0, 0.3)
-    qw = np.clip((f - 3) / 6, 0, 1) * np.where((w >= 2) & (w <= 5), 1.0, 0.25)
+    mult = np.where(g["gtype"].to_numpy() == "tree_pair", lines.TREE_PAIR_Q, 1.0) if "gtype" in g else 1.0
+    q5 = tall * np.where((w >= 3) & (w <= 9), 1.0, 0.3) * mult
+    qw = np.clip((f - 3) / 6, 0, 1) * np.where((w >= 2) & (w <= 5), 1.0, 0.25) * mult
     np.add.at(out["gq5"], (r[keep], c[keep]), q5[keep])
     np.add.at(out["gqw"], (r[keep], c[keep]), qw[keep])
     return out

@@ -39,7 +39,7 @@ BANDO_PREVIEW_RES = 1
 
 # Spot fields only the spot card uses (gap and tree positions, the why breakdown, outside links):
 # written to spot_details_<profile>.json so the list's file stays small.
-DETAIL_KEYS = ("gaps_list", "lone_list", "why", "links", "line", "shot")
+DETAIL_KEYS = ("gaps_list", "lone_list", "why", "links", "line", "lines", "shot")
 FOOT_HIGHWAYS = {"footway", "path", "cycleway", "bridleway", "steps", "track", "pedestrian"}
 
 # Codes in the legal lookup image (blue channel).
@@ -461,57 +461,326 @@ def _flush_pngs() -> None:
         _png_jobs.pop().result()
 
 
+def _unit_bng(v: np.ndarray) -> list[float]:
+    n = float(np.hypot(v[0], v[1]))
+    if n <= 1e-9:
+        return [1.0, 0.0]
+    return [round(float(v[0] / n), 4) + 0.0, round(float(v[1] / n), 4) + 0.0]
+
+
+def _move_extra(t, tall: np.ndarray, nodes: np.ndarray, path: list[int], k: int, via: dict, tk: tuple[int, int],
+                x: float, y: float, px: np.ndarray, py: np.ndarray, run_style,
+                prev_arch_axis: np.ndarray | None, blocked: np.ndarray | None = None,
+                prev_skim_to: np.ndarray | None = None, gap_spin: bool = True,
+                signs: list[int] | None = None, bends: list | None = None) -> tuple[dict | None, np.ndarray | None]:
+    """The v2 `x` object for move `k` of `path` (contract.md) — or None for a plain move when a node doesn't
+    qualify for a trick (e.g. lone tree < ORBIT_H, or a skim with no clear >= 20 m edge) — plus the oriented
+    BNG axis if this move is an arch so the next arch in a weave alternates through-direction."""
+    from . import lines
+
+    j = path[k]
+    node = nodes[j]
+    kind = int(node[2])
+    weave = kind == lines.ARCH and ((k > 0 and nodes[path[k - 1], 2] == lines.ARCH)
+                                    or (k + 1 < len(path) and nodes[path[k + 1], 2] == lines.ARCH))
+    trick, diff = lines.trick_of(node, run_style, weave=weave, gap_spin=gap_spin)
+    if trick is None:
+        return None, None
+    extra: dict = {"trick": trick, "name": lines.TRICK_NAME[trick], "diff": int(diff)}
+    if k > 0:
+        prev = path[k - 1]
+        b_in = bends[k - 1] if bends is not None else via.get((min(prev, j), max(prev, j)))
+        if b_in is not None:
+            src = np.asarray(b_in, float)
+            approach_rc = src
+        else:
+            sp = signs[k - 1] if (signs is not None and k - 1 < len(signs)) else 0
+            if sp:
+                ax_p, l_p = lines._node_axis_one(nodes[prev])
+                src = nodes[prev, :2] + sp * l_p * ax_p
+            else:
+                src = nodes[prev, :2]
+            approach_rc = prev_skim_to if prev_skim_to is not None else src
+        in_rc = nodes[j, :2] - src
+    else:
+        approach_rc = np.asarray(tk, float)
+        in_rc = nodes[j, :2] - approach_rc
+    out_rc = None
+    if k + 1 < len(path):
+        nxt = path[k + 1]
+        b_out = bends[k] if bends is not None else via.get((min(j, nxt), max(j, nxt)))
+        if b_out is not None:
+            dst = np.asarray(b_out, float)
+        else:
+            sn = signs[k + 1] if (signs is not None and k + 1 < len(signs)) else 0
+            if sn:
+                ax_n, l_n = lines._node_axis_one(nodes[nxt])
+                dst = nodes[nxt, :2] - sn * l_n * ax_n
+            else:
+                dst = nodes[nxt, :2]
+        out_rc = dst - nodes[j, :2]
+    if trick in ("gap", "gap_spin", "arch", "weave"):
+        ax = np.array([float(node[lines.AXC]), -float(node[lines.AXR])], dtype=float) if len(node) > lines.AXC else np.zeros(2)
+        sk_sign = signs[k] if (signs is not None and k < len(signs)) else 0
+        if sk_sign and float(np.hypot(ax[0], ax[1])) > 1e-6:
+            ax = sk_sign * ax
+        else:
+            if trick == "weave" and k > 0 and nodes[path[k - 1], 2] == lines.ARCH and prev_arch_axis is not None:
+                ref = -prev_arch_axis
+            elif kind == lines.GAP:
+                ref_rc = out_rc if (k == 0 and out_rc is not None) else in_rc
+                ref = np.array([ref_rc[1], -ref_rc[0]], dtype=float)
+            else:
+                if k > 0 and nodes[path[k - 1], 2] != lines.ARCH:
+                    ref_rc = in_rc
+                elif out_rc is not None and nodes[path[k + 1], 2] != lines.ARCH:
+                    ref_rc = out_rc
+                else:
+                    ref_rc = in_rc
+                ref = np.array([ref_rc[1], -ref_rc[0]], dtype=float)
+            if float(np.hypot(ax[0], ax[1])) > 1e-6:
+                if float(ax @ ref) < 0:
+                    ax = -ax
+            else:
+                ax = ref
+        ux, uy = _unit_bng(ax)
+        w = float(node[lines.NW]) if len(node) > lines.NW and node[lines.NW] > 0 else (
+            lines.ARCH_W if kind == lines.ARCH else 6.0)
+        h = float(node[lines.NH]) if len(node) > lines.NH and node[lines.NH] > 0 else 8.0
+        gt_i = int(node[lines.NGT]) if len(node) > lines.NGT else -1
+        gtype = "arch" if kind == lines.ARCH else (lines.GTYPES[gt_i] if 0 <= gt_i < len(lines.GTYPES) else "mixed")
+        extra.update(axis=[ux, uy], w=round(w, 1), h=round(h, 1), gtype=gtype)
+        return extra, np.array([ux, uy], dtype=float) if kind == lines.ARCH else None
+    if trick in ("orbit", "power_loop", "split_s", "dive"):
+        h = float(node[lines.NH]) if len(node) > lines.NH and node[lines.NH] > 0 else (
+            lines.DIVE_H if kind == lines.DIVE else 8.0)
+        extra["tree"] = [round(float(px[j] - x), 1), round(float(py[j] - y), 1), round(h, 1)]
+        return extra, None
+    # skim
+    if k > 0 and out_rc is not None:
+        u_in = in_rc / max(float(np.hypot(*in_rc)), 1e-9)
+        u_out = out_rc / max(float(np.hypot(*out_rc)), 1e-9)
+        flight_rc = u_in + u_out
+        if float(np.hypot(*flight_rc)) < 1e-3:
+            flight_rc = u_out
+    elif out_rc is not None:
+        flight_rc = out_rc
+    else:
+        flight_rc = in_rc
+    off = lines.SKIM_OFF_EASY if run_style.name == "beginner" else lines.SKIM_OFF
+    sk = lines.skim_run(tall, node, flight_rc, off=off, length=lines.SKIM_RUN, approach=approach_rc, blocked=blocked)
+    if sk is None:
+        return None, None
+    a_rc, b_rc, side = sk
+    fx, fy = (t.x0 + a_rc[1] + 0.5) - x, (t.y1 - a_rc[0] - 0.5) - y
+    tx_, ty_ = (t.x0 + b_rc[1] + 0.5) - x, (t.y1 - b_rc[0] - 0.5) - y
+    extra.update({"from": [round(float(fx), 1), round(float(fy), 1)],
+                  "to": [round(float(tx_), 1), round(float(ty_), 1)], "side": int(side)})
+    return extra, None
+
+
+def _pick_line(t, runs: dict, line_key: str, x: float, y: float, radius: float, style, run_style,
+               hint_rc: tuple[float, float] | None, prefer: np.ndarray | None, tries: int = 30,
+               single: bool = False) -> dict | None:
+    """Build one v2 line dict in `run_style` from a tile already analysed with want_lines=True. With `single`,
+    a one-move line (one clean gap, skim or tree trick) is accepted when nothing chains."""
+    from . import features, lines
+
+    nodes, tech_scores, tech_paths, blocked, via, nb = runs[line_key]
+    if not len(nodes):
+        return None
+    px = t.x0 + nodes[:, 1] + 0.5
+    py = t.y1 - nodes[:, 0] - 0.5
+    in_r = np.flatnonzero(np.hypot(px - x, py - y) <= radius)
+    if not len(in_r):
+        return None
+    if run_style is lines.TECHNICAL:
+        scores, paths = tech_scores, tech_paths
+    else:
+        scores, paths = lines.all_runs(nodes, nb, via, style=run_style, starts=in_r, gap_spin=style.gap_spin)
+    inside = [int(i) for i in in_r if len(paths[i]) >= 2]
+    if not inside and single:  # nothing chains here: one clean gap, skim or tree trick still is a line
+        inside = [int(i) for i in in_r if len(paths[i]) == 1 and scores[i] > 0]
+    if not inside:
+        return None
+    if run_style is lines.TECHNICAL:
+        inside.sort(key=lambda i: (not lines.has_tech_trick(nodes, paths[i], gap_spin=style.gap_spin), -float(scores[i]), i))
+    else:
+        inside.sort(key=lambda i: (-float(scores[i]), i))
+    best = None
+    tk_cache: dict[tuple, tuple[int, int] | None] = {}
+    tried = 0
+    for i in inside:
+        cand_paths = (paths[i],) if len(paths[i]) == 1 else (paths[i], paths[i][::-1])
+        for path in cand_paths:
+            signs, bends, _ = lines.path_detail(nodes, path, nb, via, run_style, gap_spin=style.gap_spin)
+            n0 = nodes[path[0]]
+            is_ax_gap = int(n0[2]) == lines.GAP and len(n0) > lines.AXC and (n0[lines.AXR] or n0[lines.AXC])
+            sign_opts = (1, -1) if (len(path) == 1 and is_ax_gap) else (signs[0] if is_ax_gap else 0,)
+            for s0 in sign_opts:
+                entry_axis = None
+                ax_key = None
+                if is_ax_gap:
+                    s_use = s0 or 1
+                    ax = np.array([float(s_use * n0[lines.AXR]), float(s_use * n0[lines.AXC])], dtype=float)
+                    entry_axis = (float(ax[0]), float(ax[1]))
+                    ax_key = (round(entry_axis[0], 3), round(entry_axis[1], 3))
+                ck = (path[0], ax_key)
+                if ck in tk_cache:
+                    tk = tk_cache[ck]
+                else:
+                    if tried >= tries:
+                        continue
+                    tried += 1
+                    tk = lines.takeoff(n0[:2], float(n0[4]), runs["solid"], runs["open"], style,
+                                       blocked, hint_rc, prefer, entry_axis=entry_axis)
+                    tk_cache[ck] = tk
+                if tk is not None:
+                    use_signs = [s0] if len(path) == 1 else signs
+                    best = (i, path, tk, use_signs, bends)
+                    break
+            if best:
+                break
+        if best or tried >= tries:
+            break
+    if best is None:  # every way in crosses gardens, a car park or a road: no line beats a bad one
+        return None
+    i, path, tk, signs, bends = best
+    tall = runs.get("tall")
+    if tall is None:
+        tall = t.ohm >= features.TALL_M
+    moves = []
+    prev_arch_axis = None
+    prev_skim_to = None
+    for k, j in enumerate(path):
+        lon, lat = bng_to_lonlat(px[j], py[j])
+        bend = bends[k - 1] if k else None
+        if bend is not None:  # the way in bends round something: [lon, lat, dx, dy] of the bend
+            bx, by = t.x0 + bend[1] + 0.5, t.y1 - bend[0] - 0.5
+            blon, blat = bng_to_lonlat(bx, by)
+            bend_out = [round(blon, 6), round(blat, 6), round(bx - x, 1), round(by - y, 1)]
+        else:
+            bend_out = None
+        extra, prev_arch_axis = _move_extra(
+            t, tall, nodes, path, k, via, tk, x, y, px, py, run_style, prev_arch_axis, blocked, prev_skim_to,
+            gap_spin=style.gap_spin, signs=signs, bends=bends,
+        )
+        if extra is not None and extra["trick"] == "skim":
+            prev_skim_to = np.array([t.y1 - (y + extra["to"][1]) - 0.5, (x + extra["to"][0]) - t.x0 - 0.5], float)
+        else:
+            prev_skim_to = None
+        moves.append([move_kind(t, nodes[j], style), round(lon, 6), round(lat, 6), round(px[j] - x, 1),
+                      round(py[j] - y, 1), bend_out, extra])
+    return {
+        "v": 2,
+        "style": run_style.name,
+        "score": round(float(scores[i]), 1),
+        "length_m": round(lines.path_length(nodes, path, via, nb=nb, style=run_style)),
+        "takeoff_xy": [round(float(t.x0 + tk[1] + 0.5), 1), round(float(t.y1 - tk[0] - 0.5), 1)],
+        "moves": moves,
+    }
+
+
+def _fallback_runs(t, runs: dict, line_key: str, style):
+    """Rebuild links/runs with wider reach (lines.FALLBACK_LINK) when normal links yield no line in a spot,
+    so sparse orbits, dives, skims and tree_pair gaps still connect."""
+    from dataclasses import replace
+
+    from . import features, lines
+
+    nodes, _, _, blocked, _, _ = runs[line_key]
+    if len(nodes) < 2:
+        return None, style
+    fb_style = replace(style, max_link=lines.FALLBACK_LINK[line_key])
+    ohm, _ = features.leaf_on(t)
+    air = np.maximum(ohm, t.over_water) if t.over_water is not None else ohm
+    deck = t.land == VIADUCT_CODE if t.land is not None else None
+    via_fb: dict = {}
+    nb_fb = lines.links(nodes, air, fb_style, blocked, deck, via_fb)
+    scores_fb, paths_fb = lines.all_runs(nodes, nb_fb, via_fb, gap_spin=style.gap_spin)
+    return {**runs, line_key: (nodes, scores_fb, paths_fb, blocked, via_fb, nb_fb)}, fb_style
+
+
+def _pick_styles(t, runs: dict, line_key: str, x: float, y: float, radius: float, style,
+                 hint_rc: tuple[float, float] | None, prefer: np.ndarray | None, tries: int,
+                 single: bool = False) -> list[dict]:
+    """Run all 3 styles, sort best first, and dedupe styles producing the same move kinds in the same order."""
+    from . import lines
+
+    found = [ln for rs in lines.RUN_STYLES
+             if (ln := _pick_line(t, runs, line_key, x, y, radius, style, rs, hint_rc, prefer, tries, single))
+             is not None]
+    found.sort(key=lambda ln: -ln["score"])
+    out, seen = [], set()
+    for ln in found:
+        sig = tuple(m[0] for m in ln["moves"])
+        if sig not in seen:
+            seen.add(sig)
+            out.append(ln)
+    return out
+
+
+def _format_gaps(sub: pd.DataFrame, x: float, y: float) -> list[list]:
+    """Format nearby gaps for a spot's `gaps_list` (v2 appends ux, uy, gtype when present)."""
+    has_v2 = {"ux", "uy", "gtype"}.issubset(sub.columns)
+    out = []
+    for _, gq in sub.iterrows():
+        glon, glat = bng_to_lonlat(gq.x, gq.y)
+        entry = [round(glon, 6), round(glat, 6), round(float(gq.width_m), 1), round(float(gq.flank_h_m), 1),
+                 round(float(gq.x - x), 1), round(float(gq.y - y), 1)]
+        if has_v2 and pd.notna(gq.gtype) and pd.notna(gq.ux) and pd.notna(gq.uy):
+            entry.extend([round(float(gq.ux), 4) + 0.0, round(float(gq.uy), 4) + 0.0, str(gq.gtype)])
+        out.append(entry)
+    return out
+
+
 def spot_line(reader: HeightReader, x: float, y: float, line_key: str, radius: float,
-              hint: tuple[float, float] | None = None, tries: int = 10, ground: Ground | None = None) -> dict | None:
-    """The best flyable run starting within `radius` of the spot, as moves the 3D view can draw:
-    each is [kind, lon, lat, dx, dy] with dx/dy in metres from the spot centre, and [lon, lat, dx, dy] of a
-    bend on the way in after those when the link to it bends round something. "takeoff_xy" is where to
-    stand for it (BNG), near `hint` and on public `ground` if it can be: the leg from there to the first move stays off homes,
-    car parks and roads too, not just the run. When the best run has no such take-off (a tree pocket ringed
-    by roads), it's flown the other way round, or the next best run is, of the best `tries`; failing all
-    of those there's no line."""
+              hint: tuple[float, float] | None = None, tries: int = 30, ground: Ground | None = None,
+              run_style=None) -> dict | None:
+    """The best flyable run starting within `radius` of the spot in `run_style` (default technical), as v2
+    moves [kind, lon, lat, dx, dy, bendOrNull, x]. "takeoff_xy" is where to stand for it (BNG), near `hint`
+    and on public `ground` if it can be."""
     from . import features, lines
 
     size = 300
     x0, y0 = int(round(x - size / 2)), int(round(y - size / 2))
     t = reader.tile(x0, y0, size, features.MARGIN)
     _, _, _, runs = features.analyse(t, size=size, want_lines=True)
-    nodes, scores, paths, blocked, via = runs[line_key]
-    if not len(nodes):
-        return None
-    px = t.x0 + nodes[:, 1] + 0.5
-    py = t.y1 - nodes[:, 0] - 0.5
-    inside = np.flatnonzero((np.hypot(px - x, py - y) <= radius) & (np.array([len(p) for p in paths]) >= 2))
-    if not len(inside):
-        return None
     style = lines.FREESTYLE if line_key == "line5" else lines.WHOOP
     hint_rc = None if hint is None else (t.y1 - hint[1] - 0.5, hint[0] - t.x0 - 0.5)
     prefer = ground.public(t.x0, t.y1, t.ohm.shape) if ground is not None else None
-    best = None
-    for i in inside[np.argsort(-scores[inside], kind="stable")][:tries]:
-        for path in (paths[i], paths[i][::-1]):
-            tk = lines.takeoff(nodes[path[0], :2], float(nodes[path[0], 4]), runs["solid"], runs["open"], style,
-                               blocked, hint_rc, prefer)
-            if tk is not None:
-                best = (i, path, tk)
-                break
-        if best:
-            break
-    if best is None:  # every way in crosses gardens, a car park or a road: no line beats a bad one
-        return None
-    i, path, tk = best
-    moves = []
-    for k, j in enumerate(path):
-        lon, lat = bng_to_lonlat(px[j], py[j])
-        move = [move_kind(t, nodes[j], style), round(lon, 6), round(lat, 6), round(px[j] - x, 1), round(py[j] - y, 1)]
-        bend = via.get((min(path[k - 1], j), max(path[k - 1], j))) if k else None
-        if bend is not None:  # the way in bends round something: [lon, lat, dx, dy] of the bend
-            bx, by = t.x0 + bend[1] + 0.5, t.y1 - bend[0] - 0.5
-            blon, blat = bng_to_lonlat(bx, by)
-            move.append([round(blon, 6), round(blat, 6), round(bx - x, 1), round(by - y, 1)])
-        moves.append(move)
-    return {"score": round(float(scores[i]), 1), "length_m": round(lines.path_length(nodes, path, via)), "moves": moves,
-            "takeoff_xy": (t.x0 + tk[1] + 0.5, t.y1 - tk[0] - 0.5)}
+    rs = run_style or lines.TECHNICAL
+    ln = _pick_line(t, runs, line_key, x, y, radius, style, rs, hint_rc, prefer, tries)
+    if ln is None:
+        runs_fb, fb_style = _fallback_runs(t, runs, line_key, style)
+        if runs_fb is not None:
+            fb_r = min(size / 2 - 5.0, max(radius, radius + 40.0))
+            ln = _pick_line(t, runs_fb, line_key, x, y, fb_r, fb_style, rs, hint_rc, prefer, tries)
+    return ln
+
+
+def spot_lines(reader: HeightReader, x: float, y: float, line_key: str, radius: float,
+               hint: tuple[float, float] | None = None, tries: int = 30, ground: Ground | None = None) -> list[dict]:
+    """Up to 3 v2 lines for a spot (technical, flowy, beginner), sorted best first with identical move-kind
+    sequences deduplicated, reading and analysing the tile once."""
+    from . import features, lines
+
+    size = 300
+    x0, y0 = int(round(x - size / 2)), int(round(y - size / 2))
+    t = reader.tile(x0, y0, size, features.MARGIN)
+    _, _, _, runs = features.analyse(t, size=size, want_lines=True)
+    style = lines.FREESTYLE if line_key == "line5" else lines.WHOOP
+    hint_rc = None if hint is None else (t.y1 - hint[1] - 0.5, hint[0] - t.x0 - 0.5)
+    prefer = ground.public(t.x0, t.y1, t.ohm.shape) if ground is not None else None
+    out = _pick_styles(t, runs, line_key, x, y, radius, style, hint_rc, prefer, tries)
+    if not out:
+        runs_fb, fb_style = _fallback_runs(t, runs, line_key, style)
+        if runs_fb is not None:
+            fb_r = min(size / 2 - 5.0, max(radius, radius + 40.0))
+            out = _pick_styles(t, runs_fb, line_key, x, y, fb_r, fb_style, hint_rc, prefer, tries)
+    if not out:  # last resort: a one-move line beats none
+        out = _pick_styles(t, runs, line_key, x, y, radius, style, hint_rc, prefer, tries, single=True)
+    return out
 
 
 def ground_1m(dtm: np.ndarray, region: Region, t) -> np.ndarray:
@@ -781,10 +1050,14 @@ def spot_model(region: Region, r: int, c: int, profile_key: str, path: Path) -> 
     pm = write_preview(reader, dtm, region, x, y, tmp)
     _flush_pngs()
     tmp.replace(path)
-    line = None
+    line, lines_out = None, []
     if profile_key in LINE_KEYS:
-        line = spot_line(reader, x, y, LINE_KEYS[profile_key], (scoring.PROFILES[profile_key].radius_cells + 0.5) * CELL)
-    return {"preview": {**pm, "center": [round(lon, 6), round(lat, 6)], "bng": [x, y]}, "line": line}
+        lines_out = spot_lines(reader, x, y, LINE_KEYS[profile_key], (scoring.PROFILES[profile_key].radius_cells + 0.5) * CELL)
+        line = lines_out[0] if lines_out else None
+    out = {"preview": {**pm, "center": [round(lon, 6), round(lat, 6)], "bng": [x, y]}, "line": line}
+    if lines_out:
+        out["lines"] = lines_out
+    return out
 
 
 HARD_CLS = 7  # preview class for hard non-building objects (heights.Tile.other)...
@@ -1249,10 +1522,7 @@ def write_all(region: Region, cells: dict, results: dict, meta: dict, seeds: lis
             if gap_tree is not None:
                 idx = gap_tree.query(Point(x, y).buffer(radius))
                 sub = gaps.iloc[idx].sort_values("flank_h_m", ascending=False).head(30)
-                for _, gq in sub.iterrows():
-                    glon, glat = bng_to_lonlat(gq.x, gq.y)
-                    near_gaps.append([round(glon, 6), round(glat, 6), round(gq.width_m, 1), round(gq.flank_h_m, 1),
-                                      round(gq.x - x, 1), round(gq.y - y, 1)])
+                near_gaps = _format_gaps(sub, x, y)
             if lone_tree is not None:
                 idx = lone_tree.query(Point(x, y).buffer(radius))
                 sub = lone.iloc[idx].sort_values("height_m", ascending=False).head(15)
@@ -1268,14 +1538,15 @@ def write_all(region: Region, cells: dict, results: dict, meta: dict, seeds: lis
                     done_previews[(r, c)] = pm
                 preview = {"file": f"previews/{spot_id}.png", **done_previews[(r, c)],
                            "center": [round(lon, 6), round(lat, 6)], "bng": [x, y]}
-            line = None
+            line, lines_out = None, []
             line_key = LINE_KEYS.get(key)
             if line_key and rank <= previews:
-                line = spot_line(reader, x, y, line_key, (R + 0.5) * CELL, (tx, ty), ground=ground)
+                lines_out = spot_lines(reader, x, y, line_key, (R + 0.5) * CELL, (tx, ty), ground=ground)
+                line = lines_out[0] if lines_out else None
             shot = spot_shot(reader, namer, x, y, (tx, ty), ground, dtm) if key == "cine5" and rank <= previews else None
             # Where to stand: with a run or a shot, where the leg in to it is clear too; without one, at least
             # out of gardens, car parks and roads.
-            tk = line.pop("takeoff_xy") if line else shot.pop("takeoff_xy") if shot else None
+            tk = line["takeoff_xy"] if line else shot.pop("takeoff_xy") if shot else None
             if tk is None:
                 tk = snap_takeoff(reader, tx, ty, whoop=key == "cine85", ground=ground)
             tx, ty = round(tk[0]), round(tk[1])
@@ -1336,7 +1607,8 @@ def write_all(region: Region, cells: dict, results: dict, meta: dict, seeds: lis
                 "takeoff": {"lon": round(tlon, 6), "lat": round(tlat, 6), "dx": tx - x, "dy": ty - y,
                             "path_m": int(cells["dist_path"][best]), "parking_m": int(cells["dist_parking"][best]),
                             "on": on, "on_name": on_name},
-                "gaps_list": near_gaps, "lone_list": near_lone, "preview": preview, "line": line, "shot": shot,
+                "gaps_list": near_gaps, "lone_list": near_lone, "preview": preview, "line": line,
+                "lines": lines_out or None, "shot": shot,
                 "links": {
                     "satellite": f"https://www.google.com/maps/@{lat:.6f},{lon:.6f},250m/data=!3m1!1e3",
                     "streetview": f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={lat:.6f},{lon:.6f}",

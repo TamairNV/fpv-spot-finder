@@ -714,7 +714,9 @@ def test_a_woods_edge_is_skimmed_from_the_field():
         off = np.maximum.reduce([300 - r, r - 699, 200 - c, c - 499])[~ride]  # metres out from the wood
         assert (off >= lane.near - 1).all() and (off <= lane.far + 1).all() and (on[:, 3] == 1.0).all()
         assert not (ride & (c >= 210) & (c < 490)).any()  # not along the ride, past its mouths: no room there
-        assert runs[name][1].max() > 2  # and they chain into a run along the edge
+        # Skims no longer chain along a single edge (at most 1 skim per edge component, never two in a row).
+        assert runs[name][1].max() > 0
+        assert all(sum(nodes[j, 2] == lines.SKIM for j in p) <= lines.MAX_SKIMS for p in runs[name][2])
 
 
 def test_the_whoop_skims_a_buildings_side_and_the_5_inch_keeps_off():
@@ -734,7 +736,8 @@ def test_the_whoop_skims_a_buildings_side_and_the_5_inch_keeps_off():
     r, c = on[:, 0], on[:, 1]
     off = np.maximum.reduce([450 - r, r - 549, 300 - c, c - 699])
     assert (off >= lines.WALLS.near - 1).all() and (off <= lines.WALLS.far + 1).all()
-    assert runs["linew"][1].max() > 2
+    # One building is a single edge component: it gives skim candidates without chaining into a skim-only run.
+    assert runs["linew"][1].max() > 0 and max(len(p) for p in runs["linew"][2]) == 1
     assert not (runs["line5"][0][:, 2] == lines.SKIM).any()  # 800 g keeps 12 m off buildings
 
 
