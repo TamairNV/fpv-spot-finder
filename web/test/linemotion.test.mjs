@@ -1,9 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { damp, quadAttitude } from '../src/linemotion.js';
+import {
+  damp,
+  quadAttitude,
+  CAM_MODES,
+  validCamMode,
+  nextCamMode,
+  fpvCameraBasis,
+  autoSlowFactor,
+  occluderFadeStep,
+} from '../src/linemotion.js';
 
 const finite = (v) => [v.x, v.y, v.z].every(Number.isFinite);
 const len = (v) => Math.hypot(v.x, v.y, v.z);
+const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
 
 test('damp converges and is frame-rate independent', () => {
   assert.equal(damp(0, 1, 5, 0), 0);
@@ -46,4 +56,79 @@ test('cruising at constant speed pitches forward against drag', () => {
   assert.ok(tilt > 33 && tilt < 45, `tilt ${tilt}`);
   // no drag argument keeps the old behaviour (level at constant speed)
   assert.ok(Math.abs(quadAttitude({ x: 0, y: 0, z: 15 }, { x: 0, y: 0, z: 0 }).up.y - 1) < 1e-9);
+});
+
+test('camera mode cycling and validation', () => {
+  assert.deepEqual(CAM_MODES, ['chase', 'fpv', 'pilot', 'side', 'top']);
+  assert.equal(validCamMode('fpv'), 'fpv');
+  assert.equal(validCamMode('"pilot"'), 'pilot');
+  assert.equal(validCamMode('bogus'), 'chase');
+  assert.equal(validCamMode(null), 'chase');
+  assert.equal(nextCamMode('chase'), 'fpv');
+  assert.equal(nextCamMode('fpv'), 'pilot');
+  assert.equal(nextCamMode('pilot'), 'side');
+  assert.equal(nextCamMode('side'), 'top');
+  assert.equal(nextCamMode('top'), 'chase');
+});
+
+test('fpvCameraBasis applies 25 deg uptilt and forms an orthonormal right-handed basis', () => {
+  const { right, up, back, look } = fpvCameraBasis({ x: 0, y: 0, z: 1 }, { x: 0, y: 1, z: 0 }, 25);
+  assert.ok(Math.abs(len(right) - 1) < 1e-9);
+  assert.ok(Math.abs(len(up) - 1) < 1e-9);
+  assert.ok(Math.abs(len(back) - 1) < 1e-9);
+  assert.ok(Math.abs(dot(right, up)) < 1e-9);
+  assert.ok(Math.abs(dot(right, back)) < 1e-9);
+  assert.ok(Math.abs(dot(up, back)) < 1e-9);
+  // Look direction tilted 25 deg upward from +Z toward +Y
+  const pitchDeg = (Math.asin(look.y) * 180) / Math.PI;
+  assert.ok(Math.abs(pitchDeg - 25) < 1e-6, `got pitch ${pitchDeg}`);
+  // Determinant of [right, up, back] must be +1 (right-handed, no reflection)
+  const cross = {
+    x: right.y * up.z - right.z * up.y,
+    y: right.z * up.x - right.x * up.z,
+    z: right.x * up.y - right.y * up.x,
+  };
+  assert.ok(Math.abs(dot(cross, back) - 1) < 1e-9);
+});
+
+test('fpvCameraBasis level mode keeps horizon flat with zero roll or pitch wobble', () => {
+  // Quad strongly banked and nose-down during a diving turn
+  const { right, up, back, look } = fpvCameraBasis(
+    { x: 0.6, y: -0.5, z: 0.62 },
+    { x: -0.5, y: 0.7, z: 0.5 },
+    25,
+    true,
+  );
+  assert.deepEqual(up, { x: 0, y: 1, z: 0 });
+  assert.equal(look.y, 0);
+  assert.equal(right.y, 0);
+  assert.ok(Math.abs(len(look) - 1) < 1e-9);
+  assert.ok(Math.abs(dot(right, look)) < 1e-9);
+  const cross = {
+    x: right.y * up.z - right.z * up.y,
+    y: right.z * up.x - right.x * up.z,
+    z: right.x * up.y - right.y * up.x,
+  };
+  assert.ok(Math.abs(dot(cross, back) - 1) < 1e-9);
+});
+
+test('autoSlowFactor slows to 0.5x within 8 m and eases smoothly back to 1x', () => {
+  assert.equal(autoSlowFactor(0), 0.5);
+  assert.equal(autoSlowFactor(8), 0.5);
+  const mid = autoSlowFactor(9.5);
+  assert.ok(mid > 0.7 && mid < 0.8, `midpoint smoothstep: ${mid}`);
+  assert.equal(autoSlowFactor(11), 1);
+  assert.equal(autoSlowFactor(50), 1);
+  assert.equal(autoSlowFactor(Infinity), 1);
+});
+
+test('occluderFadeStep fades to 0.25 when hit and recovers to 1.0 over 0.4 s', () => {
+  let a = 1;
+  for (let i = 0; i < 20; i++) a = occluderFadeStep(a, true, 0.016);
+  assert.equal(a, 0.25);
+  // Halfway through 0.4 s recovery (0.2 s) -> halfway from 0.25 to 1.0 (= 0.625)
+  const half = occluderFadeStep(0.25, false, 0.2);
+  assert.ok(Math.abs(half - 0.625) < 1e-9);
+  const full = occluderFadeStep(0.25, false, 0.4);
+  assert.equal(full, 1);
 });

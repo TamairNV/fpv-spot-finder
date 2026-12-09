@@ -521,15 +521,24 @@ class DB:
     def add_spot_flag(self, region: str, drone: str, spot: str, flag: str, note: str, ip_hash: str, pid: int | None) -> None:
         now = time.time()
         cutoff = now - 7 * 86400
+        clean_note = note[:240]
 
         def go(c):
-            c.execute(
-                "DELETE FROM spot_flags WHERE region = ? AND drone = ? AND spot = ? AND ip_hash = ? AND created > ?",
-                (region, drone, spot, ip_hash, cutoff),
-            )
+            if flag == "gap":
+                key_prefix = clean_note.rsplit(" ", 1)[0] if " " in clean_note else clean_note
+                esc = key_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                c.execute(
+                    "DELETE FROM spot_flags WHERE region = ? AND drone = ? AND spot = ? AND flag = 'gap' AND ip_hash = ? AND created > ? AND (note = ? OR note LIKE ? ESCAPE '\\')",
+                    (region, drone, spot, ip_hash, cutoff, clean_note, esc + " %"),
+                )
+            else:
+                c.execute(
+                    "DELETE FROM spot_flags WHERE region = ? AND drone = ? AND spot = ? AND flag != 'gap' AND ip_hash = ? AND created > ?",
+                    (region, drone, spot, ip_hash, cutoff),
+                )
             c.execute(
                 "INSERT INTO spot_flags (region, drone, spot, flag, note, ip_hash, profile_id, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (region, drone, spot, flag, note[:240], ip_hash, pid, now),
+                (region, drone, spot, flag, clean_note, ip_hash, pid, now),
             )
 
         self.write(go)
@@ -545,7 +554,7 @@ class DB:
         for r in rows:
             if r["flag"] in counts:
                 counts[r["flag"]] += 1
-            if r["note"] and len(recent) < 5:
+            if r["flag"] != "gap" and r["note"] and len(recent) < 5:
                 recent.append({"flag": r["flag"], "note": r["note"], "t": int(r["created"] * 1000)})
         return {"counts": counts, "total": sum(counts.values()), "recent": recent}
 

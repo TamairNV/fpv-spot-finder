@@ -427,7 +427,7 @@ def update_username(body: UsernameBody, pid: int = Depends(profile)):
 
 # ---------------------------------------------------------------- ground-truth flags & feedback
 
-VALID_FLAGS = {"clear", "nodrones", "fenced", "busy"}
+VALID_FLAGS = {"clear", "nodrones", "fenced", "busy", "gap"}
 _flags_rate: dict[str, list[float]] = defaultdict(list)
 _feedback_rate: dict[str, list[float]] = defaultdict(list)
 

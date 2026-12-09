@@ -10,6 +10,7 @@ export const SVG_PATHS = {
   close: '<path d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7 4.3 4.3l6.3 6.3 6.3-6.3z"/>',
   expand: '<path d="M15 3h6v6h-2V5h-4V3ZM9 3v2H5v4H3V3h6Zm6 18v-2h4v-4h2v6h-6ZM3 15h2v4h4v2H3v-6Z"/>',
   play: '<path d="M8 5v14l11-7-11-7Z"/>',
+  pause: '<path d="M6 5h4v14H6V5Zm8 0h4v14h-4V5Z"/>',
   stop: '<path d="M6 6h12v12H6z"/>',
   record: '<circle cx="12" cy="12" r="7"/>',
   fly: '<path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5Z"/>',

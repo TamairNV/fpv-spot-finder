@@ -12,8 +12,20 @@ import { el, SANDBOXED } from './util.js';
 import { svgMarkup } from './icons.js';
 import { loadSatelliteTexture } from './sat3d.js';
 import { SignalPlanner, ZONE_HEX } from './signal3d.js';
-import { damp, dampFactor, quadAttitude } from './linemotion.js';
+import {
+  damp,
+  dampFactor,
+  quadAttitude,
+  CAM_META,
+  validCamMode,
+  nextCamMode,
+  fpvCameraBasis,
+  autoSlowFactor,
+  occluderFadeStep,
+} from './linemotion.js';
+import { clampLinePoints, sampleCurveAtStep } from './lineclamp.js';
 import { waterLevels, waterGeometry } from './water3d.js';
+import { sendSpotFlag, hasServer } from './server.js';
 
 const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
@@ -38,6 +50,10 @@ const LINE_SPEED = { freestyle5: 15, cine5: 11, cine85: 6 };
 // quadratic drag per drone: sets how far it leans forward at cruise (~39° / ~35° / ~29°)
 const LINE_DRAG = { freestyle5: 0.035, cine5: 0.045, cine85: 0.15 };
 const CLEAR_RING = [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, 3], [3, -3], [-3, -3]];
+const CAM_KEY = 'fpvspots:linecam';
+const PLAY_RATES = [0.5, 1, 2];
+const OCC_MAX_GHOST = 32;
+const OCC_MAX_FADES = OCC_MAX_GHOST * 4;
 const COARSE = matchMedia('(pointer: coarse)');
 const PIXEL_CACHE_MAX = 6;
 const pixelCache = new Map();
@@ -166,10 +182,68 @@ export class Preview3D {
     this.sat = null;
     this.satMode = false;
     this.movingPad = false;
+    this.camMode = this.loadCamMode();
+    this.occluders = [];
+    this.occMeshes = [];
+    this.losMeshes = [];
+    this.crownGroupIdx = -1;
+    this.lobeGroupIdx = -1;
+    this.lobeToCrown = null;
+    this._occRay = new THREE.Raycaster();
+    this._occDir = new THREE.Vector3();
+    this._occHits = [];
+    this._occMat = new THREE.Matrix4();
+    this._occCol = new THREE.Color();
+    this._occGroupByMesh = new Map();
+    this._fadePool = Array.from({ length: OCC_MAX_FADES }, () => ({ gIdx: -1, id: -1, alpha: 1, seen: false }));
+    this._fadeCount = 0;
+    this._groupFades = new Int32Array(8);
+    this._ghostSlots = new Int32Array(8);
+    this._alphaDirty = new Uint8Array(8);
+    this._pickRay = new THREE.Raycaster();
+    this._pickNdc = new THREE.Vector2();
+    this._tapDown = null;
+    this.gapPop = null;
+    this.gapPopTimer = null;
     this.date = new Date();
     this.build();
     // opening a spot lands straight in the full-screen Explore view; Close returns to the spot's details
     if (explore) this.toggleFull(true);
+  }
+
+  loadCamMode() {
+    try {
+      return validCamMode(localStorage.getItem(CAM_KEY));
+    } catch {
+      return 'chase';
+    }
+  }
+
+  setCamMode(mode) {
+    this.closeGapPop();
+    const next = validCamMode(mode);
+    this.camMode = next;
+    try { localStorage.setItem(CAM_KEY, next); } catch { /* private mode */ }
+    if (this.camBtn) {
+      this.camBtn.innerHTML = `${svgMarkup('camera')}<span>${CAM_META[next].label}</span>`;
+      this.camBtn.setAttribute('aria-label', `Camera: ${CAM_META[next].label} (press C to switch)`);
+    }
+    if (this.play && !this.shotLook) {
+      this.camera.fov = CAM_META[next].fov;
+      this.camera.updateProjectionMatrix();
+      const showLine = next !== 'fpv';
+      if (this.quad) this.quad.visible = showLine;
+      if (this.tube) this.tube.visible = showLine;
+      if (this.poleMesh) this.poleMesh.visible = showLine;
+      if (!showLine) this.resetOccluders();
+      if (this.losRing && next !== 'pilot') this.losRing.visible = false;
+      this.play.camInit = true;
+      this.play.step?.(0, true);
+    }
+  }
+
+  cycleCamMode() {
+    this.setCamMode(nextCamMode(this.camMode));
   }
 
   build() {
@@ -191,14 +265,25 @@ export class Preview3D {
     if (COARSE.matches) this.stage.append(el('button', { class: 'p3d-tap', 'aria-label': 'Explore in 3D', onclick: () => this.toggleFull(true) }));
     this.wrap.append(this.stage, close);
     this.host.append(this.wrap);
-    this.onEsc = (e) => {
-      if (e.key !== 'Escape') return;
-      if (this.movingPad) return this.toggleMovePad(false);
-      if (this.planner?.placing) return this.planner.setPlacing(false);
-      if (this.play) this.stopLine();
-      else if (this.wrap.classList.contains('full')) this.toggleFull(false);
+    this.onKey = (e) => {
+      if (e.key === 'Escape') {
+        if (this.gapPop) return this.closeGapPop();
+        if (this.movingPad) return this.toggleMovePad(false);
+        if (this.planner?.placing) return this.planner.setPlacing(false);
+        if (this.play) this.stopLine();
+        else if (this.wrap.classList.contains('full')) this.toggleFull(false);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey || e.target?.closest?.('input, select, textarea')) return;
+      if (this.play && !this.shotLook && (e.key === 'c' || e.key === 'C')) {
+        e.preventDefault();
+        this.cycleCamMode();
+      } else if (this.play && e.key === ' ') {
+        e.preventDefault();
+        this.togglePlayPause();
+      }
     };
-    window.addEventListener('keydown', this.onEsc);
+    window.addEventListener('keydown', this.onKey);
   }
 
   applyMode() {
@@ -327,6 +412,7 @@ export class Preview3D {
     this.controls.maxDistance = 900;
     this.controls.enableDamping = true;
     this.controls.addEventListener('change', () => this.render());
+    this.controls.addEventListener('start', () => this.closeGapPop());
     this.applyMode();
     this.sun = new THREE.DirectionalLight(0xffffff, 2.6);
     this.sun.castShadow = true;
@@ -617,6 +703,8 @@ export class Preview3D {
       inst.castShadow = cells.length <= 1500;
       inst.receiveShadow = true;
       this.scene.add(inst);
+      this.bushInst = inst;
+      this.setupOccluder(inst);
     }
 
     // Architectural buildings, viaduct decks & miscellaneous structures
@@ -641,6 +729,8 @@ export class Preview3D {
       inst.castShadow = boxCells.length <= 2500;
       inst.receiveShadow = true;
       this.scene.add(inst);
+      this.boxInst = inst;
+      this.setupOccluder(inst);
     }
 
     // Stylized multi-tiered organic trees (peaks first, then stride fill up to MAX_TREES)
@@ -671,7 +761,8 @@ export class Preview3D {
       const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCells.length);
       // a second, smaller lobe on bigger trees so canopies read as foliage, not single balls
       const bigTrees = treeCells.filter((k) => this.h[k] >= 7).length;
-      const lobes = bigTrees ? new THREE.InstancedMesh(crownGeo, crownMat, bigTrees) : null;
+      const lobes = bigTrees ? new THREE.InstancedMesh(crownGeo.clone(), crownMat, bigTrees) : null;
+      this.lobeToCrown = bigTrees ? new Int32Array(bigTrees) : null;
       let lobeIdx = 0;
 
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
@@ -703,6 +794,7 @@ export class Preview3D {
         let lobe = -1;
         if (lobes && h >= 7) {
           lobe = lobeIdx++;
+          this.lobeToCrown[lobe] = idx;
           const a = yaw * 2.3, off = rad * 0.5;
           eul.set(0, yaw + 1.1, 0);
           q.setFromEuler(eul);
@@ -715,14 +807,211 @@ export class Preview3D {
         this.treeData.push({ u: j / Math.max(1, n - 1), v: 1 - i / Math.max(1, n - 1), baseCol, lobe });
       });
       trunks.castShadow = trunks.receiveShadow = false;
+      trunks.geometry.computeBoundingSphere();
+      trunks.computeBoundingSphere();
       crowns.castShadow = crowns.receiveShadow = true;
       this.scene.add(trunks, crowns);
+      this.trunkInst = trunks;
       this.crownInst = crowns;
+      this.crownGroupIdx = this.setupOccluder(crowns);
       if (lobes) {
         lobes.castShadow = lobes.receiveShadow = true;
         this.scene.add(lobes);
         this.lobeInst = lobes;
+        this.lobeGroupIdx = this.setupOccluder(lobes);
       }
+    }
+    this.losMeshes = [this.terrainMesh, this.trunkInst, ...this.occMeshes].filter(Boolean);
+  }
+
+  // Per-instance see-through fading for InstancedMeshes without breaking opaque depth sorting:
+  // opaque instances keep normal depthWrite; any instance currently fading (<0.995) discards in the
+  // opaque pass and is drawn in a small companion transparent ghost InstancedMesh at its eased alpha.
+  setupOccluder(inst) {
+    inst.geometry.computeBoundingSphere();
+    inst.computeBoundingSphere();
+    const ghostGeo = inst.geometry.clone();
+    const alphas = new Float32Array(inst.count).fill(1);
+    const alphaAttr = new THREE.InstancedBufferAttribute(alphas, 1);
+    inst.geometry.setAttribute('aAlpha', alphaAttr);
+
+    if (!inst.material.userData._occOpaque) {
+      inst.material.userData._occOpaque = true;
+      inst.material.customProgramCacheKey = () => 'spotter-occ-opaque';
+      inst.material.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vOccAlpha;')
+          .replace('#include <project_vertex>', '#include <project_vertex>\nvOccAlpha = aAlpha;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying float vOccAlpha;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\nif (vOccAlpha < 0.995) discard;');
+      };
+    }
+
+    const ghostAlphas = new Float32Array(OCC_MAX_GHOST).fill(1);
+    const ghostAlphaAttr = new THREE.InstancedBufferAttribute(ghostAlphas, 1);
+    ghostGeo.setAttribute('aAlpha', ghostAlphaAttr);
+    const ghostMat = inst.material.clone();
+    ghostMat.transparent = true;
+    ghostMat.depthWrite = false;
+    ghostMat.opacity = 1;
+    ghostMat.userData = {};
+    ghostMat.customProgramCacheKey = () => 'spotter-occ-ghost';
+    ghostMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vOccAlpha;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvOccAlpha = aAlpha;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vOccAlpha;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vOccAlpha;');
+    };
+    const ghost = new THREE.InstancedMesh(ghostGeo, ghostMat, OCC_MAX_GHOST);
+    ghost.setMatrixAt(0, this._occMat.identity());
+    ghost.setColorAt(0, this._occCol.setHex(0xffffff));
+    ghost.count = 0;
+    ghost.visible = false;
+    ghost.frustumCulled = false;
+    ghost.renderOrder = 2;
+    this.scene.add(ghost);
+
+    const gIdx = this.occluders.length;
+    this.occluders.push({ inst, alphas, alphaAttr, ghost, ghostAlphas, ghostAlphaAttr, maxGhost: OCC_MAX_GHOST });
+    this.occMeshes.push(inst);
+    this._occGroupByMesh.set(inst, gIdx);
+    return gIdx;
+  }
+
+  _markOccluderHit(gIdx, id) {
+    for (let k = 0; k < this._fadeCount; k++) {
+      const e = this._fadePool[k];
+      if (e.gIdx === gIdx && e.id === id) {
+        e.seen = true;
+        return;
+      }
+    }
+    const grp = this.occluders[gIdx];
+    if (!grp || this._groupFades[gIdx] >= grp.maxGhost || this._fadeCount >= OCC_MAX_FADES) return;
+    const e = this._fadePool[this._fadeCount++];
+    this._groupFades[gIdx]++;
+    e.gIdx = gIdx;
+    e.id = id;
+    e.alpha = 1;
+    e.seen = true;
+  }
+
+  // Single ray camera -> quad: fades hit crowns/bushes/buildings to ~25% opacity (easing back over ~0.4 s)
+  // and returns whether line of sight was blocked (including terrain/trunks when checkLos is true).
+  updateOccluders(camPos, quadPos, dt, checkLos = false) {
+    this._occDir.subVectors(quadPos, camPos);
+    const dist = this._occDir.length();
+    for (let k = 0; k < this._fadeCount; k++) this._fadePool[k].seen = false;
+
+    let losBlocked = false;
+    const targets = checkLos ? this.losMeshes : this.occMeshes;
+    const rayNear = this.camera?.near ?? 0.05;
+    const rayFar = dist - 0.6;
+    if (rayFar > rayNear && targets.length) {
+      this._occDir.divideScalar(dist);
+      this._occRay.set(camPos, this._occDir);
+      this._occRay.near = rayNear;
+      this._occRay.far = rayFar;
+      this._occHits.length = 0;
+      this._occRay.intersectObjects(targets, false, this._occHits);
+      for (let i = 0; i < this._occHits.length; i++) {
+        const hit = this._occHits[i];
+        losBlocked = true;
+        const gIdx = this._occGroupByMesh.get(hit.object);
+        if (gIdx !== undefined && hit.instanceId !== undefined) {
+          this._markOccluderHit(gIdx, hit.instanceId);
+          if (hit.object === this.crownInst && this.lobeGroupIdx >= 0) {
+            const lobe = this.treeData?.[hit.instanceId]?.lobe ?? -1;
+            if (lobe >= 0) this._markOccluderHit(this.lobeGroupIdx, lobe);
+          } else if (hit.object === this.lobeInst && this.crownGroupIdx >= 0) {
+            const crown = this.lobeToCrown?.[hit.instanceId] ?? -1;
+            if (crown >= 0) this._markOccluderHit(this.crownGroupIdx, crown);
+          }
+        }
+      }
+    }
+
+    if (this._fadeCount === 0) return losBlocked;
+
+    const gCount = this.occluders.length;
+    for (let g = 0; g < gCount; g++) {
+      this._ghostSlots[g] = 0;
+      this._alphaDirty[g] = 0;
+    }
+
+    let k = 0;
+    while (k < this._fadeCount) {
+      const e = this._fadePool[k];
+      const grp = this.occluders[e.gIdx];
+      e.alpha = occluderFadeStep(e.alpha, e.seen, dt);
+      if (!e.seen && e.alpha >= 0.995) {
+        if (grp.alphas[e.id] < 0.995) {
+          grp.alphas[e.id] = 1;
+          this._alphaDirty[e.gIdx] = 1;
+        }
+        this._groupFades[e.gIdx]--;
+        const lastIdx = --this._fadeCount;
+        if (k < lastIdx) {
+          const tail = this._fadePool[lastIdx];
+          this._fadePool[lastIdx] = e;
+          this._fadePool[k] = tail;
+        }
+        continue;
+      }
+      const slot = this._ghostSlots[e.gIdx];
+      if (e.alpha < 0.995 && slot < grp.maxGhost) {
+        if (grp.alphas[e.id] >= 0.995) {
+          grp.alphas[e.id] = 0;
+          this._alphaDirty[e.gIdx] = 1;
+        }
+        this._ghostSlots[e.gIdx] = slot + 1;
+        grp.inst.getMatrixAt(e.id, this._occMat);
+        grp.ghost.setMatrixAt(slot, this._occMat);
+        if (grp.inst.instanceColor) grp.inst.getColorAt(e.id, this._occCol);
+        else this._occCol.setHex(0xffffff);
+        grp.ghost.setColorAt(slot, this._occCol);
+        grp.ghostAlphas[slot] = e.alpha;
+      } else if (grp.alphas[e.id] < 0.995) {
+        grp.alphas[e.id] = 1;
+        this._alphaDirty[e.gIdx] = 1;
+      }
+      k++;
+    }
+
+    for (let g = 0; g < gCount; g++) {
+      const grp = this.occluders[g];
+      if (this._alphaDirty[g]) grp.alphaAttr.needsUpdate = true;
+      const slot = this._ghostSlots[g];
+      if (slot > 0) {
+        grp.ghost.count = slot;
+        grp.ghost.visible = true;
+        grp.ghost.instanceMatrix.needsUpdate = true;
+        if (grp.ghost.instanceColor) grp.ghost.instanceColor.needsUpdate = true;
+        grp.ghostAlphaAttr.needsUpdate = true;
+      } else if (grp.ghost.visible) {
+        grp.ghost.count = 0;
+        grp.ghost.visible = false;
+      }
+    }
+    return losBlocked;
+  }
+
+  resetOccluders() {
+    if (!this.occluders?.length) return;
+    for (let k = 0; k < this._fadeCount; k++) {
+      const e = this._fadePool[k];
+      const grp = this.occluders[e.gIdx];
+      if (grp) grp.alphas[e.id] = 1;
+    }
+    this._fadeCount = 0;
+    this._groupFades.fill(0);
+    for (const grp of this.occluders) {
+      grp.alphaAttr.needsUpdate = true;
+      grp.ghost.count = 0;
+      grp.ghost.visible = false;
     }
   }
 
@@ -765,6 +1054,7 @@ export class Preview3D {
       look.copy(g.centre).add(tan);
       g.ring.lookAt(look);
       g.halo.lookAt(look);
+      if (g.hit) g.hit.lookAt(look);
       g.normal.copy(tan);
     }
   }
@@ -772,11 +1062,14 @@ export class Preview3D {
   buildMarkers() {
     const grp = (this.markers = new THREE.Group());
     this.gates = [];
+    this.gateHits = [];
     this.gateRingGeo = new THREE.TorusGeometry(1, 0.06, 6, 24);
     this.gateHaloGeo = new THREE.TorusGeometry(1, 0.12, 6, 24);
+    this.gateHitGeo = new THREE.CircleGeometry(1.15, 16);
     this.gateMats = {
       core: new THREE.MeshBasicMaterial({ color: 0xff3b7f, transparent: true, opacity: 0.95 }),
       halo: new THREE.MeshBasicMaterial({ color: 0xff3b7f, transparent: true, opacity: 0.25 }),
+      hit: new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }),
     };
     for (const g of this.spot.gaps_list || []) {
       const [, , width, flank, dx, dy] = g;
@@ -786,16 +1079,25 @@ export class Preview3D {
       const y = this.groundAt(x, z) + Math.min(Math.max(r + 0.6, 1.6), Math.max(flank - r, 1.6));
       const ring = new THREE.Mesh(this.gateRingGeo, this.gateMats.core);
       const halo = new THREE.Mesh(this.gateHaloGeo, this.gateMats.halo);
+      const hit = new THREE.Mesh(this.gateHitGeo, this.gateMats.hit);
       ring.scale.setScalar(r);
       halo.scale.setScalar(r + 0.22);
+      hit.scale.setScalar(r);
       const axis = this.gapAxis(x, z, width);
       ring.position.set(x, y, z);
       halo.position.set(x, y, z);
-      ring.rotation.y = halo.rotation.y = -axis + Math.PI / 2;
-      grp.add(ring, halo);
+      hit.position.set(x, y, z);
+      ring.rotation.y = halo.rotation.y = hit.rotation.y = -axis + Math.PI / 2;
+      grp.add(ring, halo, hit);
       const normal = new THREE.Vector3(0, 0, 1).applyEuler(ring.rotation);
-      this.gates.push({ ring, halo, centre: ring.position.clone(), normal, r });
+      const gate = { ring, halo, hit, centre: ring.position.clone(), normal, r, dx, dy, width };
+      hit.userData.gate = gate;
+      ring.userData.gate = gate;
+      halo.userData.gate = gate;
+      this.gates.push(gate);
+      this.gateHits.push(hit, ring, halo);
     }
+    if (this.gateHits.length) this.wireGatePicker();
     const yellow = new THREE.LineBasicMaterial({ color: 0xffb800 });
     const unitPts = [];
     for (let a = 0; a <= 36; a++) unitPts.push(new THREE.Vector3(Math.cos((a / 36) * 2 * Math.PI), 0, Math.sin((a / 36) * 2 * Math.PI)));
@@ -848,6 +1150,134 @@ export class Preview3D {
     this.padMesh.position.set(x, g + 0.08, z);
     this.poleMesh.position.set(x, g + 6, z);
     this.takeoff = new THREE.Vector3(x, g + 0.3, z);
+  }
+
+  // ---------- "Real gap?" click-to-flag popover on hoop/gate meshes
+
+  wireGatePicker() {
+    if (this.onGateDown || !this.canvas) return;
+    this.onGateDown = (e) => {
+      if (e.button > 0) return;
+      this._tapDown = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+    };
+    this.onGateUp = (e) => {
+      const down = this._tapDown;
+      if (!down || e.pointerId !== down.id) return;
+      this._tapDown = null;
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 8 || performance.now() - down.t >= 450) return;
+      if (this.movingPad || this.planner?.placing || this.planner?.drag) return;
+      if (this.play && !this.play.paused) {
+        this.closeGapPop();
+        return;
+      }
+      if (!this.gateHits?.length) {
+        this.closeGapPop();
+        return;
+      }
+      const rect = this.canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      this._pickNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      this._pickRay.setFromCamera(this._pickNdc, this.camera);
+      const hit = this._pickRay.intersectObjects(this.gateHits, false)[0];
+      if (!hit?.object?.userData?.gate) {
+        this.closeGapPop();
+        return;
+      }
+      if (this.terrainMesh) {
+        const terr = this._pickRay.intersectObject(this.terrainMesh, false)[0];
+        if (terr && terr.distance + 0.6 < hit.distance) {
+          this.closeGapPop();
+          return;
+        }
+      }
+      this.openGapPop(hit.object.userData.gate, e.clientX, e.clientY);
+    };
+    this.canvas.addEventListener('pointerdown', this.onGateDown);
+    this.canvas.addEventListener('pointerup', this.onGateUp);
+  }
+
+  openGapPop(gate, clientX, clientY) {
+    this.closeGapPop();
+    const pop = el('div', { class: 'p3d-gap-pop', role: 'dialog', 'aria-label': 'Is this gap real?' });
+    const stop = (e) => e.stopPropagation();
+    pop.addEventListener('pointerdown', stop);
+    pop.addEventListener('pointerup', stop);
+    pop.addEventListener('click', stop);
+
+    const q = el('span', { class: 'p3d-gap-q' }, 'Is this gap real?');
+    const yesBtn = el('button', {
+      type: 'button',
+      class: `p3d-gap-btn${gate.voted === 'yes' ? ' on' : ''}`,
+      'aria-label': 'Yes, real gap',
+      onclick: () => vote(true),
+    }, '👍');
+    const noBtn = el('button', {
+      type: 'button',
+      class: `p3d-gap-btn${gate.voted === 'no' ? ' on' : ''}`,
+      'aria-label': 'No, not a real gap',
+      onclick: () => vote(false),
+    }, '👎');
+    const xBtn = el('button', {
+      type: 'button',
+      class: 'p3d-gap-x',
+      'aria-label': 'Close',
+      html: svgMarkup('close'),
+      onclick: () => this.closeGapPop(),
+    });
+    pop.append(q, yesBtn, noBtn, xBtn);
+
+    const vote = async (real) => {
+      gate.voted = real ? 'yes' : 'no';
+      yesBtn.disabled = noBtn.disabled = true;
+      yesBtn.classList.toggle('on', real);
+      noBtn.classList.toggle('on', !real);
+      const dx = Math.round(gate.dx * 10) / 10;
+      const dy = Math.round(gate.dy * 10) / 10;
+      const note = `gap dx=${dx} dy=${dy} real=${gate.voted}`;
+      q.textContent = 'Saving…';
+      let saved = false;
+      if (this.spot?.id && hasServer()) {
+        try {
+          await sendSpotFlag(this.profile, this.spot.id, 'gap', note);
+          saved = true;
+        } catch { /* offline */ }
+      }
+      if (this.gapPop !== pop) return;
+      q.textContent = saved ? 'Thanks!' : 'Noted';
+      this.gapPopTimer = setTimeout(() => {
+        if (this.gapPop === pop) this.closeGapPop();
+      }, 950);
+    };
+
+    this.gapPop = pop;
+    this.stage.append(pop);
+
+    // Anchor near the tapped hoop and clamp inside the stage so it never clips on 390px screens
+    const sr = this.stage.getBoundingClientRect();
+    const pr = pop.getBoundingClientRect();
+    const pad = 8;
+    const rawLeft = clientX - sr.left - pr.width / 2;
+    const rawTop = clientY - sr.top - pr.height - 14;
+    const left = Math.max(pad, Math.min(sr.width - pr.width - pad, rawLeft));
+    const top = rawTop >= pad
+      ? rawTop
+      : Math.max(pad, Math.min(sr.height - pr.height - pad, clientY - sr.top + 14));
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  closeGapPop() {
+    if (this.gapPopTimer) {
+      clearTimeout(this.gapPopTimer);
+      this.gapPopTimer = null;
+    }
+    if (this.gapPop) {
+      this.gapPop.remove();
+      this.gapPop = null;
+    }
   }
 
   // ---------- signal planner (signal3d.js): pilot + antennas -> green / amber / red ground
@@ -960,13 +1390,33 @@ export class Preview3D {
     return g;
   }
 
+  buildLosRing() {
+    const geo = new THREE.RingGeometry(0.92, 1.32, 28);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xff3b5c,
+      transparent: true,
+      opacity: 0.92,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(geo, mat);
+    ring.renderOrder = 10;
+    ring.visible = false;
+    return ring;
+  }
+
   buildLine() {
     this.lineSprites = [];
+    this.lineMoves = [];
+    this.lineGates = [];
+    this.slowProfile = null;
     if (!this.spot.line?.moves?.length && this.spot.shot) return this.buildShot(this.spot.shot);
     const moves = (this.spot.line?.moves || []).filter((m) => Math.abs(m[3]) <= this.half && Math.abs(m[4]) <= this.half);
     if (!moves.length) return;
     const pts = [this.takeoff.clone().add(new THREE.Vector3(0, 2, 0))];
     const lineGates = [];
+    const moveAnchors = [];
     let weave = 0;
     moves.forEach(([kind, , , dx, dy, bend], i) => {
       if (bend) {
@@ -977,17 +1427,21 @@ export class Preview3D {
       const into = new THREE.Vector3(x - prev.x, 0, z - prev.z).normalize();
       const ground = this.groundAt(x, z);
       let mark;
+      let anchorIdx = pts.length;
       if (kind === 'orbit') {
         const tree = this.nearest(this.spot.lone_list, x, z, 3, 4, 8);
         const h = tree ? tree[2] : 10, rad = Math.max(6, h * 0.45), y = ground + Math.max(3, h * 0.5);
         const a0 = Math.atan2(-into.z, -into.x);
+        const startIdx = pts.length;
         for (let k = 0; k <= 12; k++) {
           const a = a0 - (k / 12) * 2 * Math.PI;
           pts.push(new THREE.Vector3(x + Math.cos(a) * rad, y, z + Math.sin(a) * rad));
         }
+        anchorIdx = startIdx + 6;
         mark = new THREE.Vector3(x, y + h * 0.5 + 3, z);
       } else if (kind === 'dive') {
         const top = this.topAt(x, z);
+        anchorIdx = pts.length;
         pts.push(new THREE.Vector3(x, top + 10, z));
         const fx = x + into.x * 18, fz = z + into.z * 18;
         pts.push(new THREE.Vector3(fx, this.groundAt(fx, fz) + 3, fz));
@@ -999,6 +1453,7 @@ export class Preview3D {
           const side = (weave++ % 2 ? 1 : -1) * WEAVE_OUT, mx = (prev.x + x) / 2 - into.z * side, mz = (prev.z + z) / 2 + into.x * side;
           pts.push(new THREE.Vector3(mx, Math.max(y, this.groundAt(mx, mz) + 3), mz));
         }
+        anchorIdx = pts.length;
         pts.push(new THREE.Vector3(x, y, z));
         mark = new THREE.Vector3(x, ground + deck + 4, z);
       } else if (kind === 'gap') {
@@ -1008,26 +1463,159 @@ export class Preview3D {
         }, null);
         const p = gate ? gate.g.centre.clone() : new THREE.Vector3(x, ground + 2.5, z);
         if (gate) lineGates.push(gate.g);
+        anchorIdx = pts.length;
         pts.push(p);
         mark = p.clone().add(new THREE.Vector3(0, (gate?.g.r ?? 2) + 3, 0));
       } else {
+        anchorIdx = pts.length;
         pts.push(new THREE.Vector3(x, ground + 2, z));
         mark = new THREE.Vector3(x, ground + 6, z);
       }
+      moveAnchors.push({ kind, rawIdx: anchorIdx, pt: pts[anchorIdx].clone(), colour: MOVE_COLOUR[kind] || '#ffffff' });
       const sp = this.numberSprite(i + 1, MOVE_COLOUR[kind] || '#ffffff', mark);
       this.lineSprites.push(sp);
       this.markers.add(sp);
     });
-    this.drawLine(pts);
+    this.lineGates = lineGates;
+    this.drawLine(pts, lineGates, moveAnchors);
     this.alignGatesToLine(lineGates);
   }
 
-  drawLine(pts) {
-    this.line = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-    this.tube = new THREE.Mesh(new THREE.TubeGeometry(this.line, Math.max(80, pts.length * 12), 0.36, 6, false),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.88 }));
+  drawLine(pts, lineGates = [], moveAnchors = []) {
+    if (pts.length < 2) return;
+    // Sample the raw curve every ~1 m and clamp against ground + obstacles (exempting flown-through gates)
+    const raw = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const rawLen = raw.getLength();
+    const tmp = new THREE.Vector3();
+    const sampled = rawLen > 0.5
+      ? sampleCurveAtStep((u) => raw.getPointAt(u, tmp), rawLen, 1)
+      : pts.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+    const clamped = clampLinePoints(sampled, {
+      groundAt: (x, z) => this.groundAt(x, z),
+      topAt: (x, z, y) => this.topAt(x, z, y),
+      gates: lineGates,
+    });
+    const finalPts = clamped.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+    this.line = new THREE.CatmullRomCurve3(finalPts, false, 'centripetal');
+    this.line.arcLengthDivisions = Math.max(200, Math.min(800, finalPts.length));
+    const len = this.line.getLength();
+    const segs = Math.min(420, Math.max(80, Math.round(len / 1.5)));
+    this.tube = new THREE.Mesh(
+      new THREE.TubeGeometry(this.line, segs, 0.36, 6, false),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.88 }),
+    );
     this.markers.add(this.tube);
     this.colourLine();
+
+    // Resample the clamped curve uniformly by its own arc length so move ticks and slowProfile match getPointAt(u)
+    const arcSamples = len > 0.5
+      ? sampleCurveAtStep((u) => this.line.getPointAt(u, tmp), len, 1)
+      : clamped;
+
+    // Map each move anchor monotonically along the clamped curve's arc length for the scrubber timeline
+    if (moveAnchors.length && arcSamples.length > 1) {
+      const rawCum = new Float64Array(pts.length);
+      for (let i = 1; i < pts.length; i++) rawCum[i] = rawCum[i - 1] + pts[i].distanceTo(pts[i - 1]);
+      const rawTotal = rawCum[pts.length - 1] || 1;
+      const clampedCum = new Float64Array(clamped.length);
+      for (let i = 1; i < clamped.length; i++) {
+        const a = clamped[i - 1], b = clamped[i];
+        clampedCum[i] = clampedCum[i - 1] + Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      }
+      const clampedTotal = clampedCum[clamped.length - 1] || 1;
+      const lastC = clamped.length - 1;
+      const lastA = arcSamples.length - 1;
+      let minRawIdx = 0;
+      let minArcIdx = 0;
+      this.lineMoves = moveAnchors.map((ma, i) => {
+        const rawHint = Math.round((rawCum[ma.rawIdx] / rawTotal) * lastC);
+        const rLo = Math.max(minRawIdx, rawHint - 30);
+        const rHi = Math.min(lastC, rawHint + 30);
+        let bestRaw = Math.max(minRawIdx, Math.min(lastC, rawHint));
+        let rBd = Infinity;
+        for (let s = rLo; s <= rHi; s++) {
+          const cp = clamped[s];
+          const d = (cp.x - ma.pt.x) ** 2 + (cp.z - ma.pt.z) ** 2;
+          if (d < rBd) { rBd = d; bestRaw = s; }
+        }
+        minRawIdx = bestRaw;
+
+        const arcHint = Math.round((clampedCum[bestRaw] / clampedTotal) * lastA);
+        const aLo = Math.max(minArcIdx, arcHint - 24);
+        const aHi = Math.min(lastA, arcHint + 24);
+        let bestArc = Math.max(minArcIdx, Math.min(lastA, arcHint));
+        let aBd = Infinity;
+        for (let s = aLo; s <= aHi; s++) {
+          const ap = arcSamples[s];
+          const d = (ap.x - ma.pt.x) ** 2 + (ap.z - ma.pt.z) ** 2;
+          if (d < aBd) { aBd = d; bestArc = s; }
+        }
+        minArcIdx = bestArc;
+
+        const u = bestArc / lastA;
+        const sp = this.lineSprites[i];
+        if (sp && sp.position.y < arcSamples[bestArc].y + 2.5) sp.position.y = arcSamples[bestArc].y + 3;
+        return { kind: ma.kind, label: ma.kind, u, m: u * len, colour: ma.colour };
+      });
+    } else {
+      this.lineMoves = [];
+    }
+
+    this.slowProfile = this.shotLook ? null : this.buildSlowProfile(arcSamples, lineGates);
+  }
+
+  // Precompute automatic 0.5x slow-motion profile along the sampled line (~8 m from gates or close obstacles)
+  buildSlowProfile(samples, lineGates) {
+    const count = samples.length;
+    if (count < 2) return null;
+    const out = new Float32Array(count);
+    const { n, res, half, h, g, cls } = this;
+    const reachCells = Math.ceil(11 / res);
+    for (let s = 0; s < count; s++) {
+      const p = samples[s];
+      let minD = Infinity;
+      for (let gi = 0; gi < lineGates.length; gi++) {
+        const c = lineGates[gi].centre;
+        const d = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z);
+        if (d < minD) minD = d;
+      }
+      if (minD > 8) {
+        const cj = Math.floor((p.x + half) / res);
+        const ci = Math.floor((p.z + half) / res);
+        const i0 = Math.max(0, ci - reachCells), i1 = Math.min(n - 1, ci + reachCells);
+        const j0 = Math.max(0, cj - reachCells), j1 = Math.min(n - 1, cj + reachCells);
+        for (let i = i0; i <= i1; i++) {
+          const cz = (i + 0.5) * res - half;
+          const dz = p.z - cz;
+          if (Math.abs(dz) >= minD) continue;
+          const row = i * n;
+          for (let j = j0; j <= j1; j++) {
+            const k = row + j;
+            const hk = h[k];
+            if (hk < 2.5 || cls[k] === 1 || cls[k] === 2) continue;
+            const cx = (j + 0.5) * res - half;
+            const dx = p.x - cx;
+            if (Math.abs(dx) >= minD) continue;
+            const top = g[k] + hk;
+            const bot = cls[k] === DECK ? top - Math.min(hk, DECK_T) : g[k];
+            const dy = p.y > top ? p.y - top : (p.y < bot ? bot - p.y : 0);
+            const d = Math.hypot(dx, dy, dz);
+            if (d < minD) minD = d;
+          }
+        }
+      }
+      out[s] = autoSlowFactor(minD);
+    }
+    return out;
+  }
+
+  autoSlowAt(u) {
+    if (!this.slowProfile || REDUCED_MOTION.matches) return 1;
+    const last = this.slowProfile.length - 1;
+    const f = Math.max(0, Math.min(1, u)) * last;
+    const i = Math.min(last - 1, Math.floor(f));
+    const t = f - i;
+    return this.slowProfile[i] * (1 - t) + this.slowProfile[i + 1] * t;
   }
 
   // with the signal planner on, colour the line green / amber / red by the signal along it
@@ -1128,21 +1716,48 @@ export class Preview3D {
   playLine(recordClip = false) {
     if (!this.line) return;
     if (this.play) return this.stopLine();
+    this.closeGapPop();
     if (this.movingPad) this.toggleMovePad(false);
     if (!this.wrap.classList.contains('full')) this.toggleFull(true);
     const len = this.line.getLength(), speed = LINE_SPEED[this.profile] || 12;
-    this.play = { t0: performance.now(), dur: (len / speed) * 1000, len };
+    this.play = {
+      m: 0,
+      len,
+      speed,
+      dur: len / speed,
+      paused: false,
+      scrubbing: false,
+      rate: 1,
+      autoSlow: 1,
+      camInit: true,
+      step: null,
+    };
     this.controls.enabled = false;
-    this.camera.fov = 72;
+    this.camera.fov = this.shotLook ? 72 : CAM_META[this.camMode].fov;
     this.camera.near = 0.05;
     this.camera.updateProjectionMatrix();
     this.lineSprites.forEach((sp) => { sp.visible = false; });
     this.quad ||= this.buildQuadMesh();
-    if (!this.shotLook) this.scene.add(this.quad);
-    else this.tube.visible = false;
+    this.losRing ||= this.buildLosRing();
+    if (!this.shotLook) {
+      const showLine = this.camMode !== 'fpv';
+      this.quad.visible = showLine;
+      if (this.tube) this.tube.visible = showLine;
+      if (this.poleMesh) this.poleMesh.visible = showLine;
+      this.scene.add(this.quad);
+      this.losRing.visible = false;
+      this.scene.add(this.losRing);
+      if (this.camBtn) {
+        this.camBtn.hidden = false;
+        this.camBtn.innerHTML = `${svgMarkup('camera')}<span>${CAM_META[this.camMode].label}</span>`;
+      }
+    } else {
+      this.tube.visible = false;
+    }
     this.playBtn?.classList.add('on');
     this.wrap.classList.add('playing');
     if (this.playBtn) this.playBtn.innerHTML = `${svgMarkup('stop')}<span>Stop</span>`;
+    this.showScrubber();
 
     let recState = null;
     if (recordClip && typeof MediaRecorder !== 'undefined' && this.canvas.captureStream) {
@@ -1153,24 +1768,34 @@ export class Preview3D {
     const cam = new THREE.Vector3(), look = new THREE.Vector3(), want = new THREE.Vector3();
     const _p = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _ahead = new THREE.Vector3(), _behind = new THREE.Vector3();
     const right = new THREE.Vector3(), upV = new THREE.Vector3(), fwdV = new THREE.Vector3();
+    const _qFwd = new THREE.Vector3(), _qUp = new THREE.Vector3();
+    const _camR = new THREE.Vector3(), _camU = new THREE.Vector3(), _camB = new THREE.Vector3();
+    const fpvHeading = new THREE.Vector3(0, 0, 1);
+    const sideDir = new THREE.Vector3(1, 0, 0), sideSmooth = new THREE.Vector3(1, 0, 0);
+    const pilotEye = new THREE.Vector3(), sideLook = new THREE.Vector3();
     const basis = new THREE.Matrix4(), qWant = new THREE.Quaternion();
     const H = 2, ACC_MAX = 25;
     let first = true, last = performance.now(), lift = 0;
     this.setPlayPixelRatio(true);
-    const loop = () => {
+
+    const step = (dt, snap = false) => {
       if (!this.play || this.disposed || contextLost || activePreview !== this) return;
-      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      const u = Math.min(1, (now - this.play.t0) / this.play.dur), m = u * len;
+      const u = len > 0 ? Math.min(1, Math.max(0, this.play.m / len)) : 0;
+      const m = u * len;
       const p = at(m, _p), ahead = at(m + 6, _ahead);
+      const cut = first || snap || this.play.camInit;
+      const reduced = REDUCED_MOTION.matches;
+      const snapCam = cut || reduced;
+
       if (this.shotLook) {
+        this.camera.up.set(0, 1, 0);
         this.camera.position.copy(p);
         const tgt = this.shotLook(p);
-        if (first) look.copy(tgt);
+        if (snapCam) look.copy(tgt);
         else look.lerp(tgt, dampFactor(6, dt));
         this.camera.lookAt(look);
       } else {
-        // velocity and acceleration along the path at the playback speed (central differences)
+        // velocity and acceleration along the path at cruise speed (time-dilation keeps realistic bank in slow-mo)
         const a = at(m - H, _a), b = at(m + H, _b);
         const vel = { x: (b.x - a.x) / (2 * H) * speed, y: (b.y - a.y) / (2 * H) * speed, z: (b.z - a.z) / (2 * H) * speed };
         const k = (speed * speed) / (H * H);
@@ -1184,34 +1809,342 @@ export class Preview3D {
         basis.makeBasis(right, upV, fwdV);
         qWant.setFromRotationMatrix(basis);
         this.quad.position.copy(p);
-        if (first) this.quad.quaternion.copy(qWant);
+        if (first || snap || reduced) this.quad.quaternion.copy(qWant);
         else this.quad.quaternion.slerp(qWant, dampFactor(8, dt));
-        for (const pr of this.props || []) pr.rotation.y += 40 * dt;
+        const spin = this.play.paused || this.play.scrubbing ? 0.15 : this.play.rate * this.play.autoSlow;
+        for (const pr of this.props || []) pr.rotation.y += 40 * dt * spin;
 
-        // chase camera: behind and above, lifted smoothly over trees instead of jumping
-        want.copy(at(m - 8.5, _behind));
-        want.y += 3.2;
-        // clearance over whatever the camera will pass in the next ~15 m, so it climbs before a tree, not inside it
-        let need = 0;
-        for (let d = 0; d <= 15; d += 3) {
-          const q = at(m - 8.5 + d, _b), cy = q.y + 3.2;
-          // drawn tree crowns are wider than one LiDAR cell, so look around the camera, not just under it
-          for (const [ox, oz] of CLEAR_RING) need = Math.max(need, this.topAt(q.x + ox, q.z + oz, cy) + 2.5 - cy);
+        const mode = this.camMode;
+
+        if (mode === 'fpv') {
+          _qFwd.set(0, 0, 1).applyQuaternion(this.quad.quaternion);
+          _qUp.set(0, 1, 0).applyQuaternion(this.quad.quaternion);
+          let fb;
+          if (reduced) {
+            if (Math.hypot(vel.x, vel.z) > 0.25) fpvHeading.set(vel.x, 0, vel.z).normalize();
+            fb = fpvCameraBasis(fpvHeading, _qUp, 25, true);
+            this.camera.position.set(p.x, p.y + 0.25, p.z);
+          } else {
+            fb = fpvCameraBasis(_qFwd, _qUp, 25, false);
+            this.camera.position.copy(p).addScaledVector(_qUp, 0.25);
+          }
+          _camR.set(fb.right.x, fb.right.y, fb.right.z);
+          _camU.set(fb.up.x, fb.up.y, fb.up.z);
+          _camB.set(fb.back.x, fb.back.y, fb.back.z);
+          basis.makeBasis(_camR, _camU, _camB);
+          this.camera.quaternion.setFromRotationMatrix(basis);
+        } else if (mode === 'pilot') {
+          this.camera.up.set(0, 1, 0);
+          const tx = this.takeoff ? this.takeoff.x : 0;
+          const tz = this.takeoff ? this.takeoff.z : 0;
+          pilotEye.set(tx, this.groundAt(tx, tz) + 1.7, tz);
+          this.camera.position.copy(pilotEye);
+          if (Math.hypot(p.x - tx, p.z - tz) < 0.2) {
+            sideLook.copy(p).addScaledVector(fwdV, 1);
+            this.camera.lookAt(sideLook);
+          } else {
+            this.camera.lookAt(p);
+          }
+        } else if (mode === 'side') {
+          this.camera.up.set(0, 1, 0);
+          const hlen = Math.hypot(vel.x, vel.z);
+          if (hlen > 0.5) sideDir.set(-vel.z / hlen, 0, vel.x / hlen);
+          if (cut) {
+            sideSmooth.copy(sideDir);
+          } else if (!reduced) {
+            sideSmooth.lerp(sideDir, dampFactor(2.0, dt));
+            if (sideSmooth.lengthSq() > 1e-4) sideSmooth.normalize();
+            else sideSmooth.copy(sideDir);
+          }
+          const bx = hlen > 0.5 ? (vel.x / hlen) * 3 : 0;
+          const bz = hlen > 0.5 ? (vel.z / hlen) * 3 : 0;
+          want.set(p.x + sideSmooth.x * 14 - bx, p.y + 4.5, p.z + sideSmooth.z * 14 - bz);
+          const floor = Math.max(this.groundAt(want.x, want.z) + 2.5, this.topAt(want.x, want.z, want.y) + 2.5);
+          if (want.y < floor) want.y = floor;
+          sideLook.copy(p).lerp(ahead, 0.3);
+          if (snapCam) { cam.copy(want); look.copy(sideLook); }
+          else { cam.lerp(want, dampFactor(4, dt)); look.lerp(sideLook, dampFactor(6, dt)); }
+          this.camera.position.copy(cam);
+          this.camera.lookAt(look);
+        } else if (mode === 'top') {
+          this.camera.up.set(0, 1, 0);
+          const alt = Math.max(68, Math.min(125, (this.half || 100) * 0.72));
+          want.set(p.x, Math.max(p.y + alt, this.groundAt(p.x, p.z) + alt), p.z + 10);
+          if (snapCam) { cam.copy(want); look.copy(p); }
+          else { cam.lerp(want, dampFactor(4.5, dt)); look.lerp(p, dampFactor(6, dt)); }
+          this.camera.position.copy(cam);
+          this.camera.lookAt(look);
+        } else {
+          // chase camera: behind and above, lifted smoothly over trees instead of jumping
+          this.camera.up.set(0, 1, 0);
+          want.copy(at(m - 8.5, _behind));
+          want.y += 3.2;
+          let need = 0;
+          for (let d = 0; d <= 15; d += 3) {
+            const q = at(m - 8.5 + d, _b), cy = q.y + 3.2;
+            for (const [ox, oz] of CLEAR_RING) need = Math.max(need, this.topAt(q.x + ox, q.z + oz, cy) + 2.5 - cy);
+          }
+          lift = snapCam ? need : damp(lift, need, need > lift ? 6 : 1.2, dt);
+          want.y += lift;
+          if (snapCam) { cam.copy(want); look.copy(ahead); }
+          else { cam.lerp(want, dampFactor(4, dt)); look.lerp(ahead, dampFactor(6, dt)); }
+          this.camera.position.copy(cam);
+          this.camera.lookAt(look);
         }
-        lift = first ? need : damp(lift, need, need > lift ? 6 : 1.2, dt);
-        want.y += lift;
-        if (first) { cam.copy(want); look.copy(ahead); }
-        else { cam.lerp(want, dampFactor(4, dt)); look.lerp(ahead, dampFactor(6, dt)); }
-        this.camera.position.copy(cam);
-        this.camera.lookAt(look);
+
+        // Single camera -> quad raycast: see-through occluders + Pilot LOS blocked indicator
+        if (mode === 'fpv') {
+          if (this._fadeCount > 0) this.resetOccluders();
+          if (this.losRing) this.losRing.visible = false;
+        } else {
+          const checkLos = mode === 'pilot';
+          const losBlocked = this.updateOccluders(this.camera.position, p, dt || 0.016, checkLos);
+          if (this.losRing) {
+            if (checkLos && losBlocked) {
+              const d = this.camera.position.distanceTo(p);
+              this.losRing.position.copy(p);
+              this.losRing.quaternion.copy(this.camera.quaternion);
+              this.losRing.scale.setScalar(Math.max(1.25, d * 0.028));
+              this.losRing.visible = true;
+            } else {
+              this.losRing.visible = false;
+            }
+          }
+        }
       }
+
       first = false;
+      this.play.camInit = false;
+      this.syncScrubber(u);
       this.renderer.render(this.scene, this.camera);
-      if (recState) this.drawClipFrame(recState);
-      if (u >= 1) return this.stopLine();
+    };
+
+    this.play.step = step;
+
+    const loop = () => {
+      if (!this.play || this.disposed || contextLost || activePreview !== this) return;
+      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const uCur = len > 0 ? this.play.m / len : 0;
+      this.play.autoSlow = this.shotLook ? 1 : this.autoSlowAt(uCur);
+      const advancing = !this.play.paused && !this.play.scrubbing;
+      const beforeEnd = this.play.m < len;
+      if (advancing) {
+        this.play.m = Math.min(len, this.play.m + speed * this.play.rate * this.play.autoSlow * dt);
+      }
+      step(dt, false);
+      if (recState && advancing) this.drawClipFrame(recState);
+      if (advancing && this.play.m >= len) {
+        if (beforeEnd) return this.stopLine();
+        this.play.paused = true;
+        this.syncPauseBtn();
+      }
       this.raf = requestAnimationFrame(loop);
     };
     this.raf = requestAnimationFrame(loop);
+  }
+
+  // ---------- Watch line timeline scrubber (move ticks, play/pause, drag to seek, 0.5x/1x/2x + auto slow-mo)
+
+  buildScrubber() {
+    if (this.scrubEl) return;
+    this.scrubFill = el('div', { class: 'p3d-scrub-fill' });
+    this.scrubThumb = el('div', { class: 'p3d-scrub-thumb' });
+    this.scrubTicks = el('div', { class: 'p3d-scrub-ticks' });
+    this.scrubRail = el('div', { class: 'p3d-scrub-rail' }, this.scrubFill, this.scrubTicks, this.scrubThumb);
+    this.scrubTrack = el('div', {
+      class: 'p3d-scrub-track',
+      role: 'slider',
+      tabindex: '0',
+      'aria-label': 'Line timeline',
+      'aria-valuemin': '0',
+      'aria-valuemax': '100',
+      'aria-valuenow': '0',
+    }, this.scrubRail);
+
+    const seekFromClientX = (clientX) => {
+      const r = this.scrubRail.getBoundingClientRect();
+      if (!r.width) return;
+      this.seekToU((clientX - r.left) / r.width);
+    };
+
+    let drag = null;
+    this.scrubTrack.addEventListener('pointerdown', (e) => {
+      if (!this.play || e.button > 0) return;
+      const tickBtn = e.target.closest?.('.p3d-scrub-tick');
+      drag = {
+        id: e.pointerId,
+        x0: e.clientX,
+        y0: e.clientY,
+        tickU: tickBtn ? Number(tickBtn.dataset.u) : null,
+        moved: false,
+      };
+      this.scrubTrack.setPointerCapture?.(e.pointerId);
+      if (!tickBtn) {
+        this.play.scrubbing = true;
+        seekFromClientX(e.clientX);
+      }
+      e.preventDefault();
+    });
+    this.scrubTrack.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id || !this.play) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) >= 5) {
+        drag.moved = true;
+        this.play.scrubbing = true;
+      }
+      if (drag.moved || drag.tickU == null) seekFromClientX(e.clientX);
+    });
+    const endDrag = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const cur = drag;
+      drag = null;
+      this.scrubTrack.releasePointerCapture?.(e.pointerId);
+      if (this.play) {
+        this.play.scrubbing = false;
+        if (e.type === 'pointerup' && !cur.moved && cur.tickU != null) {
+          this.seekToU(cur.tickU);
+        } else if (this.play.m >= this.play.len) {
+          this.play.paused = true;
+          this.syncPauseBtn();
+        }
+      }
+    };
+    this.scrubTrack.addEventListener('pointerup', endDrag);
+    this.scrubTrack.addEventListener('pointercancel', endDrag);
+    this.scrubTrack.addEventListener('keydown', (e) => {
+      if (!this.play) return;
+      const u = this.play.len > 0 ? this.play.m / this.play.len : 0;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); this.seekToU(u - 0.05); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); this.seekToU(u + 0.05); }
+      else if (e.key === 'Home') { e.preventDefault(); this.seekToU(0); }
+      else if (e.key === 'End') { e.preventDefault(); this.seekToU(1); }
+    });
+
+    this.scrubPlayBtn = el('button', {
+      type: 'button',
+      class: 'p3d-scrub-play',
+      'aria-label': 'Pause',
+      html: svgMarkup('pause'),
+      onclick: () => this.togglePlayPause(),
+    });
+    this.scrubTime = el('span', { class: 'p3d-scrub-time' }, '0:00 / 0:00');
+    this.scrubSlow = el('span', { class: 'p3d-scrub-slow', hidden: true }, '0.5×');
+    this.scrubRateBtns = PLAY_RATES.map((r) => el('button', {
+      type: 'button',
+      class: `p3d-scrub-rate${r === 1 ? ' on' : ''}`,
+      'aria-pressed': String(r === 1),
+      onclick: () => this.setPlayRate(r),
+    }, `${r}×`));
+    const speeds = el('div', { class: 'p3d-scrub-speeds', role: 'group', 'aria-label': 'Playback speed' }, this.scrubRateBtns);
+    const bar = el('div', { class: 'p3d-scrub-bar' }, this.scrubPlayBtn, this.scrubTime, this.scrubSlow, speeds);
+
+    this.scrubEl = el('div', { class: 'p3d-scrub', hidden: true }, this.scrubTrack, bar);
+    this.stage.append(this.scrubEl);
+  }
+
+  showScrubber() {
+    this.buildScrubber();
+    this.scrubTicks.replaceChildren();
+    let lastU = -1;
+    let stagger = false;
+    this.scrubTickEls = (this.lineMoves || []).map((mv, i) => {
+      if (lastU >= 0 && mv.u - lastU < 0.14) stagger = !stagger;
+      else stagger = false;
+      lastU = mv.u;
+      const pct = Math.max(0, Math.min(100, mv.u * 100));
+      const edge = pct < 8 ? ' left' : (pct > 92 ? ' right' : '');
+      const btn = el('button', {
+        type: 'button',
+        class: `p3d-scrub-tick${stagger ? ' alt' : ''}${edge}`,
+        style: `left:${pct.toFixed(2)}%;--tk:${mv.colour}`,
+        'data-u': String(mv.u),
+        title: `Move ${i + 1}: ${mv.label}`,
+        'aria-label': `Jump to move ${i + 1}, ${mv.label}`,
+        onclick: (e) => {
+          e.stopPropagation();
+          // Pointer clicks/drags are handled by scrubTrack so dragging from a tick still scrubs the thumb
+          if (e.detail === 0) this.seekToU(mv.u);
+        },
+      }, el('i', { class: 'p3d-scrub-dot' }), el('span', { class: 'p3d-scrub-lbl' }, mv.label));
+      this.scrubTicks.append(btn);
+      return { el: btn, u: mv.u };
+    });
+    this._lastTimeTxt = '';
+    this.setPlayRate(1);
+    this.syncPauseBtn();
+    this.scrubEl.hidden = false;
+    this.syncScrubber(0);
+  }
+
+  hideScrubber() {
+    if (this.scrubEl) this.scrubEl.hidden = true;
+  }
+
+  togglePlayPause() {
+    if (!this.play) return;
+    this.closeGapPop();
+    if (this.play.paused && this.play.m >= this.play.len - 0.01) this.play.m = 0;
+    this.play.paused = !this.play.paused;
+    this.syncPauseBtn();
+  }
+
+  syncPauseBtn() {
+    if (!this.scrubPlayBtn || !this.play) return;
+    const p = this.play.paused;
+    this.scrubPlayBtn.innerHTML = svgMarkup(p ? 'play' : 'pause');
+    this.scrubPlayBtn.setAttribute('aria-label', p ? 'Play' : 'Pause');
+  }
+
+  setPlayRate(rate) {
+    if (!this.play) return;
+    this.play.rate = rate;
+    this.scrubRateBtns?.forEach((b, i) => {
+      const on = PLAY_RATES[i] === rate;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+
+  seekToU(u) {
+    if (!this.play) return;
+    this.closeGapPop();
+    const clamped = Math.max(0, Math.min(1, u));
+    this.play.m = clamped * this.play.len;
+    if (clamped >= 1 && !this.play.scrubbing) {
+      this.play.paused = true;
+      this.syncPauseBtn();
+    }
+    this.play.autoSlow = this.shotLook ? 1 : this.autoSlowAt(clamped);
+    this.play.camInit = true;
+    this.play.step?.(0, true);
+  }
+
+  syncScrubber(u) {
+    if (!this.scrubEl || this.scrubEl.hidden || !this.play) return;
+    const pct = `${(Math.max(0, Math.min(1, u)) * 100).toFixed(2)}%`;
+    this.scrubFill.style.width = pct;
+    this.scrubThumb.style.left = pct;
+    this.scrubTrack.setAttribute('aria-valuenow', String(Math.round(u * 100)));
+    const curS = Math.round(u * this.play.dur);
+    const totS = Math.max(1, Math.round(this.play.dur));
+    const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    const txt = `${fmt(curS)} / ${fmt(totS)}`;
+    if (txt !== this._lastTimeTxt) {
+      this._lastTimeTxt = txt;
+      this.scrubTime.textContent = txt;
+    }
+    const slowOn = !this.shotLook && !REDUCED_MOTION.matches && this.play.autoSlow < 0.85;
+    if (this.scrubSlow.hidden === slowOn) this.scrubSlow.hidden = !slowOn;
+    if (this.scrubTickEls?.length) {
+      let near = -1, best = 0.04;
+      for (let i = 0; i < this.scrubTickEls.length; i++) {
+        const d = Math.abs(this.scrubTickEls[i].u - u);
+        if (d < best) { best = d; near = i; }
+      }
+      for (let i = 0; i < this.scrubTickEls.length; i++) {
+        this.scrubTickEls[i].el.classList.toggle('on', i === near);
+      }
+    }
   }
 
   startClipRecorder() {
@@ -1278,15 +2211,28 @@ export class Preview3D {
 
   stopLine() {
     if (!this.play) return;
+    this.closeGapPop();
     this.play = null;
     cancelAnimationFrame(this.raf);
     this.stopClipRecorder();
+    this.resetOccluders();
+    this.hideScrubber();
+    if (this.camBtn) this.camBtn.hidden = true;
     this.lineSprites.forEach((sp) => { sp.visible = true; });
-    if (this.quad) this.scene.remove(this.quad);
+    if (this.quad) {
+      this.quad.visible = true;
+      this.scene.remove(this.quad);
+    }
+    if (this.losRing) {
+      this.losRing.visible = false;
+      this.scene.remove(this.losRing);
+    }
     if (this.tube) this.tube.visible = true;
+    if (this.poleMesh) this.poleMesh.visible = true;
     this.playBtn?.classList.remove('on');
     this.wrap.classList.remove('playing');
     if (this.playBtn) this.playBtn.innerHTML = `${svgMarkup('play')}<span>${this.playLabel}</span>`;
+    this.camera.up.set(0, 1, 0);
     this.camera.fov = 45;
     this.camera.near = 0.1;
     this.camera.updateProjectionMatrix();
@@ -1377,13 +2323,6 @@ export class Preview3D {
 
     if (this.line) {
       this.playLabel = this.shotLook ? 'Watch shot' : 'Watch line';
-      this.playBtn = el('button', {
-        class: 'p3d-pill hero-play',
-        html: `${svgMarkup('play')}<span>${this.playLabel}</span>`,
-        onclick: () => this.playLine(false),
-      });
-      this.tools.prepend(this.playBtn);
-
       if (!SANDBOXED && typeof MediaRecorder !== 'undefined' && this.canvas.captureStream) {
         this.clipBtn = el('button', {
           class: 'p3d-pill hero-clip',
@@ -1393,6 +2332,23 @@ export class Preview3D {
         });
         this.tools.prepend(this.clipBtn);
       }
+      if (!this.shotLook) {
+        this.camBtn = el('button', {
+          class: 'p3d-pill p3d-cam-btn',
+          hidden: true,
+          title: 'Cycle camera mode (C)',
+          'aria-label': `Camera: ${CAM_META[this.camMode].label} (press C to switch)`,
+          html: `${svgMarkup('camera')}<span>${CAM_META[this.camMode].label}</span>`,
+          onclick: () => this.cycleCamMode(),
+        });
+        this.tools.prepend(this.camBtn);
+      }
+      this.playBtn = el('button', {
+        class: 'p3d-pill hero-play',
+        html: `${svgMarkup('play')}<span>${this.playLabel}</span>`,
+        onclick: () => this.playLine(false),
+      });
+      this.tools.prepend(this.playBtn);
     }
     // Explore leads the small view's tool row (on a phone that row scrolls sideways; it was off-screen at the end)
     const openBtn = this.tools.querySelector('.p3d-open');
@@ -1426,6 +2382,7 @@ export class Preview3D {
     document.body.classList.toggle('p3d-full', on);
     if (!on && this.play) this.stopLine();
     if (!on && this.movingPad) this.toggleMovePad(false);
+    this.closeGapPop();
     if (on) this.signalTip();
     else this.tipDone?.(false);
     this.applyMode();
@@ -1470,12 +2427,15 @@ export class Preview3D {
     this.disposed = true;
     cancelAnimationFrame(this.shimmerRaf);
     this.shimmerIO?.disconnect();
+    this.closeGapPop();
     this.stopLine();
     if (this.onPadClick) this.canvas?.removeEventListener('click', this.onPadClick);
+    if (this.onGateDown) this.canvas?.removeEventListener('pointerdown', this.onGateDown);
+    if (this.onGateUp) this.canvas?.removeEventListener('pointerup', this.onGateUp);
     this.sat?.texture.dispose();
     this.planner?.dispose();
     this.sun?.shadow?.map?.dispose();
-    window.removeEventListener('keydown', this.onEsc);
+    window.removeEventListener('keydown', this.onKey);
     document.body.classList.remove('p3d-full');
     cancelAnimationFrame(this.raf);
     this.resizeObs?.disconnect();
@@ -1491,8 +2451,10 @@ export class Preview3D {
     });
     collect(this.scene);
     collect(this.quad);
+    collect(this.losRing);
     if (this.gateRingGeo) geos.add(this.gateRingGeo);
     if (this.gateHaloGeo) geos.add(this.gateHaloGeo);
+    if (this.gateHitGeo) geos.add(this.gateHitGeo);
     if (this.loneLoopGeo) geos.add(this.loneLoopGeo);
     if (this.gateMats) {
       Object.values(this.gateMats).forEach((m) => mats.add(m));
@@ -1507,7 +2469,8 @@ export class Preview3D {
       activePreview = null;
     }
     this.renderer = null;
-    this.cls = this.h = this.g = this.treeData = this.gates = this.quad = null;
+    this.cls = this.h = this.g = this.treeData = this.gates = this.gateHits = this.quad = this.losRing = null;
+    this.occluders = this.occMeshes = this.losMeshes = this.slowProfile = this.lineMoves = this.lineGates = null;
     this.wrap.remove();
   }
 }
