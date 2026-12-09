@@ -26,6 +26,7 @@ import {
 import { clampLinePoints, sampleCurveAtStep } from './lineclamp.js';
 import { waterLevels, waterGeometry } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
+import { decodeCls, HARD } from './previewcls.js';
 
 const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
@@ -121,7 +122,7 @@ async function loadPixels(url) {
     const h = new Float32Array(n * n);
     const g = new Float32Array(n * n);
     for (let i = 0; i < n * n; i++) {
-      cls[i] = Math.round(data[i * 4] / 40);
+      cls[i] = decodeCls(data[i * 4]);
       h[i] = data[i * 4 + 1] * 0.25;
       g[i] = data[i * 4 + 2] * 0.5;
     }
@@ -717,7 +718,8 @@ export class Preview3D {
       boxCells.forEach((k, idx) => {
         const i = Math.floor(k / n), j = k % n, h = this.h[k];
         const slab = this.cls[k] === DECK ? Math.min(h, DECK_T) : h;
-        const slim = isClutter(k) ? 0.45 : 1;   // masts, walls, sheds: not a full 2 m block
+        // unclassified clutter: not a full 2 m block; a VOM-known hard thing (wall, van, shed) a bit fuller
+        const slim = isClutter(k) ? 0.45 : this.cls[k] === HARD ? 0.7 : 1;
         m.makeScale(res * slim, slab, res * slim);
         m.setPosition((j + 0.5) * res - half, this.g[k] + h - slab, (i + 0.5) * res - half);
         inst.setMatrixAt(idx, m);

@@ -1,3 +1,4 @@
+import { decodeCls, HARD } from './previewcls.js';
 // Tactical LiDAR radar thumbnails for the list: 120x120 WebP rendered from the 2 m preview grid
 // with 5 m contour lines, hill shading, and (when available) the spot's gaps, lone trees,
 // suggested flying line, and take-off pad overlaid.
@@ -5,6 +6,7 @@
 
 const GROUND = [[172, 196, 136], [80, 146, 206], [96, 102, 108], [214, 194, 148], [122, 158, 92], [180, 174, 164]];
 const TREE = [68, 124, 58], TREE_TALL = [28, 76, 34], BUILDING = [232, 226, 214];
+const OTHER = [143, 134, 120]; // walls, vans, sheds (preview3d.js OTHER)
 const OUT_PX = 120;
 const DB_NAME = 'fpvspots-thumbs';
 const STORE_NAME = 't';
@@ -192,11 +194,13 @@ async function draw(url, ov) {
       const Jm = J > 0 ? J - 1 : 0;
       const Jp = J + 1 < n ? J + 1 : n - 1;
       const k = (rowOff + J) * 4;
-      const cls = Math.round(src[k] / 40), h = src[k + 1] * 0.25;
+      const cls = decodeCls(src[k]), h = src[k + 1] * 0.25;
       let r, g, b;
       if (h >= 0.75 && cls !== 1 && cls !== 2) {
         if (cls === 5) {
           r = BUILDING[0]; g = BUILDING[1]; b = BUILDING[2];
+        } else if (cls === HARD) {
+          r = OTHER[0]; g = OTHER[1]; b = OTHER[2];
         } else {
           const t = h > 25 ? 1 : h / 25;
           r = TREE[0] + (TREE_TALL[0] - TREE[0]) * t;
