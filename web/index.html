@@ -89,10 +89,19 @@
             <rect class="q-body" x="14" y="14" width="12" height="12" rx="3.5"/>
           </svg>
           <span class="brand-name">Spotter</span>
-          <span id="region-name" class="ms-region"></span>
+          <span id="region-name" class="ms-region">Newcastle upon Tyne</span>
+          <script>
+            // the region's name before the app has loaded, so the controls beside it don't move when it arrives
+            try {
+              var rk = new URLSearchParams(location.search).get('region') || JSON.parse(localStorage.getItem('fpvspots:region')) || 'newcastle';
+              var rn = JSON.parse(localStorage.getItem('fpvspots:region-name'));
+              if (rk !== 'newcastle') document.getElementById('region-name').textContent = rn && rn[0] === rk ? rn[1] : rk.replace(/-/g, ' ').replace(/^./, function (c) { return c.toUpperCase(); });
+            } catch (e) {}
+          </script>
         </div>
         <div class="sp-seg sp-seg-sm seg" id="profile-switch" role="tablist" aria-label="Which drone">
           <button data-profile="freestyle5" role="tab"><span class="long">5" freestyle</span><span class="short">5"</span></button>
+          <button data-profile="cine5" role="tab"><span class="long">5" cine</span><span class="short">5" cine</span></button>
           <button data-profile="cine85" role="tab"><span class="long">85 mm cine</span><span class="short">85 mm</span></button>
         </div>
         <button id="btn-bandos" class="sp-chip tb-bando" aria-pressed="false" title="Toggle LiDAR-verified standing bandos on map">
@@ -102,7 +111,7 @@
       </div>
 
       <div class="ms-actions">
-        <button id="wx-pill" class="wx-pill" title="Flying conditions and 7-day forecast" hidden></button>
+        <button id="wx-pill" class="wx-pill boot-wait" title="Flying conditions and 7-day forecast"></button>
         <div class="top-actions">
           <button id="btn-deck" class="sp-btn sp-btn-ghost sp-btn-sm tb-deck" aria-expanded="true" title="Hide or show the spot list">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v2H4V6Zm0 5h16v2H4v-2Zm0 5h16v2H4v-2Z"/></svg>
@@ -120,7 +129,7 @@
             <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 14.6A8.5 8.5 0 0 1 9.4 3.3a8.5 8.5 0 1 0 11.3 11.3Z"/></svg>
             <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5 1.2 3h-2.4L12 2Zm0 20-1.2-3h2.4L12 22ZM2 12l3-1.2v2.4L2 12Zm20 0-3 1.2v-2.4L22 12ZM4.9 4.9l3 1.3-1.7 1.7-1.3-3Zm14.2 14.2-3-1.3 1.7-1.7 1.3 3Zm0-14.2-1.3 3-1.7-1.7 3-1.3ZM4.9 19.1l1.3-3 1.7 1.7-3 1.3Z"/></svg>
           </button>
-          <button id="btn-account" class="sp-btn sp-btn-ghost sp-btn-sm tb-btn" title="Sign in or make an account" hidden>
+          <button id="btn-account" class="sp-btn sp-btn-ghost sp-btn-sm tb-btn boot-wait" title="Sign in or make an account">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5Z"/></svg>
             <span class="lbl">Sign in</span>
           </button>
@@ -167,11 +176,12 @@
             <input id="search" type="search" aria-label="Filter by name, place or postcode" placeholder="Filter by name, place or postcode" title="Search spots, towns, postcodes or bandos (press /)" autocomplete="off" enterkeyhint="search" />
             <button id="search-clear" class="search-clear" aria-label="Clear search" hidden>×</button>
           </div>
-          <div class="filters" id="filters" role="group" aria-label="Filter spots" hidden></div>
+          <div class="filters" id="filters" role="group" aria-label="Filter spots"></div>
           <div class="more-filters" id="more-filters" role="group" aria-label="More filters" hidden></div>
         </div>
         <div class="scroll" id="list-scroll">
           <div id="now-box" class="now" hidden></div>
+          <div id="srv-bar" class="srv-bar"><button class="srv-fc" disabled><span class="muted">Loading 7-day flying forecast…</span></button><div class="srv-row"></div></div>
           <div id="taste-note" class="note" hidden></div>
           <div id="region-hits"></div>
           <div id="bando-hits"></div>
@@ -214,7 +224,7 @@
     <nav id="tabbar" aria-label="Main">
       <button data-tab="map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 9 2 3 4v18l6-2 6 2 6-2V2l-6 2Zm-1 15.4-4-1.3V4.6l4 1.3v13.5Z"/></svg><span>Map</span></button>
       <button data-tab="saved"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.2 0 3.6 1.2 4.3 2.4h2c.7-1.2 2.1-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21Z"/></svg><span>Saved</span><i class="count" id="tab-saved-count"></i></button>
-      <button data-tab="account" id="tab-account" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5Z"/></svg><span>You</span></button>
+      <button data-tab="account" id="tab-account" class="boot-wait"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5Z"/></svg><span>You</span></button>
       <button data-tab="about"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 15h-2v-6h2v6Zm0-8h-2V7h2v2Z"/></svg><span>How it works</span></button>
     </nav>
 

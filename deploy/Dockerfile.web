@@ -5,8 +5,16 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 RUN npx vite build
+# the best brotli level is slow, so do it once here (nginx: brotli_static)
+RUN node -e "const z=require('zlib'),fs=require('fs');for(const f of fs.readdirSync('dist/assets').filter(f=>/\.(js|css|svg)$/.test(f)))fs.writeFileSync('dist/assets/'+f+'.br',z.brotliCompressSync(fs.readFileSync('dist/assets/'+f),{params:{[z.constants.BROTLI_PARAM_QUALITY]:11}}))"
 
-FROM nginx:1.27-alpine
+# Alpine's own nginx: the nginx image has no brotli module
+FROM alpine:3.22
 LABEL app=fpv-spotter
-COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+RUN apk add --no-cache nginx nginx-mod-http-brotli \
+ && ln -sf /dev/stdout /var/log/nginx/access.log && ln -sf /dev/stderr /var/log/nginx/error.log
+COPY deploy/nginx.conf /etc/nginx/http.d/default.conf
 COPY --from=build /app/web/dist /usr/share/nginx/html
+STOPSIGNAL SIGQUIT
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]

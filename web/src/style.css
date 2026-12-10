@@ -219,6 +219,9 @@ body.deck-collapsed.spot-open #app { grid-template-columns: 0px 1fr 408px; }
   font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--ink);
   white-space: nowrap;
 }
+/* in the page before its content arrives, so nothing moves when it does */
+.boot-wait { visibility: hidden; }
+@media (min-width: 821px) { .wx-pill { min-width: 196px; } }
 .wx-pill:hover { border-color: var(--ink); }
 .wx-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-muted); flex: none; }
 .wx-pill.go .wx-dot { background: var(--clear); }
@@ -300,7 +303,7 @@ body.deck-collapsed #view-list.ms-list { display: none; }
 
 .filters {
   display: flex; gap: 6px; overflow-x: auto; touch-action: pan-x; scrollbar-width: none;
-  margin: 0 calc(var(--space-3) * -1); padding: 2px var(--space-3);
+  margin: 0 calc(var(--space-3) * -1); padding: 2px var(--space-3); min-height: 34px;
 }
 .filters::-webkit-scrollbar { display: none; }
 
@@ -344,9 +347,10 @@ body.deck-collapsed #view-list.ms-list { display: none; }
   display: grid; grid-template-columns: 26px 46px 1fr auto; gap: 10px; align-items: center;
   padding: 9px 10px; border: 0; border-radius: var(--radius-md); cursor: pointer; position: relative;
   background: transparent;
-  content-visibility: auto; contain-intrinsic-size: auto 70px;
+  content-visibility: auto; contain-intrinsic-size: auto 53px;  /* the content box: without the padding */
   transition: background-color .1s ease;
 }
+.seed-row { contain-intrinsic-size: auto 46px; }
 .row-item:hover { background: var(--surface-sunken); }
 .row-item.on { background: var(--surface-raised); content-visibility: visible; }
 .row-item.on::before {
@@ -418,6 +422,7 @@ body.deck-collapsed #view-list.ms-list { display: none; }
 .rated-up { color: var(--clear); font-size: 11px; margin-left: 4px; }
 .has-note { margin-left: 4px; color: var(--clear); }
 .has-note svg { width: 12px; height: 12px; vertical-align: -1.5px; }
+#list-foot:empty { display: none; }
 #list-foot {
   padding: 14px 16px 24px; display: flex; gap: 10px 14px; flex-wrap: wrap;
   font-size: 12.5px; border-top: 1.5px solid var(--line); margin-top: 8px;
@@ -1434,7 +1439,9 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 /* ---------------------------------------------------------------- Phone */
 #tabbar { display: none; }
 @media (max-width: 820px) {
-  :root { --tab-h: 56px; }
+  :root { --tab-h: 56px; --sheet-h: calc(46dvh - 56px); }  /* sheetHeights().half in main.js */
+  .wx-pill { min-width: 97px; }
+  .seed-row { contain-intrinsic-size: auto 42px; }
   #app, body.spot-open #app, body.deck-collapsed #app { display: block; position: relative; width: 100vw; height: 100dvh; overflow: hidden; }
   #topbar.ms-top {
     position: fixed; top: 0; left: 0; right: 0; z-index: 20;

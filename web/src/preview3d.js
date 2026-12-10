@@ -92,6 +92,7 @@ function acquireRenderer(owner) {
       antialias: !COARSE.matches && dpr < 2,
       powerPreference: 'default',
     });
+    sharedRenderer.debug.checkShaderErrors = !!import.meta.env?.DEV;  // asking for the log waits for the compiler
     sharedRenderer.shadowMap.enabled = true;
     sharedRenderer.shadowMap.type = THREE.PCFShadowMap;
     sharedRenderer.shadowMap.autoUpdate = false;
@@ -318,26 +319,47 @@ export class Preview3D {
     this.cls = px.cls;
     this.h = px.h;
     this.g = px.g;
-    this.initThree();
-    this.buildSky();
-    this.buildTerrain();
-    this.buildWater();
-    this.startShimmer();
-    this.buildObjects();
-    this.buildMarkers();
-    this.initLines();
-    this.buildLine();
-    this.buildUI();
-    this.setTime(this.defaultTime());
-    this.markShadowsDirty();
-    this.updateTag();
-    this.render();
+    // In slices, so the page can paint and take taps in between; nothing is drawn until it's all there.
+    this.building = true;
+    for (const part of [
+      () => { this.initThree(); this.buildSky(); this.buildTerrain(); },
+      () => { this.buildWater(); this.startShimmer(); this.buildObjects(); this.buildMarkers(); },
+      () => { this.initLines(); this.buildLine(); },
+      () => { this.buildUI(); this.setTime(this.defaultTime()); this.markShadowsDirty(); this.updateTag(); },
+    ]) {
+      part();
+      await new Promise((r) => setTimeout(r, 0));
+      if (this.disposed) return;
+    }
+    await this.compileShaders();
+    if (this.disposed) return;
 
     if (!SANDBOXED && navigator.onLine !== false) this.loadSat();
     if (this.autoPlay && this.line) {
       this.autoPlay = false;
       this.playLine(false);
     }
+  }
+
+  // Let the graphics driver compile the scene's shaders in the background, then draw. Drawing first would
+  // freeze the page until they're done (0.1 s on a fast laptop, most of a second on a phone).
+  async compileShaders() {
+    this.building = true;
+    try {
+      const { renderer } = this;
+      const waiting = renderer.compile(this.scene, this.camera);
+      const until = performance.now() + 4000;
+      while (!this.disposed && activePreview === this && !contextLost && performance.now() < until) {
+        for (const mat of waiting) {
+          const prog = renderer.properties.get(mat).currentProgram;
+          if (!prog || prog.isReady()) waiting.delete(mat);
+        }
+        if (!waiting.size) break;
+        await new Promise((r) => setTimeout(r, 12));
+      }
+    } catch { /* the first draw compiles them instead */ }
+    this.building = false;
+    this.render();
   }
 
   updateTag(extra = '') {
@@ -381,7 +403,8 @@ export class Preview3D {
     this.satBtn?.classList.toggle('on', on);
     if (this.satBtn) this.satBtn.innerHTML = `${svgMarkup('sat')}<span>${on ? 'Sat 3D' : 'LiDAR'}</span>`;
     this.updateTag();
-    this.render();
+    if (this.play) return;        // its loop draws
+    this.compileShaders();        // a textured ground is a different shader
   }
 
   // ---------- scene
@@ -3018,10 +3041,10 @@ export class Preview3D {
 
   render() {
     if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
-    if (this.play) return;
+    if (this.play || this.building) return;
     cancelAnimationFrame(this.raf);
     this.raf = requestAnimationFrame(() => {
-      if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
+      if (this.disposed || this.building || !this.renderer || contextLost || activePreview !== this) return;
       this.controls.update();
       this.planner?.frame();
       this.renderer.render(this.scene, this.camera);
