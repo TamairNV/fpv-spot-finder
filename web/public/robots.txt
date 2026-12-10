@@ -1,0 +1,7 @@
+# Allow search engines and AI search crawlers; keep private/API routes unindexed
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /mine/
+
+Sitemap: https://spotter.tamairnv.co.uk/sitemap.xml

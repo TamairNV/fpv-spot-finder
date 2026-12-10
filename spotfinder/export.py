@@ -864,12 +864,12 @@ def _heat_png(region: Region, final: np.ndarray, eligible: np.ndarray, path: Pat
     # no visible banding, since the ramp only has 255 steps on screen anyway.
     idx = np.where(t > 0, 1 + np.round(t * 254), 0).astype("uint8")
     lv = np.linspace(0, 1, 255)
-    # amber -> orange -> magenta, fading in from transparent so the map stays readable
-    stops = np.array([[255, 196, 0], [255, 112, 48], [214, 36, 110]], dtype=float)
-    seg = np.clip(lv * 2, 0, 2)
-    i = np.minimum(seg.astype(int), 1)
-    f = (seg - i)[..., None]
-    rgb = np.round(stops[i] * (1 - f) + stops[i + 1] * f)
+    # Spotter 3-band lime ramp (#eef6c4 -> #dcf27f -> #c6f432), keeping monotonic alpha for client decoding
+    rgb = np.where(
+        lv[:, None] < 1 / 3,
+        np.array([238, 246, 196]),
+        np.where(lv[:, None] < 2 / 3, np.array([220, 242, 127]), np.array([198, 244, 50])),
+    )
     alpha = np.round(30 + 190 * lv ** 1.2)
     _palette_png(idx, [(0, 0, 0, 0)] + [(*c, a) for c, a in zip(rgb.astype(int), alpha.astype(int))], path)
     return corners

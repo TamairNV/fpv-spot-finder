@@ -1,0 +1,325 @@
+{
+  "id": "fixture-v2-demo",
+  "title": "Watch Line v2 Fixture Spot",
+  "center": [-2.744, 54.603],
+  "takeoff": { "dx": 0, "dy": -65 },
+  "gaps_list": [
+    [-2.744543, 54.602686, 7.5, 12.0, -35.0, -35.0, 0.0, 1.0, "tree_pair"],
+    [-2.743845, 54.603404, 3.4, 10.0, 10.0, 45.0, 1.0, 0.0, "hedge"],
+    [-2.743612, 54.60318, 6.5, 11.0, 25.0, 20.0, 0.8944, 0.4472, "tree_line"]
+  ],
+  "lone_list": [
+    [-2.744543, 54.603135, 14.0, -35.0, 15.0],
+    [-2.743147, 54.603404, 20.0, 55.0, 45.0]
+  ],
+  "line": {
+    "v": 2,
+    "style": "technical",
+    "score": 16.4,
+    "length_m": 412,
+    "takeoff_xy": [0, -65],
+    "moves": [
+      [
+        "gap", -2.744543, 54.602686, -35.0, -35.0, null,
+        {
+          "trick": "gap_spin",
+          "name": "Gap + yaw spin",
+          "diff": 3,
+          "axis": [0.0, 1.0],
+          "w": 7.5,
+          "h": 12.0,
+          "gtype": "tree_pair"
+        }
+      ],
+      [
+        "orbit", -2.744543, 54.603135, -35.0, 15.0, null,
+        {
+          "trick": "power_loop",
+          "name": "Power loop",
+          "diff": 2,
+          "tree": [-35.0, 15.0, 14.0]
+        }
+      ],
+      [
+        "gap", -2.743845, 54.603404, 10.0, 45.0, null,
+        {
+          "trick": "gap",
+          "name": "Gap",
+          "diff": 2,
+          "axis": [1.0, 0.0],
+          "w": 3.4,
+          "h": 10.0,
+          "gtype": "hedge"
+        }
+      ],
+      [
+        "dive", -2.743147, 54.603404, 55.0, 45.0, null,
+        {
+          "trick": "split_s",
+          "name": "Split-S",
+          "diff": 2,
+          "tree": [55.0, 45.0, 20.0]
+        }
+      ],
+      [
+        "arch", -2.743302, 54.602955, 45.0, -5.0, null,
+        {
+          "trick": "weave",
+          "name": "Arch weave",
+          "diff": 3,
+          "axis": [0.0, -1.0],
+          "w": 6.0,
+          "h": 11.0,
+          "gtype": "arch"
+        }
+      ],
+      [
+        "arch", -2.743566, 54.602955, 28.0, -5.0, null,
+        {
+          "trick": "weave",
+          "name": "Arch weave",
+          "diff": 3,
+          "axis": [0.0, 1.0],
+          "w": 6.0,
+          "h": 11.0,
+          "gtype": "arch"
+        }
+      ],
+      [
+        "skim", -2.744039, 54.602641, -2.5, -40.0, null,
+        {
+          "trick": "skim",
+          "name": "Proximity skim",
+          "diff": 2,
+          "from": [15.0, -35.0],
+          "to": [-20.0, -45.0],
+          "side": 1
+        }
+      ]
+    ]
+  },
+  "lines": [
+    {
+      "v": 2,
+      "style": "technical",
+      "score": 16.4,
+      "length_m": 412,
+      "takeoff_xy": [0, -65],
+      "moves": [
+        [
+          "gap", -2.744543, 54.602686, -35.0, -35.0, null,
+          {
+            "trick": "gap_spin",
+            "name": "Gap + yaw spin",
+            "diff": 3,
+            "axis": [0.0, 1.0],
+            "w": 7.5,
+            "h": 12.0,
+            "gtype": "tree_pair"
+          }
+        ],
+        [
+          "orbit", -2.744543, 54.603135, -35.0, 15.0, null,
+          {
+            "trick": "power_loop",
+            "name": "Power loop",
+            "diff": 2,
+            "tree": [-35.0, 15.0, 14.0]
+          }
+        ],
+        [
+          "gap", -2.743845, 54.603404, 10.0, 45.0, null,
+          {
+            "trick": "gap",
+            "name": "Gap",
+            "diff": 2,
+            "axis": [1.0, 0.0],
+            "w": 3.4,
+            "h": 10.0,
+            "gtype": "hedge"
+          }
+        ],
+        [
+          "dive", -2.743147, 54.603404, 55.0, 45.0, null,
+          {
+            "trick": "split_s",
+            "name": "Split-S",
+            "diff": 2,
+            "tree": [55.0, 45.0, 20.0]
+          }
+        ],
+        [
+          "arch", -2.743302, 54.602955, 45.0, -5.0, null,
+          {
+            "trick": "weave",
+            "name": "Arch weave",
+            "diff": 3,
+            "axis": [0.0, -1.0],
+            "w": 6.0,
+            "h": 11.0,
+            "gtype": "arch"
+          }
+        ],
+        [
+          "arch", -2.743566, 54.602955, 28.0, -5.0, null,
+          {
+            "trick": "weave",
+            "name": "Arch weave",
+            "diff": 3,
+            "axis": [0.0, 1.0],
+            "w": 6.0,
+            "h": 11.0,
+            "gtype": "arch"
+          }
+        ],
+        [
+          "skim", -2.744039, 54.602641, -2.5, -40.0, null,
+          {
+            "trick": "skim",
+            "name": "Proximity skim",
+            "diff": 2,
+            "from": [15.0, -35.0],
+            "to": [-20.0, -45.0],
+            "side": 1
+          }
+        ]
+      ]
+    },
+    {
+      "v": 2,
+      "style": "flowy",
+      "score": 14.8,
+      "length_m": 388,
+      "takeoff_xy": [0, -65],
+      "moves": [
+        [
+          "gap", -2.744543, 54.602686, -35.0, -35.0, null,
+          {
+            "trick": "gap",
+            "name": "Gap",
+            "diff": 1,
+            "axis": [0.0, 1.0],
+            "w": 7.5,
+            "h": 12.0,
+            "gtype": "tree_pair"
+          }
+        ],
+        [
+          "orbit", -2.744543, 54.603135, -35.0, 15.0, null,
+          {
+            "trick": "orbit",
+            "name": "Orbit",
+            "diff": 1,
+            "tree": [-35.0, 15.0, 14.0]
+          }
+        ],
+        [
+          "gap", -2.743612, 54.60318, 25.0, 20.0, null,
+          {
+            "trick": "gap",
+            "name": "Gap",
+            "diff": 1,
+            "axis": [0.8944, 0.4472],
+            "w": 6.5,
+            "h": 11.0,
+            "gtype": "tree_line"
+          }
+        ],
+        [
+          "dive", -2.743147, 54.603404, 55.0, 45.0, null,
+          {
+            "trick": "dive",
+            "name": "Dive",
+            "diff": 1,
+            "tree": [55.0, 45.0, 20.0]
+          }
+        ],
+        [
+          "arch", -2.743302, 54.602955, 45.0, -5.0, null,
+          {
+            "trick": "arch",
+            "name": "Arch",
+            "diff": 2,
+            "axis": [0.0, -1.0],
+            "w": 6.0,
+            "h": 11.0,
+            "gtype": "arch"
+          }
+        ],
+        [
+          "skim", -2.744039, 54.602641, -2.5, -40.0, null,
+          {
+            "trick": "skim",
+            "name": "Proximity skim",
+            "diff": 2,
+            "from": [15.0, -35.0],
+            "to": [-20.0, -45.0],
+            "side": 1
+          }
+        ]
+      ]
+    },
+    {
+      "v": 2,
+      "style": "beginner",
+      "score": 11.2,
+      "length_m": 345,
+      "takeoff_xy": [0, -65],
+      "moves": [
+        [
+          "gap", -2.744543, 54.602686, -35.0, -35.0, null,
+          {
+            "trick": "gap",
+            "name": "Gap",
+            "diff": 1,
+            "axis": [0.0, 1.0],
+            "w": 7.5,
+            "h": 12.0,
+            "gtype": "tree_pair"
+          }
+        ],
+        [
+          "orbit", -2.744543, 54.603135, -35.0, 15.0, null,
+          {
+            "trick": "orbit",
+            "name": "Orbit",
+            "diff": 1,
+            "tree": [-35.0, 15.0, 14.0]
+          }
+        ],
+        [
+          "gap", -2.743612, 54.60318, 25.0, 20.0, null,
+          {
+            "trick": "gap",
+            "name": "Gap",
+            "diff": 1,
+            "axis": [0.8944, 0.4472],
+            "w": 6.5,
+            "h": 11.0,
+            "gtype": "tree_line"
+          }
+        ],
+        [
+          "dive", -2.743147, 54.603404, 55.0, 45.0, null,
+          {
+            "trick": "dive",
+            "name": "Dive",
+            "diff": 1,
+            "tree": [55.0, 45.0, 20.0]
+          }
+        ],
+        [
+          "skim", -2.744039, 54.602659, -2.5, -38.0, null,
+          {
+            "trick": "skim",
+            "name": "Proximity skim",
+            "diff": 1,
+            "from": [15.0, -33.0],
+            "to": [-20.0, -43.0],
+            "side": 1
+          }
+        ]
+      ]
+    }
+  ]
+}

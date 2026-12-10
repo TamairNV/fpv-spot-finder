@@ -1,3 +1,4 @@
+import { mapSettled } from './settle.js';
 // The whole country on one map. The pipeline still works region by region (40 km boxes), so the app
 // keeps one region "active" (its list, ratings, heatmap and legal overlay) and follows the map from box
 // to box, while every other region's spots show as dots: the best of each from national_<drone>.json
@@ -21,9 +22,13 @@ export function ownerOf(regions, lon, lat) {
 }
 
 const EMPTY = { type: 'FeatureCollection', features: [] };
-const MAX_FULL = 9;  // regions fetched in full at once when zoomed in (a 3 x 3 block)
+const MAX_FULL = 6;  // regions fetched in full at once when zoomed in
 export const FULL_ZOOM = 10;
-const KEEP_FULL = 40;  // regions' dots kept in memory while you roam about
+const KEEP_FULL = 14;  // regions' dots kept in memory while you roam about
+
+function inBounds(lon, lat, [w, s, e, n], pad = 0.25) {
+  return lon >= w - pad && lon <= e + pad && lat >= s - pad && lat <= n + pad;
+}
 
 export class National {
   constructor(dataUrl, regions) {
@@ -40,7 +45,7 @@ export class National {
   }
 
   loadOverview(profile) {
-    this.overview[profile] ||= fetch(`${this.data}/national_${profile}.json`)
+    this.overview[profile] ||= mapSettled.then(() => fetch(`${this.data}/national_${profile}.json`))
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null)
       .then((d) => (d?.spots || []).map(([lon, lat, score, ri, id, title]) => ({ lon, lat, score, region: d.regions[ri], id, title })));
@@ -49,7 +54,7 @@ export class National {
 
   // Every region's bandos (national_bandos.json), for the map at any zoom: there are only a few per region.
   loadBandos() {
-    this.bandos ||= fetch(`${this.data}/national_bandos.json`)
+    this.bandos ||= mapSettled.then(() => fetch(`${this.data}/national_bandos.json`))
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null)
       .then((d) => (d?.bandos || []).map(([lon, lat, ri, s, h, a, n, k, id], rank) => ({ lon, lat, region: d.regions[ri], s, h, a, n, k, id, rank })));
@@ -84,7 +89,9 @@ export class National {
   // Which regions others() would fill in full for this view: when that and the zoom band are the same
   // as last time, the dots haven't changed and the map needn't be given them again.
   viewKey(active, profile, bounds, zoom) {
-    return zoom < FULL_ZOOM ? `${active}|${profile}|over` : `${active}|${profile}|${this.inView(active, bounds).map((r) => r.key).sort().join(',')}`;
+    if (zoom < 7) return `${active}|${profile}|over`;
+    if (zoom < FULL_ZOOM) return `${active}|${profile}|mid|${bounds.map((v) => Math.round(v * 2)).join(',')}`;
+    return `${active}|${profile}|${this.inView(active, bounds).map((r) => r.key).sort().join(',')}|${bounds.map((v) => Math.round(v * 4)).join(',')}`;
   }
 
   inView(active, [w, s, e, n]) {
@@ -97,11 +104,12 @@ export class National {
   // The dots for every region but the active one, for the map's view.
   async others(active, profile, bounds, zoom) {
     const over = (await this.loadOverview(profile)).filter((s) => s.region !== active);
-    if (zoom < FULL_ZOOM) return over;
+    if (zoom < 7) return over;
+    if (zoom < FULL_ZOOM) return over.filter((x) => inBounds(x.lon, x.lat, bounds, 0.8));
     const inView = this.inView(active, bounds);
     const full = new Set(inView.map((r) => r.key));
     const lists = await Promise.all(inView.map((r) => this.loadFull(r.key, profile)));
-    return [...over.filter((x) => !full.has(x.region)), ...lists.flat()];
+    return [...over.filter((x) => !full.has(x.region) && inBounds(x.lon, x.lat, bounds, 0.35)), ...lists.flat()];
   }
 }
 

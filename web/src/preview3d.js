@@ -1,63 +1,177 @@
-// 3D model of a spot from the pipeline's preview image (320 x 320 m at 2 m), with the real sun,
-// the detected gaps and lone trees marked, and a little FPV sim to fly it with a keyboard or a
-// radio plugged in over USB.
+// Photoreal 3D LiDAR spot preview:
+// - Live Esri satellite texture draped onto 2 m LiDAR terrain (+ Sat/LiDAR toggle)
+// - Stylized organic trees, architectural buildings, viaduct arches, shimmering water
+// - Physical sky dome + visible sun disc driven by real SunCalc azimuth/altitude
+// - Banking 3D FPV quad with spinning props & glowing race gates
+// - Signal planner (signal3d.js): pilot, heading and antennas -> where you keep video; movable take-off pad
+// - Watch line flythrough (quad-like attitude, smoothed chase camera) + WebM Clip Recorder
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import SunCalc from 'suncalc';
-import { el, store, save } from './util.js';
+import { el, SANDBOXED, store, save } from './util.js';
+import { svgMarkup } from './icons.js';
+import { loadSatelliteTexture } from './sat3d.js';
+import { SignalPlanner, ZONE_HEX, savedSignalSettings } from './signal3d.js';
+import { moveCards, lineSummary } from './movecards.js';
+import { marginJob, runJob, zonesOf, zonesToRuns, worstZoneIn, PILOT_EYE } from './linesignal.js';
+import {
+  damp,
+  dampFactor,
+  CAM_META,
+  validCamMode,
+  nextCamMode,
+  fpvCameraBasis,
+  occluderFadeStep,
+  placeChaseCamera,
+} from './linemotion.js';
+import { clampLinePoints, sampleCurveAtStep } from './lineclamp.js';
+import { planWaypoints, STYLE_ORDER, STYLE_LABEL, layoutScrubTicks } from './lineplan.js';
+import { buildFlightPath } from './flightpath.js';
+import { waterLevels, waterGeometry } from './water3d.js';
+import { sendSpotFlag, hasServer } from './server.js';
+import { decodeCls, HARD } from './previewcls.js';
 
 const CLASS_COLOUR = {
-  0: new THREE.Color('#6f8a5a'), // ground / grass
-  1: new THREE.Color('#2f6f9a'), // water
-  2: new THREE.Color('#44484d'), // road
-  3: new THREE.Color('#b8a27a'), // path
-  4: new THREE.Color('#4f7a3f'), // ground under trees
-  5: new THREE.Color('#8a8a86'), // ground under buildings
+  0: new THREE.Color('#6f8a5a'),
+  1: new THREE.Color('#1d5e82'),
+  2: new THREE.Color('#44484d'),
+  3: new THREE.Color('#b8a27a'),
+  4: new THREE.Color('#4f7a3f'),
+  5: new THREE.Color('#8a8a86'),
 };
-const TREE = new THREE.Color('#3f7d3a');
-const TREE_TALL = new THREE.Color('#2b5e2c');
-const BUILDING = new THREE.Color('#d9d4c8');
-const OTHER = new THREE.Color('#9b8f80');
+const TREE = new THREE.Color('#3b7a36');
+const TREE_TALL = new THREE.Color('#214f24');
+const BUILDING = new THREE.Color('#ded9ce');
+const DECK_COL = new THREE.Color('#b3a99b');
+const OTHER = new THREE.Color('#8f8678');
+const BUSH = new THREE.Color('#4d7a36');
 
-const DRONES = {
-  freestyle5: { name: '5"', twr: 4.5, drag: 0.035, rate: 670, expo: 0.45, uptilt: 25, radius: 0.15 },
-  cine85: { name: '85 mm', twr: 2.4, drag: 0.15, rate: 450, expo: 0.35, uptilt: 12, radius: 0.06 },
-};
-const G = 9.81;
-// the suggested line's moves, numbered in the order to fly them
-const MOVE_COLOUR = { gap: '#ff3d7f', orbit: '#ffc400', dive: '#a78bfa', skim: '#22d3ee', edge: '#22d3ee', wall: '#22d3ee', arch: '#fb923c' };
-const DECK = 6; // preview class: a bridge or viaduct deck, drawn as a slab in the air with open air under it
-const DECK_T = 2.5; // m, how thick the deck slab is
-const WEAVE_OUT = 9; // m either side of a viaduct that a weave swings out to between arches
-const LINE_SPEED = { freestyle5: 15, cine5: 11, cine85: 6 }; // m/s for "Watch the line"
+const DECK = 6;
+const DECK_T = 2.5;
+const LINE_SPEED = { freestyle5: 17, cine5: 11, cine85: 6 };
+const CLEAR_RING = [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, 3], [3, -3], [-3, -3]];
+const CAM_KEY = 'fpvspots:linecam';
+const PLAY_RATES = [0.5, 1, 2];
+const LINE_SIG_KEY = 'fpvspots:line-signal';
+const LINE_SIG_CACHE_MAX = 12;
+const CARD_HANDS_OFF_MS = 2500; // after a swipe on the move cards, playback leaves the strip alone this long
+const OCC_MAX_GHOST = 32;
+const OCC_MAX_FADES = OCC_MAX_GHOST * 4;
 const COARSE = matchMedia('(pointer: coarse)');
-const AXES_KEY = 'fpvspots:gamepad-axes';
+const PIXEL_CACHE_MAX = 6;
+const pixelCache = new Map();
 
-// The first connected radio/gamepad, or null. Embedded pages can be refused the Gamepad API
-// outright (it throws), and then the keyboard still flies.
-function firstPad() {
-  try {
-    return navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) ?? null : null;
-  } catch {
-    return null;
+// Pooled WebGLRenderer + canvas so opening many spots never exhausts browser WebGL contexts
+let sharedRenderer = null;
+let sharedCanvas = null;
+let activePreview = null;
+let contextLost = false;
+
+function acquireRenderer(owner) {
+  if (activePreview && activePreview !== owner) {
+    activePreview.dispose();
   }
+  if (!sharedCanvas) {
+    sharedCanvas = el('canvas', { class: 'p3d' });
+    sharedCanvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      contextLost = true;
+      activePreview?.onContextLost?.();
+    });
+    sharedCanvas.addEventListener('webglcontextrestored', () => {
+      contextLost = false;
+      activePreview?.onContextRestored?.();
+    });
+  }
+  if (!sharedRenderer) {
+    const dpr = window.devicePixelRatio || 1;
+    sharedRenderer = new THREE.WebGLRenderer({
+      canvas: sharedCanvas,
+      antialias: !COARSE.matches && dpr < 2,
+      powerPreference: 'default',
+    });
+    sharedRenderer.shadowMap.enabled = true;
+    sharedRenderer.shadowMap.type = THREE.PCFShadowMap;
+    sharedRenderer.shadowMap.autoUpdate = false;
+    sharedRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+    sharedRenderer.outputColorSpace = THREE.SRGBColorSpace;
+  }
+  activePreview = owner;
+  sharedRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, COARSE.matches ? 1.25 : 1.5));
+  return { renderer: sharedRenderer, canvas: sharedCanvas };
 }
 
 async function loadPixels(url) {
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.src = url;
-  await img.decode();
-  const c = document.createElement('canvas');
-  c.width = img.width;
-  c.height = img.height;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(img, 0, 0);
-  return { w: img.width, h: img.height, data: ctx.getImageData(0, 0, img.width, img.height).data };
+  if (pixelCache.has(url)) {
+    const cached = pixelCache.get(url);
+    pixelCache.delete(url);
+    pixelCache.set(url, cached);
+    return cached;
+  }
+  const p = (async () => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = url;
+    await img.decode();
+    const n = img.width;
+    const c = document.createElement('canvas');
+    c.width = n;
+    c.height = img.height;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const data = ctx.getImageData(0, 0, n, img.height).data;
+    const cls = new Uint8Array(n * n);
+    const h = new Float32Array(n * n);
+    const g = new Float32Array(n * n);
+    for (let i = 0; i < n * n; i++) {
+      cls[i] = decodeCls(data[i * 4]);
+      h[i] = data[i * 4 + 1] * 0.25;
+      g[i] = data[i * 4 + 2] * 0.5;
+    }
+    return { w: n, cls, h, g };
+  })();
+  pixelCache.set(url, p);
+  p.catch(() => pixelCache.delete(url));
+  if (pixelCache.size > PIXEL_CACHE_MAX) {
+    pixelCache.delete(pixelCache.keys().next().value);
+  }
+  return p;
+}
+
+const REDUCED_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: true };
+
+// Moving ripples on the water: the normal is tilted by a few travelling sine waves in world space, so the
+// sun's highlight glints and drifts across the surface; a faint brightness swell rides along with it.
+function shimmer(mat, uniforms) {
+  mat.customProgramCacheKey = () => 'spotter-water-shimmer';
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = uniforms.uTime;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nuniform float uTime;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { float sw = sin(vWPos.x * 0.21 + uTime * 0.6) * sin(vWPos.z * 0.17 - uTime * 0.45);
+          diffuseColor.rgb *= 1.0 + 0.09 * sw;
+          // small travelling sparkles, so it glints even under a low winter sun
+          float g1 = sin(vWPos.x * 1.7 + vWPos.z * 0.9 + uTime * 2.1) * sin(vWPos.z * 1.9 - vWPos.x * 0.6 - uTime * 1.6);
+          float g2 = sin(vWPos.x * 2.9 - vWPos.z * 1.3 - uTime * 2.6) * sin(vWPos.z * 2.6 + uTime * 1.9);
+          // only in slow-drifting patches, so they read as glints and not a regular grid of dots
+          float patchA = sin(vWPos.x * 0.093 + vWPos.z * 0.061 + uTime * 0.35) * sin(vWPos.z * 0.117 - vWPos.x * 0.043 - uTime * 0.28);
+          float patchB = sin(vWPos.x * 0.151 - vWPos.z * 0.083 - uTime * 0.22);
+          float patchM = pow(max(patchA * 0.7 + patchB * 0.3, 0.0), 3.0);
+          diffuseColor.rgb += vec3(0.55, 0.75, 0.85) * (pow(max(g1, 0.0), 16.0) + pow(max(g2, 0.0), 20.0)) * patchM * 1.4; }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { vec2 p = vWPos.xz; float t = uTime;
+          float dx = sin(p.x * 0.55 + t * 1.3) * 0.6 + sin((p.x + p.y) * 1.1 - t * 1.9) * 0.3 + sin(p.y * 2.3 + t * 2.7) * 0.15;
+          float dz = cos(p.y * 0.6 - t * 1.1) * 0.6 + cos((p.x - p.y) * 1.3 + t * 1.7) * 0.3 + cos(p.x * 2.1 - t * 2.3) * 0.15;
+          normal = normalize(normal + (viewMatrix * vec4(dx * 0.1, 0.0, dz * 0.1, 0.0)).xyz); }`);
+  };
 }
 
 export class Preview3D {
-  constructor(host, { spot, preview, center, profile, radiusM, onClose }) {
+  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose }) {
     this.host = host;
     this.onClose = onClose;
     this.spot = spot;
@@ -65,41 +179,121 @@ export class Preview3D {
     this.center = center;
     this.profile = profile;
     this.radiusM = radiusM;
+    this.autoPlay = autoPlay;
     this.disposed = false;
-    this.fly = null;
-    this.keys = new Set();
+    this.rec = null;
+    this.sat = null;
+    this.satMode = false;
+    this.movingPad = false;
+    this.camMode = this.loadCamMode();
+    this.occluders = [];
+    this.occMeshes = [];
+    this.losMeshes = [];
+    this.crownGroupIdx = -1;
+    this.lobeGroupIdx = -1;
+    this.lobeToCrown = null;
+    this._occRay = new THREE.Raycaster();
+    this._occDir = new THREE.Vector3();
+    this._occHits = [];
+    this._occMat = new THREE.Matrix4();
+    this._occCol = new THREE.Color();
+    this._occGroupByMesh = new Map();
+    this._fadePool = Array.from({ length: OCC_MAX_FADES }, () => ({ gIdx: -1, id: -1, alpha: 1, seen: false }));
+    this._fadeCount = 0;
+    this._groupFades = new Int32Array(8);
+    this._ghostSlots = new Int32Array(8);
+    this._alphaDirty = new Uint8Array(8);
+    this._pickRay = new THREE.Raycaster();
+    this._pickNdc = new THREE.Vector2();
+    this._tapDown = null;
+    this.gapPop = null;
+    this.gapPopTimer = null;
     this.date = new Date();
     this.build();
+    // opening a spot lands straight in the full-screen Explore view; Close returns to the spot's details
+    if (explore) this.toggleFull(true);
+  }
+
+  loadCamMode() {
+    try {
+      return validCamMode(localStorage.getItem(CAM_KEY));
+    } catch {
+      return 'chase';
+    }
+  }
+
+  setCamMode(mode) {
+    this.closeGapPop();
+    const next = validCamMode(mode);
+    this.camMode = next;
+    try { localStorage.setItem(CAM_KEY, next); } catch { /* private mode */ }
+    if (this.camBtn) {
+      this.camBtn.innerHTML = `${svgMarkup('camera')}<span>${CAM_META[next].label}</span>`;
+      this.camBtn.setAttribute('aria-label', `Camera: ${CAM_META[next].label} (press C to switch)`);
+    }
+    if (this.play && !this.shotLook) {
+      this.camera.fov = CAM_META[next].fov;
+      this.camera.updateProjectionMatrix();
+      const showLine = next !== 'fpv';
+      if (this.quad) this.quad.visible = showLine;
+      if (this.tube) this.tube.visible = showLine;
+      if (this.poleMesh) this.poleMesh.visible = showLine;
+      if (!showLine) this.resetOccluders();
+      if (this.losRing && next !== 'pilot') this.losRing.visible = false;
+      this.play.camInit = true;
+      this.play.step?.(0, true);
+    }
+  }
+
+  cycleCamMode() {
+    this.setCamMode(nextCamMode(this.camMode));
   }
 
   build() {
     this.wrap = el('div', { class: 'p3d-wrap' });
-    this.canvas = el('canvas', { class: 'p3d' });
+    this.canvas = el('div', { class: 'p3d' });
     this.tag = el('div', { class: 'p3d-tag' }, 'Loading 3D…');
     this.tools = el('div', { class: 'p3d-tools' },
-      el('button', { class: 'p3d-pill p3d-open', onclick: () => this.toggleFull(true) }, '⤢ Explore in 3D'));
-    const close = el('button', { class: 'p3d-close', onclick: () => this.toggleFull(false) }, '✕ Close');
+      el('button', {
+        class: 'p3d-pill p3d-open',
+        html: `${svgMarkup('expand')}<span>Explore</span>`,
+        onclick: () => this.toggleFull(true),
+      }));
+    const close = el('button', {
+      class: 'p3d-close',
+      html: `${svgMarkup('close')}<span>Spot details</span>`,
+      onclick: () => this.toggleFull(false),
+    });
     this.stage = el('div', { class: 'p3d-stage' }, this.canvas, this.tag, this.tools);
-    // On touch screens the small view is a picture: dragging it would fight the page scroll,
-    // so a tap opens the full-screen view where every gesture moves the camera.
     if (COARSE.matches) this.stage.append(el('button', { class: 'p3d-tap', 'aria-label': 'Explore in 3D', onclick: () => this.toggleFull(true) }));
     this.wrap.append(this.stage, close);
     this.host.append(this.wrap);
-    this.onEsc = (e) => {
-      if (e.key !== 'Escape' || this.fly) return;
-      if (this.play) this.stopLine();
-      else if (this.wrap.classList.contains('full')) this.toggleFull(false);
+    this.onKey = (e) => {
+      if (e.key === 'Escape') {
+        if (this.gapPop) return this.closeGapPop();
+        if (this.movingPad) return this.toggleMovePad(false);
+        if (this.planner?.placing) return this.planner.setPlacing(false);
+        if (this.play) this.stopLine();
+        else if (this.wrap.classList.contains('full')) this.toggleFull(false);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey || e.target?.closest?.('input, select, textarea')) return;
+      if (this.play && !this.shotLook && (e.key === 'c' || e.key === 'C')) {
+        e.preventDefault();
+        this.cycleCamMode();
+      } else if (this.play && e.key === ' ') {
+        e.preventDefault();
+        this.togglePlayPause();
+      }
     };
-    window.addEventListener('keydown', this.onEsc);
+    window.addEventListener('keydown', this.onKey);
   }
 
-  // Small view: drag to orbit with a mouse, no wheel zoom (the wheel scrolls the card), no touch.
-  // Full screen: everything.
   applyMode() {
     const full = this.wrap.classList.contains('full');
     if (this.controls) {
       this.controls.enableZoom = full;
-      this.controls.enabled = !this.fly && !this.play && (full || !COARSE.matches);
+      this.controls.enabled = !this.play && (full || !COARSE.matches);
     }
     this.canvas.style.touchAction = full ? 'none' : 'pan-y';
   }
@@ -111,36 +305,108 @@ export class Preview3D {
     this.n = n;
     this.res = res;
     this.half = half;
-    this.cls = new Uint8Array(n * n);
-    this.h = new Float32Array(n * n);
-    this.g = new Float32Array(n * n);
-    for (let i = 0; i < n * n; i++) {
-      this.cls[i] = Math.round(px.data[i * 4] / 40);
-      this.h[i] = px.data[i * 4 + 1] / 4;
-      this.g[i] = px.data[i * 4 + 2] / 2;
-    }
+    this.cls = px.cls;
+    this.h = px.h;
+    this.g = px.g;
     this.initThree();
+    this.buildSky();
     this.buildTerrain();
+    this.buildWater();
+    this.startShimmer();
     this.buildObjects();
     this.buildMarkers();
+    this.initLines();
     this.buildLine();
     this.buildUI();
     this.setTime(this.defaultTime());
-    this.tag.textContent = `${this.preview.lidar ? `EA LiDAR, ${res} m blocks` : 'Tree model + building heights (no LiDAR yet)'} · ${n * res} m square`;
+    this.markShadowsDirty();
+    this.updateTag();
+    this.render();
+
+    if (!SANDBOXED && navigator.onLine !== false) this.loadSat();
+    if (this.autoPlay && this.line) {
+      this.autoPlay = false;
+      this.playLine(false);
+    }
+  }
+
+  updateTag(extra = '') {
+    if (!this.tag) return;
+    const base = `${this.satMode ? 'Sat + ' : ''}${this.preview.lidar ? `EA LiDAR ${this.res}m` : 'Tree + building model'} · ${this.n * this.res}m`;
+    this.tag.textContent = extra ? `${base} · ${extra}` : base;
+  }
+
+  async loadSat() {
+    try {
+      const sat = await loadSatelliteTexture(this.center, this.half);
+      if (!sat || this.disposed) return;
+      this.sat = sat;
+      if (this.satBtn) this.satBtn.hidden = false;
+      this.setSatMode(true);
+    } catch { /* stay in LiDAR mode */ }
+  }
+
+  setSatMode(on) {
+    if (!this.sat || !this.terrainMat) return;
+    this.satMode = on;
+    this.terrainMat.map = on ? this.sat.texture : null;
+    this.terrainMat.vertexColors = !on;
+    this.terrainMat.needsUpdate = true;
+    if (this.crownInst && this.treeData?.length) {
+      const c = new THREE.Color(), satC = new THREE.Color();
+      this.treeData.forEach((td, idx) => {
+        if (on) {
+          const [r, g, b] = this.sat.sampleRGB(td.u, td.v);
+          satC.setRGB(r, g, b);
+          c.copy(td.baseCol).lerp(satC, 0.52);
+        } else {
+          c.copy(td.baseCol);
+        }
+        this.crownInst.setColorAt(idx, c);
+        if (td.lobe >= 0 && this.lobeInst) this.lobeInst.setColorAt(td.lobe, c.offsetHSL(0, 0.02, 0.035));
+      });
+      if (this.crownInst.instanceColor) this.crownInst.instanceColor.needsUpdate = true;
+      if (this.lobeInst?.instanceColor) this.lobeInst.instanceColor.needsUpdate = true;
+    }
+    this.satBtn?.classList.toggle('on', on);
+    if (this.satBtn) this.satBtn.innerHTML = `${svgMarkup('sat')}<span>${on ? 'Sat 3D' : 'LiDAR'}</span>`;
+    this.updateTag();
     this.render();
   }
 
   // ---------- scene
 
+  markShadowsDirty() {
+    if (this.renderer?.shadowMap) this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  setPlayPixelRatio(flying) {
+    if (!this.renderer) return;
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(Math.min(dpr, flying ? (COARSE.matches ? 1.0 : 1.25) : (COARSE.matches ? 1.25 : 1.5)));
+    this.resize();
+  }
+
+  onContextLost() {
+    if (this.play) this.stopLine();
+    if (this.tag) this.tag.textContent = '3D paused (GPU reset)';
+  }
+
+  onContextRestored() {
+    this.updateTag();
+    this.markShadowsDirty();
+    this.render();
+  }
+
   initThree() {
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true }));
-    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.outputColorSpace = THREE.SRGBColorSpace;
+    const { renderer: r, canvas } = acquireRenderer(this);
+    if (this.canvas !== canvas) {
+      this.canvas.replaceWith(canvas);
+      this.canvas = canvas;
+    }
+    this.renderer = r;
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0x9cc7e8, 350, 1100);
+    this.scene.fog = new THREE.Fog(0x9cc7e8, 360, 1250);
     this.camera = new THREE.PerspectiveCamera(45, 4 / 3, 0.1, 3000);
     this.camera.position.set(170, 190, 230);
     this.controls = new OrbitControls(this.camera, this.canvas);
@@ -150,6 +416,7 @@ export class Preview3D {
     this.controls.maxDistance = 900;
     this.controls.enableDamping = true;
     this.controls.addEventListener('change', () => this.render());
+    this.controls.addEventListener('start', () => this.closeGapPop());
     this.applyMode();
     this.sun = new THREE.DirectionalLight(0xffffff, 2.6);
     this.sun.castShadow = true;
@@ -158,9 +425,10 @@ export class Preview3D {
     sc.right = sc.top = 230;
     sc.near = 1;
     sc.far = 1400;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.6;
+    const smSize = COARSE.matches ? 512 : 1024;
+    this.sun.shadow.mapSize.set(smSize, smSize);
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.7;
     this.scene.add(this.sun, this.sun.target);
     this.hemi = new THREE.HemisphereLight(0xcfe6ff, 0x4a5a3a, 0.9);
     this.scene.add(this.hemi);
@@ -169,12 +437,57 @@ export class Preview3D {
     this.resize();
   }
 
+  buildSky() {
+    this.skyUniforms = {
+      uSunDir: { value: new THREE.Vector3(0.4, 0.5, -0.5).normalize() },
+      uZenith: { value: new THREE.Color(0x2d6aa6) },
+      uHorizon: { value: new THREE.Color(0xaed3ee) },
+      uSunColor: { value: new THREE.Color(0xfff1c9) },
+    };
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.skyUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uSunDir;
+        uniform vec3 uZenith;
+        uniform vec3 uHorizon;
+        uniform vec3 uSunColor;
+        varying vec3 vDir;
+        void main() {
+          vec3 d = normalize(vDir);
+          float h = clamp(d.y, 0.0, 1.0);
+          vec3 sky = mix(uHorizon, uZenith, pow(h, 0.55));
+          float sdot = max(dot(d, normalize(uSunDir)), 0.0);
+          sky += uSunColor * pow(sdot, 12.0) * 0.42;
+          sky += uSunColor * smoothstep(0.9991, 0.9997, sdot) * 1.45;
+          gl_FragColor = vec4(sky, 1.0);
+        }
+      `,
+    });
+    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1800, 32, 20), mat);
+    this.scene.add(this.skyMesh);
+  }
+
   resize() {
+    if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (this.scrubEl && !this.scrubEl.hidden) {
+      this.updateTickLabels();
+      this.measureCards();
+    }
     this.render();
   }
 
@@ -189,7 +502,6 @@ export class Preview3D {
     return k < 0 ? 0 : this.g[k];
   }
 
-  // the top of what's at (x, z) for something at height y: under a bridge's deck there's open air
   topAt(x, z, y = Infinity) {
     const k = this.idx(x, z);
     if (k < 0) return -Infinity;
@@ -199,131 +511,648 @@ export class Preview3D {
 
   buildTerrain() {
     const { n, res, half } = this;
-    const pos = new Float32Array(n * n * 3), col = new Float32Array(n * n * 3);
+    // Downsample visual terrain mesh by 2x (approx 81x81 = 12.8k tris) while keeping full n*n ground/collision physics
+    const step = n > 100 ? 2 : 1;
+    const idxs = [];
+    for (let q = 0; q < n - 1; q += step) idxs.push(q);
+    idxs.push(n - 1);
+    const m = idxs.length;
+    this.meshIdxs = idxs;
+
+    const pos = new Float32Array(m * m * 3);
+    const col = new Float32Array(m * m * 3);
+    const uv = new Float32Array(m * m * 2);
+    const wl = this.waterLevel = waterLevels(this.cls, this.g, n);
     const c = new THREE.Color();
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < n; j++) {
+    for (let ri = 0; ri < m; ri++) {
+      const i = idxs[ri];
+      for (let rj = 0; rj < m; rj++) {
+        const j = idxs[rj];
         const k = i * n + j;
-        pos[k * 3] = (j + 0.5) * res - half;
-        pos[k * 3 + 1] = this.g[k];
-        pos[k * 3 + 2] = (i + 0.5) * res - half;
+        const vk = ri * m + rj;
+        pos[vk * 3] = (j + 0.5) * res - half;
+        let y = this.g[k];
+        if (wl) {  // banks slope down into the water, and the bed sits under the surface
+          let lo = Infinity;
+          for (let di = -step; di <= step; di++) {
+            for (let dj = -step; dj <= step; dj++) {
+              const ii = i + di, jj = j + dj;
+              if (ii >= 0 && jj >= 0 && ii < n && jj < n) { const L = wl[ii * n + jj]; if (L < lo) lo = L; }
+            }
+          }
+          if (lo < Infinity) y = Math.min(y, lo - 0.45);
+        }
+        pos[vk * 3 + 1] = y;
+        pos[vk * 3 + 2] = (i + 0.5) * res - half;
+        uv[vk * 2] = j / Math.max(1, n - 1);
+        uv[vk * 2 + 1] = 1 - i / Math.max(1, n - 1);
         c.copy(CLASS_COLOUR[this.cls[k]] || CLASS_COLOUR[0]);
         c.offsetHSL(0, 0, ((k * 2654435761) % 1000) / 1000 * 0.04 - 0.02);
-        col.set([c.r, c.g, c.b], k * 3);
+        col[vk * 3] = c.r;
+        col[vk * 3 + 1] = c.g;
+        col[vk * 3 + 2] = c.b;
       }
     }
     const index = [];
-    for (let i = 0; i < n - 1; i++) {
-      for (let j = 0; j < n - 1; j++) {
-        const a = i * n + j, b = a + 1, d = a + n, e = d + 1;
+    for (let ri = 0; ri < m - 1; ri++) {
+      for (let rj = 0; rj < m - 1; rj++) {
+        const a = ri * m + rj, b = a + 1, d = a + m, e = d + 1;
         index.push(a, d, b, b, d, e);
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(index);
     geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
-    mesh.receiveShadow = true;
-    this.scene.add(mesh);
-    // a skirt so the block reads as a slab of ground, not a sheet
-    const base = new THREE.Mesh(new THREE.BoxGeometry(n * res, 4, n * res), new THREE.MeshLambertMaterial({ color: 0x2a2f2a }));
+    this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.0 });
+    this.terrainMesh = new THREE.Mesh(geo, this.terrainMat);
+    this.terrainMesh.receiveShadow = true;
+    this.scene.add(this.terrainMesh);
+
+    this.buildBase(pos, m);
+  }
+
+  // A solid block under the terrain: walls that follow the terrain's own edge down to a flat floor,
+  // plus the floor itself, so from a low angle there's no gap and no seeing up through the ground.
+  buildBase(pos, m) {
     let gmin = Infinity;
     for (const v of this.g) gmin = Math.min(gmin, v);
-    base.position.y = gmin - 2.05;
+    const floor = gmin - 4;
+    const ring = [];
+    for (let rj = 0; rj < m; rj++) ring.push(rj);
+    for (let ri = 1; ri < m; ri++) ring.push(ri * m + m - 1);
+    for (let rj = m - 2; rj >= 0; rj--) ring.push((m - 1) * m + rj);
+    for (let ri = m - 2; ri > 0; ri--) ring.push(ri * m);
+    const v = [], index = [];
+    ring.forEach((vk) => {
+      const x = pos[vk * 3], y = pos[vk * 3 + 1], z = pos[vk * 3 + 2];
+      v.push(x, y, z, x, floor, z);
+    });
+    const L = ring.length;
+    for (let q = 0; q < L; q++) {
+      const t0 = q * 2, b0 = t0 + 1, t1 = ((q + 1) % L) * 2, b1 = t1 + 1;
+      index.push(t0, b0, t1, t1, b0, b1);
+    }
+    const c0 = L * 2, corners = [0, m - 1, m * m - 1, (m - 1) * m];
+    for (const vk of corners) v.push(pos[vk * 3], floor, pos[vk * 3 + 2]);
+    index.push(c0, c0 + 1, c0 + 2, c0, c0 + 2, c0 + 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    geo.setIndex(index);
+    geo.computeVertexNormals();
+    const base = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x1d2328, roughness: 0.95, side: THREE.DoubleSide }));
     this.scene.add(base);
+  }
+
+  // One smooth surface traced round the shore (marching squares on the cell-corner grid), at a water level
+  // smoothed along the river (waterLevels), shaded from shallow teal at the bank to deep blue mid-channel.
+  buildWater() {
+    const { n, res, half } = this;
+    const wl = this.waterLevel;
+    if (!wl) return;
+    const geo = waterGeometry(this.cls, wl, n, res, half);
+    if (!geo) return;
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
+    });
+    shimmer(mat, this.waterU = { uTime: { value: 0 } });
+    const water = new THREE.Mesh(geo, mat);
+    water.receiveShadow = true;
+    water.renderOrder = 1;
+    this.scene.add(water);
   }
 
   buildObjects() {
     const { n, res, half } = this;
-    const cells = [];
-    for (let k = 0; k < n * n; k++) {
-      if (this.h[k] >= 0.75 && this.cls[k] !== 1 && this.cls[k] !== 2) cells.push(k);
+    const rawBoxCells = [];
+    const peakTrees = [];
+    const strideTrees = [];
+    const MAX_TREES = COARSE.matches ? 450 : 750;
+
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const k = i * n + j;
+        const h = this.h[k], cls = this.cls[k];
+        if (h < 0.75 || cls === 1 || cls === 2) continue;
+        if (cls === 4) {
+          if (h < 1.6) continue;
+          // Local 3x3 peak check preserves lone trees and prominent canopy tops
+          let isPeak = true;
+          for (let di = -1; di <= 1 && isPeak; di++) {
+            for (let dj = -1; dj <= 1; dj++) {
+              if (!di && !dj) continue;
+              const ni = i + di, nj = j + dj;
+              if (ni >= 0 && ni < n && nj >= 0 && nj < n) {
+                const nk = ni * n + nj;
+                if (this.cls[nk] === 4 && (this.h[nk] > h || (this.h[nk] === h && nk < k))) isPeak = false;
+              }
+            }
+          }
+          if (isPeak) peakTrees.push(k);
+          else if ((i % 2 === 0) && (j % 2 === 0)) strideTrees.push(k);
+        } else {
+          rawBoxCells.push(k);
+        }
+      }
     }
-    const geo = new THREE.BoxGeometry(1, 1, 1);
-    geo.translate(0, 0.5, 0);
-    const mat = new THREE.MeshLambertMaterial();
-    const inst = new THREE.InstancedMesh(geo, mat, Math.max(cells.length, 1));
-    const m = new THREE.Matrix4(), c = new THREE.Color();
-    cells.forEach((k, idx) => {
-      const i = Math.floor(k / n), j = k % n, h = this.h[k];
-      const slab = this.cls[k] === DECK ? Math.min(h, DECK_T) : h; // the arches under a deck are open air
-      m.makeScale(res, slab, res);
-      m.setPosition((j + 0.5) * res - half, this.g[k] + h - slab, (i + 0.5) * res - half);
-      inst.setMatrixAt(idx, m);
-      if (this.cls[k] === 5) c.copy(BUILDING).offsetHSL(0, 0, Math.min(h, 30) / 300);
-      else if (this.cls[k] === 4) c.copy(TREE).lerp(TREE_TALL, Math.min(h / 25, 1)).offsetHSL(0, 0, ((k * 40503) % 100) / 100 * 0.05);
-      else c.copy(OTHER);
-      inst.setColorAt(idx, c);
-    });
-    inst.count = cells.length;
-    inst.castShadow = inst.receiveShadow = true;
-    this.scene.add(inst);
-    this.objects = inst;
+
+    let boxCells = rawBoxCells;
+    if (rawBoxCells.length > 2800) {
+      boxCells = rawBoxCells.filter((k) => {
+        const cls = this.cls[k];
+        if (cls === DECK) return true;
+        const i = Math.floor(k / n), j = k % n;
+        if ((i % 2 === 0) && (j % 2 === 0)) return true;
+        const h = this.h[k];
+        const neighbors = [i > 0 ? k - n : -1, i + 1 < n ? k + n : -1, j > 0 ? k - 1 : -1, j + 1 < n ? k + 1 : -1];
+        for (const nk of neighbors) {
+          if (nk < 0 || this.cls[nk] !== cls || Math.abs(this.h[nk] - h) > 1.5) return true;
+        }
+        return false;
+      });
+    }
+
+    // Low unclassified clutter on open ground (hedges, shrubs, walls, parked cars) used to be 2 m grey cubes
+    // that read as rocks. Under 5 m it becomes bushes (lines of them read as hedges); taller stays a slim box.
+    const isClutter = (k) => (this.cls[k] === 0 || this.cls[k] === 3);
+    const bushCells = boxCells.filter((k) => isClutter(k) && this.h[k] < 5);
+    boxCells = boxCells.filter((k) => !(isClutter(k) && this.h[k] < 5));
+    if (bushCells.length) {
+      const MAX_BUSH = COARSE.matches ? 900 : 1800;
+      const stride = Math.max(1, Math.ceil(bushCells.length / MAX_BUSH));
+      const cells = stride > 1 ? bushCells.filter((_, q) => q % stride === 0) : bushCells;
+      const geo = new THREE.IcosahedronGeometry(1, 0);
+      const pa = geo.attributes.position;
+      for (let vi = 0; vi < pa.count; vi++) {
+        const vx = pa.getX(vi), vy = pa.getY(vi), vz = pa.getZ(vi);
+        const lump = 1 + 0.16 * Math.sin(vx * 4.3 + vz * 2.9) * Math.cos(vy * 3.1);
+        pa.setXYZ(vi, vx * lump, Math.max(vy, -0.35) * lump, vz * lump);  // flat-ish bottom sits on the ground
+      }
+      geo.translate(0, 0.35, 0);
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true });
+      const inst = new THREE.InstancedMesh(geo, mat, cells.length);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
+      const eul = new THREE.Euler(), c = new THREE.Color();
+      cells.forEach((k, idx) => {
+        const i = Math.floor(k / n), j = k % n, h = Math.max(0.9, this.h[k]);
+        const rnd = ((k * 2654435761) % 1000) / 1000;
+        const w = res * (0.62 + rnd * 0.25) * (stride > 1 ? 1.25 : 1);
+        eul.set(0, rnd * 6.28, 0);
+        q.setFromEuler(eul);
+        sc.set(w, h / 1.35, w);
+        pos.set((j + 0.5) * res - half, this.g[k] - 0.15, (i + 0.5) * res - half);
+        m.compose(pos, q, sc);
+        inst.setMatrixAt(idx, m);
+        inst.setColorAt(idx, c.copy(BUSH).offsetHSL(rnd * 0.03 - 0.015, 0, rnd * 0.06 - 0.03));
+      });
+      inst.castShadow = cells.length <= 1500;
+      inst.receiveShadow = true;
+      this.scene.add(inst);
+      this.bushInst = inst;
+      this.setupOccluder(inst);
+    }
+
+    // Architectural buildings, viaduct decks & miscellaneous structures
+    if (boxCells.length) {
+      const geo = new THREE.BoxGeometry(1, 1, 1);
+      geo.translate(0, 0.5, 0);
+      const mat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.06 });
+      const inst = new THREE.InstancedMesh(geo, mat, boxCells.length);
+      const m = new THREE.Matrix4(), c = new THREE.Color();
+      boxCells.forEach((k, idx) => {
+        const i = Math.floor(k / n), j = k % n, h = this.h[k];
+        const slab = this.cls[k] === DECK ? Math.min(h, DECK_T) : h;
+        // unclassified clutter: not a full 2 m block; a VOM-known hard thing (wall, van, shed) a bit fuller
+        const slim = isClutter(k) ? 0.45 : this.cls[k] === HARD ? 0.7 : 1;
+        m.makeScale(res * slim, slab, res * slim);
+        m.setPosition((j + 0.5) * res - half, this.g[k] + h - slab, (i + 0.5) * res - half);
+        inst.setMatrixAt(idx, m);
+        if (this.cls[k] === 5) c.copy(BUILDING).offsetHSL(0, 0, Math.min(h, 30) / 320);
+        else if (this.cls[k] === DECK) c.copy(DECK_COL);
+        else c.copy(OTHER);
+        inst.setColorAt(idx, c);
+      });
+      inst.castShadow = boxCells.length <= 2500;
+      inst.receiveShadow = true;
+      this.scene.add(inst);
+      this.boxInst = inst;
+      this.setupOccluder(inst);
+    }
+
+    // Stylized multi-tiered organic trees (peaks first, then stride fill up to MAX_TREES)
+    let treeCells = peakTrees.slice(0, MAX_TREES);
+    if (treeCells.length < MAX_TREES && strideTrees.length) {
+      const need = MAX_TREES - treeCells.length;
+      const step = Math.max(1, Math.floor(strideTrees.length / need));
+      for (let q = 0; q < strideTrees.length && treeCells.length < MAX_TREES; q += step) treeCells.push(strideTrees[q]);
+    }
+
+    if (treeCells.length) {
+      const trunkGeo = new THREE.CylinderGeometry(0.16, 0.34, 1, 5);
+      trunkGeo.translate(0, 0.5, 0);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.95 });
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCells.length);
+
+      // Low-poly crown. The geometry is non-indexed (each face has its own copy of a corner), so the lumps
+      // are keyed by position, not vertex index: every copy moves the same way and the crown stays closed.
+      const crownGeo = new THREE.IcosahedronGeometry(1, 1);
+      const pAttr = crownGeo.attributes.position;
+      for (let vi = 0; vi < pAttr.count; vi++) {
+        const vx = pAttr.getX(vi), vy = pAttr.getY(vi), vz = pAttr.getZ(vi);
+        const lump = 1 + 0.13 * Math.sin(vx * 5.1 + vz * 3.7) * Math.cos(vy * 4.3 + vx * 1.7);
+        pAttr.setXYZ(vi, vx * lump, vy * (vy > 0 ? 1.05 : 0.82) * lump, vz * lump);
+      }
+      crownGeo.computeVertexNormals();
+      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.0, flatShading: true });
+      const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCells.length);
+      // a second, smaller lobe on bigger trees so canopies read as foliage, not single balls
+      const bigTrees = treeCells.filter((k) => this.h[k] >= 7).length;
+      const lobes = bigTrees ? new THREE.InstancedMesh(crownGeo.clone(), crownMat, bigTrees) : null;
+      this.lobeToCrown = bigTrees ? new Int32Array(bigTrees) : null;
+      let lobeIdx = 0;
+
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
+      const eul = new THREE.Euler();
+      this.treeData = [];
+      treeCells.forEach((k, idx) => {
+        const i = Math.floor(k / n), j = k % n, h = this.h[k];
+        const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half, g = this.g[k];
+        const rnd = ((k * 2654435761) % 1000) / 1000;           // stable per-tree variety
+        const rad = Math.max(1.8, Math.min(5.2, 1.3 + h * 0.22)) * (0.9 + rnd * 0.2);
+        const crownH = Math.max(1.8, h * 0.58);
+        const cy = g + h - crownH * 0.45;                         // crown centre
+        // the trunk runs from just under the ground (slopes) up into the middle of the crown, so it always joins
+        const base = g - 0.6;
+        m.makeScale(0.85 + h * 0.012, cy - base, 0.85 + h * 0.012);
+        m.setPosition(x, base, z);
+        trunks.setMatrixAt(idx, m);
+
+        const yaw = (k * 1.618) % 6.28;
+        eul.set(0, yaw, 0);
+        q.setFromEuler(eul);
+        sc.set(rad, crownH * 0.55, rad);
+        pos.set(x, cy, z);
+        m.compose(pos, q, sc);
+        crowns.setMatrixAt(idx, m);
+
+        const baseCol = TREE.clone().lerp(TREE_TALL, Math.min(h / 25, 1)).offsetHSL(0, 0, ((k * 40503) % 100) / 100 * 0.06 - 0.03);
+        crowns.setColorAt(idx, baseCol);
+        let lobe = -1;
+        if (lobes && h >= 7) {
+          lobe = lobeIdx++;
+          this.lobeToCrown[lobe] = idx;
+          const a = yaw * 2.3, off = rad * 0.5;
+          eul.set(0, yaw + 1.1, 0);
+          q.setFromEuler(eul);
+          sc.set(rad * 0.62, crownH * 0.36, rad * 0.62);
+          pos.set(x + Math.cos(a) * off, cy + crownH * 0.12, z + Math.sin(a) * off);
+          m.compose(pos, q, sc);
+          lobes.setMatrixAt(lobe, m);
+          lobes.setColorAt(lobe, baseCol.clone().offsetHSL(0, 0.02, 0.035));
+        }
+        this.treeData.push({ u: j / Math.max(1, n - 1), v: 1 - i / Math.max(1, n - 1), baseCol, lobe });
+      });
+      trunks.castShadow = trunks.receiveShadow = false;
+      trunks.geometry.computeBoundingSphere();
+      trunks.computeBoundingSphere();
+      crowns.castShadow = crowns.receiveShadow = true;
+      this.scene.add(trunks, crowns);
+      this.trunkInst = trunks;
+      this.crownInst = crowns;
+      this.crownGroupIdx = this.setupOccluder(crowns);
+      if (lobes) {
+        lobes.castShadow = lobes.receiveShadow = true;
+        this.scene.add(lobes);
+        this.lobeInst = lobes;
+        this.lobeGroupIdx = this.setupOccluder(lobes);
+      }
+    }
+    this.losMeshes = [this.terrainMesh, this.trunkInst, ...this.occMeshes].filter(Boolean);
   }
 
-  // Which way does a gap face? Look for the two flanks around it.
+  // Per-instance see-through fading for InstancedMeshes without breaking opaque depth sorting:
+  // opaque instances keep normal depthWrite; any instance currently fading (<0.995) discards in the
+  // opaque pass and is drawn in a small companion transparent ghost InstancedMesh at its eased alpha.
+  setupOccluder(inst) {
+    inst.geometry.computeBoundingSphere();
+    inst.computeBoundingSphere();
+    const ghostGeo = inst.geometry.clone();
+    const alphas = new Float32Array(inst.count).fill(1);
+    const alphaAttr = new THREE.InstancedBufferAttribute(alphas, 1);
+    inst.geometry.setAttribute('aAlpha', alphaAttr);
+
+    if (!inst.material.userData._occOpaque) {
+      inst.material.userData._occOpaque = true;
+      inst.material.customProgramCacheKey = () => 'spotter-occ-opaque';
+      inst.material.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vOccAlpha;')
+          .replace('#include <project_vertex>', '#include <project_vertex>\nvOccAlpha = aAlpha;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying float vOccAlpha;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\nif (vOccAlpha < 0.995) discard;');
+      };
+    }
+
+    const ghostAlphas = new Float32Array(OCC_MAX_GHOST).fill(1);
+    const ghostAlphaAttr = new THREE.InstancedBufferAttribute(ghostAlphas, 1);
+    ghostGeo.setAttribute('aAlpha', ghostAlphaAttr);
+    const ghostMat = inst.material.clone();
+    ghostMat.transparent = true;
+    ghostMat.depthWrite = false;
+    ghostMat.opacity = 1;
+    ghostMat.userData = {};
+    ghostMat.customProgramCacheKey = () => 'spotter-occ-ghost';
+    ghostMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vOccAlpha;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvOccAlpha = aAlpha;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vOccAlpha;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vOccAlpha;');
+    };
+    const ghost = new THREE.InstancedMesh(ghostGeo, ghostMat, OCC_MAX_GHOST);
+    ghost.setMatrixAt(0, this._occMat.identity());
+    ghost.setColorAt(0, this._occCol.setHex(0xffffff));
+    ghost.count = 0;
+    ghost.visible = false;
+    ghost.frustumCulled = false;
+    ghost.renderOrder = 2;
+    this.scene.add(ghost);
+
+    const gIdx = this.occluders.length;
+    this.occluders.push({ inst, alphas, alphaAttr, ghost, ghostAlphas, ghostAlphaAttr, maxGhost: OCC_MAX_GHOST });
+    this.occMeshes.push(inst);
+    this._occGroupByMesh.set(inst, gIdx);
+    return gIdx;
+  }
+
+  _markOccluderHit(gIdx, id) {
+    for (let k = 0; k < this._fadeCount; k++) {
+      const e = this._fadePool[k];
+      if (e.gIdx === gIdx && e.id === id) {
+        e.seen = true;
+        return;
+      }
+    }
+    const grp = this.occluders[gIdx];
+    if (!grp || this._groupFades[gIdx] >= grp.maxGhost || this._fadeCount >= OCC_MAX_FADES) return;
+    const e = this._fadePool[this._fadeCount++];
+    this._groupFades[gIdx]++;
+    e.gIdx = gIdx;
+    e.id = id;
+    e.alpha = 1;
+    e.seen = true;
+  }
+
+  // Single ray camera -> quad: fades hit crowns/bushes/buildings to ~25% opacity (easing back over ~0.4 s)
+  // and returns whether line of sight was blocked (including terrain/trunks when checkLos is true).
+  updateOccluders(camPos, quadPos, dt, checkLos = false) {
+    this._occDir.subVectors(quadPos, camPos);
+    const dist = this._occDir.length();
+    for (let k = 0; k < this._fadeCount; k++) this._fadePool[k].seen = false;
+
+    let losBlocked = false;
+    const targets = checkLos ? this.losMeshes : this.occMeshes;
+    const rayNear = this.camera?.near ?? 0.05;
+    const rayFar = dist - 0.6;
+    if (rayFar > rayNear && targets.length) {
+      this._occDir.divideScalar(dist);
+      this._occRay.set(camPos, this._occDir);
+      this._occRay.near = rayNear;
+      this._occRay.far = rayFar;
+      this._occHits.length = 0;
+      this._occRay.intersectObjects(targets, false, this._occHits);
+      for (let i = 0; i < this._occHits.length; i++) {
+        const hit = this._occHits[i];
+        losBlocked = true;
+        const gIdx = this._occGroupByMesh.get(hit.object);
+        if (gIdx !== undefined && hit.instanceId !== undefined) {
+          this._markOccluderHit(gIdx, hit.instanceId);
+          if (hit.object === this.crownInst && this.lobeGroupIdx >= 0) {
+            const lobe = this.treeData?.[hit.instanceId]?.lobe ?? -1;
+            if (lobe >= 0) this._markOccluderHit(this.lobeGroupIdx, lobe);
+          } else if (hit.object === this.lobeInst && this.crownGroupIdx >= 0) {
+            const crown = this.lobeToCrown?.[hit.instanceId] ?? -1;
+            if (crown >= 0) this._markOccluderHit(this.crownGroupIdx, crown);
+          }
+        }
+      }
+    }
+
+    if (this._fadeCount === 0) return losBlocked;
+
+    const gCount = this.occluders.length;
+    for (let g = 0; g < gCount; g++) {
+      this._ghostSlots[g] = 0;
+      this._alphaDirty[g] = 0;
+    }
+
+    let k = 0;
+    while (k < this._fadeCount) {
+      const e = this._fadePool[k];
+      const grp = this.occluders[e.gIdx];
+      e.alpha = occluderFadeStep(e.alpha, e.seen, dt);
+      if (!e.seen && e.alpha >= 0.995) {
+        if (grp.alphas[e.id] < 0.995) {
+          grp.alphas[e.id] = 1;
+          this._alphaDirty[e.gIdx] = 1;
+        }
+        this._groupFades[e.gIdx]--;
+        const lastIdx = --this._fadeCount;
+        if (k < lastIdx) {
+          const tail = this._fadePool[lastIdx];
+          this._fadePool[lastIdx] = e;
+          this._fadePool[k] = tail;
+        }
+        continue;
+      }
+      const slot = this._ghostSlots[e.gIdx];
+      if (e.alpha < 0.995 && slot < grp.maxGhost) {
+        if (grp.alphas[e.id] >= 0.995) {
+          grp.alphas[e.id] = 0;
+          this._alphaDirty[e.gIdx] = 1;
+        }
+        this._ghostSlots[e.gIdx] = slot + 1;
+        grp.inst.getMatrixAt(e.id, this._occMat);
+        grp.ghost.setMatrixAt(slot, this._occMat);
+        if (grp.inst.instanceColor) grp.inst.getColorAt(e.id, this._occCol);
+        else this._occCol.setHex(0xffffff);
+        grp.ghost.setColorAt(slot, this._occCol);
+        grp.ghostAlphas[slot] = e.alpha;
+      } else if (grp.alphas[e.id] < 0.995) {
+        grp.alphas[e.id] = 1;
+        this._alphaDirty[e.gIdx] = 1;
+      }
+      k++;
+    }
+
+    for (let g = 0; g < gCount; g++) {
+      const grp = this.occluders[g];
+      if (this._alphaDirty[g]) grp.alphaAttr.needsUpdate = true;
+      const slot = this._ghostSlots[g];
+      if (slot > 0) {
+        grp.ghost.count = slot;
+        grp.ghost.visible = true;
+        grp.ghost.instanceMatrix.needsUpdate = true;
+        if (grp.ghost.instanceColor) grp.ghost.instanceColor.needsUpdate = true;
+        grp.ghostAlphaAttr.needsUpdate = true;
+      } else if (grp.ghost.visible) {
+        grp.ghost.count = 0;
+        grp.ghost.visible = false;
+      }
+    }
+    return losBlocked;
+  }
+
+  resetOccluders() {
+    if (!this.occluders?.length) return;
+    for (let k = 0; k < this._fadeCount; k++) {
+      const e = this._fadePool[k];
+      const grp = this.occluders[e.gIdx];
+      if (grp) grp.alphas[e.id] = 1;
+    }
+    this._fadeCount = 0;
+    this._groupFades.fill(0);
+    for (const grp of this.occluders) {
+      grp.alphaAttr.needsUpdate = true;
+      grp.ghost.count = 0;
+      grp.ghost.visible = false;
+    }
+  }
+
+  // Axis joining the two sides of a gap (the hoop faces across it). Each candidate scores how close
+  // something tall is on both sides, plus how clear the way through is, so dense woodland, where
+  // every direction has trees, still picks the line you'd actually fly.
   gapAxis(x, z, width) {
-    let best = 0, bestScore = -1;
-    for (let a = 0; a < 180; a += 15) {
+    let best = 0, bestScore = -Infinity;
+    const reach = width / 2 + 5;
+    for (let a = 0; a < 180; a += 10) {
       const t = (a * Math.PI) / 180, dx = Math.cos(t), dz = Math.sin(t);
       let score = 0;
       for (const s of [-1, 1]) {
-        for (let d = width / 2; d <= width / 2 + 4; d += 1) {
+        for (let d = Math.max(0.5, width / 2 - 1); d <= reach; d += 0.5) {
           const k = this.idx(x + s * dx * d, z + s * dz * d);
-          if (k >= 0 && this.h[k] >= 4) { score++; break; }
+          if (k >= 0 && this.h[k] >= 3) { score += 1 - d / (reach + 1); break; }
+        }
+        for (let d = 1; d <= 8; d += 1) {
+          const k = this.idx(x - s * dz * d, z + s * dx * d);
+          if (k >= 0 && this.h[k] < 1.5) score += 0.08;
         }
       }
       if (score > bestScore) { bestScore = score; best = t; }
     }
-    return best; // angle of the line joining the flanks
+    return best;
+  }
+
+  // a hoop the line flies through faces along the line there
+  alignGatesToLine(gates) {
+    if (!this.line || !gates.length) return;
+    const p = new THREE.Vector3(), tan = new THREE.Vector3(), look = new THREE.Vector3();
+    for (const g of new Set(gates)) {
+      let bu = 0, bd = Infinity;
+      for (let i = 0; i <= 400; i++) {
+        this.line.getPointAt(i / 400, p);
+        const d = p.distanceToSquared(g.centre);
+        if (d < bd) { bd = d; bu = i / 400; }
+      }
+      this.line.getTangentAt(bu, tan);
+      look.copy(g.centre).add(tan);
+      g.ring.lookAt(look);
+      g.halo.lookAt(look);
+      if (g.hit) g.hit.lookAt(look);
+      g.normal.copy(tan);
+    }
   }
 
   buildMarkers() {
     const grp = (this.markers = new THREE.Group());
     this.gates = [];
-    const pink = new THREE.MeshBasicMaterial({ color: 0xff3d7f, transparent: true, opacity: 0.9 });
+    this.gateHits = [];
+    this.gateRingGeo = new THREE.TorusGeometry(1, 0.06, 6, 24);
+    this.gateHaloGeo = new THREE.TorusGeometry(1, 0.12, 6, 24);
+    this.gateHitGeo = new THREE.CircleGeometry(1.15, 16);
+    this.gateMats = {
+      core: new THREE.MeshBasicMaterial({ color: 0xff3b7f, transparent: true, opacity: 0.95 }),
+      halo: new THREE.MeshBasicMaterial({ color: 0xff3b7f, transparent: true, opacity: 0.25 }),
+      hit: new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }),
+    };
     for (const g of this.spot.gaps_list || []) {
-      const [, , width, flank, dx, dy] = g;
+      const [, , width, flank, dx, dy, ux, uy] = g;
       const x = dx, z = -dy;
       if (Math.abs(x) > this.half || Math.abs(z) > this.half) continue;
       const r = Math.max(width / 2, 1);
-      const y = this.groundAt(x, z) + Math.min(Math.max(r + 0.6, 1.6), Math.max(flank - r, 1.6));
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, Math.max(0.12, r * 0.06), 8, 40), pink.clone());
-      const axis = this.gapAxis(x, z, width);
+      const hasAxis = Number.isFinite(ux) && Number.isFinite(uy) && Math.hypot(ux, uy) > 1e-3;
+      const y = hasAxis
+        ? this.groundAt(x, z) + Math.max(1.5, Math.min(4, 0.45 * flank))
+        : this.groundAt(x, z) + Math.min(Math.max(r + 0.6, 1.6), Math.max(flank - r, 1.6));
+      const ring = new THREE.Mesh(this.gateRingGeo, this.gateMats.core);
+      const halo = new THREE.Mesh(this.gateHaloGeo, this.gateMats.halo);
+      const hit = new THREE.Mesh(this.gateHitGeo, this.gateMats.hit);
+      ring.scale.setScalar(r);
+      halo.scale.setScalar(r + 0.22);
+      hit.scale.setScalar(r);
       ring.position.set(x, y, z);
-      // ring plane contains the flank axis; you fly through along its normal
-      ring.rotation.y = -axis + Math.PI / 2;
-      grp.add(ring);
-      const normal = new THREE.Vector3(0, 0, 1).applyEuler(ring.rotation);
-      this.gates.push({ ring, centre: ring.position.clone(), normal, r, side: 0, hit: false });
+      halo.position.set(x, y, z);
+      hit.position.set(x, y, z);
+      if (hasAxis) {
+        const l = Math.hypot(ux, uy);
+        const look = new THREE.Vector3(x + ux / l, y, z - uy / l);
+        ring.lookAt(look);
+        halo.lookAt(look);
+        hit.lookAt(look);
+      } else {
+        const axis = this.gapAxis(x, z, width);
+        ring.rotation.y = halo.rotation.y = hit.rotation.y = -axis + Math.PI / 2;
+      }
+      grp.add(ring, halo, hit);
+      const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(ring.quaternion);
+      const gate = {
+        ring,
+        halo,
+        hit,
+        centre: ring.position.clone(),
+        normal,
+        basePos: ring.position.clone(),
+        baseQuat: ring.quaternion.clone(),
+        baseNormal: normal.clone(),
+        r,
+        dx,
+        dy,
+        width,
+      };
+      hit.userData.gate = gate;
+      ring.userData.gate = gate;
+      halo.userData.gate = gate;
+      this.gates.push(gate);
+      this.gateHits.push(hit, ring, halo);
     }
-    const yellow = new THREE.LineBasicMaterial({ color: 0xffc23d });
+    if (this.gateHits.length) this.wireGatePicker();
+    const yellow = new THREE.LineBasicMaterial({ color: 0xffb800 });
+    const unitPts = [];
+    for (let a = 0; a <= 36; a++) unitPts.push(new THREE.Vector3(Math.cos((a / 36) * 2 * Math.PI), 0, Math.sin((a / 36) * 2 * Math.PI)));
+    this.loneLoopGeo = new THREE.BufferGeometry().setFromPoints(unitPts);
     for (const t of this.spot.lone_list || []) {
       const [, , h, dx, dy] = t;
       const x = dx, z = -dy;
       if (Math.abs(x) > this.half || Math.abs(z) > this.half) continue;
       const rad = Math.max(5, h * 0.45);
-      const pts = [];
-      for (let a = 0; a <= 64; a++) pts.push(new THREE.Vector3(Math.cos((a / 64) * 2 * Math.PI) * rad, 0, Math.sin((a / 64) * 2 * Math.PI) * rad));
-      const loop = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), yellow);
+      const loop = new THREE.Line(this.loneLoopGeo, yellow);
+      loop.scale.setScalar(rad);
       loop.position.set(x, this.groundAt(x, z) + h * 0.5, z);
       grp.add(loop);
     }
+
     const to = this.spot.takeoff;
-    if (to) {
-      const x = to.dx, z = -to.dy;
-      const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.1, 32), new THREE.MeshBasicMaterial({ color: 0x3ddc84 }));
-      pad.position.set(x, this.groundAt(x, z) + 0.05, z);
-      grp.add(pad);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 12, 6), new THREE.MeshBasicMaterial({ color: 0x3ddc84 }));
-      pole.position.set(x, this.groundAt(x, z) + 6, z);
-      grp.add(pole);
-      this.takeoff = new THREE.Vector3(x, this.groundAt(x, z) + 0.3, z);
-    } else {
-      this.takeoff = new THREE.Vector3(0, this.groundAt(0, 0) + 0.3, 0);
-    }
+    const tx = to ? to.dx : 0, tz = to ? -to.dy : 0;
+    this.padMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 0.14, 32), new THREE.MeshBasicMaterial({ color: 0xc6ff33 }));
+    this.poleMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 12, 6), new THREE.MeshBasicMaterial({ color: 0xc6ff33 }));
+    grp.add(this.padMesh, this.poleMesh);
+    this.placeTakeoffPad(tx, tz);
+
     if (this.radiusM) {
       const pts = [];
       for (let a = 0; a <= 96; a++) {
@@ -333,7 +1162,7 @@ export class Preview3D {
       grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 4, gapSize: 3 })));
       grp.children.at(-1).computeLineDistances();
     }
-    // N marker on the north edge
+
     const c = document.createElement('canvas');
     c.width = c.height = 64;
     const ctx = c.getContext('2d');
@@ -349,102 +1178,753 @@ export class Preview3D {
     this.scene.add(grp);
   }
 
-  // ---------- the suggested line (from the pipeline's line finder): take-off, then each move in order
+  placeTakeoffPad(x, z) {
+    const g = this.groundAt(x, z);
+    this.padMesh.position.set(x, g + 0.08, z);
+    this.poleMesh.position.set(x, g + 6, z);
+    this.takeoff = new THREE.Vector3(x, g + 0.3, z);
+  }
+
+  // ---------- "Real gap?" click-to-flag popover on hoop/gate meshes
+
+  wireGatePicker() {
+    if (this.onGateDown || !this.canvas) return;
+    this.onGateDown = (e) => {
+      if (e.button > 0) return;
+      this._tapDown = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+    };
+    this.onGateUp = (e) => {
+      const down = this._tapDown;
+      if (!down || e.pointerId !== down.id) return;
+      this._tapDown = null;
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 8 || performance.now() - down.t >= 450) return;
+      if (this.movingPad || this.planner?.placing || this.planner?.drag) return;
+      if (this.play && !this.play.paused) {
+        this.closeGapPop();
+        return;
+      }
+      if (!this.gateHits?.length) {
+        this.closeGapPop();
+        return;
+      }
+      const rect = this.canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      this._pickNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      this._pickRay.setFromCamera(this._pickNdc, this.camera);
+      const hit = this._pickRay.intersectObjects(this.gateHits, false)[0];
+      if (!hit?.object?.userData?.gate) {
+        this.closeGapPop();
+        return;
+      }
+      if (this.terrainMesh) {
+        const terr = this._pickRay.intersectObject(this.terrainMesh, false)[0];
+        if (terr && terr.distance + 0.6 < hit.distance) {
+          this.closeGapPop();
+          return;
+        }
+      }
+      this.openGapPop(hit.object.userData.gate, e.clientX, e.clientY);
+    };
+    this.canvas.addEventListener('pointerdown', this.onGateDown);
+    this.canvas.addEventListener('pointerup', this.onGateUp);
+  }
+
+  openGapPop(gate, clientX, clientY) {
+    this.closeGapPop();
+    const pop = el('div', { class: 'p3d-gap-pop', role: 'dialog', 'aria-label': 'Is this gap real?' });
+    const stop = (e) => e.stopPropagation();
+    pop.addEventListener('pointerdown', stop);
+    pop.addEventListener('pointerup', stop);
+    pop.addEventListener('click', stop);
+
+    const q = el('span', { class: 'p3d-gap-q' }, 'Is this gap real?');
+    const yesBtn = el('button', {
+      type: 'button',
+      class: `p3d-gap-btn${gate.voted === 'yes' ? ' on' : ''}`,
+      'aria-label': 'Yes, real gap',
+      onclick: () => vote(true),
+    }, '👍');
+    const noBtn = el('button', {
+      type: 'button',
+      class: `p3d-gap-btn${gate.voted === 'no' ? ' on' : ''}`,
+      'aria-label': 'No, not a real gap',
+      onclick: () => vote(false),
+    }, '👎');
+    const xBtn = el('button', {
+      type: 'button',
+      class: 'p3d-gap-x',
+      'aria-label': 'Close',
+      html: svgMarkup('close'),
+      onclick: () => this.closeGapPop(),
+    });
+    pop.append(q, yesBtn, noBtn, xBtn);
+
+    const vote = async (real) => {
+      gate.voted = real ? 'yes' : 'no';
+      yesBtn.disabled = noBtn.disabled = true;
+      yesBtn.classList.toggle('on', real);
+      noBtn.classList.toggle('on', !real);
+      const dx = Math.round(gate.dx * 10) / 10;
+      const dy = Math.round(gate.dy * 10) / 10;
+      const note = `gap dx=${dx} dy=${dy} real=${gate.voted}`;
+      q.textContent = 'Saving…';
+      let saved = false;
+      if (this.spot?.id && hasServer()) {
+        try {
+          await sendSpotFlag(this.profile, this.spot.id, 'gap', note);
+          saved = true;
+        } catch { /* offline */ }
+      }
+      if (this.gapPop !== pop) return;
+      q.textContent = saved ? 'Thanks!' : 'Noted';
+      this.gapPopTimer = setTimeout(() => {
+        if (this.gapPop === pop) this.closeGapPop();
+      }, 950);
+    };
+
+    this.gapPop = pop;
+    this.stage.append(pop);
+
+    // Anchor near the tapped hoop and clamp inside the stage so it never clips on 390px screens
+    const sr = this.stage.getBoundingClientRect();
+    const pr = pop.getBoundingClientRect();
+    const pad = 8;
+    const rawLeft = clientX - sr.left - pr.width / 2;
+    const rawTop = clientY - sr.top - pr.height - 14;
+    const left = Math.max(pad, Math.min(sr.width - pr.width - pad, rawLeft));
+    const top = rawTop >= pad
+      ? rawTop
+      : Math.max(pad, Math.min(sr.height - pr.height - pad, clientY - sr.top + 14));
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  closeGapPop() {
+    if (this.gapPopTimer) {
+      clearTimeout(this.gapPopTimer);
+      this.gapPopTimer = null;
+    }
+    if (this.gapPop) {
+      this.gapPop.remove();
+      this.gapPop = null;
+    }
+  }
+
+  // ---------- signal planner (signal3d.js): pilot + antennas -> green / amber / red ground
+
+  // First visits: point at the Signal planner, which is easy to miss in the tool row.
+  // Shown on up to 3 spot opens, gone for good once Signal is opened or the tip is closed.
+  signalTip() {
+    const KEY = 'fpvspots:tip-signal';
+    let n = 0;
+    try { n = Number(localStorage.getItem(KEY) || 0); } catch { return; }
+    if (n >= 3 || !this.signalBtn || this.tipShown) return;
+    this.tipShown = true;
+    try { localStorage.setItem(KEY, String(n + 1)); } catch { /* private mode */ }
+    this.signalBtn.classList.add('p3d-pulse');
+    const close = el('span', { class: 'p3d-tip-x', role: 'button', 'aria-label': 'Hide tip', html: svgMarkup('close') });
+    const tip = el('button', { class: 'p3d-tip', type: 'button' },
+      el('span', { class: 'p3d-tip-ico', html: svgMarkup('vtx') }),
+      el('span', {}, el('b', {}, 'Try Signal: '), 'stand anywhere and see where your video holds up'),
+      close);
+    this.tipDone = (forever = true) => {
+      tip.remove();
+      this.signalBtn?.classList.remove('p3d-pulse');
+      this.tipDone = null;
+      if (forever) try { localStorage.setItem(KEY, '9'); } catch { /* ignore */ }
+    };
+    tip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const x = e.target.closest('.p3d-tip-x');
+      this.tipDone();
+      if (!x) this.toggleSignal();
+    });
+    this.stage.append(tip);
+    setTimeout(() => this.tipDone && tip.isConnected && this.tipDone(false), 14000);
+  }
+
+  toggleSignal() {
+    this.tipDone?.();
+    (this.planner ||= new SignalPlanner(this)).toggle();
+  }
+
+  get signalOn() {
+    return !!this.planner?.on;
+  }
+
+  signalAt(x, y, z) {
+    return this.signalOn ? this.planner.signalAt(x, y, z) : null;
+  }
+
+  onSignalChanged() {
+    this.colourLine?.();
+  }
+
+  toggleMovePad(want) {
+    this.movingPad = want ?? !this.movingPad;
+    this.moveBtn?.classList.toggle('on', this.movingPad);
+    this.canvas.style.cursor = this.movingPad ? 'crosshair' : '';
+    if (this.movingPad) {
+      if (!this.wrap.classList.contains('full')) this.toggleFull(true);
+      this.updateTag('Tap ground to move take-off pad');
+      if (!this.onPadClick) {
+        this.onPadClick = (e) => {
+          if (!this.movingPad || !this.terrainMesh) return;
+          const rect = this.canvas.getBoundingClientRect();
+          const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+          const rc = new THREE.Raycaster();
+          rc.setFromCamera(ndc, this.camera);
+          const hit = rc.intersectObject(this.terrainMesh)[0];
+          if (!hit) return;
+          this.placeTakeoffPad(hit.point.x, hit.point.z);
+          this.toggleMovePad(false);
+          if (this.tube && !this.signalOn) this.colourLine();
+        };
+        this.canvas.addEventListener('click', this.onPadClick);
+      }
+    } else {
+      if (this.signalOn) this.planner.compute();
+      else this.updateTag();
+    }
+  }
+
+  // ---------- the suggested line + banking 3D FPV quad
+
+  buildQuadMesh() {
+    const g = new THREE.Group();
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.4, metalness: 0.5 });
+    const armGeo = new THREE.BoxGeometry(0.14, 0.05, 1.55);
+    const a1 = new THREE.Mesh(armGeo, frameMat);
+    a1.rotation.y = Math.PI / 4;
+    const a2 = new THREE.Mesh(armGeo, frameMat);
+    a2.rotation.y = -Math.PI / 4;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 0.72), frameMat);
+    body.position.y = 0.06;
+    const cam = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.2), new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.3 }));
+    cam.position.set(0, 0.16, 0.22);
+    const rearLed = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.06), new THREE.MeshBasicMaterial({ color: 0xc6ff33 }));
+    rearLed.position.set(0, 0.06, -0.37);
+    const frontLed = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.05), new THREE.MeshBasicMaterial({ color: 0xff3b7f }));
+    frontLed.position.set(0, 0.04, 0.37);
+    g.add(a1, a2, body, cam, rearLed, frontLed);
+
+    this.props = [];
+    const propGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.02, 10);
+    const propMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.48 });
+    for (const [px, pz] of [[-0.55, 0.55], [0.55, 0.55], [-0.55, -0.55], [0.55, -0.55]]) {
+      const p = new THREE.Mesh(propGeo, propMat);
+      p.position.set(px, 0.07, pz);
+      g.add(p);
+      this.props.push(p);
+    }
+    g.scale.setScalar(1.35);
+    return g;
+  }
+
+  buildLosRing() {
+    const geo = new THREE.RingGeometry(0.92, 1.32, 28);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xff3b5c,
+      transparent: true,
+      opacity: 0.92,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(geo, mat);
+    ring.renderOrder = 10;
+    ring.visible = false;
+    return ring;
+  }
+
+  initLines() {
+    const raw = Array.isArray(this.spot.lines) && this.spot.lines.length
+      ? this.spot.lines
+      : (this.spot.line ? [this.spot.line] : []);
+    this.availableLines = raw.filter((l) => l?.moves?.length);
+    this.activeLineIdx = 0;
+    this.lineSigOn = store(LINE_SIG_KEY, true) !== false;
+    this.lineSigCache = new Map();
+  }
+
+  orderedLineEntries() {
+    if (!this.availableLines?.length) return [];
+    const seen = new Set();
+    const list = [];
+    for (let idx = 0; idx < this.availableLines.length; idx++) {
+      const line = this.availableLines[idx];
+      const style = line.style || `line-${idx}`;
+      if (seen.has(style)) continue;
+      seen.add(style);
+      const order = STYLE_ORDER.indexOf(style);
+      list.push({
+        idx,
+        style,
+        label: STYLE_LABEL[style] || `Line ${idx + 1}`,
+        order: order >= 0 ? order : 99 + idx,
+      });
+    }
+    list.sort((a, b) => a.order - b.order);
+    return list;
+  }
+
+  clearLineMeshes() {
+    this.lineSigTask?.cancel();
+    this.lineSigTask = this.lineSigPendingKey = this.lineSig = null;
+    this._sigStripKey = null;
+    this.lineCards = [];
+    if (this.tube) {
+      this.markers?.remove(this.tube);
+      this.tube.geometry?.dispose();
+      this.tube.material?.dispose();
+      this.tube = null;
+    }
+    for (const sp of this.lineSprites || []) {
+      this.markers?.remove(sp);
+      sp.material?.map?.dispose();
+      sp.material?.dispose();
+    }
+    for (const g of this.gates || []) {
+      if (!g.basePos) continue;
+      g.ring.position.copy(g.basePos);
+      g.halo.position.copy(g.basePos);
+      g.hit.position.copy(g.basePos);
+      g.ring.quaternion.copy(g.baseQuat);
+      g.halo.quaternion.copy(g.baseQuat);
+      g.hit.quaternion.copy(g.baseQuat);
+      g.centre.copy(g.basePos);
+      g.normal.copy(g.baseNormal);
+    }
+    this.line = null;
+    this.flightPath = null;
+    this.lineSprites = [];
+    this.lineMoves = [];
+  }
 
   buildLine() {
-    this.lineSprites = [];
-    if (!this.spot.line?.moves?.length && this.spot.shot) return this.buildShot(this.spot.shot);
-    const moves = (this.spot.line?.moves || []).filter((m) => Math.abs(m[3]) <= this.half && Math.abs(m[4]) <= this.half);
-    if (!moves.length) return;
-    const pts = [this.takeoff.clone().add(new THREE.Vector3(0, 2, 0))];
-    let weave = 0;
-    moves.forEach(([kind, , , dx, dy, bend], i) => {
-      if (bend) { // the way in bends round something: low past it first
-        const bx = bend[2], bz = -bend[3];
-        pts.push(new THREE.Vector3(bx, this.groundAt(bx, bz) + 2.5, bz));
-      }
-      const x = dx, z = -dy, prev = pts.at(-1);
-      const into = new THREE.Vector3(x - prev.x, 0, z - prev.z).normalize();
-      const ground = this.groundAt(x, z);
-      let mark;
-      if (kind === 'orbit') { // once round the tree, entering on the side we arrive from
-        const tree = this.nearest(this.spot.lone_list, x, z, 3, 4, 8);
-        const h = tree ? tree[2] : 10, rad = Math.max(6, h * 0.45), y = ground + Math.max(3, h * 0.5);
-        const a0 = Math.atan2(-into.z, -into.x);
-        for (let k = 0; k <= 12; k++) {
-          const a = a0 - (k / 12) * 2 * Math.PI;
-          pts.push(new THREE.Vector3(x + Math.cos(a) * rad, y, z + Math.sin(a) * rad));
-        }
-        mark = new THREE.Vector3(x, y + h * 0.5 + 3, z);
-      } else if (kind === 'dive') { // over the top, then down the far side
-        const top = this.topAt(x, z);
-        pts.push(new THREE.Vector3(x, top + 10, z));
-        const fx = x + into.x * 18, fz = z + into.z * 18;
-        pts.push(new THREE.Vector3(fx, this.groundAt(fx, fz) + 3, fz));
-        mark = new THREE.Vector3(x, top + 14, z);
-      } else if (kind === 'arch') { // under the deck, a third of the way up the arch
-        const k = this.idx(x, z), deck = k >= 0 ? this.h[k] : 12;
-        const y = ground + Math.max(3, (deck - DECK_T) * 0.4);
-        if (moves[i - 1]?.[0] === 'arch') { // weaving: out of the last arch, round the pier, back through this one
-          const side = (weave++ % 2 ? 1 : -1) * WEAVE_OUT, mx = (prev.x + x) / 2 - into.z * side, mz = (prev.z + z) / 2 + into.x * side;
-          pts.push(new THREE.Vector3(mx, Math.max(y, this.groundAt(mx, mz) + 3), mz));
-        }
-        pts.push(new THREE.Vector3(x, y, z));
-        mark = new THREE.Vector3(x, ground + deck + 4, z);
-      } else if (kind === 'gap') { // through the middle of the ring
-        const gate = this.gates.reduce((b, g) => {
+    this.clearLineMeshes();
+    const activeLine = this.availableLines?.[this.activeLineIdx] || null;
+    if (!activeLine && this.spot.shot) return this.buildShot(this.spot.shot);
+    if (!activeLine) return;
+
+    const plan = planWaypoints(activeLine, {
+      takeoff: { x: this.takeoff.x, y: this.takeoff.y, z: this.takeoff.z },
+      groundAt: (x, z) => this.groundAt(x, z),
+      topAt: (x, z, y) => this.topAt(x, z, y),
+      deckHeightAt: (x, z) => {
+        const k = this.idx(x, z);
+        return k >= 0 ? this.h[k] : 12;
+      },
+      findGate: (x, z, maxD = 6) => {
+        let best = null, bd = maxD;
+        for (const g of this.gates || []) {
           const d = Math.hypot(g.centre.x - x, g.centre.z - z);
-          return d < (b?.d ?? 6) ? { g, d } : b;
-        }, null);
-        const p = gate ? gate.g.centre.clone() : new THREE.Vector3(x, ground + 2.5, z);
-        pts.push(p);
-        mark = p.clone().add(new THREE.Vector3(0, (gate?.g.r ?? 2) + 3, 0));
-      } else { // skim: low along the tree line, wood's edge or wall
-        pts.push(new THREE.Vector3(x, ground + 2, z));
-        mark = new THREE.Vector3(x, ground + 6, z);
+          if (d < bd) { best = g; bd = d; }
+        }
+        return best;
+      },
+      findTree: (x, z, maxD = 8) => this.nearest(this.spot.lone_list, x, z, 3, 4, maxD),
+      half: this.half,
+      profile: this.profile,
+    });
+    if (plan.points.length < 2) return;
+
+    // Orient v2 hoops explicitly along their BNG flight axis; keep alignGatesToLine only for v1
+    const v1Gates = [];
+    const look = new THREE.Vector3();
+    for (const g of plan.gates) {
+      if (!g.gateObj) continue;
+      if (g.alignToLine) {
+        v1Gates.push(g.gateObj);
+      } else if (g.axis) {
+        const gt = g.gateObj;
+        gt.ring.position.y = gt.halo.position.y = gt.hit.position.y = g.centre.y;
+        gt.centre.y = g.centre.y;
+        look.set(gt.centre.x + g.axis.x, g.centre.y, gt.centre.z + g.axis.z);
+        gt.ring.lookAt(look);
+        gt.halo.lookAt(look);
+        gt.hit.lookAt(look);
+        gt.normal.set(g.axis.x, 0, g.axis.z).normalize();
       }
-      const sp = this.numberSprite(i + 1, MOVE_COLOUR[kind] || '#ffffff', mark);
+    }
+
+    const clampGates = plan.gates.map((g) => g.centre);
+    const fp = buildFlightPath(plan, {
+      profile: this.profile,
+      stepM: 0.5,
+      clamp: {
+        groundAt: (x, z) => this.groundAt(x, z),
+        topAt: (x, z, y) => this.topAt(x, z, y),
+        gates: clampGates,
+      },
+    });
+    if (fp.positions.length < 2) return;
+
+    this.flightPath = fp;
+
+    // Subsample every ~1 m by arc length (fp.s) so tube density stays uniform regardless of fp sample spacing
+    const tubePts = [];
+    const P = fp.positions;
+    const S = fp.s;
+    let lastKeptS = -Infinity;
+    for (let i = 0; i < P.length; i++) {
+      const si = S ? S[i] : i;
+      if (i === 0 || i === P.length - 1 || si - lastKeptS >= 1) {
+        const p = P[i];
+        const prev = tubePts[tubePts.length - 1];
+        if (!prev || (prev.x - p.x) ** 2 + (prev.y - p.y) ** 2 + (prev.z - p.z) ** 2 > 0.01) {
+          tubePts.push(new THREE.Vector3(p.x, p.y, p.z));
+          lastKeptS = si;
+        }
+      }
+    }
+    if (tubePts.length < 2) {
+      const a = P[0], b = P[P.length - 1];
+      tubePts.length = 0;
+      tubePts.push(new THREE.Vector3(a.x, a.y, a.z), new THREE.Vector3(b.x, b.y, b.z));
+    }
+    this.line = new THREE.CatmullRomCurve3(tubePts, false, 'centripetal');
+    this.line.arcLengthDivisions = Math.max(200, Math.min(800, tubePts.length));
+    const len = this.line.getLength();
+    const segs = Math.min(480, Math.max(80, Math.round(len / 1.4)));
+    this.tube = new THREE.Mesh(
+      new THREE.TubeGeometry(this.line, segs, 0.36, 6, false),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.88 }),
+    );
+    this.markers.add(this.tube);
+
+    this.lineMoves = fp.moves.map((mv, i) => {
+      const ap = fp.positions[mv.anchorIdx] || mv.mark;
+      const my = Math.max(mv.mark.y, ap.y + 3);
+      const sp = this.numberSprite(i + 1, mv.colour, new THREE.Vector3(mv.mark.x, my, mv.mark.z));
       this.lineSprites.push(sp);
       this.markers.add(sp);
+      return {
+        kind: mv.kind,
+        trick: mv.trick,
+        label: mv.name,
+        diff: mv.diff,
+        u: mv.u,
+        tStart: mv.startTime,
+        tEnd: mv.endTime,
+        tAnchor: mv.anchorTime,
+        colour: mv.colour,
+      };
     });
-    this.drawLine(pts);
+
+    if (v1Gates.length) this.alignGatesToLine(v1Gates);
+    this.lineCards = moveCards(activeLine, fp, {
+      spot: this.spot,
+      groundAt: (x, z) => this.groundAt(x, z),
+      topAt: (x, z, y) => this.topAt(x, z, y),
+      half: this.half,
+    });
+    if (this.lineSumEl) this.lineSumEl.textContent = lineSummary(activeLine, this.half);
+    this.colourLine();
   }
 
-  drawLine(pts) {
-    this.line = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-    this.tube = new THREE.Mesh(new THREE.TubeGeometry(this.line, Math.max(80, pts.length * 12), 0.35, 6, false),
-      new THREE.MeshBasicMaterial({ color: 0x5cc8ff, transparent: true, opacity: 0.85 }));
+  selectLine(idx) {
+    if (!this.availableLines?.length || idx < 0 || idx >= this.availableLines.length) return;
+    if (idx === this.activeLineIdx) return;
+    const wasPlaying = Boolean(this.play);
+    const prevRate = this.play?.rate ?? 1;
+    if (wasPlaying) this.stopLine();
+    this.activeLineIdx = idx;
+    this.buildLine();
+    this.syncStyleChips();
+    if (wasPlaying && this.line) {
+      this.playLine(false);
+      this.setPlayRate(prevRate);
+    } else {
+      this.render();
+    }
+  }
+
+  syncStyleChips() {
+    for (const btn of this.styleChipEls || []) {
+      const on = Number(btn.dataset.lineIdx) === this.activeLineIdx;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', String(on));
+    }
+  }
+
+  drawLine(pts, lineGates = [], moveAnchors = []) {
+    if (pts.length < 2) return;
+    // Sample the raw curve every ~1 m and clamp against ground + obstacles (exempting flown-through gates)
+    const raw = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const rawLen = raw.getLength();
+    const tmp = new THREE.Vector3();
+    const sampled = rawLen > 0.5
+      ? sampleCurveAtStep((u) => raw.getPointAt(u, tmp), rawLen, 1)
+      : pts.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+    const clamped = clampLinePoints(sampled, {
+      groundAt: (x, z) => this.groundAt(x, z),
+      topAt: (x, z, y) => this.topAt(x, z, y),
+      gates: lineGates,
+    });
+    const finalPts = clamped.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+    this.line = new THREE.CatmullRomCurve3(finalPts, false, 'centripetal');
+    this.line.arcLengthDivisions = Math.max(200, Math.min(800, finalPts.length));
+    const len = this.line.getLength();
+    const segs = Math.min(420, Math.max(80, Math.round(len / 1.5)));
+    this.tube = new THREE.Mesh(
+      new THREE.TubeGeometry(this.line, segs, 0.36, 6, false),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.88 }),
+    );
     this.markers.add(this.tube);
+    this.colourLine();
+
+    // Resample the clamped curve uniformly by its own arc length so move ticks match getPointAt(u)
+    const arcSamples = len > 0.5
+      ? sampleCurveAtStep((u) => this.line.getPointAt(u, tmp), len, 1)
+      : clamped;
+
+    // Map each move anchor monotonically along the clamped curve's arc length for the scrubber timeline
+    if (moveAnchors.length && arcSamples.length > 1) {
+      const rawCum = new Float64Array(pts.length);
+      for (let i = 1; i < pts.length; i++) rawCum[i] = rawCum[i - 1] + pts[i].distanceTo(pts[i - 1]);
+      const rawTotal = rawCum[pts.length - 1] || 1;
+      const clampedCum = new Float64Array(clamped.length);
+      for (let i = 1; i < clamped.length; i++) {
+        const a = clamped[i - 1], b = clamped[i];
+        clampedCum[i] = clampedCum[i - 1] + Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      }
+      const clampedTotal = clampedCum[clamped.length - 1] || 1;
+      const lastC = clamped.length - 1;
+      const lastA = arcSamples.length - 1;
+      let minRawIdx = 0;
+      let minArcIdx = 0;
+      this.lineMoves = moveAnchors.map((ma, i) => {
+        const rawHint = Math.round((rawCum[ma.rawIdx] / rawTotal) * lastC);
+        const rLo = Math.max(minRawIdx, rawHint - 30);
+        const rHi = Math.min(lastC, rawHint + 30);
+        let bestRaw = Math.max(minRawIdx, Math.min(lastC, rawHint));
+        let rBd = Infinity;
+        for (let s = rLo; s <= rHi; s++) {
+          const cp = clamped[s];
+          const d = (cp.x - ma.pt.x) ** 2 + (cp.z - ma.pt.z) ** 2;
+          if (d < rBd) { rBd = d; bestRaw = s; }
+        }
+        minRawIdx = bestRaw;
+
+        const arcHint = Math.round((clampedCum[bestRaw] / clampedTotal) * lastA);
+        const aLo = Math.max(minArcIdx, arcHint - 24);
+        const aHi = Math.min(lastA, arcHint + 24);
+        let bestArc = Math.max(minArcIdx, Math.min(lastA, arcHint));
+        let aBd = Infinity;
+        for (let s = aLo; s <= aHi; s++) {
+          const ap = arcSamples[s];
+          const d = (ap.x - ma.pt.x) ** 2 + (ap.z - ma.pt.z) ** 2;
+          if (d < aBd) { aBd = d; bestArc = s; }
+        }
+        minArcIdx = bestArc;
+
+        const u = bestArc / lastA;
+        const sp = this.lineSprites[i];
+        if (sp && sp.position.y < arcSamples[bestArc].y + 2.5) sp.position.y = arcSamples[bestArc].y + 3;
+        return { kind: ma.kind, label: ma.kind, u, m: u * len, colour: ma.colour };
+      });
+    } else {
+      this.lineMoves = [];
+    }
+
   }
 
-  // The 5" cine's shot, flown level at its height: an orbit round the subject, or a pass beside a bridge's
-  // deck. "Watch the shot" flies it with the camera on the subject (shotLook: where to look from a point on it).
+  // Active signal pilot + kit for the Watch line: follows the Signal planner while open,
+  // otherwise stands at the take-off pad (eye height 1.7 m) with saved/planner kit settings.
+  lineSigSource() {
+    if (!this.flightPath || this.shotLook) return null;
+    if (this.signalOn && this.planner) {
+      const p = this.planner.pilotPos();
+      const st = this.planner.settings;
+      const key = ['plan', this.activeLineIdx, this.profile, p.x.toFixed(1), p.z.toFixed(1),
+        Math.round(p.heading), st.antenna, st.powerMw, st.system].join('|');
+      return { key, pilot: p, settings: { ...st } };
+    }
+    if (!this.takeoff) return null;
+    const st = this.planner?.settings || savedSignalSettings();
+    const t = this.takeoff;
+    const key = ['pad', this.activeLineIdx, this.profile, t.x.toFixed(1), t.z.toFixed(1),
+      st.antenna, st.powerMw, st.system].join('|');
+    return { key, pilot: { x: t.x, z: t.z, y: this.groundAt(t.x, t.z) + PILOT_EYE }, settings: { ...st } };
+  }
+
+  // Whether signal colouring is active on the current Watch line (chip controls playback; outside
+  // playback opening the Signal planner also colours the line).
+  wantLineSig() {
+    return this.play ? !!this.lineSigOn : (!!this.lineSigOn || this.signalOn);
+  }
+
+  // Colour the line green / amber / red by video signal. Watch lines always use the idle-time
+  // linesignal.js job (cached per pilot + kit) so tube, scrubber and cards stay in agreement.
+  colourLine() {
+    if (!this.flightPath) {
+      this.syncLineSigUI(null);
+      if (!this.tube) return;
+      const geo = this.tube.geometry, mat = this.tube.material;
+      if (!this.signalOn) {
+        mat.vertexColors = false;
+        mat.color.set(0x38bdf8);
+        mat.needsUpdate = true;
+        return;
+      }
+      const { tubularSegments: segs, radialSegments: rad } = geo.parameters;
+      const col = new Float32Array((segs + 1) * (rad + 1) * 3), c = new THREE.Color(), pt = new THREE.Vector3();
+      for (let i = 0; i <= segs; i++) {
+        this.line.getPointAt(i / segs, pt);
+        c.setHex(ZONE_HEX[this.signalAt(pt.x, pt.y, pt.z) ?? 0]);
+        for (let j = 0; j <= rad; j++) c.toArray(col, (i * (rad + 1) + j) * 3);
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      mat.vertexColors = true;
+      mat.color.set(0xffffff);
+      mat.needsUpdate = true;
+      return;
+    }
+    const want = this.wantLineSig();
+    if (!want) {
+      this.lineSigTask?.cancel();
+      this.lineSigTask = this.lineSigPendingKey = null;
+    }
+    const sig = want ? this.currentLineSig() : null;
+    this.syncLineSigUI(sig);
+    if (!this.tube) return;
+    if (sig) return this.paintLineSig(sig);
+    if (!want) {
+      const mat = this.tube.material;
+      mat.vertexColors = false;
+      mat.color.set(0x38bdf8);
+      mat.needsUpdate = true;
+    }
+  }
+
+  // vertex colours on the existing tube from line-signal zones (tube u ~ s / path length)
+  paintLineSig(sig) {
+    const geo = this.tube.geometry, mat = this.tube.material;
+    const { tubularSegments: segs, radialSegments: rad } = geo.parameters;
+    const L = this.flightPath?.totalLength || 0, s = sig.s, n = s.length;
+    if (!n || !(L > 0)) return;
+    const col = new Float32Array((segs + 1) * (rad + 1) * 3), c = new THREE.Color();
+    let k = 0;
+    for (let i = 0; i <= segs; i++) {
+      const si = (i / segs) * L;
+      while (k < n - 1 && (s[k] + s[k + 1]) / 2 < si) k++;
+      c.setHex(ZONE_HEX[sig.zones[k] ?? 0]);
+      for (let j = 0; j <= rad; j++) c.toArray(col, (i * (rad + 1) + j) * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    mat.vertexColors = true;
+    mat.color.set(0xffffff);
+    mat.needsUpdate = true;
+  }
+
+  // Finished line signal for the active pilot + kit, or null (and starts computing it if needed).
+  currentLineSig() {
+    if (!this.wantLineSig()) return null;
+    const src = this.lineSigSource();
+    if (!src) return null;
+    if (this.lineSig?.key === src.key) return this.lineSig;
+    const hit = this.lineSigCache?.get(src.key);
+    if (hit) return (this.lineSig = hit);
+    this.startLineSig(src);
+    return null;
+  }
+
+  startLineSig(src) {
+    const { key, pilot, settings } = src;
+    if (this.lineSigPendingKey === key) return;
+    this.lineSigTask?.cancel();
+    this.lineSigPendingKey = key;
+    const fp = this.flightPath;
+    const job = marginJob(fp, pilot, settings, this);
+    const task = (this.lineSigTask = runJob(job));
+    task.promise.then(() => {
+      if (this.disposed || this.lineSigTask !== task) return;
+      this.lineSigTask = this.lineSigPendingKey = null;
+      const zones = zonesOf(job.margins);
+      const res = { key, s: job.s, margins: job.margins, zones, runs: zonesToRuns(zones, job.s) };
+      this.lineSigCache ||= new Map();
+      this.lineSigCache.set(key, res);
+      if (this.lineSigCache.size > LINE_SIG_CACHE_MAX) this.lineSigCache.delete(this.lineSigCache.keys().next().value);
+      if (this.flightPath !== fp || !this.wantLineSig() || this.lineSigSource()?.key !== key) return;
+      this.lineSig = res;
+      this.colourLine();
+      if (!this.play) this.render();
+    });
+  }
+
+  toggleLineSignal() {
+    this.lineSigOn = !this.lineSigOn;
+    save(LINE_SIG_KEY, this.lineSigOn);
+    this.colourLine();
+    if (!this.play) this.render();
+  }
+
+  // Signal chip state, red/amber bands under the scrubber, and "Video may break up here" on cards.
+  syncLineSigUI(sig) {
+    if (this.sigChip) {
+      const on = this.wantLineSig();
+      this.sigChip.classList.toggle('on', on);
+      this.sigChip.setAttribute('aria-pressed', String(on));
+      this.sigChip.classList.toggle('busy', on && !sig && !!this.lineSigPendingKey);
+    }
+    const fp = this.flightPath;
+    const stripKey = sig && fp ? sig.key : '';
+    if (this.scrubSig && stripKey !== this._sigStripKey) {
+      this._sigStripKey = stripKey;
+      const bands = [];
+      const dur = fp?.totalTime || 0;
+      if (sig && dur > 0) {
+        const tmp = { position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } };
+        for (const r of sig.runs) {
+          if (!r.zone) continue;
+          const u0 = fp.sampleAtS(r.s0, tmp).t / dur, u1 = fp.sampleAtS(r.s1, tmp).t / dur;
+          bands.push(el('i', {
+            class: `z${r.zone}`,
+            style: `left:${(u0 * 100).toFixed(2)}%;width:${(Math.max(0.004, u1 - u0) * 100).toFixed(2)}%`,
+          }));
+        }
+      }
+      this.scrubSig.replaceChildren(...bands);
+      this.scrubTrack?.classList.toggle('has-sig', bands.length > 0);
+    }
+    for (const ce of this.cardEls || []) {
+      const c = ce.card;
+      const red = !!sig && Number.isFinite(c.startS) && worstZoneIn(sig.runs, c.startS, c.endS) === 2;
+      ce.warn.hidden = !red;
+      ce.el.classList.toggle('sig-red', red);
+    }
+  }
+
   buildShot(s) {
     const pts = [], gm = this.preview.ground_min;
-    const level = s.alt != null && gm != null ? s.alt - gm : null; // the model's ground is metres over gm
+    const level = s.alt != null && gm != null ? s.alt - gm : null;
     if (s.kind === 'orbit') {
       const [cx, cy] = s.c, ground = this.groundAt(cx, -cy), n = Math.max(8, Math.round(s.deg / 5));
       for (let k = 0; k <= n; k++) {
         const b = ((s.from + (s.deg * k) / n) * Math.PI) / 180;
         pts.push(new THREE.Vector3(cx + Math.sin(b) * s.r, level ?? ground + s.h, -(cy + Math.cos(b) * s.r)));
       }
-      const [tx, ty] = s.top || s.c; // the camera's on its highest point: the lighthouse, not its cottages
+      const [tx, ty] = s.top || s.c;
       const target = new THREE.Vector3(tx, this.groundAt(tx, -ty) + Math.max(2, s.subject_h * 0.7), -ty);
       this.shotLook = () => target;
-    } else if (s.path?.length > 1) { // along the deck or the cliffs, filming the nearest part of them
+    } else if (s.path?.length > 1) {
       const inside = s.path.map((q, i) => i).filter((i) => Math.abs(s.path[i][0]) <= this.half && Math.abs(s.path[i][1]) <= this.half);
-      if (inside.length < 2) return; // (a long pass runs off the model)
+      if (inside.length < 2) return;
       const way = inside.map((i) => [s.path[i][0], -s.path[i][1]]);
       const low = Math.min(...way.map(([x, z]) => this.groundAt(x, z)));
       way.forEach(([x, z]) => pts.push(new THREE.Vector3(x, level ?? low + s.h, z)));
       const look = inside.map((i) => [s.look[i][0], -s.look[i][1]]);
-      const drop = s.along === 'top' ? s.h * 0.5 : 0.15 * s.off; // the cliff's face, or across at the deck
+      const drop = s.along === 'top' ? s.h * 0.5 : 0.15 * s.off;
       this.shotLook = (p) => {
         let k = 0;
         way.forEach(([x, z], i) => { if (Math.hypot(x - p.x, z - p.z) < Math.hypot(way[k][0] - p.x, way[k][1] - p.z)) k = i; });
         return new THREE.Vector3(look[k][0], p.y - drop, look[k][1]);
       };
-    } else { // (older data: a straight pass between its ends)
+    } else {
       const [ax, ay] = s.a, [bx, by] = s.b;
       const along = (k) => [ax + (bx - ax) * k, -(ay + (by - ay) * k)];
       let low = Infinity;
@@ -454,12 +1934,11 @@ export class Preview3D {
         pts.push(new THREE.Vector3(x, level ?? low + s.h, z));
       }
       const r = (s.side * Math.PI) / 180, back = new THREE.Vector3(-Math.sin(r), -0.15, Math.cos(r)).multiplyScalar(s.off);
-      this.shotLook = (p) => p.clone().add(back); // across at the deck
+      this.shotLook = (p) => p.clone().add(back);
     }
     this.drawLine(pts);
   }
 
-  // nearest [.., dx, dy] row of a gaps/lone list within maxD metres of (x, z) in scene space
   nearest(list, x, z, ix, iy, maxD) {
     let best = null, bd = maxD;
     for (const row of list || []) {
@@ -492,59 +1971,806 @@ export class Preview3D {
     return sp;
   }
 
-  // Follow a little drone along the line from just behind it, like a chase cam. Needs no keyboard or radio.
-  playLine() {
-    if (!this.line || this.fly) return;
+  playLine(recordClip = false) {
+    if (!this.line) return;
     if (this.play) return this.stopLine();
+    this.closeGapPop();
+    if (this.movingPad) this.toggleMovePad(false);
     if (!this.wrap.classList.contains('full')) this.toggleFull(true);
-    const len = this.line.getLength(), speed = LINE_SPEED[this.profile] || 12;
-    this.play = { t0: performance.now(), dur: (len / speed) * 1000, len };
+    const fp = this.shotLook ? null : this.flightPath;
+    const len = fp ? fp.totalLength : this.line.getLength();
+    const speed = LINE_SPEED[this.profile] || 12;
+    const dur = fp ? Math.max(0.1, fp.totalTime) : Math.max(0.1, len / speed);
+    this.play = {
+      t: 0,
+      dur,
+      len,
+      speed,
+      paused: false,
+      scrubbing: false,
+      rate: 1,
+      camInit: true,
+      step: null,
+    };
     this.controls.enabled = false;
-    this.camera.fov = 70;
+    this.camera.fov = this.shotLook ? 72 : CAM_META[this.camMode].fov;
     this.camera.near = 0.05;
     this.camera.updateProjectionMatrix();
     this.lineSprites.forEach((sp) => { sp.visible = false; });
-    this.dot ||= new THREE.Mesh(new THREE.SphereGeometry(0.6, 16, 12), new THREE.MeshBasicMaterial({ color: 0x5cc8ff }));
-    if (!this.shotLook) this.scene.add(this.dot);
-    else this.tube.visible = false; // a shot's seen from the drone itself, so its own path isn't in the way
-    this.playBtn?.classList.add('on');
-    if (this.playBtn) this.playBtn.textContent = '■ Stop';
-    const at = (m) => this.line.getPointAt(Math.min(1, Math.max(0, m / len)));
-    const cam = new THREE.Vector3();
-    let first = true;
-    const loop = () => {
-      if (!this.play || this.disposed) return;
-      const u = Math.min(1, (performance.now() - this.play.t0) / this.play.dur), m = u * len;
-      const p = at(m), ahead = at(m + 5);
-      if (this.shotLook) { // a shot: the drone's own camera, on the subject
-        this.camera.position.copy(p);
-        this.camera.lookAt(this.shotLook(p));
-      } else {
-        const want = at(m - 9).add(new THREE.Vector3(0, 3.5, 0));
-        want.y = Math.max(want.y, this.topAt(want.x, want.z, want.y) + 1.5); // keep the camera out of the trees
-        if (first) cam.copy(want);
-        else cam.lerp(want, 0.2);
-        first = false;
-        this.dot.position.copy(p);
-        this.camera.position.copy(cam);
-        this.camera.lookAt(ahead);
+    this.quad ||= this.buildQuadMesh();
+    this.losRing ||= this.buildLosRing();
+    if (!this.shotLook) {
+      const showLine = this.camMode !== 'fpv';
+      this.quad.visible = showLine;
+      if (this.tube) this.tube.visible = showLine;
+      if (this.poleMesh) this.poleMesh.visible = showLine;
+      this.scene.add(this.quad);
+      this.losRing.visible = false;
+      this.scene.add(this.losRing);
+      if (this.camBtn) {
+        this.camBtn.hidden = false;
+        this.camBtn.innerHTML = `${svgMarkup('camera')}<span>${CAM_META[this.camMode].label}</span>`;
       }
+    } else {
+      this.tube.visible = false;
+    }
+    this.playBtn?.classList.add('on');
+    this.wrap.classList.add('playing');
+    if (this.playBtn) this.playBtn.innerHTML = `${svgMarkup('stop')}<span>Stop</span>`;
+    this.showScrubber();
+
+    let recState = null;
+    if (recordClip && typeof MediaRecorder !== 'undefined' && this.canvas.captureStream) {
+      recState = this.startClipRecorder();
+    }
+
+    const atShot = (u, out) => this.line.getPointAt(Math.min(1, Math.max(0, u)), out);
+    const _sample = {
+      t: 0,
+      s: 0,
+      position: { x: 0, y: 0, z: 0 },
+      velocity: { x: 0, y: 0, z: 0 },
+      acceleration: { x: 0, y: 0, z: 0 },
+      speed: 0,
+      att: { up: { x: 0, y: 1, z: 0 }, fwd: { x: 0, y: 0, z: 1 } },
+      attOverride: null,
+      moveIdx: -1,
+      trick: null,
+    };
+    const _sampleS = {
+      s: 0,
+      t: 0,
+      position: { x: 0, y: 0, z: 0 },
+      velocity: { x: 0, y: 0, z: 0 },
+      speed: 0,
+    };
+    const atS = (sM, out) => {
+      const sp = fp.sampleAtS(sM, _sampleS);
+      return out.set(sp.position.x, sp.position.y, sp.position.z);
+    };
+    const cam = new THREE.Vector3(), look = new THREE.Vector3(), want = new THREE.Vector3();
+    const _p = new THREE.Vector3(), _ahead = new THREE.Vector3(), _behind = new THREE.Vector3();
+    const right = new THREE.Vector3(), upV = new THREE.Vector3(), fwdV = new THREE.Vector3();
+    const _camR = new THREE.Vector3(), _camU = new THREE.Vector3(), _camB = new THREE.Vector3();
+    const fpvHeading = new THREE.Vector3(0, 0, 1);
+    const sideDir = new THREE.Vector3(1, 0, 0), sideSmooth = new THREE.Vector3(1, 0, 0);
+    const pilotEye = new THREE.Vector3(), sideLook = new THREE.Vector3(), chaseBack = new THREE.Vector3(0, 0, 1);
+    const basis = new THREE.Matrix4();
+    const _chaseOut = { x: 0, y: 0, z: 0 };
+    const chaseGroundAt = (x, z) => this.groundAt(x, z);
+    const chaseTopAt = (x, z, y) => this.topAt(x, z, y);
+    let first = true, last = performance.now();
+    this.setPlayPixelRatio(true);
+
+    const step = (dt, snap = false) => {
+      if (!this.play || this.disposed || contextLost || activePreview !== this) return;
+      const t = Math.min(dur, Math.max(0, this.play.t));
+      const u = dur > 0 ? t / dur : 0;
+      const cut = first || snap || this.play.camInit;
+      const reduced = REDUCED_MOTION.matches;
+      const snapCam = cut || reduced;
+
+      if (this.shotLook) {
+        const p = atShot(u, _p);
+        this.camera.up.set(0, 1, 0);
+        this.camera.position.copy(p);
+        const tgt = this.shotLook(p);
+        if (snapCam) look.copy(tgt);
+        else look.lerp(tgt, dampFactor(6, dt));
+        this.camera.lookAt(look);
+      } else {
+        const sample = fp.sampleAt(t, _sample);
+        const p = _p.set(sample.position.x, sample.position.y, sample.position.z);
+        const vel = sample.velocity;
+        const att = sample.att;
+
+        upV.set(att.up.x, att.up.y, att.up.z).normalize();
+        fwdV.set(att.fwd.x, att.fwd.y, att.fwd.z).normalize();
+        right.crossVectors(upV, fwdV);
+        if (right.lengthSq() > 1e-8) right.normalize();
+        else right.set(1, 0, 0);
+        fwdV.crossVectors(right, upV).normalize();
+        basis.makeBasis(right, upV, fwdV);
+        this.quad.position.copy(p);
+        this.quad.quaternion.setFromRotationMatrix(basis);
+        const spin = this.play.paused || this.play.scrubbing ? 0.15 : this.play.rate;
+        for (const pr of this.props || []) pr.rotation.y += 40 * dt * spin;
+
+        const mode = this.camMode;
+
+        if (mode === 'fpv') {
+          let fb;
+          if (reduced) {
+            if (Math.hypot(vel.x, vel.z) > 0.25) fpvHeading.set(vel.x, 0, vel.z).normalize();
+            fb = fpvCameraBasis(fpvHeading, upV, 25, true);
+            this.camera.position.set(p.x, p.y + 0.25, p.z);
+          } else {
+            fb = fpvCameraBasis(fwdV, upV, 25, false);
+            this.camera.position.copy(p).addScaledVector(upV, 0.25);
+          }
+          _camR.set(fb.right.x, fb.right.y, fb.right.z);
+          _camU.set(fb.up.x, fb.up.y, fb.up.z);
+          _camB.set(fb.back.x, fb.back.y, fb.back.z);
+          basis.makeBasis(_camR, _camU, _camB);
+          this.camera.quaternion.setFromRotationMatrix(basis);
+        } else if (mode === 'pilot') {
+          this.camera.up.set(0, 1, 0);
+          const tx = this.takeoff ? this.takeoff.x : 0;
+          const tz = this.takeoff ? this.takeoff.z : 0;
+          pilotEye.set(tx, this.groundAt(tx, tz) + 1.7, tz);
+          this.camera.position.copy(pilotEye);
+          if (Math.hypot(p.x - tx, p.z - tz) < 0.2) {
+            sideLook.copy(p).addScaledVector(fwdV, 1);
+            this.camera.lookAt(sideLook);
+          } else {
+            this.camera.lookAt(p);
+          }
+        } else if (mode === 'side') {
+          this.camera.up.set(0, 1, 0);
+          const hlen = Math.hypot(vel.x, vel.z);
+          if (hlen > 0.5) sideDir.set(-vel.z / hlen, 0, vel.x / hlen);
+          if (cut) {
+            sideSmooth.copy(sideDir);
+          } else if (!reduced) {
+            sideSmooth.lerp(sideDir, dampFactor(2.0, dt));
+            if (sideSmooth.lengthSq() > 1e-4) sideSmooth.normalize();
+            else sideSmooth.copy(sideDir);
+          }
+          const bx = hlen > 0.5 ? (vel.x / hlen) * 3 : 0;
+          const bz = hlen > 0.5 ? (vel.z / hlen) * 3 : 0;
+          want.set(p.x + sideSmooth.x * 14 - bx, p.y + 4.5, p.z + sideSmooth.z * 14 - bz);
+          const floor = Math.max(this.groundAt(want.x, want.z) + 2.5, this.topAt(want.x, want.z, want.y) + 2.5);
+          if (want.y < floor) want.y = floor;
+          sideLook.copy(p).lerp(atS(sample.s + 6, _ahead), 0.3);
+          if (snapCam) { cam.copy(want); look.copy(sideLook); }
+          else { cam.lerp(want, dampFactor(4, dt)); look.lerp(sideLook, dampFactor(6, dt)); }
+          this.camera.position.copy(cam);
+          this.camera.lookAt(look);
+        } else if (mode === 'top') {
+          this.camera.up.set(0, 1, 0);
+          const alt = Math.max(68, Math.min(125, (this.half || 100) * 0.72));
+          want.set(p.x, Math.max(p.y + alt, this.groundAt(p.x, p.z) + alt), p.z + 10);
+          if (snapCam) { cam.copy(want); look.copy(p); }
+          else { cam.lerp(want, dampFactor(4.5, dt)); look.lerp(p, dampFactor(6, dt)); }
+          this.camera.position.copy(cam);
+          this.camera.lookAt(look);
+        } else {
+          // chase camera: behind and above, keeps horizontal standoff during vertical loops/Split-S,
+          // and shifts sideways/up out of tree crowns using the obstacle height grid
+          this.camera.up.set(0, 1, 0);
+          const hVel = Math.hypot(vel.x, vel.z);
+          if (hVel > 1.0) chaseBack.set(-vel.x / hVel, 0, -vel.z / hVel);
+          want.copy(atS(sample.s - 8.5, _behind));
+          const bhDist = Math.hypot(want.x - p.x, want.z - p.z);
+          if (bhDist < 5.0) {
+            const cdx = cam.x - p.x;
+            const cdz = cam.z - p.z;
+            const cDist = cut ? 0 : Math.hypot(cdx, cdz);
+            const ox = cDist > 2 ? cdx / cDist : chaseBack.x;
+            const oz = cDist > 2 ? cdz / cDist : chaseBack.z;
+            want.set(p.x + ox * 9.5, p.y + 3.2, p.z + oz * 9.5);
+          } else {
+            want.y += 3.2;
+          }
+          placeChaseCamera({
+            pos: want,
+            quad: p,
+            vel,
+            groundAt: chaseGroundAt,
+            topAt: chaseTopAt,
+            clearM: 2.5,
+            sideRadius: 3.5,
+            out: _chaseOut,
+          });
+          want.set(_chaseOut.x, _chaseOut.y, _chaseOut.z);
+          const isVerticalTrick = sample.trick === 'power_loop' || sample.trick === 'split_s';
+          if (isVerticalTrick) sideLook.copy(p);
+          else sideLook.copy(p).lerp(atS(sample.s + 6, _ahead), 0.45);
+          if (snapCam) { cam.copy(want); look.copy(sideLook); }
+          else { cam.lerp(want, dampFactor(6, dt)); look.lerp(sideLook, dampFactor(8, dt)); }
+          // Guard the damped camera position too so corner-cutting lerps never enter a crown
+          placeChaseCamera({
+            pos: cam,
+            quad: p,
+            vel,
+            groundAt: chaseGroundAt,
+            topAt: chaseTopAt,
+            clearM: 2.5,
+            sideRadius: 3.5,
+            out: _chaseOut,
+          });
+          cam.set(_chaseOut.x, _chaseOut.y, _chaseOut.z);
+          this.camera.position.copy(cam);
+          this.camera.lookAt(look);
+        }
+
+        // Single camera -> quad raycast: see-through occluders + Pilot LOS blocked indicator
+        if (mode === 'fpv') {
+          if (this._fadeCount > 0) this.resetOccluders();
+          if (this.losRing) this.losRing.visible = false;
+        } else {
+          const checkLos = mode === 'pilot';
+          const losBlocked = this.updateOccluders(this.camera.position, p, dt || 0.016, checkLos);
+          if (this.losRing) {
+            if (checkLos && losBlocked) {
+              const d = this.camera.position.distanceTo(p);
+              this.losRing.position.copy(p);
+              this.losRing.quaternion.copy(this.camera.quaternion);
+              this.losRing.scale.setScalar(Math.max(1.25, d * 0.028));
+              this.losRing.visible = true;
+            } else {
+              this.losRing.visible = false;
+            }
+          }
+        }
+      }
+
+      first = false;
+      this.play.camInit = false;
+      this.syncScrubber(u);
       this.renderer.render(this.scene, this.camera);
-      if (u >= 1) return this.stopLine();
+    };
+
+    this.play.step = step;
+
+    const loop = () => {
+      if (!this.play || this.disposed || contextLost || activePreview !== this) return;
+      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const advancing = !this.play.paused && !this.play.scrubbing;
+      const beforeEnd = this.play.t < dur;
+      if (advancing) {
+        this.play.t = Math.min(dur, this.play.t + this.play.rate * dt);
+      }
+      step(dt, false);
+      if (recState && advancing) this.drawClipFrame(recState);
+      if (advancing && this.play.t >= dur) {
+        if (beforeEnd) return this.stopLine();
+        this.play.paused = true;
+        this.syncPauseBtn();
+      }
       this.raf = requestAnimationFrame(loop);
     };
     this.raf = requestAnimationFrame(loop);
   }
 
+  // ---------- Watch line timeline scrubber (move ticks, play/pause, drag to seek, 0.5x/1x/2x)
+
+  makeStyleChips() {
+    const entries = this.orderedLineEntries();
+    if (entries.length < 2 || this.shotLook) return null;
+    this.styleChipEls ||= [];
+    const btns = entries.map((entry) => {
+      const on = entry.idx === this.activeLineIdx;
+      const btn = el('button', {
+        type: 'button',
+        class: `p3d-style-chip${on ? ' on' : ''}`,
+        'data-line-idx': String(entry.idx),
+        'data-style': entry.style,
+        'aria-pressed': String(on),
+        onclick: () => this.selectLine(entry.idx),
+      }, entry.label);
+      this.styleChipEls.push(btn);
+      return btn;
+    });
+    return el('div', { class: 'p3d-line-styles', role: 'group', 'aria-label': 'Line style' }, btns);
+  }
+
+  buildScrubber() {
+    if (this.scrubEl) return;
+    this.scrubMoveDot = el('i', { class: 'p3d-move-dot' });
+    this.scrubMoveName = el('span', { class: 'p3d-move-name' });
+    this.scrubMoveDiff = el('span', { class: 'p3d-move-diff', hidden: true });
+    this.scrubMoveNow = el('div', { class: 'p3d-move-now', hidden: true },
+      this.scrubMoveDot, this.scrubMoveName, this.scrubMoveDiff);
+    const styleChips = this.makeStyleChips();
+    this.scrubHead = el('div', { class: 'p3d-scrub-head', hidden: true },
+      this.scrubMoveNow, styleChips);
+
+    this.cardStrip = el('div', {
+      class: 'p3d-cards',
+      role: 'region',
+      'aria-label': 'Move cards',
+      hidden: true,
+    });
+    const markCardTouch = () => {
+      this._cardsHandsOffUntil = performance.now() + CARD_HANDS_OFF_MS;
+    };
+    this.cardStrip.addEventListener('pointerdown', markCardTouch, { passive: true });
+    this.cardStrip.addEventListener('touchstart', markCardTouch, { passive: true });
+    this.cardStrip.addEventListener('wheel', markCardTouch, { passive: true });
+
+    this.scrubFill = el('div', { class: 'p3d-scrub-fill' });
+    this.scrubThumb = el('div', { class: 'p3d-scrub-thumb' });
+    this.scrubTicks = el('div', { class: 'p3d-scrub-ticks' });
+    this.scrubSig = el('div', { class: 'p3d-scrub-sig', 'aria-hidden': 'true' });
+    this.scrubRail = el('div', { class: 'p3d-scrub-rail' }, this.scrubFill, this.scrubTicks, this.scrubThumb, this.scrubSig);
+    this.scrubTrack = el('div', {
+      class: 'p3d-scrub-track',
+      role: 'slider',
+      tabindex: '0',
+      'aria-label': 'Line timeline',
+      'aria-valuemin': '0',
+      'aria-valuemax': '100',
+      'aria-valuenow': '0',
+    }, this.scrubRail);
+
+    const seekFromClientX = (clientX) => {
+      const r = this.scrubRail.getBoundingClientRect();
+      if (!r.width) return;
+      this.seekToU((clientX - r.left) / r.width);
+    };
+
+    let drag = null;
+    this.scrubTrack.addEventListener('pointerdown', (e) => {
+      if (!this.play || e.button > 0) return;
+      const tickBtn = e.target.closest?.('.p3d-scrub-tick');
+      drag = {
+        id: e.pointerId,
+        x0: e.clientX,
+        y0: e.clientY,
+        tickU: tickBtn ? Number(tickBtn.dataset.u) : null,
+        moved: false,
+      };
+      this.scrubTrack.setPointerCapture?.(e.pointerId);
+      if (!tickBtn) {
+        this.play.scrubbing = true;
+        seekFromClientX(e.clientX);
+      }
+      e.preventDefault();
+    });
+    this.scrubTrack.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id || !this.play) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) >= 5) {
+        drag.moved = true;
+        this.play.scrubbing = true;
+      }
+      if (drag.moved || drag.tickU == null) seekFromClientX(e.clientX);
+    });
+    const endDrag = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const cur = drag;
+      drag = null;
+      this.scrubTrack.releasePointerCapture?.(e.pointerId);
+      if (this.play) {
+        this.play.scrubbing = false;
+        if (e.type === 'pointerup' && !cur.moved && cur.tickU != null) {
+          this.seekToU(cur.tickU);
+        } else if (this.play.t >= this.play.dur) {
+          this.play.paused = true;
+          this.syncPauseBtn();
+        }
+      }
+    };
+    this.scrubTrack.addEventListener('pointerup', endDrag);
+    this.scrubTrack.addEventListener('pointercancel', endDrag);
+    this.scrubTrack.addEventListener('keydown', (e) => {
+      if (!this.play) return;
+      const u = this.play.dur > 0 ? this.play.t / this.play.dur : 0;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); this.seekToU(u - 0.05); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); this.seekToU(u + 0.05); }
+      else if (e.key === 'Home') { e.preventDefault(); this.seekToU(0); }
+      else if (e.key === 'End') { e.preventDefault(); this.seekToU(1); }
+    });
+
+    this.scrubPlayBtn = el('button', {
+      type: 'button',
+      class: 'p3d-scrub-play',
+      'aria-label': 'Pause',
+      html: svgMarkup('pause'),
+      onclick: () => this.togglePlayPause(),
+    });
+    this.scrubTime = el('span', { class: 'p3d-scrub-time' }, '0:00 / 0:00');
+    this.sigChip = el('button', {
+      type: 'button',
+      class: 'p3d-sig-chip',
+      title: 'Colour the line by video signal',
+      'aria-pressed': String(!!this.lineSigOn),
+      html: `${svgMarkup('vtx')}<span>Signal</span>`,
+      onclick: () => this.toggleLineSignal(),
+    });
+    this.scrubRateBtns = PLAY_RATES.map((r) => el('button', {
+      type: 'button',
+      class: `p3d-scrub-rate${r === 1 ? ' on' : ''}`,
+      'aria-pressed': String(r === 1),
+      onclick: () => this.setPlayRate(r),
+    }, `${r}×`));
+    const speeds = el('div', { class: 'p3d-scrub-speeds', role: 'group', 'aria-label': 'Playback speed' }, this.scrubRateBtns);
+    const barActs = el('div', { class: 'p3d-scrub-acts' }, this.sigChip, speeds);
+    const bar = el('div', { class: 'p3d-scrub-bar' }, this.scrubPlayBtn, this.scrubTime, barActs);
+
+    this.scrubEl = el('div', { class: 'p3d-scrub', hidden: true }, this.scrubHead, this.cardStrip, this.scrubTrack, bar);
+    this.stage.append(this.scrubEl);
+  }
+
+  buildMoveCards() {
+    if (!this.cardStrip) return;
+    this.cardStrip.replaceChildren();
+    this.cardEls = [];
+    this._activeCardIdx = -1;
+    this._cardsHandsOffUntil = 0;
+    const cards = !this.shotLook && this.lineCards?.length ? this.lineCards : [];
+    const hasCards = cards.length > 0;
+    this.cardStrip.hidden = !hasCards;
+    this.scrubEl?.classList.toggle('has-cards', hasCards);
+    this.scrubEl?.classList.toggle('has-styles', (this.availableLines?.length || 0) >= 2 && !this.shotLook);
+    if (!hasCards) return;
+
+    const total = cards.length;
+    this.cardEls = cards.map((c, i) => {
+      const num = el('span', { class: 'p3d-card-num' },
+        el('i', { class: 'p3d-card-dot', style: `--tk:${c.colour}` }),
+        el('span', {}, `${i + 1}/${total}`));
+      const title = el('span', { class: 'p3d-card-title' }, c.title);
+      let diffEl = null;
+      if (c.diff >= 1 && c.diff <= 3) {
+        const d = Math.round(c.diff);
+        diffEl = el('span', { class: 'p3d-card-diff', 'aria-label': `Difficulty ${d} of 3` },
+          el('span', { class: 'on' }, '●'.repeat(d)),
+          el('span', { class: 'off' }, '○'.repeat(3 - d)));
+      }
+      const top = el('span', { class: 'p3d-card-top' }, num, title, diffEl);
+      const factsEl = c.facts?.length
+        ? el('span', { class: 'p3d-card-facts' }, c.facts.map((f) => el('span', { class: 'p3d-card-fact' }, f)))
+        : null;
+      const warn = el('span', { class: 'p3d-card-warn', hidden: true },
+        el('span', { class: 'p3d-card-warn-ico', html: svgMarkup('warn'), 'aria-hidden': 'true' }),
+        el('span', {}, 'Video may break up here'));
+      const btn = el('button', {
+        type: 'button',
+        class: 'p3d-card',
+        'aria-label': `Move ${i + 1} of ${total}: ${c.title}. Tap to jump here and pause.`,
+        onclick: () => this.jumpToCard(i),
+      }, top, factsEl, warn);
+      this.cardStrip.append(btn);
+      return { el: btn, card: c, warn, left: 0, width: 0 };
+    });
+    this._cardStripW = 0;
+    this.cardStrip.scrollLeft = 0;
+  }
+
+  // Cache horizontal card positions outside rAF (on show + resize) so playback never forces sync reflow.
+  measureCards() {
+    if (!this.cardStrip || this.cardStrip.hidden || !this.cardEls?.length) return;
+    this._cardStripW = this.cardStrip.clientWidth;
+    for (const ce of this.cardEls) {
+      ce.left = ce.el.offsetLeft;
+      ce.width = ce.el.offsetWidth;
+    }
+  }
+
+  jumpToCard(i) {
+    if (!this.play || !this.cardEls?.[i]) return;
+    const c = this.cardEls[i].card;
+    const t = Number.isFinite(c.startT) ? c.startT : (this.lineMoves?.[i]?.tStart ?? 0);
+    const u = this.play.dur > 0 ? t / this.play.dur : 0;
+    this._cardsHandsOffUntil = 0;
+    this.play.paused = true;
+    this.syncPauseBtn();
+    this.seekToU(u);
+    this.setActiveCard(i, { scroll: true, force: true });
+  }
+
+  setActiveCard(idx, { scroll = true, force = false } = {}) {
+    if (!this.cardEls?.length) return;
+    const prev = this._activeCardIdx;
+    if (idx === prev && !force) return;
+    const strip = this.cardStrip;
+    const cur = idx >= 0 ? this.cardEls[idx] : null;
+    const wantScroll = Boolean(cur && scroll && strip && !strip.hidden
+      && (force || performance.now() >= (this._cardsHandsOffUntil || 0)));
+    // Measure before mutating classes if metrics haven't been cached yet
+    if (wantScroll && !this._cardStripW) this.measureCards();
+    if (prev >= 0 && this.cardEls[prev]) {
+      this.cardEls[prev].el.classList.remove('on');
+      this.cardEls[prev].el.removeAttribute('aria-current');
+    }
+    this._activeCardIdx = idx;
+    if (!cur) return;
+    cur.el.classList.add('on');
+    cur.el.setAttribute('aria-current', 'true');
+    if (!wantScroll) return;
+    const left = cur.left - Math.max(0, (this._cardStripW - cur.width) / 2);
+    strip.scrollTo({
+      left: Math.max(0, left),
+      behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth',
+    });
+  }
+
+  showScrubber() {
+    this.buildScrubber();
+    this.scrubTicks.replaceChildren();
+    this.scrubTickEls = (this.lineMoves || []).map((mv, i) => {
+      const pct = Math.max(0, Math.min(100, mv.u * 100));
+      const lbl = el('span', { class: 'p3d-scrub-lbl' }, mv.label);
+      const btn = el('button', {
+        type: 'button',
+        class: 'p3d-scrub-tick',
+        style: `left:${pct.toFixed(2)}%;--tk:${mv.colour}`,
+        'data-u': String(mv.u),
+        title: `Move ${i + 1}: ${mv.label}`,
+        'aria-label': `Jump to move ${i + 1}, ${mv.label}`,
+        onclick: (e) => {
+          e.stopPropagation();
+          // Pointer clicks/drags are handled by scrubTrack so dragging from a tick still scrubs the thumb
+          if (e.detail === 0) this.seekToU(mv.u);
+        },
+      }, el('i', { class: 'p3d-scrub-dot' }), lbl);
+      this.scrubTicks.append(btn);
+      return { el: btn, lbl, u: mv.u, mv };
+    });
+    const hasMoves = (this.lineMoves?.length || 0) > 0;
+    const hasPicker = (this.availableLines?.length || 0) >= 2 && !this.shotLook;
+    const hasSig = !this.shotLook && Boolean(this.flightPath);
+    this.syncStyleChips();
+    this.buildMoveCards();
+    const hasCards = (this.cardEls?.length || 0) > 0;
+    if (this.sigChip) this.sigChip.hidden = !hasSig;
+    this.scrubMoveNow.hidden = !hasMoves || hasCards;
+    this.scrubHead.hidden = (!hasMoves || hasCards) && !hasPicker;
+    this._sigStripKey = null;
+    this.colourLine();
+    this._lastTimeTxt = '';
+    this._lastMoveKey = '';
+    this.setPlayRate(1);
+    this.syncPauseBtn();
+    this.scrubEl.hidden = false;
+    this.updateTickLabels();
+    this.measureCards();
+    this.syncScrubber(0);
+  }
+
+  updateTickLabels() {
+    if (!this.scrubTickEls?.length) return;
+    const railW = this.scrubRail?.clientWidth
+      || Math.min(580, Math.max(240, (this.stage?.clientWidth || 360) - 40));
+    // Temporarily reveal labels so offsetWidth measures true text width when laid out
+    for (const t of this.scrubTickEls) t.el.classList.remove('no-lbl');
+    const inputs = this.scrubTickEls.map((t) => ({
+      u: t.u,
+      label: t.mv.label,
+      labelWidth: t.lbl?.offsetWidth || 0,
+    }));
+    const laid = layoutScrubTicks(inputs, railW);
+    for (let i = 0; i < this.scrubTickEls.length; i++) {
+      const item = this.scrubTickEls[i];
+      const l = laid[i];
+      item.el.classList.toggle('alt', l.alt);
+      item.el.classList.toggle('left', l.edge === 'left');
+      item.el.classList.toggle('right', l.edge === 'right');
+      item.el.classList.toggle('no-lbl', !l.showLabel);
+    }
+  }
+
+  hideScrubber() {
+    if (this.scrubEl) this.scrubEl.hidden = true;
+  }
+
+  togglePlayPause() {
+    if (!this.play) return;
+    this.closeGapPop();
+    if (this.play.paused && this.play.t >= this.play.dur - 0.01) this.play.t = 0;
+    this.play.paused = !this.play.paused;
+    if (!this.play.paused) this._cardsHandsOffUntil = 0;
+    this.syncPauseBtn();
+  }
+
+  syncPauseBtn() {
+    if (!this.scrubPlayBtn || !this.play) return;
+    const p = this.play.paused;
+    this.scrubPlayBtn.innerHTML = svgMarkup(p ? 'play' : 'pause');
+    this.scrubPlayBtn.setAttribute('aria-label', p ? 'Play' : 'Pause');
+  }
+
+  setPlayRate(rate) {
+    if (!this.play) return;
+    this.play.rate = rate;
+    this.scrubRateBtns?.forEach((b, i) => {
+      const on = PLAY_RATES[i] === rate;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+
+  seekToU(u) {
+    if (!this.play) return;
+    this.closeGapPop();
+    const clamped = Math.max(0, Math.min(1, u));
+    this.play.t = clamped * this.play.dur;
+    if (clamped >= 1 && !this.play.scrubbing) {
+      this.play.paused = true;
+      this.syncPauseBtn();
+    }
+    this.play.camInit = true;
+    this.play.step?.(0, true);
+  }
+
+  findActiveMove(t) {
+    const list = this.lineMoves || [];
+    if (!list.length) return { idx: -1, mv: null, upcoming: false };
+    let activeIdx = -1;
+    for (let i = 0; i < list.length; i++) {
+      const mv = list[i];
+      const nextStart = i + 1 < list.length ? list[i + 1].tStart : Infinity;
+      const winStart = mv.tStart - 0.35;
+      const winEnd = Math.min(nextStart - 0.12, Math.max(mv.tEnd + 0.35, mv.tStart + 1.2));
+      if (t >= winStart && t <= winEnd) {
+        activeIdx = i;
+        break;
+      }
+    }
+    if (activeIdx >= 0) return { idx: activeIdx, mv: list[activeIdx], upcoming: false };
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].tStart > t) return { idx: i, mv: list[i], upcoming: true };
+    }
+    return { idx: list.length - 1, mv: list[list.length - 1], upcoming: false };
+  }
+
+  syncCurrentMove(t) {
+    if (!this.lineMoves?.length) return -1;
+    const { idx, mv, upcoming } = this.findActiveMove(t);
+    if (!mv) return -1;
+    this.setActiveCard(idx, { scroll: true });
+    if (this.scrubMoveNow && !this.scrubMoveNow.hidden) {
+      const key = `${idx}:${upcoming ? 1 : 0}:${mv.label}:${mv.diff ?? ''}`;
+      if (key !== this._lastMoveKey) {
+        this._lastMoveKey = key;
+        this.scrubMoveNow.classList.toggle('upcoming', upcoming);
+        this.scrubMoveDot.style.setProperty('--tk', mv.colour);
+        this.scrubMoveName.textContent = mv.label;
+        if (mv.diff >= 1 && mv.diff <= 3) {
+          const d = Math.round(mv.diff);
+          this.scrubMoveDiff.hidden = false;
+          this.scrubMoveDiff.setAttribute('aria-label', `Difficulty ${d} of 3`);
+          this.scrubMoveDiff.replaceChildren(
+            el('span', { class: 'on' }, '●'.repeat(d)),
+            el('span', { class: 'off' }, '○'.repeat(3 - d)),
+          );
+        } else {
+          this.scrubMoveDiff.hidden = true;
+        }
+      }
+    }
+    return upcoming ? -1 : idx;
+  }
+
+  syncScrubber(u) {
+    if (!this.scrubEl || this.scrubEl.hidden || !this.play) return;
+    const pct = `${(Math.max(0, Math.min(1, u)) * 100).toFixed(2)}%`;
+    this.scrubFill.style.width = pct;
+    this.scrubThumb.style.left = pct;
+    this.scrubTrack.setAttribute('aria-valuenow', String(Math.round(u * 100)));
+    const curS = Math.round(this.play.t);
+    const totS = Math.max(1, Math.round(this.play.dur));
+    const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    const txt = `${fmt(curS)} / ${fmt(totS)}`;
+    if (txt !== this._lastTimeTxt) {
+      this._lastTimeTxt = txt;
+      this.scrubTime.textContent = txt;
+    }
+    const activeMoveIdx = this.syncCurrentMove(this.play.t);
+    if (this.scrubTickEls?.length) {
+      let near = activeMoveIdx;
+      if (near < 0) {
+        let best = 0.04;
+        for (let i = 0; i < this.scrubTickEls.length; i++) {
+          const d = Math.abs(this.scrubTickEls[i].u - u);
+          if (d < best) { best = d; near = i; }
+        }
+      }
+      for (let i = 0; i < this.scrubTickEls.length; i++) {
+        this.scrubTickEls[i].el.classList.toggle('on', i === near);
+      }
+    }
+  }
+
+  startClipRecorder() {
+    try {
+      const comp = document.createElement('canvas');
+      comp.width = Math.min(1280, this.canvas.width || 960);
+      comp.height = Math.round(comp.width * (this.canvas.height / Math.max(1, this.canvas.width)));
+      const ctx = comp.getContext('2d');
+      const stream = comp.captureStream(30);
+      const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 3_500_000 }) : new MediaRecorder(stream);
+      const chunks = [];
+      recorder.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        if (this.disposed || !chunks.length) return;
+        const blob = new Blob(chunks, { type: mime || 'video/webm' });
+        const slug = (this.spot.title || 'fpv-line').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'spot';
+        const url = URL.createObjectURL(blob);
+        const a = el('a', { href: url, download: `${slug}-line.webm` });
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      };
+      recorder.start(250);
+      this.clipBtn?.classList.add('recording');
+      if (this.clipBtn) this.clipBtn.innerHTML = `${svgMarkup('stop')}<span>Recording…</span>`;
+      this.rec = { comp, ctx, recorder };
+      return this.rec;
+    } catch {
+      return null;
+    }
+  }
+
+  drawClipFrame(r) {
+    const { comp, ctx } = r;
+    ctx.drawImage(this.canvas, 0, 0, comp.width, comp.height);
+    const pad = 16;
+    ctx.save();
+    ctx.font = '700 16px "Space Grotesk", system-ui, sans-serif';
+    const label = `${this.spot.title || 'FPV Spot'} · 1m LiDAR · FPV Spot Finder`;
+    const w = ctx.measureText(label).width + 26;
+    ctx.fillStyle = 'rgba(9, 12, 16, 0.72)';
+    ctx.beginPath();
+    ctx.roundRect(pad, comp.height - 44 - pad, w, 34, 8);
+    ctx.fill();
+    ctx.fillStyle = '#c6ff33';
+    ctx.beginPath();
+    ctx.arc(pad + 14, comp.height - 27 - pad, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f0f4f8';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, pad + 26, comp.height - 27 - pad);
+    ctx.restore();
+  }
+
+  stopClipRecorder() {
+    if (!this.rec) return;
+    try {
+      if (this.rec.recorder.state !== 'inactive') this.rec.recorder.stop();
+    } catch { /* ignore */ }
+    this.rec = null;
+    this.clipBtn?.classList.remove('recording');
+    if (this.clipBtn) this.clipBtn.innerHTML = `${svgMarkup('record')}<span>Clip</span>`;
+  }
+
   stopLine() {
     if (!this.play) return;
+    this.closeGapPop();
     this.play = null;
     cancelAnimationFrame(this.raf);
+    this.stopClipRecorder();
+    this.resetOccluders();
+    this.hideScrubber();
+    if (this.camBtn) this.camBtn.hidden = true;
     this.lineSprites.forEach((sp) => { sp.visible = true; });
-    if (this.dot) this.scene.remove(this.dot);
+    if (this.quad) {
+      this.quad.visible = true;
+      this.scene.remove(this.quad);
+    }
+    if (this.losRing) {
+      this.losRing.visible = false;
+      this.scene.remove(this.losRing);
+    }
     if (this.tube) this.tube.visible = true;
+    if (this.poleMesh) this.poleMesh.visible = true;
+    if (this.signalOn && this.flightPath) this.colourLine();
     this.playBtn?.classList.remove('on');
-    if (this.playBtn) this.playBtn.textContent = this.playLabel;
+    this.wrap.classList.remove('playing');
+    if (this.playBtn) this.playBtn.innerHTML = `${svgMarkup('play')}<span>${this.playLabel}</span>`;
+    this.camera.up.set(0, 1, 0);
     this.camera.fov = 45;
     this.camera.near = 0.1;
     this.camera.updateProjectionMatrix();
@@ -552,10 +2778,10 @@ export class Preview3D {
     this.applyMode();
     this.controls.target.set(0, this.groundAt(0, 0), 0);
     this.camera.lookAt(this.controls.target);
-    this.render();
+    this.setPlayPixelRatio(false);
   }
 
-  // ---------- sun
+  // ---------- sun & physical sky dome
 
   defaultTime() {
     const t = SunCalc.getTimes(this.date, this.center[1], this.center[0]);
@@ -567,23 +2793,31 @@ export class Preview3D {
     this.time = d;
     const [lon, lat] = this.center;
     const p = SunCalc.getPosition(d, lat, lon);
-    const azN = p.azimuth + Math.PI; // suncalc: from south, clockwise
+    const azN = p.azimuth + Math.PI;
     const alt = Math.max(p.altitude, 0.02);
     const dir = new THREE.Vector3(Math.sin(azN) * Math.cos(alt), Math.sin(alt), -Math.cos(azN) * Math.cos(alt));
-    this.sun.position.copy(dir.multiplyScalar(500));
+    this.sun.position.copy(dir.clone().multiplyScalar(500));
     const warm = Math.max(0, 1 - p.altitude / 0.35);
     const night = p.altitude < 0;
     this.sun.color.setHSL(0.09, 0.4 + 0.5 * warm, 0.5 + 0.4 * (1 - warm) * 0.5 + 0.1);
-    this.sun.intensity = night ? 0.15 : 1.2 + 1.6 * Math.min(1, p.altitude / 0.5);
-    const sky = new THREE.Color(night ? 0x14202a : 0x9cc7e8).lerp(new THREE.Color(0xf3b27a), night ? 0 : warm * 0.75);
-    this.scene.background = sky;
-    this.scene.fog.color = sky;
-    this.hemi.intensity = night ? 0.25 : 0.7 + 0.4 * (1 - warm);
+    this.sun.intensity = night ? 0.18 : 1.3 + 1.6 * Math.min(1, p.altitude / 0.5);
+
+    const zenith = new THREE.Color(night ? 0x0a111a : 0x2a66a3).lerp(new THREE.Color(0x3a4a6e), night ? 0 : warm * 0.6);
+    const horizon = new THREE.Color(night ? 0x162230 : 0xaad0eb).lerp(new THREE.Color(0xf6a96b), night ? 0 : warm * 0.85);
+    if (this.skyUniforms) {
+      this.skyUniforms.uSunDir.value.copy(dir);
+      this.skyUniforms.uZenith.value.copy(zenith);
+      this.skyUniforms.uHorizon.value.copy(horizon);
+      this.skyUniforms.uSunColor.value.copy(this.sun.color);
+    }
+    this.scene.fog.color.copy(horizon);
+    this.hemi.intensity = night ? 0.25 : 0.72 + 0.4 * (1 - warm);
     if (this.timeLabel) {
-      this.timeLabel.textContent = `${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · sun ${Math.round((p.altitude * 180) / Math.PI)}° up`;
+      this.timeLabel.textContent = `${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${Math.round((p.altitude * 180) / Math.PI)}°`;
       const t0 = this.dayStart.getTime();
       this.slider.value = String(Math.round((d.getTime() - t0) / 60000));
     }
+    this.markShadowsDirty();
     this.render();
   }
 
@@ -592,39 +2826,98 @@ export class Preview3D {
     const t = SunCalc.getTimes(this.date, lat, lon);
     this.dayStart = new Date(t.sunrise.getTime() - 45 * 60000);
     const span = Math.round((t.sunset - this.dayStart) / 60000 + 45);
-    this.slider = el('input', { type: 'range', min: 0, max: span, step: 5, 'aria-label': 'Time of day' });
+    this.slider = el('input', { type: 'range', class: 'p3d-sun-slider', min: 0, max: span, step: 5, 'aria-label': 'Time of day' });
     this.slider.addEventListener('input', () => this.setTime(new Date(this.dayStart.getTime() + Number(this.slider.value) * 60000)));
     this.timeLabel = el('span', { class: 'p3d-time' });
     const jump = (label, d) => el('button', { onclick: () => this.setTime(d) }, label);
     const mid = (a, b) => new Date((a.getTime() + b.getTime()) / 2);
-    const rowSun = el('div', { class: 'p3d-row' }, el('span', { 'aria-hidden': 'true' }, '☀'), this.slider, this.timeLabel);
-    // flying needs a keyboard or a radio, so no fly button on phones
-    if (!matchMedia('(hover: none)').matches) {
-      this.flyBtn = el('button', { class: 'p3d-pill', onclick: () => (this.fly ? this.stopFly() : this.startFly()) }, '✈ Fly it');
-      this.tools.prepend(this.flyBtn);
-    }
+    const sunIco = el('span', { class: 'p3d-sun-ico', html: svgMarkup('sun'), 'aria-hidden': 'true' });
+    const rowSun = el('div', { class: 'p3d-row' }, sunIco, this.slider, this.timeLabel);
+
+    this.satBtn = el('button', {
+      class: 'p3d-pill',
+      hidden: true,
+      title: 'Switch between Satellite 3D and LiDAR 3D',
+      html: `${svgMarkup('sat')}<span>Sat 3D</span>`,
+      onclick: () => this.setSatMode(!this.satMode),
+    });
+    this.signalBtn = el('button', {
+      class: 'p3d-pill',
+      title: 'Stand somewhere, face a way, pick your antennas: see where you\u2019ll keep video',
+      html: `${svgMarkup('vtx')}<span>Signal</span>`,
+      onclick: () => this.toggleSignal(),
+    });
+    this.moveBtn = el('button', {
+      class: 'p3d-pill',
+      title: 'Tap the ground to move the take-off pad',
+      html: `${svgMarkup('move')}<span>Pad</span>`,
+      onclick: () => this.toggleMovePad(),
+    });
+    this.tools.prepend(this.moveBtn);
+    this.tools.prepend(this.signalBtn);
+    this.tools.prepend(this.satBtn);
+    if (this.wrap.classList.contains('full')) this.signalTip();
+
+
     if (this.line) {
-      this.playLabel = this.shotLook ? '▶ Watch the shot' : '▶ Watch the line';
-      this.playBtn = el('button', { class: 'p3d-pill', onclick: () => this.playLine() }, this.playLabel);
+      this.playLabel = this.shotLook ? 'Watch shot' : 'Watch line';
+      if (!SANDBOXED && typeof MediaRecorder !== 'undefined' && this.canvas.captureStream) {
+        this.clipBtn = el('button', {
+          class: 'p3d-pill hero-clip',
+          title: 'Record a WebM video clip of this line',
+          html: `${svgMarkup('record')}<span>Clip</span>`,
+          onclick: () => (this.rec ? this.stopLine() : this.playLine(true)),
+        });
+        this.tools.prepend(this.clipBtn);
+      }
+      if (!this.shotLook) {
+        this.camBtn = el('button', {
+          class: 'p3d-pill p3d-cam-btn',
+          hidden: true,
+          title: 'Cycle camera mode (C)',
+          'aria-label': `Camera: ${CAM_META[this.camMode].label} (press C to switch)`,
+          html: `${svgMarkup('camera')}<span>${CAM_META[this.camMode].label}</span>`,
+          onclick: () => this.cycleCamMode(),
+        });
+        this.tools.prepend(this.camBtn);
+      }
+      this.playBtn = el('button', {
+        class: 'p3d-pill hero-play',
+        html: `${svgMarkup('play')}<span>${this.playLabel}</span>`,
+        onclick: () => this.playLine(false),
+      });
       this.tools.prepend(this.playBtn);
+    }
+    // Explore leads the small view's tool row (on a phone that row scrolls sideways; it was off-screen at the end)
+    const openBtn = this.tools.querySelector('.p3d-open');
+    if (openBtn) this.tools.prepend(openBtn);
+
+    const uiStyles = this.makeStyleChips();
+    const sumTxt = this.line && !this.shotLook ? lineSummary(this.availableLines?.[this.activeLineIdx], this.half) : '';
+    this.lineSumEl = sumTxt ? el('span', { class: 'p3d-line-sum' }, sumTxt) : null;
+    const rowLines = (uiStyles || this.lineSumEl)
+      ? el('div', { class: 'p3d-row p3d-line-row' }, el('span', { class: 'p3d-line-lbl' }, 'Line'), this.lineSumEl, uiStyles)
+      : null;
+    const fullStyles = this.makeStyleChips();
+    if (fullStyles) {
+      this.fullStylesEl = el('div', { class: 'p3d-full-styles' }, fullStyles);
+      this.stage.append(this.fullStylesEl);
     }
     const rowJump = el('div', { class: 'p3d-row p3d-chips' },
       jump('Golden AM', mid(t.sunrise, t.goldenHourEnd)), jump('Midday', t.solarNoon),
       jump('Golden PM', mid(t.goldenHour, t.sunset)), jump('Now', new Date()));
-    // only what this model shows (a bando close-up has none of it)
     const keys = [
-      this.spot.gaps_list?.length ? el('span', {}, el('b', { style: 'color:#ff3d7f' }, '◯'), ' gaps') : null,
-      this.spot.lone_list?.length ? el('span', {}, el('b', { style: 'color:#ffc400' }, '◯'), ' lone trees') : null,
-      this.spot.takeoff ? el('span', {}, el('b', { style: 'color:#22c55e' }, '●'), ' take-off') : null,
-      this.line ? el('span', {}, el('b', { style: 'color:#5cc8ff' }, '━'), this.shotLook ? ' shot to fly' : ' line to fly') : null,
-      this.radiusM ? el('span', {}, '- - spot area') : null,
+      this.spot.gaps_list?.length ? el('span', {}, el('b', { style: 'color:#ff3b7f' }, '◯'), ' gaps') : null,
+      this.spot.lone_list?.length ? el('span', {}, el('b', { style: 'color:#ffb800' }, '◯'), ' lone trees') : null,
+      this.spot.takeoff ? el('span', {}, el('b', { style: 'color:#c6ff33' }, '●'), ' take-off') : null,
+      this.line ? el('span', {}, el('b', { style: 'color:#38bdf8' }, '━'), this.shotLook ? ' shot' : ' line') : null,
+      this.radiusM ? el('span', {}, '- - spot') : null,
     ].filter(Boolean);
     const legend = keys.length ? el('div', { class: 'p3d-legend' }, keys) : null;
-    this.ui = el('div', { class: 'p3d-ui' }, rowSun, rowJump, legend);
+    this.ui = el('div', { class: 'p3d-ui' }, rowLines, rowSun, rowJump, legend);
     this.wrap.append(this.ui);
   }
 
-  // Full screen moves the view to <body>, so no scrolling or transformed parent can clip it.
   toggleFull(want) {
     const on = want ?? !this.wrap.classList.contains('full');
     if (on === this.wrap.classList.contains('full')) return;
@@ -636,258 +2929,102 @@ export class Preview3D {
     }
     this.wrap.classList.toggle('full', on);
     document.body.classList.toggle('p3d-full', on);
-    if (!on && this.fly) this.stopFly();
     if (!on && this.play) this.stopLine();
+    if (!on && this.movingPad) this.toggleMovePad(false);
+    this.closeGapPop();
+    if (on) this.signalTip();
+    else this.tipDone?.(false);
     this.applyMode();
     this.resize();
     if (!on) this.onClose?.();
   }
 
   render() {
-    if (this.disposed || !this.renderer) return;
-    if (this.fly || this.play) return; // the fly and line loops render every frame
+    if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
+    if (this.play) return;
     cancelAnimationFrame(this.raf);
     this.raf = requestAnimationFrame(() => {
+      if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
       this.controls.update();
+      this.planner?.frame();
       this.renderer.render(this.scene, this.camera);
     });
   }
 
-  // ---------- fly mode
-
-  startFly() {
-    this.stopLine();
-    const spec = DRONES[this.profile] || DRONES.freestyle5;
-    this.controls.enabled = false;
-    this.flyBtn?.classList.add('on');
-    if (this.flyBtn) this.flyBtn.textContent = 'Stop flying';
-    if (!this.wrap.classList.contains('full')) this.toggleFull(true);
-    this.camera.fov = 85;
-    this.camera.near = 0.05;
-    this.camera.updateProjectionMatrix();
-    this.axes = store(AXES_KEY, { roll: 0, pitch: 1, thr: 2, yaw: 3, inv: [false, true, false, false] });
-    this.fly = {
-      spec, acro: !!firstPad(), pos: new THREE.Vector3(), vel: new THREE.Vector3(),
-      q: new THREE.Quaternion(), heading: 0, crashes: 0, gatesHit: 0, last: performance.now(), armed: false,
+  // Water ripples: ~20 fps, only while this view is on screen, the tab is visible and motion is welcome
+  startShimmer() {
+    if (!this.waterU || REDUCED_MOTION.matches) return;
+    if (typeof IntersectionObserver !== 'undefined') {
+      this.onScreen = true;
+      this.shimmerIO = new IntersectionObserver(([e]) => { this.onScreen = e.isIntersecting; });
+      this.shimmerIO.observe(this.canvas);
+    }
+    const tick = (t) => {
+      if (this.disposed) return;
+      this.shimmerRaf = requestAnimationFrame(tick);
+      this.waterU.uTime.value = t / 1000;       // the Watch line loop renders by itself and picks this up
+      if (this.play || document.hidden || this.onScreen === false || activePreview !== this) return;
+      if (t - (this.lastShimmer || 0) < 50) return;
+      this.lastShimmer = t;
+      this.render();
     };
-    this.resetDrone();
-    this.hud = el('div', { class: 'p3d-help' });
-    this.wrap.append(this.hud, (this.reticle = el('div', { class: 'p3d-hud' })));
-    this.onKey = (e) => {
-      if (e.type === 'keydown') {
-        this.keys.add(e.code);
-        if (e.code === 'KeyR') this.resetDrone();
-        if (e.code === 'KeyM') this.fly.acro = !this.fly.acro;
-        if (e.code === 'Escape') this.stopFly();
-        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
-      } else this.keys.delete(e.code);
-    };
-    window.addEventListener('keydown', this.onKey);
-    window.addEventListener('keyup', this.onKey);
-    const loop = () => {
-      if (!this.fly || this.disposed) return;
-      this.stepFly();
-      this.renderer.render(this.scene, this.camera);
-      this.raf = requestAnimationFrame(loop);
-    };
-    this.raf = requestAnimationFrame(loop);
-  }
-
-  stopFly() {
-    if (!this.fly) return;
-    this.fly = null;
-    cancelAnimationFrame(this.raf);
-    window.removeEventListener('keydown', this.onKey);
-    window.removeEventListener('keyup', this.onKey);
-    this.hud?.remove();
-    this.reticle?.remove();
-    this.flyBtn?.classList.remove('on');
-    if (this.flyBtn) this.flyBtn.textContent = '✈ Fly it';
-    this.camera.fov = 45;
-    this.camera.near = 0.1;
-    this.camera.updateProjectionMatrix();
-    this.camera.position.set(170, 190, 230);
-    this.applyMode();
-    this.controls.target.set(0, this.groundAt(0, 0), 0);
-    this.camera.lookAt(this.controls.target);
-    this.gates.forEach((g) => { g.hit = false; g.ring.material.color.set(0xff3d7f); });
-    this.render();
-  }
-
-  resetDrone() {
-    const f = this.fly;
-    f.pos.copy(this.takeoff).add(new THREE.Vector3(0, 0.5, 0));
-    f.vel.set(0, 0, 0);
-    // face the middle of the spot
-    f.heading = Math.atan2(-(0 - f.pos.x), -(0 - f.pos.z));
-    if (!isFinite(f.heading)) f.heading = 0;
-    f.q.setFromEuler(new THREE.Euler(0, f.heading, 0, 'YXZ'));
-    f.armed = false;
-    f.crashMsg = '';
-  }
-
-  readSticks() {
-    const k = (c) => (this.keys.has(c) ? 1 : 0);
-    let roll = k('KeyD') - k('KeyA'), pitch = k('KeyW') - k('KeyS'), yaw = k('ArrowRight') - k('ArrowLeft');
-    let thr = null, pad = false;
-    const gp = firstPad();
-    if (gp && gp.axes.length >= 4) {
-      const a = this.axes;
-      const ax = (i, inv) => (gp.axes[i] ?? 0) * (inv ? -1 : 1);
-      roll = ax(a.roll, a.inv[0]);
-      pitch = ax(a.pitch, a.inv[1]);
-      thr = (ax(a.thr, a.inv[2]) + 1) / 2;
-      yaw = ax(a.yaw, a.inv[3]);
-      pad = true;
-    }
-    // keyboard: no throttle stick, so up/down set a climb rate and the sim holds it
-    const climb = thr == null ? 5 * k('ArrowUp') - 4 * k('ArrowDown') + 3 * k('Space') : null;
-    return { roll, pitch, yaw, thr: thr == null ? null : Math.max(0, Math.min(1, thr)), climb, pad };
-  }
-
-  stepFly() {
-    const f = this.fly, s = f.spec;
-    const now = performance.now();
-    let left = Math.min((now - f.last) / 1000, 0.25);
-    f.last = now;
-    const st = this.readSticks();
-    if (!f.armed && (st.thr == null || st.thr < 0.08)) f.armed = true;
-    // small fixed steps, so a slow frame doesn't turn into slow motion
-    while (left > 1e-4) {
-      const h = Math.min(left, 1 / 120);
-      this.physics(st, h);
-      left -= h;
-    }
-    if (f.crashMsg && !f.armed && st.pad && st.thr < 0.05) this.resetDrone();
-    // camera on the quad, tilted up like a real FPV cam
-    this.camera.position.copy(f.pos);
-    const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (s.uptilt * Math.PI) / 180 * (f.acro && st.pad ? 1 : 0.3));
-    this.camera.quaternion.copy(f.q).multiply(tilt);
-    const kmh = Math.round(f.vel.length() * 3.6);
-    const agl = Math.max(0, f.pos.y - this.groundAt(f.pos.x, f.pos.z));
-    this.hud.innerHTML = `<b>${s.name} ${f.acro && st.pad ? 'ACRO' : 'ANGLE'}</b> · ${kmh} km/h · ${agl.toFixed(0)} m up<br>`
-      + `Gaps flown: ${f.gatesHit}/${this.gates.length} · crashes ${f.crashes}<br>`
-      + (f.crashMsg ? `<span style="color:#ff5a5a">${f.crashMsg}</span><br>` : '')
-      + (st.pad ? 'Radio connected. M = angle/acro, R = reset, Esc = stop.'
-        : 'Keys: W/S pitch, A/D roll, ←/→ yaw, ↑/↓ climb / sink, R reset, Esc stop. Plug your radio in as a USB joystick to fly acro on the sticks.')
-      + (st.pad ? ' <a href="#" data-map>Remap sticks</a>' : '');
-    const link = this.hud.querySelector('[data-map]');
-    if (link) link.onclick = (e) => { e.preventDefault(); this.mapSticks(); };
-  }
-
-  physics(st, dt) {
-    const f = this.fly, s = f.spec;
-    const rate = (x) => (s.rate * Math.PI / 180) * (x * (1 - s.expo) + x * x * x * s.expo);
-    if (f.acro && st.pad) {
-      const w = new THREE.Vector3(-rate(st.pitch), -rate(st.yaw), -rate(st.roll)).multiplyScalar(dt);
-      const dq = new THREE.Quaternion().setFromEuler(new THREE.Euler(w.x, w.y, w.z, 'XYZ'));
-      f.q.multiply(dq).normalize();
-    } else {
-      f.heading -= rate(st.yaw) * 0.6 * dt;
-      const target = new THREE.Quaternion().setFromEuler(new THREE.Euler(-st.pitch * 0.75, f.heading, -st.roll * 0.75, 'YXZ'));
-      f.q.slerp(target, 1 - Math.exp(-dt * 9));
-    }
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(f.q);
-    let thr = st.thr;
-    if (thr == null) {
-      // hold the asked-for climb rate: thrust to cancel gravity on the tilted quad, plus a correction
-      const tiltCos = Math.max(up.y, 0.35);
-      thr = (G + 2.5 * (st.climb - f.vel.y)) / tiltCos / (s.twr * G);
-      thr = Math.max(0, Math.min(1, thr));
-    }
-    const thrust = f.armed ? thr * s.twr * G : 0;
-    const acc = up.multiplyScalar(thrust);
-    acc.y -= G;
-    acc.addScaledVector(f.vel, -s.drag * f.vel.length());
-    f.vel.addScaledVector(acc, dt);
-    const prev = f.pos.clone();
-    f.pos.addScaledVector(f.vel, dt);
-    // gates
-    for (const g of this.gates) {
-      const side = Math.sign(f.pos.clone().sub(g.centre).dot(g.normal));
-      const was = Math.sign(prev.clone().sub(g.centre).dot(g.normal));
-      if (side && was && side !== was && !g.hit) {
-        const off = f.pos.clone().sub(g.centre);
-        off.addScaledVector(g.normal, -off.dot(g.normal));
-        if (off.length() < g.r) {
-          g.hit = true;
-          f.gatesHit++;
-          g.ring.material.color.set(0x3ddc84);
-        }
-      }
-    }
-    // ground, trees, buildings, edge of the model
-    const top = this.topAt(f.pos.x, f.pos.z, f.pos.y + s.radius);
-    if (f.pos.y < top + s.radius) {
-      const hard = f.vel.length() > 3 || top - this.groundAt(f.pos.x, f.pos.z) > 0.5;
-      if (hard && f.armed && thr > 0.02) {
-        f.crashes++;
-        f.crashMsg = 'Crashed. R (or throttle down) to reset.';
-        f.vel.set(0, 0, 0);
-        f.armed = false;
-      }
-      f.pos.y = top + s.radius;
-      if (f.vel.y < 0) f.vel.y = 0;
-      f.vel.multiplyScalar(0.8);
-    }
-    if (Math.abs(f.pos.x) > this.half || Math.abs(f.pos.z) > this.half) {
-      this.resetDrone();
-      f.crashMsg = 'Left the model area: reset.';
-    }
-  }
-
-  // One stick at a time: watch which axis moves most.
-  async mapSticks() {
-    const steps = [['roll', 'Move ROLL (aileron) left and right'], ['pitch', 'Move PITCH (elevator) up and down'],
-      ['thr', 'Move THROTTLE all the way up and down'], ['yaw', 'Move YAW (rudder) left and right']];
-    const map = { inv: [false, false, false, false] };
-    const box = el('div', { class: 'p3d-help', style: 'top:auto;bottom:120px;right:8px' });
-    this.wrap.append(box);
-    for (const [name, text] of steps) {
-      box.textContent = `${text}…`;
-      const lo = [], hi = [], firstUp = [];
-      const t0 = performance.now();
-      await new Promise((resolve) => {
-        const tick = () => {
-          const gp = firstPad();
-          if (gp) gp.axes.forEach((v, i) => {
-            lo[i] = Math.min(lo[i] ?? v, v);
-            hi[i] = Math.max(hi[i] ?? v, v);
-            if (firstUp[i] == null && Math.abs(v) > 0.6) firstUp[i] = v;
-          });
-          if (performance.now() - t0 > 3000) resolve();
-          else requestAnimationFrame(tick);
-        };
-        tick();
-      });
-      let best = 0;
-      hi.forEach((h, i) => { if (h - lo[i] > hi[best] - lo[best]) best = i; });
-      map[name] = best;
-    }
-    // EdgeTX/OpenTX default: stick up/right = positive, except pitch which most HID drivers flip
-    map.inv = [false, true, false, false];
-    save(AXES_KEY, map);
-    this.axes = map;
-    box.textContent = `Saved: roll ${map.roll}, pitch ${map.pitch}, throttle ${map.thr}, yaw ${map.yaw}`;
-    setTimeout(() => box.remove(), 2500);
+    this.shimmerRaf = requestAnimationFrame(tick);
   }
 
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
-    this.stopFly();
+    this.lineSigTask?.cancel();
+    this.lineSigTask = this.lineSigPendingKey = this.lineSig = null;
+    this.lineSigCache?.clear();
+    cancelAnimationFrame(this.shimmerRaf);
+    this.shimmerIO?.disconnect();
+    this.closeGapPop();
     this.stopLine();
-    this.dot?.geometry.dispose();
-    this.dot?.material.dispose();
-    window.removeEventListener('keydown', this.onEsc);
+    if (this.onPadClick) this.canvas?.removeEventListener('click', this.onPadClick);
+    if (this.onGateDown) this.canvas?.removeEventListener('pointerdown', this.onGateDown);
+    if (this.onGateUp) this.canvas?.removeEventListener('pointerup', this.onGateUp);
+    this.sat?.texture.dispose();
+    this.planner?.dispose();
+    this.sun?.shadow?.map?.dispose();
+    window.removeEventListener('keydown', this.onKey);
     document.body.classList.remove('p3d-full');
     cancelAnimationFrame(this.raf);
     this.resizeObs?.disconnect();
     this.controls?.dispose();
-    this.scene?.traverse((o) => {
-      o.geometry?.dispose();
-      if (o.material) [].concat(o.material).forEach((m) => { m.map?.dispose(); m.dispose(); });
+
+    const geos = new Set();
+    const mats = new Set();
+    const collect = (root) => root?.traverse((o) => {
+      if (o.geometry) geos.add(o.geometry);
+      if (o.material) {
+        for (const m of [].concat(o.material)) mats.add(m);
+      }
     });
-    this.renderer?.dispose();
+    collect(this.scene);
+    collect(this.quad);
+    collect(this.losRing);
+    if (this.gateRingGeo) geos.add(this.gateRingGeo);
+    if (this.gateHaloGeo) geos.add(this.gateHaloGeo);
+    if (this.gateHitGeo) geos.add(this.gateHitGeo);
+    if (this.loneLoopGeo) geos.add(this.loneLoopGeo);
+    if (this.gateMats) {
+      Object.values(this.gateMats).forEach((m) => mats.add(m));
+    }
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => { m.map?.dispose(); m.dispose(); });
+
+    if (activePreview === this) {
+      sharedRenderer?.renderLists?.dispose();
+      sharedRenderer?.clear();
+      sharedCanvas?.remove();
+      activePreview = null;
+    }
+    this.renderer = null;
+    this.cls = this.h = this.g = this.treeData = this.gates = this.gateHits = this.quad = this.losRing = null;
+    this.occluders = this.occMeshes = this.losMeshes = this.lineMoves = null;
+    this.flightPath = this.availableLines = this.styleChipEls = this.fullStylesEl = this.lineSumEl = null;
+    this.lineCards = this.cardEls = this.lineSigCache = null;
     this.wrap.remove();
   }
 }

@@ -58,9 +58,9 @@ export function circlePolygon([lon, lat], radiusM, n = 48) {
 }
 
 export function scoreColour(s) {
-  // amber -> orange -> magenta, the same ramp as the heatmap
+  // Spotter heat/signal ramp: #eef6c4 -> #dcf27f -> #c6f432
   const t = Math.max(0, Math.min(1, (s - 65) / 30));
-  const stops = [[255, 196, 0], [255, 112, 48], [214, 36, 110]];
+  const stops = [[238, 246, 196], [220, 242, 127], [198, 244, 50]];
   const seg = Math.min(t * 2, 1.999);
   const i = Math.floor(seg), f = seg - i;
   const c = stops[i].map((v, k) => Math.round(v * (1 - f) + stops[i + 1][k] * f));

@@ -7,6 +7,7 @@ same profile with a short code from the first one. An account (username + passwo
 top: it lets you sign in on any device, and your star reviews show to others under your username.
 """
 import asyncio
+import html as html_lib
 import json
 import logging
 import os
@@ -15,16 +16,18 @@ import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import forecast, photos
+from . import forecast, ogcard, photos
 from sitestats import Stats
 
 from . import mail, turnstile
-from .db import DATA_DIR, DB, NotVerified, Taken, check_pw
+from .db import DATA_DIR, DB, NotVerified, Taken, check_pw, hash_key
 from .models import Models, NotHere
 from .rerank import Busy, Reranker
 
@@ -80,6 +83,7 @@ stats.install(app, is_admin)
 for kind, text in {"signup": "Account made (unconfirmed)", "verified": "Email confirmed", "login": "Signed in",
                    "login_fail": "Wrong password", "unverified_login": "Sign-in before confirming", "captcha_fail": "Failed are-you-human check",
                    "rate_limited": "Rate limited (429)", "limit_hit": "Hit a sign-in/sign-up/email limit", "reset_request": "Password reset asked for", "reset_done": "Password reset",
+                   "magic_request": "Passwordless code requested", "flag_submit": "Spot ground check submitted", "feedback_submit": "Feedback submitted",
                    "signup_taken_email": "Sign-up with an email in use", "account_deleted": "Account deleted", "new_profile": "New device profile"}.items():
     stats.label(kind, text)
 _one = lambda sql: (db.one(sql) or [0])[0]
@@ -93,6 +97,8 @@ stats.gauge("Own places", lambda: _one("SELECT COUNT(*) FROM items WHERE kind = 
 stats.gauge("Flights logged", lambda: _one("SELECT COUNT(*) FROM items WHERE kind = 'flight' AND value != 'null'"), "Content")
 stats.gauge("Photos", lambda: _one("SELECT COUNT(*) FROM photos"), "Content")
 stats.gauge("Push subscriptions", lambda: _one("SELECT COUNT(*) FROM push_subs"), "Content")
+stats.gauge("Ground checks", lambda: _one("SELECT COUNT(*) FROM spot_flags"), "Content")
+stats.gauge("Feedback", lambda: _one("SELECT COUNT(*) FROM feedback"), "Content")
 
 
 # ---------------------------------------------------------------- auth
@@ -122,8 +128,9 @@ def client_ip(req: Request) -> str:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "features": ["sync", "flights", "photos", "forecast", "rerank", "reviews"]
-            + (["accounts"] if mail.configured() else []) + (["push"] if push else []),
+    accts = ["accounts", "magic"] if mail.configured() else []
+    return {"ok": True, "features": ["sync", "flights", "photos", "forecast", "rerank", "reviews", "flags", "feedback"]
+            + accts + (["push"] if push else []),
             "turnstile": turnstile.SITE_KEY or None}
 
 
@@ -351,6 +358,276 @@ def delete_account(body: Delete, req: Request, pid: int = Depends(profile)):
     for i in ids:
         photos.delete(i, PHOTO_DIR)
     return {"ok": True}
+
+
+class MagicStart(BaseModel):
+    email: str = Field(max_length=254)
+    captcha: str | None = Field(default=None, max_length=2048)
+
+
+@app.post("/api/account/magic/start")
+def magic_start(body: MagicStart, req: Request):
+    accounts_on()
+    tries(_mails, client_ip(req), 10, 3600)
+    captcha_ok(body.captcha, req)
+    email = body.email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(400, "that email doesn't look right")
+    tries(_mails, "magic:" + email, 4, 3600)
+    acct = db.by_email(email)
+    code, tok = db.new_email_code(email)
+    mail.magic_code(email, code, tok, existing_user=acct["username"] if acct else None)
+    stats.event("magic_request", req)
+    return {"ok": True}
+
+
+class MagicComplete(BaseModel):
+    email: str | None = Field(default=None, max_length=254)
+    code: str | None = Field(default=None, max_length=16)
+    token: str | None = Field(default=None, max_length=120)
+
+
+@app.post("/api/account/magic/complete")
+def magic_complete(body: MagicComplete, req: Request, authorization: str = Header(default="")):
+    tries(_logins, client_ip(req), 20)
+    verified_email: str | None = None
+    if body.token:
+        verified_email = db.consume_magic_token(body.token.strip())
+    elif body.email and body.code:
+        em = body.email.strip().lower()
+        if db.consume_email_code(em, body.code):
+            verified_email = em
+    else:
+        raise HTTPException(400, "enter the 6-digit code or open the link from your email")
+    if not verified_email:
+        raise HTTPException(401, "that code or link is invalid or expired — ask for a new one")
+
+    key_in = authorization.removeprefix("Bearer ").strip()
+    current_pid = db.profile_for(key_in) if key_in else None
+    new_key, username, created = db.login_or_create_by_email(verified_email, current_pid)
+    stats.event("login", req, username)
+    return {"key": new_key, "username": username, "created": created}
+
+
+class UsernameBody(BaseModel):
+    username: str = Field(max_length=40)
+
+
+@app.post("/api/account/username")
+def update_username(body: UsernameBody, pid: int = Depends(profile)):
+    name = body.username.strip()
+    if not USER_RE.match(name):
+        raise HTTPException(400, "usernames are 3 to 24 letters, numbers, dots, dashes or underscores")
+    try:
+        db.rename_username(pid, name)
+    except Taken:
+        raise HTTPException(409, "that username's taken")
+    return {"username": name}
+
+
+# ---------------------------------------------------------------- ground-truth flags & feedback
+
+VALID_FLAGS = {"clear", "nodrones", "fenced", "busy", "gap"}
+_flags_rate: dict[str, list[float]] = defaultdict(list)
+_feedback_rate: dict[str, list[float]] = defaultdict(list)
+
+
+@app.get("/api/flags")
+def get_flags(region: str, drone: str, spot: str):
+    region_ok(region)
+    if not DRONE_RE.match(drone) or len(spot) > 100:
+        raise HTTPException(400, "bad spot")
+    return db.spot_flags(region, drone, spot)
+
+
+class FlagBody(BaseModel):
+    region: str
+    drone: str
+    spot: str = Field(max_length=100)
+    flag: str = Field(max_length=24)
+    note: str = Field(default="", max_length=240)
+
+
+@app.post("/api/flags")
+def post_flag(body: FlagBody, req: Request, authorization: str = Header(default="")):
+    region = region_ok(body.region)
+    if not DRONE_RE.match(body.drone) or body.flag not in VALID_FLAGS:
+        raise HTTPException(400, "invalid flag")
+    ip = client_ip(req)
+    tries(_flags_rate, ip, 30, 3600)
+    key = authorization.removeprefix("Bearer ").strip()
+    pid = db.profile_for(key) if key else None
+    db.add_spot_flag(region, body.drone, body.spot, body.flag, body.note.strip(), hash_key("flag:" + ip), pid)
+    stats.event("flag_submit", req, body.flag)
+    return db.spot_flags(region, body.drone, body.spot)
+
+
+class FeedbackBody(BaseModel):
+    kind: str = Field(default="idea", max_length=24)
+    message: str = Field(min_length=3, max_length=2000)
+    email: str = Field(default="", max_length=254)
+    page: str = Field(default="", max_length=200)
+
+
+@app.post("/api/feedback")
+def post_feedback(body: FeedbackBody, req: Request):
+    ip = client_ip(req)
+    tries(_feedback_rate, ip, 10, 3600)
+    msg = body.message.strip()
+    if len(msg) < 3:
+        raise HTTPException(400, "write a quick note first")
+    db.add_feedback(body.kind.strip() or "idea", msg, body.email.strip(), body.page.strip(), hash_key("fb:" + ip))
+    stats.event("feedback_submit", req, body.kind)
+    log.info("feedback [%s]: %s", body.kind, msg[:120])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- dynamic spot share previews (/s/<region>/<profile>/<id>)
+
+WEB_DATA_DIR = Path(os.environ.get("SPOTTER_WEB_DATA", "/data/web_data"))
+_SHARE_CACHE: dict[tuple[str, str], dict[str, dict]] = {}
+
+
+def _load_share_index(region: str, profile_key: str) -> dict[str, dict]:
+    ck = (region, profile_key)
+    if ck in _SHARE_CACHE:
+        return _SHARE_CACHE[ck]
+    path = WEB_DATA_DIR / region / f"spots_{profile_key}.geojson"
+    if not path.exists():
+        return {}
+    try:
+        geo = json.loads(path.read_text(encoding="utf-8"))
+        by_id = {f["properties"]["id"]: f["properties"] for f in geo.get("features", []) if f.get("properties", {}).get("id")}
+        if len(_SHARE_CACHE) >= 16:
+            _SHARE_CACHE.pop(next(iter(_SHARE_CACHE)))
+        _SHARE_CACHE[ck] = by_id
+        return by_id
+    except Exception:
+        return {}
+
+
+_OG_CACHE: dict[tuple[str, str, str], bytes] = {}
+
+
+def _region_json(region: str, name: str) -> dict:
+    path = WEB_DATA_DIR / region / name
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except Exception:
+        return {}
+
+
+_DETAILS_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+
+
+@app.get("/api/spotdetail")
+def spot_detail(region: str, drone: str, spot: str):
+    """One spot's extras (gap/tree positions, why, links, line) from spot_details_<drone>.json.
+
+    Opening a spot on a slow phone link used to pull the whole region's file (~1 MB, ~230 KB gzipped)
+    before the 3D view could show its gaps; this is a few KB. Cached per file, refreshed when the
+    Mac's pipeline sync replaces the file (mtime).
+    """
+    region_ok(region)
+    if not DRONE_RE.match(drone) or len(spot) > 100:
+        raise HTTPException(400, "bad spot")
+    path = WEB_DATA_DIR / region / f"spot_details_{drone}.json"
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        raise HTTPException(404, "no details")
+    ck = (region, drone)
+    hit = _DETAILS_CACHE.get(ck)
+    if not hit or hit[0] != mtime:
+        try:
+            hit = (mtime, json.loads(path.read_text(encoding="utf-8")))
+        except Exception:
+            raise HTTPException(404, "no details")
+        if len(_DETAILS_CACHE) >= 8 and ck not in _DETAILS_CACHE:
+            _DETAILS_CACHE.pop(next(iter(_DETAILS_CACHE)))
+        _DETAILS_CACHE[ck] = hit
+    v = hit[1].get(spot)
+    if v is None:
+        raise HTTPException(404, "no such spot")
+    return Response(json.dumps(v, separators=(",", ":")), media_type="application/json",
+                    headers={"Cache-Control": "public, max-age=300, stale-while-revalidate=86400"})
+
+
+@app.get("/s/og/{region}/{profile_key}/{spot_id}.png")
+def spot_share_image(region: str, profile_key: str, spot_id: str):
+    """Per-spot 1200x630 share image (see ogcard.py); falls back to the generic og-image.png."""
+    if not REGION_RE.match(region) or not DRONE_RE.match(profile_key) or len(spot_id) > 80:
+        return RedirectResponse("/og-image.png")
+    key = (region, profile_key, spot_id)
+    png = _OG_CACHE.get(key)
+    if png is None:
+        idx = _load_share_index(region, profile_key)
+        p = idx.get(spot_id)
+        if not p:
+            return RedirectResponse("/og-image.png")
+        prof = (_region_json(region, "meta.json").get("profiles") or {}).get(profile_key) or {}
+        details = _region_json(region, f"spot_details_{profile_key}.json").get(spot_id)
+        try:
+            png = ogcard.render(p, profile_key, prof.get("label") or profile_key, len(idx), details, prof.get("radius_m"))
+        except Exception:
+            log.exception("og card failed for %s", key)
+            return RedirectResponse("/og-image.png")
+        if len(_OG_CACHE) >= 256:
+            _OG_CACHE.pop(next(iter(_OG_CACHE)))
+        _OG_CACHE[key] = png
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/s/{region}/{profile_key}/{spot_id}", response_class=HTMLResponse)
+def spot_share_card(region: str, profile_key: str, spot_id: str):
+    if not REGION_RE.match(region) or not DRONE_RE.match(profile_key) or len(spot_id) > 80:
+        return RedirectResponse("/")
+    p = _load_share_index(region, profile_key).get(spot_id)
+    target = f"/?region={region}#{profile_key}.{spot_id}"
+    if not p:
+        return RedirectResponse(f"/?region={region}")
+    s = p.get("stats") or {}
+    pct = int((p.get("legal") or {}).get("a3_clear_pct") or 0)
+    a3_label = "A3 Clear (5\")" if pct >= 90 else (f"Part A3 ({pct}%)" if pct >= 30 else "Sub-250g A1")
+    title = p.get("title") or "FPV Spot"
+    loc = p.get("locality") or region.replace("-", " ").title()
+    score = int(p.get("score") or 0)
+    gaps = int(s.get("gaps") or 0)
+    lone = int(s.get("lone_trees") or 0)
+    tall = round(float(s.get("max_height_m") or 0))
+    og_title = f"{title} ({score}/100) — {loc} | FPV Spot Finder"
+    og_desc = f"{a3_label} · {gaps} gaps, {lone} lone trees, tallest {tall} m. Explore 1m EA LiDAR terrain and playable 3D flight lines on FPV Spot Finder UK."
+    pub = mail.PUBLIC_URL
+    share_url = f"{pub}/s/{region}/{profile_key}/{spot_id}"
+    canonical = f"{pub}/?region={region}#{profile_key}.{spot_id}"
+    og_img = f"{pub}/s/og/{region}/{profile_key}/{quote(spot_id)}.png"
+    return HTMLResponse(f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{html_lib.escape(og_title)}</title>
+  <meta name="description" content="{html_lib.escape(og_desc)}" />
+  <link rel="canonical" href="{html_lib.escape(canonical)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="FPV Spot Finder" />
+  <meta property="og:title" content="{html_lib.escape(og_title)}" />
+  <meta property="og:description" content="{html_lib.escape(og_desc)}" />
+  <meta property="og:url" content="{html_lib.escape(share_url)}" />
+  <meta property="og:image" content="{html_lib.escape(og_img)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{html_lib.escape(og_title)}" />
+  <meta name="twitter:description" content="{html_lib.escape(og_desc)}" />
+  <meta name="twitter:image" content="{html_lib.escape(og_img)}" />
+  <meta http-equiv="refresh" content="0;url={html_lib.escape(target)}" />
+</head>
+<body style="background:#090c10;color:#f0f4f8;font-family:system-ui,sans-serif;padding:40px;text-align:center;">
+  <p>Opening <strong>{html_lib.escape(title)}</strong> in 3D…</p>
+  <p><a href="{html_lib.escape(target)}" style="color:#c6ff33;">Continue to spot →</a></p>
+  <script>location.replace({json.dumps(target)});</script>
+</body>
+</html>""")
 
 
 # ---------------------------------------------------------------- reviews (public: stars and words from accounts)
