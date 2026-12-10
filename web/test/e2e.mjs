@@ -404,7 +404,12 @@ try {
   }
   await page.click('#btn-layers');
 
-  await page.waitForTimeout(500);
+  // the heat map is an overview layer (gone by zoom 15), and the last test left us zoomed in on a spot
+  const zoomBy = async (dir, n) => {
+    for (let i = 0; i < n; i++) { await page.click(`.maplibregl-ctrl-zoom-${dir}`); await page.waitForTimeout(450); }
+    await page.waitForTimeout(1500);
+  };
+  await zoomBy('out', 4);
   const heatOnShot = await page.locator('#map').screenshot();
   await shot(page, 'e2e-heat-overview');
 
@@ -462,10 +467,7 @@ try {
   assert.match(await page.locator('#map-legend').textContent(), /Better ground/);
   await page.click('#btn-layers');
 
-  await page.click('.maplibregl-ctrl-zoom-in');
-  await page.waitForTimeout(450);
-  await page.click('.maplibregl-ctrl-zoom-in');
-  await page.waitForTimeout(800);
+  await zoomBy('in', 4);
   await shot(page, 'e2e-heat-zoomed');
 
   await page.click('#profile-switch button[data-profile="cine5"]');
