@@ -399,9 +399,8 @@ class Server {
   // ---- bar above the list (compact sync/flights + forecast link)
 
   mountBar() {
-    this.bar = el('div', { class: 'srv-bar' });
-    const now = $('#now-box');
-    now.after(this.bar);
+    this.bar = $('#srv-bar');  // index.html has an empty one, so the list doesn't jump down when this fills
+    if (!this.bar) $('#now-box').after(this.bar = el('div', { class: 'srv-bar' }));
     this.renderBar();
   }
 
@@ -522,7 +521,7 @@ class Server {
     const btn = $('#btn-account');
     if (!btn) return;
     const user = store(USER, null);
-    btn.hidden = false;
+    btn.classList.remove('boot-wait');
     btn.classList.toggle('signed-in', !!user);
     btn.title = user ? `Signed in as ${user}` : 'Sign in or make an account';
     const accounts = this.health?.features?.includes('accounts');

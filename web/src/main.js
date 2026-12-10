@@ -42,7 +42,7 @@ import { decodeLine } from './lineedit.js';
 import { fitLine, forgetSharedLink } from './mylines.js';
 import { renderSpot, renderBando, bandoId, nice, BANDO_STATE, starsText, savedIcon } from './detail.js';
 import { nowConditions, sunTimes } from './conditions.js';
-import { watchThumbs } from './thumbs.js';
+import { holdThumbs, watchThumbs } from './thumbs.js';
 import { guardRenderQueue } from './mapguard.js';
 import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal } from './server.js';
 import { toggleTheme, themePref, setTheme } from './theme.js';
@@ -117,6 +117,12 @@ const abs = (path) => new URL(path, location.href).href;
 // The basemap stays light in both themes: the dark one paints buildings near-black, which hides them
 // and reads as clutter (Tamair, 8 Nov). Only the panels and pages follow the theme.
 const basemapUrl = () => 'https://tiles.openfreemap.org/styles/positron';
+// The basemap's own icon sheet is 121 KB and no label shows until it's in; the style uses 8 of its icons
+// (road shields, airport, the town dot). Ours has just those: 4 KB.
+function lightBasemap(style) {
+  style.sprite = new URL('./sprites/basemap-1', document.baseURI).href;
+  return oneLabelFont(style);
+}
 function oneLabelFont(style) {
   for (const l of style.layers || []) {
     const f = l.layout?.['text-font'];
@@ -377,7 +383,9 @@ function useRegion(entry) {
   bandosData = entry.bandosData;
   bandosLoad = entry.bandosLoad;
   ratings = new Ratings(REGION);
-  $('#region-name').textContent = national?.regions[national.index.get(REGION)]?.name || entry.meta.region.name;
+  const name = national?.regions[national.index.get(REGION)]?.name || entry.meta.region.name;
+  $('#region-name').textContent = name;
+  save('fpvspots:region-name', [REGION, name]);  // index.html shows it straight away next time
   if (!state.spots[state.profile]) {
     state.profile = state.meta.profiles[state.profile] ? state.profile : profiles()[0];
   }
@@ -413,7 +421,10 @@ async function boot() {
   { const k = state.profile, e = activeEntry; mapSettled.then(() => { if (!slowNet()) loadDetails(k, e); }); }
 
   applySheet();
+  holdThumbs(maplibreReady);  // on a slow link the list's small pictures wait for the map engine
   renderList();  // the list first; the map follows when its engine has downloaded
+  // and the map's letters (42 KB), which MapLibre would only ask for after its first tiles
+  if (!SANDBOXED && navigator.onLine !== false) fetch('https://tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/0-255.pbf').catch(() => {});
   updateSavedCount();
   const qParam = params.get('q')?.trim();
   if (!SANDBOXED && qParam && !params.get('region')) {
@@ -441,7 +452,9 @@ async function boot() {
     },
     pageHost,
   }).then((s) => {
+    $('#tab-account').classList.remove('boot-wait');
     $('#tab-account').hidden = !s;
+    if (!s) { $('#btn-account').hidden = true; $('#srv-bar')?.remove(); }
     // a link straight to #/account or #/flights waits for the server
     if (s && /^#\/(account|flights)/.test(location.hash)) route();
     server = s;
@@ -763,7 +776,7 @@ function initMap() {
   });
   // Positron labels use Noto Sans Regular and Italic (water names): one font = one 42 KB glyph file
   // fewer before the first labels show on a slow link.
-  if (!offline) map.setStyle(basemapUrl(), { transformStyle: (_prev, next) => oneLabelFont(next) });
+  if (!offline) map.setStyle(basemapUrl(), { transformStyle: (_prev, next) => lightBasemap(next) });
   map.once('idle', () => setTimeout(markMapSettled, 400));  // first screen drawn: background data may start (settle.js)
   mapSettled.then(() => setTimeout(() => import('./preview3d.js').catch(() => {}), 1500));  // the 3D view, ready before the first tap
   guardRenderQueue(map, reportError);

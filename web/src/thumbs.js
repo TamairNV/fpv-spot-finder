@@ -394,7 +394,14 @@ export function thumb(url, ov = null) {
 }
 
 // Fill in <img data-thumb="url"> elements under root as they come into view.
+let hold = null;
+// No thumbnail downloads until `ready` settles.
+export function holdThumbs(ready) {
+  hold = ready.catch(() => {}).then(() => { hold = null; });
+}
+
 export function watchThumbs(root, scroller, resetGen = true) {
+  if (hold) { hold.then(() => watchThumbs(root, scroller, resetGen)); return; }
   if (resetGen) generation++;
   if (resetGen) observer?.disconnect();
   observer ||= 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
