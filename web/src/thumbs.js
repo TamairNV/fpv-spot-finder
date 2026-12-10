@@ -394,10 +394,43 @@ export function thumb(url, ov = null) {
 }
 
 // Fill in <img data-thumb="url"> elements under root as they come into view.
+// The server paints thumbnails too (server/spotter_api/thumbs.py), gaps and line included: 5 KB each, where
+// painting one here needs the spot's whole 27 KB preview grid. No server, or offline: paint it here.
+let served = true;
+export const servedThumb = (img) => served && !!img.dataset.ready;
+
+function showServed(img) {
+  return new Promise((resolve, reject) => {
+    img.onload = () => { img.onload = img.onerror = null; img.classList.add('ready'); resolve(); };
+    img.onerror = () => {
+      img.onload = img.onerror = null;
+      delete img.dataset.ready;
+      img.removeAttribute('src');
+      reject(new Error('no served thumbnail'));
+    };
+    img.src = img.dataset.ready;
+  });
+}
+
 let hold = null;
 // No thumbnail downloads until `ready` settles.
 export function holdThumbs(ready) {
   hold = ready.catch(() => {}).then(() => { hold = null; });
+}
+
+let misses = 0;
+function paint(img) {
+  const ov = img._overlay || null;
+  const url = img.dataset.thumb;
+  if (!url) return;
+  const key = `${url}|${hasOverlay(ov) ? 'ov' : 'raw'}`;
+  enqueue(key, url, ov, false).then((src) => {
+    if (!img.isConnected) return;
+    img.src = src;
+    img.classList.add('ready');
+  }, (err) => {
+    if (err?.message !== 'stale') img.remove();
+  });
 }
 
 export function watchThumbs(root, scroller, resetGen = true) {
@@ -408,18 +441,8 @@ export function watchThumbs(root, scroller, resetGen = true) {
     entries.forEach((e) => {
       if (!e.isIntersecting) return;
       observer.unobserve(e.target);
-      const img = e.target;
-      const ov = img._overlay || null;
-      const url = img.dataset.thumb;
-      if (!url) return;
-      const key = `${url}|${hasOverlay(ov) ? 'ov' : 'raw'}`;
-      enqueue(key, url, ov, false).then((src) => {
-        if (!img.isConnected) return;
-        img.src = src;
-        img.classList.add('ready');
-      }, (err) => {
-        if (err?.message !== 'stale') img.remove();
-      });
+      if (servedThumb(e.target)) showServed(e.target).then(() => { misses = 0; }, () => { if (++misses >= 3) served = false; paint(e.target); });
+      else paint(e.target);
     });
   }, { root: scroller, rootMargin: '300px 0px' }) : null;
 

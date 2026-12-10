@@ -23,7 +23,7 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import forecast, ogcard, photos
+from . import forecast, ogcard, photos, thumbs
 from sitestats import Stats
 
 from . import mail, turnstile
@@ -520,6 +520,22 @@ def _region_json(region: str, name: str) -> dict:
 _DETAILS_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
 
 
+def _details(region: str, drone: str) -> dict | None:
+    path = WEB_DATA_DIR / region / f"spot_details_{drone}.json"
+    ck = (region, drone)
+    hit = _DETAILS_CACHE.get(ck)
+    try:
+        mtime = path.stat().st_mtime
+        if not hit or hit[0] != mtime:
+            hit = (mtime, json.loads(path.read_text(encoding="utf-8")))
+            if len(_DETAILS_CACHE) >= 8 and ck not in _DETAILS_CACHE:
+                _DETAILS_CACHE.pop(next(iter(_DETAILS_CACHE)))
+            _DETAILS_CACHE[ck] = hit
+    except Exception:
+        return None
+    return hit[1]
+
+
 @app.get("/api/spotdetail")
 def spot_detail(region: str, drone: str, spot: str):
     """One spot's extras (gap/tree positions, why, links, line) from spot_details_<drone>.json.
@@ -531,22 +547,10 @@ def spot_detail(region: str, drone: str, spot: str):
     region_ok(region)
     if not DRONE_RE.match(drone) or len(spot) > 100:
         raise HTTPException(400, "bad spot")
-    path = WEB_DATA_DIR / region / f"spot_details_{drone}.json"
-    try:
-        mtime = path.stat().st_mtime
-    except OSError:
+    details = _details(region, drone)
+    if details is None:
         raise HTTPException(404, "no details")
-    ck = (region, drone)
-    hit = _DETAILS_CACHE.get(ck)
-    if not hit or hit[0] != mtime:
-        try:
-            hit = (mtime, json.loads(path.read_text(encoding="utf-8")))
-        except Exception:
-            raise HTTPException(404, "no details")
-        if len(_DETAILS_CACHE) >= 8 and ck not in _DETAILS_CACHE:
-            _DETAILS_CACHE.pop(next(iter(_DETAILS_CACHE)))
-        _DETAILS_CACHE[ck] = hit
-    v = hit[1].get(spot)
+    v = details.get(spot)
     if v is None:
         raise HTTPException(404, "no such spot")
     return Response(json.dumps(v, separators=(",", ":")), media_type="application/json",
@@ -576,6 +580,35 @@ def spot_share_image(region: str, profile_key: str, spot_id: str):
             _OG_CACHE.pop(next(iter(_OG_CACHE)))
         _OG_CACHE[key] = png
     return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+_THUMB_CACHE: dict[tuple, bytes] = {}
+THUMB_RE = re.compile(r"[\w-]{1,64}", re.ASCII)
+
+
+@app.get("/s/thumb/{region}/{drone}/{name}.webp")
+def list_thumb(region: str, drone: str, name: str):
+    """A list row's little picture (see thumbs.py). `name` is the preview file's name: a spot id, a seed or a bando.
+    The web app adds ?v=<when the region was made>, so a copy can be kept for good."""
+    if not REGION_RE.match(region) or not DRONE_RE.match(drone) or not THUMB_RE.fullmatch(name):
+        raise HTTPException(404, "no such picture")
+    png = WEB_DATA_DIR / region / "previews" / f"{name}.png"
+    try:
+        key = (region, drone, name, png.stat().st_mtime)
+    except OSError:
+        raise HTTPException(404, "no such picture")
+    webp = _THUMB_CACHE.get(key)
+    if webp is None:
+        spot = _load_share_index(region, drone).get(name) or {}
+        try:
+            webp = thumbs.render(png, (_details(region, drone) or {}).get(name), spot.get("takeoff"))
+        except Exception:
+            log.exception("thumbnail failed for %s", key)
+            raise HTTPException(404, "no such picture")
+        if len(_THUMB_CACHE) >= 4000:  # ~10 MB
+            _THUMB_CACHE.pop(next(iter(_THUMB_CACHE)), None)
+        _THUMB_CACHE[key] = webp
+    return Response(webp, media_type="image/webp", headers={"Cache-Control": "public, max-age=2592000"})
 
 
 LINE_RE = re.compile(r"[\w-]{16,600}", re.ASCII)

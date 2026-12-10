@@ -42,7 +42,7 @@ import { decodeLine } from './lineedit.js';
 import { fitLine, forgetSharedLink } from './mylines.js';
 import { renderSpot, renderBando, bandoId, nice, BANDO_STATE, starsText, savedIcon } from './detail.js';
 import { nowConditions, sunTimes } from './conditions.js';
-import { holdThumbs, watchThumbs } from './thumbs.js';
+import { holdThumbs, servedThumb, watchThumbs } from './thumbs.js';
 import { guardRenderQueue } from './mapguard.js';
 import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal } from './server.js';
 import { toggleTheme, themePref, setTheme } from './theme.js';
@@ -1500,6 +1500,8 @@ function thumbBox(preview, tag, overlay = null) {
   if (preview) {
     img = el('img', { alt: '', 'data-thumb': `${BASE}/${preview.file}`, decoding: 'async' });
     if (overlay) img._overlay = overlay;
+    const name = /^previews\/([\w-]+)\.png$/.exec(preview.file)?.[1];
+    if (name && !MINE && !SANDBOXED) img.dataset.ready = `./s/thumb/${REGION}/${state.profile}/${name}.webp?v=${Date.parse(state.meta.generated_at) || 0}`;
   }
   return el('span', { class: `thumb${preview ? '' : ' none'}` }, img, tag);
 }
@@ -1604,7 +1606,7 @@ function upgradeRenderedRows() {
     if (!f) return;
     const p = f.properties;
     const img = li.querySelector('img[data-thumb]');
-    if (img && !img._overlay && (p.gaps_list?.length || p.lone_list?.length || p.line?.moves?.length || p.takeoff)) {
+    if (img && !servedThumb(img) && !img._overlay && (p.gaps_list?.length || p.lone_list?.length || p.line?.moves?.length || p.takeoff)) {
       img._overlay = { gaps: p.gaps_list, lone: p.lone_list, moves: p.line?.moves, takeoff: p.takeoff };
       img.classList.remove('ready');
       needsThumbWatch = true;
