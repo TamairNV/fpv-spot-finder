@@ -48,7 +48,7 @@ import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openF
 import { toggleTheme, themePref, setTheme } from './theme.js';
 import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
 import { svgIcon, svgMarkup } from './icons.js';
-import { legalStatusOf, legalShapeSvg, LEGAL_LABEL, raceGatesSvg } from './shapes.js';
+import { legalStatusOf, legalShapeSvg, LEGAL_LABEL } from './shapes.js';
 import { registerHeatProtocol, setHeatContext, heatBounds } from './heat.js';
 import { registerLegalProtocol, setLegalContext, legalTileUrl } from './legalfx.js';
 
@@ -2563,10 +2563,12 @@ function showOnboard() {
     }
   });
 
-  const card = el('div', { class: 'onboard-card sp-osd' },
-    el('div', { class: 'ob-art-wrap', html: raceGatesSvg() }),
-    el('h2', {}, 'Find somewhere fun to fly, and know it’s allowed.'),
-    el('p', { class: 'ob-sub' }, '1 m EA LiDAR across 123 England regions: fly-through gaps, standing bandos, A3/A1 checks and 3D line previews.'),
+  // index.html has already painted the card; its picture and text stay (painting them again counts as the page
+  // loading late), and the controls below them are swapped for working ones
+  const card = host.querySelector('.onboard-card');
+  const intro = card.querySelector('.ob-sub');
+  while (intro.nextSibling) intro.nextSibling.remove();
+  card.append(
     el('div', { class: 'ob-label' }, '1. Pick your quad'),
     el('div', { class: 'ob-drones' }, cards),
     el('div', { class: 'ob-label' }, '2. Where do you fly?'),
@@ -2574,8 +2576,7 @@ function showOnboard() {
     pcForm,
     locErr,
     el('button', { type: 'button', class: 'ob-skip', onclick: dismiss }, 'Or explore Newcastle demo →'));
-
-  host.replaceChildren(card);
+  card.inert = false;
   host.hidden = false;
 }
 
