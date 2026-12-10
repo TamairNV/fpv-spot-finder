@@ -8,6 +8,7 @@ import { goldenSun, sunBox, sunTimes, nowConditions, weatherBox } from './condit
 import { flightBox, fetchModel, spotReviews, signedInAs, openAccount, canAccount, spotShareUrl, spotFlags, sendSpotFlag, hasServer } from './server.js';
 import { svgIcon, svgMarkup } from './icons.js';
 import { legalStatusOf, legalShapeSvg, batteryCellsEl } from './shapes.js';
+import { lineSummary, trickName } from './movecards.js';
 
 const NICE = {
   gaps: 'Gaps', lone: 'Lone trees', edges: 'Tree lines / edges', space: 'Open space', mix: 'Obstacle mix',
@@ -377,7 +378,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
   }
 
   // ---- content sections
-  let lineHost = lineBox(p) || el('div');
+  let lineHost = lineBox(p, profile) || el('div');
   const shot = shotBox(p, lon, lat);
   const why = whyList(p);
   const whyHost = el('div', {},
@@ -466,7 +467,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
     Promise.all([waitDetails, waitSettle]).then(() => {
       if (gone) return;
       if (!lineHost.classList.contains('line-box')) {
-        const box = lineBox(p);
+        const box = lineBox(p, profile);
         if (box) { lineHost.replaceWith(box); lineHost = box; }
       }
       if (!whyHost.children.length) {
@@ -478,9 +479,10 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
         : fetchModel(meta.region?.key, profile, p.id).then((m) => {
           if (!m) return null;
           p.preview = m.preview;
-          if (!p.line && m.line) {
-            p.line = m.line;
-            const box = lineBox(p);
+          if (!p.line && (m.line || m.lines?.length)) {
+            if (m.lines?.length && !p.lines) p.lines = m.lines;
+            p.line = m.line || m.lines?.[0];
+            const box = lineBox(p, profile);
             if (box && !gone) lineHost.replaceWith(box);
             if (box) lineHost = box;
           }
@@ -756,16 +758,25 @@ const MOVE_TEXT = {
   gap: 'Through the gap', orbit: 'Orbit the lone tree', dive: 'Dive over the tall stuff', skim: 'Skim low along the tree line',
   edge: 'Skim along the edge of the trees', wall: 'Skim along the side of the building', arch: 'Through the viaduct arch',
 };
-function lineBox(p) {
-  const moves = p.line?.moves;
+function lineBox(p, profile) {
+  const line = p.line || p.lines?.[0];
+  const moves = line?.moves;
   if (!moves?.length) return null;
-  const head = [p.stats?.line_mix, p.line.length_m ? `about ${Math.round(p.line.length_m / 10) * 10} m` : null].filter(Boolean).join(' · ');
+  const sum = lineSummary(line);
+  const head = p.stats?.line_mix || '';
   return el('div', { class: 'box line-box' },
     el('h4', {}, 'A line to fly'),
-    head ? el('p', { class: 'muted small' }, `${head}. From take-off, in this order; press Watch line in 3D above to preview it.`) : null,
-    el('ol', { class: 'moves' }, moves.map(([kind], i) => el('li', {},
-      el('span', { class: `mv mv-${kind}` }, i + 1),
-      kind === 'arch' && moves[i - 1]?.[0] === 'arch' ? 'Round the pier and back through the next arch' : MOVE_TEXT[kind] || kind))));
+    sum ? el('p', { class: 'line-sum' }, sum) : null,
+    head ? el('p', { class: 'muted small' }, `${head}. From take-off, in this order; press Watch line in 3D above to preview it.`)
+      : el('p', { class: 'muted small' }, 'From take-off, in this order; press Watch line in 3D above to preview it.'),
+    el('ol', { class: 'moves' }, moves.map((m, i) => {
+      const kind = m[0];
+      const xm = m.length >= 7 && m[6] && typeof m[6] === 'object' ? m[6] : null;
+      const label = trickName(xm, profile) || (kind === 'arch' && moves[i - 1]?.[0] === 'arch'
+        ? 'Round the pier and back through the next arch'
+        : MOVE_TEXT[kind] || kind);
+      return el('li', {}, el('span', { class: `mv mv-${kind}` }, i + 1), label);
+    })));
 }
 
 const towards = (deg) => compass(Math.sin((deg * Math.PI) / 180), Math.cos((deg * Math.PI) / 180));

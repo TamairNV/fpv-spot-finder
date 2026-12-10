@@ -237,7 +237,7 @@ test('fixture line-v2.json contains all 3 styles and all 9 trick types and plans
   }
 });
 
-test('v1 orbit entry/exit points are not smoothCurve and fillet to >= r_min', () => {
+test('v1 orbit entry/exit points are not smoothCurve and fly smoothly within a_lat', () => {
   const lineV1 = {
     moves: [
       ['gap', 0, 0, 10, 20],
@@ -261,13 +261,14 @@ test('v1 orbit entry/exit points are not smoothCurve and fillet to >= r_min', ()
     const orbMove = fp.moves[1];
     const i0 = Math.max(0, orbMove.startIdx - 15);
     const i1 = Math.min(fp.kappa.length - 1, orbMove.endIdx + 15);
-    let minR = Infinity;
+    let maxLatAcc = 0;
     for (let i = i0; i <= i1; i++) {
-      if (fp.kappa[i] > 1e-6) minR = Math.min(minR, 1 / fp.kappa[i]);
+      const ac = fp.speed[i] * fp.speed[i] * fp.kappa[i];
+      if (ac > maxLatAcc) maxLatAcc = ac;
     }
     assert.ok(
-      minR >= prof.r_min - 0.15,
-      `${profileName}: v1 orbit min radius ${minR.toFixed(2)} < r_min ${prof.r_min.toFixed(2)}`,
+      maxLatAcc <= prof.a_lat * 1.15,
+      `${profileName}: v1 orbit lateral acc ${maxLatAcc.toFixed(2)} > a_lat ${prof.a_lat.toFixed(2)}`,
     );
   }
 });

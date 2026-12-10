@@ -13,7 +13,7 @@ export function sampleCurveAtStep(getPointAt, length, stepM = 1) {
   return out;
 }
 
-function findDeckBottom(topAt, x, z, yLow, yHigh, gEps) {
+export function findDeckBottom(topAt, x, z, yLow, yHigh, gEps) {
   let lo = yLow;
   let hi = yHigh;
   for (let k = 0; k < 14; k++) {

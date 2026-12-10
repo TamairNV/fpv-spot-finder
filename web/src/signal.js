@@ -72,6 +72,26 @@ export function foliageDb(depthM) {
   return Math.min(FOLIAGE_CAP, loss);
 }
 
+// Terrain/obstacle samples on the straight line from `from` to (tx, tz), as linkMargin wants them.
+// grid = the 3D preview's height grid: { res, idx(x, z) -> cell or -1, g (ground), h (object height), cls }.
+// Shared by the Signal planner (ground overlay) and the Watch line signal colouring.
+const TREE_CLS = 4;
+const MAX_STEPS = 60;
+export function pathSamples(grid, from, tx, tz) {
+  if (!grid || typeof grid.idx !== 'function' || !grid.g) return [];
+  const dist = Math.hypot(tx - from.x, tz - from.z);
+  const steps = Math.min(MAX_STEPS, Math.ceil(dist / grid.res));
+  const out = [];
+  for (let s = 1; s < steps; s++) {
+    const u = s / steps;
+    const k = grid.idx(from.x + (tx - from.x) * u, from.z + (tz - from.z) * u);
+    if (k < 0) continue;
+    const ground = grid.g[k], h = grid.h[k] >= 0.75 ? grid.h[k] : 0;
+    out.push({ u, ground, top: ground + h, tree: grid.cls[k] === TREE_CLS && h > 0 });
+  }
+  return out;
+}
+
 export const zoneOf = (marginDb) => (marginDb >= GREEN_DB ? 0 : marginDb >= 0 ? 1 : 2);
 
 // samples: evenly spaced points strictly between pilot and target, [{ u, ground, top, tree }]

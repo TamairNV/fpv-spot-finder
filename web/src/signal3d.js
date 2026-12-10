@@ -4,12 +4,10 @@
 import * as THREE from 'three';
 import { el, store, save } from './util.js';
 import { svgMarkup } from './icons.js';
-import { ANTENNAS, SYSTEMS, POWERS_MW, DEFAULTS, linkMargin, hasPatch } from './signal.js';
+import { ANTENNAS, SYSTEMS, POWERS_MW, DEFAULTS, linkMargin, hasPatch, pathSamples } from './signal.js';
 
 const KEY = 'fpvspots:signal';
 const PILOT_H = 1.7;
-const TREE = 4;
-const MAX_STEPS = 60;
 const HINTS_KEY = 'fpvspots:signal-hints';
 const PINK = 0xff3b7f, PINK_HI = 0xffffff;
 const DIAL_PX = 84; // dial radius on screen, px
@@ -21,15 +19,21 @@ const MOVE_PATH = 'M12 2l3 3h-2v4h4V7l3 3-3 3v-2h-4v4h2l-3 3-3-3h2v-4H7v2l-3-3 3
 const ZONE_RGBA = [[74, 222, 128, 105], [255, 184, 0, 135], [255, 59, 92, 150]];
 export const ZONE_HEX = [0x4ade80, 0xffb800, 0xff3b5c];
 
+// The planner's kit settings as the user last left them (DEFAULTS if never changed), cleaned up.
+export function savedSignalSettings() {
+  const s = { ...DEFAULTS, ...store(KEY, {}) };
+  if (!ANTENNAS[s.antenna]) s.antenna = DEFAULTS.antenna;
+  if (!SYSTEMS[s.system]) s.system = DEFAULTS.system;
+  if (!POWERS_MW.includes(Number(s.powerMw))) s.powerMw = DEFAULTS.powerMw;
+  s.altM = Math.min(30, Math.max(2, Number(s.altM) || DEFAULTS.altM));
+  return s;
+}
+
 export class SignalPlanner {
   constructor(p) {
     this.p = p;
     this.on = false;
-    this.settings = { ...DEFAULTS, ...store(KEY, {}) };
-    if (!ANTENNAS[this.settings.antenna]) this.settings.antenna = DEFAULTS.antenna;
-    if (!SYSTEMS[this.settings.system]) this.settings.system = DEFAULTS.system;
-    if (!POWERS_MW.includes(Number(this.settings.powerMw))) this.settings.powerMw = DEFAULTS.powerMw;
-    this.settings.altM = Math.min(30, Math.max(2, Number(this.settings.altM) || DEFAULTS.altM));
+    this.settings = savedSignalSettings();
     const t = p.takeoff;
     this.pilot = { x: t ? t.x : 0, z: t ? t.z : 0, heading: 0 };
     this.placing = false;
@@ -84,19 +88,8 @@ export class SignalPlanner {
     return { x, z, heading, y: this.p.groundAt(x, z) + PILOT_H };
   }
 
-  samplesTo(tx, tz, ty) {
-    const p = this.p, pos = this.pilotPos();
-    const dist = Math.hypot(tx - pos.x, tz - pos.z);
-    const steps = Math.min(MAX_STEPS, Math.ceil(dist / p.res));
-    const out = [];
-    for (let s = 1; s < steps; s++) {
-      const u = s / steps;
-      const k = p.idx(pos.x + (tx - pos.x) * u, pos.z + (tz - pos.z) * u);
-      if (k < 0) continue;
-      const ground = p.g[k], h = p.h[k] >= 0.75 ? p.h[k] : 0;
-      out.push({ u, ground, top: ground + h, tree: p.cls[k] === TREE && h > 0 });
-    }
-    return out;
+  samplesTo(tx, tz) {
+    return pathSamples(this.p, this.pilotPos(), tx, tz);
   }
 
   ensureScene() {

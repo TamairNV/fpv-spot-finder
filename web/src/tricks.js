@@ -134,9 +134,11 @@ const smooth01 = (u) => {
   return 0.5 - 0.5 * Math.cos(Math.PI * t);
 };
 
-// Power loop: vertical 360 deg loop in the plane of travel over the tree.
-// Bottom pass runs beside the trunk (latOffset) so the quad clears foliage on entry/exit,
-// while the top passes directly over the crown at crownTop + 3 m inverted (up.y ~ -1).
+// Power loop: taller-than-wide vertical 360 deg loop over a tree.
+// Bottom pass runs beside the trunk (`lat`) so the quad clears foliage on entry/exit,
+// while the lateral offset follows cos^4(phi/2) -> exact zero lateral offset, slope, and
+// curvature at the apex (phi = pi), so differential flatness produces true inverted flight
+// (up.y ~ -1) over the crown with top radius ~3.7-4.2 m and wider bottom pull-out (~6 m).
 export function buildPowerLoop({
   centre,
   ground = 0,
@@ -145,28 +147,37 @@ export function buildPowerLoop({
   dir,
   rMin = 4,
   steps = 40,
-  leadM = 9,
+  leadM = 10,
+  sideSign = 1,
+  latOffset = null,
+  floorY = null,
   moveIdx = 0,
 }) {
   const h = Math.max(6, treeHeight);
-  const topY = Math.max(crownTop ?? (ground + h), ground + h) + 3;
-  const minR = Math.max(5.2, rMin * 1.15);
-  const botY = Math.max(ground + 2.5, topY - 2 * Math.min(12, Math.max(minR, (topY - (ground + 2.5)) / 2)));
-  const R = Math.max(minR, (topY - botY) / 2);
-  const actualTop = botY + 2 * R;
-  const midY = botY + R;
-  const loopSteps = Math.max(steps, Math.ceil((2 * Math.PI * R) / 0.35));
+  const topY = Math.max(crownTop ?? (ground + h), ground + h) + 3.5;
+  const minBot = Math.max(ground + 2.5, floorY ?? (ground + 2.5));
+  const minRy = Math.max(4.5, rMin * 1.05);
+  const maxRy = 6.5;
+  const Ry = clamp((topY - minBot) / 2, minRy, maxRy);
+  const botY = topY - 2 * Ry;
+  const midY = botY + Ry;
+  // Teardrop asymmetry: tighter radius at top (~3.7-4.0 m) so v^2/r > g at 7.5 m/s,
+  // wider radius at bottom (~6.0 m) so bottom pull-up at 11-12 m/s stays <= 3.8 g.
+  const asym = 0.12;
+  const Rx = clamp(Math.max(Math.sqrt(3.75 * Ry) / (1 - asym), 0.85 * Ry), 3.8, 5.6);
+  const loopSteps = Math.max(steps, Math.ceil((2 * Math.PI * Math.hypot(Rx, Ry) * 0.72) / 0.35));
 
   const dLen = Math.hypot(dir.x, dir.z) || 1;
   const dx = dir.x / dLen;
   const dz = dir.z / dLen;
-  // Horizontal perpendicular to travel direction (right side of travel in XZ)
-  const px = -dz;
-  const pz = dx;
-  const lat = clamp(2.5 + h * 0.25, 5.2, 8.0);
+  const sgn = sideSign < 0 ? -1 : 1;
+  // Horizontal perpendicular to travel direction
+  const px = -dz * sgn;
+  const pz = dx * sgn;
+  const lat = latOffset ?? clamp(2.5 + h * 0.25, 5.2, 8.0);
 
   const pts = [];
-  // Short straight lead-in at bottom altitude beside the tree (unlocked so entry turn fillets smoothly)
+  // Straight run-in at bottom altitude beside the tree so entry reaches ~11-13 m/s
   if (leadM > 0.5) {
     pts.push({
       x: centre.x + px * lat - dx * leadM,
@@ -176,44 +187,27 @@ export function buildPowerLoop({
       moveIdx,
       trick: 'power_loop',
       locked: false,
-      speedCap: 11.5,
+      speedCap: 13.5,
       att: null,
     });
   }
 
+  const loopStartOffset = pts.length;
   for (let i = 0; i <= loopSteps; i++) {
     const u = i / loopSteps;
     const phi = u * 2 * Math.PI;
     const s = Math.sin(phi);
     const c = Math.cos(phi);
-    const along = R * s;
-    const y = midY - R * c;
-    // Lateral offset is `lat` at bottom (phi=0, 2pi) and 0 directly over the crown (phi=pi).
-    // Derivative wrt phi is -0.5 * lat * sin(phi), which vanishes at bottom and top!
-    const latHere = lat * 0.5 * (1 + c);
-    const dAlong = R * c;
-    const dY = R * s;
-    const dLat = -0.5 * lat * s;
-
-    const fwdRaw = {
-      x: dx * dAlong + px * dLat,
-      y: dY,
-      z: dz * dAlong + pz * dLat,
-    };
-    // Loop-plane inward up vector pitches smoothly through 360 deg:
-    // phi=0 -> +Y, phi=pi/2 -> -dir, phi=pi -> -Y (inverted!), phi=3pi/2 -> +dir, phi=2pi -> +Y.
-    const upRaw = {
-      x: -dx * s,
-      y: c,
-      z: -dz * s,
-    };
-    const att = orthoAttitude(fwdRaw, upRaw);
-    // Slightly slower (~9.5-10.5 m/s) over the top, ~11.5 m/s at bottom pull-in/pull-out
+    const along = Rx * s * (1 + asym * c);
+    const y = midY - Ry * c;
+    // cos^4(phi/2): 1 at bottom beside trunk, exact zero value/1st/2nd/3rd derivs at apex (phi = pi)
+    const ch = Math.cos(phi * 0.5);
+    const ch2 = ch * ch;
+    const latHere = lat * ch2 * ch2;
+    // ~12 m/s at bottom entry/exit, ~7.5-8.5 m/s over the top -> inverted naturally (v^2/r > g)
     const topWeight = 0.5 * (1 - c); // 0 at bottom, 1 at top
-    const speedCap = 11.5 - 1.5 * topWeight;
-    // Smooth blend at very start/end of loop so attitude transitions cleanly from cruise
-    const edge = Math.min(u, 1 - u);
-    const blend = edge < 0.08 ? smooth01(edge / 0.08) : 1;
+    const speedCap = 12.8 - 4.4 * topWeight;
+    const speedFloor = 7.6 - 0.6 * topWeight;
 
     pts.push({
       x: centre.x + dx * along + px * latHere,
@@ -224,10 +218,11 @@ export function buildPowerLoop({
       trick: 'power_loop',
       locked: true,
       speedCap,
-      att,
-      attBlend: blend,
+      speedFloor,
+      att: null,
     });
   }
+  const loopEndOffset = pts.length - 1;
 
   if (leadM > 0.5) {
     pts.push({
@@ -238,21 +233,24 @@ export function buildPowerLoop({
       moveIdx,
       trick: 'power_loop',
       locked: false,
-      speedCap: 11.5,
+      speedCap: 13.5,
       att: null,
     });
   }
 
   return {
     points: pts,
-    radius: R,
-    topY: actualTop,
-    anchorOffset: leadM > 0.5 ? Math.round(loopSteps / 2) + 1 : Math.round(loopSteps / 2),
+    radius: Ry,
+    topY,
+    loopStartOffset,
+    loopEndOffset,
+    anchorOffset: loopStartOffset + Math.round(loopSteps / 2),
   };
 }
 
-// Split-S: approach at altitude (crownTop + 4 m), half-roll 180 deg to inverted,
-// then pull a vertical half-loop down past the crown side to exit level the opposite way.
+// Split-S: enter over the crown at altitude (crownTop + 4 m), fly a ~0.55 s nearly ballistic
+// parabolic arc (thrust < 0.35 g) while executing a smooth 180 deg axial half-roll, then pull
+// through an inverted vertical half-loop (R ~ 4.4-5.6 m) exiting level the opposite way.
 export function buildSplitS({
   centre,
   ground = 0,
@@ -260,86 +258,81 @@ export function buildSplitS({
   treeHeight = 18,
   dir,
   rMin = 4,
-  rollDist = 9,
+  rollDist = 5.4,
   rollSteps = 12,
   loopSteps = 24,
   exitLeadM = 7,
+  sideSign = 1,
+  latOffset = null,
+  floorY = null,
   moveIdx = 0,
 }) {
   const h = Math.max(10, treeHeight);
   const topY = Math.max(crownTop ?? (ground + h), ground + h) + 4;
-  const minR = Math.max(5.2, rMin * 1.15);
-  const botY = Math.max(ground + 2.5, topY - 2 * Math.min(11, Math.max(minR, (topY - (ground + 2.5)) / 2)));
-  const R = Math.max(minR, (topY - botY) / 2);
-  const actualTop = botY + 2 * R;
-  const midY = botY + R;
-  const halfSteps = Math.max(loopSteps, Math.ceil((Math.PI * R) / 0.35));
+  // Exact zero-g parabola at vRoll = 8.2 m/s: ay = -8*popH*v^2/L^2 = -9.81 m/s^2 (~0.66 s low-g)
+  const vRoll = 8.2;
+  const tRoll = rollDist / vRoll;
+  const popH = 0.125 * 9.81 * tRoll * tRoll;
+  const endSlope = (4 * popH) / rollDist;
+  const psi0 = Math.atan(endSlope);
+  const cosPsi0 = Math.cos(psi0);
+  const sinPsi0 = Math.sin(psi0);
+  const minR = Math.max(4.4, rMin * 1.0);
+  const maxR = Math.max(minR, 5.6);
+  const minBot = Math.max(ground + 2.5, floorY ?? (ground + 2.5));
+  const availR = (topY - minBot) / (1 + cosPsi0);
+  const R = clamp(availR, minR, maxR);
+  const midY = topY - R * cosPsi0;
+  const botY = midY - R;
+  const actualTop = topY + popH;
+  const sweep = Math.PI - psi0;
+  const halfSteps = Math.max(loopSteps, Math.ceil((sweep * R) / 0.35));
 
   const dLen = Math.hypot(dir.x, dir.z) || 1;
   const dx = dir.x / dLen;
   const dz = dir.z / dLen;
-  // Right horizontal vector (up x fwd in our right-handed basis is (-dz, 0, dx)? Wait: (0,1,0)x(dx,0,dz) = (dz, 0, -dx))
-  const rx = dz;
-  const rz = -dx;
-  const lat = clamp(2.5 + h * 0.24, 5.5, 8.2);
-  // Start roll slightly before the crown so roll finishes right past the crown top
-  const rollStartAlong = 3 - rollDist;
+  const sgn = sideSign < 0 ? -1 : 1;
+  const rx = dz * sgn;
+  const rz = -dx * sgn;
+  const lat = latOffset ?? clamp(2.5 + h * 0.24, 5.5, 8.2);
+  // Start roll just ahead of crown so roll completes right past crown top
+  const rollStartAlong = 2.5 - rollDist;
 
   const pts = [];
 
-  // Phase 1: level half-roll from upright (+Y) to inverted (-Y) along +dir
+  // Phase 1: ballistic parabolic arc (zero lateral offset) where thrust drops near 0 g for 180 deg roll
   for (let i = 0; i <= rollSteps; i++) {
     const u = i / rollSteps;
     const along = rollStartAlong + u * rollDist;
-    const roll = Math.PI * smooth01(u);
-    const fwd = { x: dx, y: 0, z: dz };
-    const up = {
-      x: rx * Math.sin(roll),
-      y: Math.cos(roll),
-      z: rz * Math.sin(roll),
-    };
+    const y = topY + 4 * popH * u * (1 - u);
     pts.push({
       x: centre.x + dx * along,
-      y: actualTop,
+      y,
       z: centre.z + dz * along,
       tag: 'split_s_roll',
       moveIdx,
       trick: 'split_s',
       locked: true,
-      speedCap: 10.5,
-      att: orthoAttitude(fwd, up),
-      attBlend: u < 0.12 ? smooth01(u / 0.12) : 1,
+      speedCap: 8.6,
+      speedFloor: 7.4,
+      att: null,
     });
   }
 
-  // Phase 2: vertical half-loop down (psi: 0 -> pi), gliding laterally to `lat` so the -dir exit clears the trunk
+  // Phase 2: vertical half-loop down (psi: psi0 -> pi); stays purely vertical through inverted top
+  // (u <= 0.30) and glides laterally to `lat` on the lower pull-out to clear the trunk
   const loopOriginAlong = rollStartAlong + rollDist;
+  const loopCenterAlong = loopOriginAlong - R * sinPsi0;
   for (let i = 1; i <= halfSteps; i++) {
     const u = i / halfSteps;
-    const psi = u * Math.PI;
+    const psi = psi0 + u * sweep;
     const s = Math.sin(psi);
     const c = Math.cos(psi);
-    const along = loopOriginAlong + R * s;
+    const along = loopCenterAlong + R * s;
     const y = midY + R * c;
-    const latHere = lat * 0.5 * (1 - c);
-
-    const dAlong = R * c;
-    const dY = -R * s;
-    const dLat = 0.5 * lat * s;
-
-    const fwdRaw = {
-      x: dx * dAlong + rx * dLat,
-      y: dY,
-      z: dz * dAlong + rz * dLat,
-    };
-    // psi=0 -> up=-Y (inverted), psi=pi/2 -> up=-dir (diving), psi=pi -> up=+Y (level opposite!)
-    const upRaw = {
-      x: -dx * s,
-      y: -c,
-      z: -dz * s,
-    };
-    const att = orthoAttitude(fwdRaw, upRaw);
-    const speedCap = 10.0 + 1.5 * u;
+    const latHere = u <= 0.30 ? 0 : lat * smooth01((u - 0.30) / 0.70);
+    const speedCap = 10.6 + 2.0 * u;
+    const speedFloor = 7.8 + 1.4 * u;
     pts.push({
       x: centre.x + dx * along + rx * latHere,
       y,
@@ -349,39 +342,22 @@ export function buildSplitS({
       trick: 'split_s',
       locked: true,
       speedCap,
-      att,
-      attBlend: 1,
+      speedFloor,
+      att: null,
     });
   }
+  const loopEndOffset = pts.length - 1;
 
-  // Phase 3: level exit the opposite way (-dir), blending attitude back to physics
-  const blendDist = Math.min(4, exitLeadM * 0.35);
-  const blendSteps = 2;
-  for (let i = 1; i <= blendSteps; i++) {
-    const u = i / blendSteps;
-    const along = loopOriginAlong - u * blendDist;
-    pts.push({
-      x: centre.x + dx * along + rx * lat,
-      y: botY,
-      z: centre.z + dz * along + rz * lat,
-      tag: 'split_s_out',
-      moveIdx,
-      trick: 'split_s',
-      locked: i < blendSteps,
-      speedCap: 12.5,
-      att: i < blendSteps ? orthoAttitude({ x: -dx, y: 0, z: -dz }, { x: 0, y: 1, z: 0 }) : null,
-      attBlend: i < blendSteps ? 1 - smooth01(u) : 0,
-    });
-  }
+  // Phase 3: level exit the opposite way (-dir)
   pts.push({
-    x: centre.x + dx * (loopOriginAlong - exitLeadM) + rx * lat,
+    x: centre.x + dx * (loopCenterAlong - exitLeadM) + rx * lat,
     y: botY,
-    z: centre.z + dz * (loopOriginAlong - exitLeadM) + rz * lat,
+    z: centre.z + dz * (loopCenterAlong - exitLeadM) + rz * lat,
     tag: 'split_s_out',
     moveIdx,
     trick: 'split_s',
     locked: false,
-    speedCap: 12.5,
+    speedCap: 12.8,
     att: null,
   });
 
@@ -389,30 +365,114 @@ export function buildSplitS({
     points: pts,
     radius: R,
     topY: actualTop,
+    loopStartOffset: 0,
+    loopEndOffset,
     anchorOffset: rollSteps,
   };
 }
 
-// Gap spin attitude override: smooth 360 deg body yaw around thrust axis while velocity continues straight.
-// Flattens tilt slightly mid-spin so the 360 yaw reads cleanly in Chase and FPV views.
+// Honest upright alternative to power_loop when the drone profile cannot invert (cine5/cine85)
+// or the tree crown/surroundings lack vertical clearance: smooth climb over the crown and back down.
+export function buildOverTop({
+  centre,
+  ground = 0,
+  crownTop,
+  treeHeight = 12,
+  dir,
+  groundAt = null,
+  moveIdx = 0,
+}) {
+  const h = Math.max(6, treeHeight);
+  const topY = Math.max(crownTop ?? (ground + h), ground + h) + 3.5;
+  const dLen = Math.hypot(dir.x, dir.z) || 1;
+  const dx = dir.x / dLen;
+  const dz = dir.z / dLen;
+  const span = clamp(12 + h * 0.45, 14, 22);
+  const yAt = (x, z, fallback) => (groundAt ? Math.max(fallback, groundAt(x, z) + 2.5) : fallback);
+
+  const inX = centre.x - dx * span;
+  const inZ = centre.z - dz * span;
+  const outX = centre.x + dx * span;
+  const outZ = centre.z + dz * span;
+  const lowY = ground + Math.max(3.5, Math.min(7, h * 0.35));
+
+  const pts = [
+    { x: inX, y: yAt(inX, inZ, lowY), z: inZ, tag: 'over_top_in', moveIdx, trick: 'over_top' },
+    { x: centre.x, y: topY, z: centre.z, tag: 'over_top', moveIdx, trick: 'over_top' },
+    { x: outX, y: yAt(outX, outZ, lowY), z: outZ, tag: 'over_top_out', moveIdx, trick: 'over_top' },
+  ];
+  return { points: pts, topY, anchorOffset: 1 };
+}
+
+// Honest upright alternative to split_s when the profile cannot invert or the site lacks room:
+// climb smoothly over the tree, bank through a wide upright descending 180 deg turn, exit reversed.
+export function buildDropTurn({
+  centre,
+  ground = 0,
+  crownTop,
+  treeHeight = 18,
+  dir,
+  rMin = 4,
+  sideSign = 1,
+  floorY = null,
+  moveIdx = 0,
+}) {
+  const h = Math.max(10, treeHeight);
+  const topY = Math.max(crownTop ?? (ground + h), ground + h) + 3.5;
+  const botY = Math.max(ground + 3.0, floorY ?? (ground + 3.0), Math.min(topY - 4, ground + 4.5));
+  const R = Math.max(rMin * 1.45, 6.5);
+  const dLen = Math.hypot(dir.x, dir.z) || 1;
+  const dx = dir.x / dLen;
+  const dz = dir.z / dLen;
+  const sgn = sideSign < 0 ? -1 : 1;
+  const rx = dz * sgn;
+  const rz = -dx * sgn;
+  const steps = 10;
+
+  const pts = [
+    {
+      x: centre.x - dx * 4,
+      y: topY,
+      z: centre.z - dz * 4,
+      tag: 'drop_turn_in',
+      moveIdx,
+      trick: 'drop_turn',
+    },
+  ];
+  const turnCentreAlong = 2;
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    const ang = u * Math.PI; // 0: +dir, pi/2: +side, pi: -dir
+    const along = turnCentreAlong + R * Math.sin(ang);
+    const side = R * (1 - Math.cos(ang));
+    const y = topY + (botY - topY) * smooth01(u);
+    pts.push({
+      x: centre.x + dx * along + rx * side,
+      y,
+      z: centre.z + dz * along + rz * side,
+      tag: 'drop_turn',
+      moveIdx,
+      trick: 'drop_turn',
+    });
+  }
+  pts.push({
+    x: centre.x + dx * (turnCentreAlong - 8) + rx * (2 * R),
+    y: botY,
+    z: centre.z + dz * (turnCentreAlong - 8) + rz * (2 * R),
+    tag: 'drop_turn_out',
+    moveIdx,
+    trick: 'drop_turn',
+  });
+  return { points: pts, radius: R, topY, anchorOffset: Math.round(steps / 2) + 1 };
+}
+
+// Gap spin attitude override: smooth 360 deg body yaw around the physical thrust axis while
+// velocity and tilt remain 100% physical.
 export function gapSpinAttitude(vel, acc, frac, { g = 9.81, drag = 0.035, dir = 1 } = {}) {
   const u = clamp(frac, 0, 1);
   const base = quadAttitude(vel, acc, g, drag);
-  // Gently level the thrust axis mid-spin (0 at ends -> smooth join with cruise attitude)
-  const levelW = 0.65 * Math.sin(Math.PI * u);
-  const up = vecNorm({
-    x: base.up.x * (1 - levelW),
-    y: base.up.y * (1 - levelW) + levelW,
-    z: base.up.z * (1 - levelW),
-  }) || base.up;
-
-  // Project base.fwd orthogonal to up, then rotate by yaw = 2*pi*smooth(u) around up
-  const d = vecDot(base.fwd, up);
-  const fwd0 = vecNorm({
-    x: base.fwd.x - up.x * d,
-    y: base.fwd.y - up.y * d,
-    z: base.fwd.z - up.z * d,
-  }) || base.fwd;
+  const up = base.up;
+  const fwd0 = base.fwd;
   const right0 = vecNorm(vecCross(up, fwd0)) || { x: 1, y: 0, z: 0 };
 
   const yaw = dir * 2 * Math.PI * smooth01(u);

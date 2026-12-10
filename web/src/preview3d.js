@@ -8,10 +8,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import SunCalc from 'suncalc';
-import { el, SANDBOXED } from './util.js';
+import { el, SANDBOXED, store, save } from './util.js';
 import { svgMarkup } from './icons.js';
 import { loadSatelliteTexture } from './sat3d.js';
-import { SignalPlanner, ZONE_HEX } from './signal3d.js';
+import { SignalPlanner, ZONE_HEX, savedSignalSettings } from './signal3d.js';
+import { moveCards, lineSummary } from './movecards.js';
+import { marginJob, runJob, zonesOf, zonesToRuns, worstZoneIn, PILOT_EYE } from './linesignal.js';
 import {
   damp,
   dampFactor,
@@ -19,13 +21,12 @@ import {
   validCamMode,
   nextCamMode,
   fpvCameraBasis,
-  autoSlowFactor,
   occluderFadeStep,
   placeChaseCamera,
 } from './linemotion.js';
 import { clampLinePoints, sampleCurveAtStep } from './lineclamp.js';
 import { planWaypoints, STYLE_ORDER, STYLE_LABEL, layoutScrubTicks } from './lineplan.js';
-import { buildFlightPath, sampleArcPositions, lookupArcProfile } from './flightpath.js';
+import { buildFlightPath } from './flightpath.js';
 import { waterLevels, waterGeometry } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
 import { decodeCls, HARD } from './previewcls.js';
@@ -51,6 +52,9 @@ const LINE_SPEED = { freestyle5: 17, cine5: 11, cine85: 6 };
 const CLEAR_RING = [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, 3], [3, -3], [-3, -3]];
 const CAM_KEY = 'fpvspots:linecam';
 const PLAY_RATES = [0.5, 1, 2];
+const LINE_SIG_KEY = 'fpvspots:line-signal';
+const LINE_SIG_CACHE_MAX = 12;
+const CARD_HANDS_OFF_MS = 2500; // after a swipe on the move cards, playback leaves the strip alone this long
 const OCC_MAX_GHOST = 32;
 const OCC_MAX_FADES = OCC_MAX_GHOST * 4;
 const COARSE = matchMedia('(pointer: coarse)');
@@ -480,7 +484,10 @@ export class Preview3D {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    if (this.scrubEl && !this.scrubEl.hidden) this.updateTickLabels();
+    if (this.scrubEl && !this.scrubEl.hidden) {
+      this.updateTickLabels();
+      this.measureCards();
+    }
     this.render();
   }
 
@@ -1374,6 +1381,7 @@ export class Preview3D {
           if (!hit) return;
           this.placeTakeoffPad(hit.point.x, hit.point.z);
           this.toggleMovePad(false);
+          if (this.tube && !this.signalOn) this.colourLine();
         };
         this.canvas.addEventListener('click', this.onPadClick);
       }
@@ -1438,6 +1446,8 @@ export class Preview3D {
       : (this.spot.line ? [this.spot.line] : []);
     this.availableLines = raw.filter((l) => l?.moves?.length);
     this.activeLineIdx = 0;
+    this.lineSigOn = store(LINE_SIG_KEY, true) !== false;
+    this.lineSigCache = new Map();
   }
 
   orderedLineEntries() {
@@ -1462,6 +1472,10 @@ export class Preview3D {
   }
 
   clearLineMeshes() {
+    this.lineSigTask?.cancel();
+    this.lineSigTask = this.lineSigPendingKey = this.lineSig = null;
+    this._sigStripKey = null;
+    this.lineCards = [];
     if (this.tube) {
       this.markers?.remove(this.tube);
       this.tube.geometry?.dispose();
@@ -1488,8 +1502,6 @@ export class Preview3D {
     this.flightPath = null;
     this.lineSprites = [];
     this.lineMoves = [];
-    this.lineGates = [];
-    this.slowProfile = null;
   }
 
   buildLine() {
@@ -1552,18 +1564,27 @@ export class Preview3D {
     if (fp.positions.length < 2) return;
 
     this.flightPath = fp;
-    this.lineGates = plan.gates.map((g) => g.gateObj || { centre: g.centre });
 
-    // Subsample every ~1 m for the visual 3D ribbon tube & Signal planner colouring
+    // Subsample every ~1 m by arc length (fp.s) so tube density stays uniform regardless of fp sample spacing
     const tubePts = [];
-    const stride = fp.positions.length > 240 ? 2 : 1;
-    for (let i = 0; i < fp.positions.length; i += stride) {
-      const p = fp.positions[i];
-      tubePts.push(new THREE.Vector3(p.x, p.y, p.z));
+    const P = fp.positions;
+    const S = fp.s;
+    let lastKeptS = -Infinity;
+    for (let i = 0; i < P.length; i++) {
+      const si = S ? S[i] : i;
+      if (i === 0 || i === P.length - 1 || si - lastKeptS >= 1) {
+        const p = P[i];
+        const prev = tubePts[tubePts.length - 1];
+        if (!prev || (prev.x - p.x) ** 2 + (prev.y - p.y) ** 2 + (prev.z - p.z) ** 2 > 0.01) {
+          tubePts.push(new THREE.Vector3(p.x, p.y, p.z));
+          lastKeptS = si;
+        }
+      }
     }
-    const lastP = fp.positions.at(-1);
-    if (tubePts.at(-1).distanceToSquared(new THREE.Vector3(lastP.x, lastP.y, lastP.z)) > 0.01) {
-      tubePts.push(new THREE.Vector3(lastP.x, lastP.y, lastP.z));
+    if (tubePts.length < 2) {
+      const a = P[0], b = P[P.length - 1];
+      tubePts.length = 0;
+      tubePts.push(new THREE.Vector3(a.x, a.y, a.z), new THREE.Vector3(b.x, b.y, b.z));
     }
     this.line = new THREE.CatmullRomCurve3(tubePts, false, 'centripetal');
     this.line.arcLengthDivisions = Math.max(200, Math.min(800, tubePts.length));
@@ -1574,7 +1595,6 @@ export class Preview3D {
       new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.88 }),
     );
     this.markers.add(this.tube);
-    this.colourLine();
 
     this.lineMoves = fp.moves.map((mv, i) => {
       const ap = fp.positions[mv.anchorIdx] || mv.mark;
@@ -1595,10 +1615,15 @@ export class Preview3D {
       };
     });
 
-    const slowArc = sampleArcPositions(fp, 1);
-    const slowVals = this.buildSlowProfile(slowArc.positions, this.lineGates);
-    this.slowProfile = slowVals ? { values: slowVals, step: slowArc.step, totalLength: slowArc.totalLength } : null;
     if (v1Gates.length) this.alignGatesToLine(v1Gates);
+    this.lineCards = moveCards(activeLine, fp, {
+      spot: this.spot,
+      groundAt: (x, z) => this.groundAt(x, z),
+      topAt: (x, z, y) => this.topAt(x, z, y),
+      half: this.half,
+    });
+    if (this.lineSumEl) this.lineSumEl.textContent = lineSummary(activeLine, this.half);
+    this.colourLine();
   }
 
   selectLine(idx) {
@@ -1652,7 +1677,7 @@ export class Preview3D {
     this.markers.add(this.tube);
     this.colourLine();
 
-    // Resample the clamped curve uniformly by its own arc length so move ticks and slowProfile match getPointAt(u)
+    // Resample the clamped curve uniformly by its own arc length so move ticks match getPointAt(u)
     const arcSamples = len > 0.5
       ? sampleCurveAtStep((u) => this.line.getPointAt(u, tmp), len, 1)
       : clamped;
@@ -1706,92 +1731,172 @@ export class Preview3D {
       this.lineMoves = [];
     }
 
-    const slowVals = this.shotLook ? null : this.buildSlowProfile(arcSamples, lineGates);
-    this.slowProfile = slowVals
-      ? { values: slowVals, step: len / Math.max(1, arcSamples.length - 1), totalLength: len }
-      : null;
   }
 
-  // Precompute automatic 0.5x slow-motion profile along the sampled line (~8 m from gates, close obstacles)
-  buildSlowProfile(samples, lineGates) {
-    const count = samples.length;
-    if (count < 2) return null;
-    const out = new Float32Array(count);
-    const { n, res, half, h, g, cls } = this;
-    const rObs = Math.ceil(5.5 / res);
-    for (let s = 0; s < count; s++) {
-      const p = samples[s];
-      let gateD = Infinity;
-      for (let gi = 0; gi < lineGates.length; gi++) {
-        const c = lineGates[gi].centre;
-        const d = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z);
-        if (d < gateD) gateD = d;
-      }
-      let slow = autoSlowFactor(gateD);
-      if (slow > 0.65) {
-        let obsD = 5.5;
-        const cj = Math.floor((p.x + half) / res);
-        const ci = Math.floor((p.z + half) / res);
-        const i0 = Math.max(0, ci - rObs), i1 = Math.min(n - 1, ci + rObs);
-        const j0 = Math.max(0, cj - rObs), j1 = Math.min(n - 1, cj + rObs);
-        for (let i = i0; i <= i1; i++) {
-          const cz = (i + 0.5) * res - half;
-          const dz = p.z - cz;
-          if (Math.abs(dz) >= obsD) continue;
-          const row = i * n;
-          for (let j = j0; j <= j1; j++) {
-            const k = row + j;
-            const hk = h[k];
-            if (hk < 2.5 || cls[k] === 1 || cls[k] === 2) continue;
-            const cx = (j + 0.5) * res - half;
-            const dx = p.x - cx;
-            if (Math.abs(dx) >= obsD) continue;
-            const top = g[k] + hk;
-            const bot = cls[k] === DECK ? top - Math.min(hk, DECK_T) : g[k];
-            const dy = p.y > top ? p.y - top : (p.y < bot ? bot - p.y : 0);
-            const d = Math.hypot(dx, dy, dz);
-            if (d < obsD) obsD = d;
-          }
-        }
-        const obsSlow = autoSlowFactor(obsD, { radius: 2.2, minFactor: 0.65, fade: 2.0 });
-        if (obsSlow < slow) slow = obsSlow;
-      }
-      out[s] = slow;
+  // Active signal pilot + kit for the Watch line: follows the Signal planner while open,
+  // otherwise stands at the take-off pad (eye height 1.7 m) with saved/planner kit settings.
+  lineSigSource() {
+    if (!this.flightPath || this.shotLook) return null;
+    if (this.signalOn && this.planner) {
+      const p = this.planner.pilotPos();
+      const st = this.planner.settings;
+      const key = ['plan', this.activeLineIdx, this.profile, p.x.toFixed(1), p.z.toFixed(1),
+        Math.round(p.heading), st.antenna, st.powerMw, st.system].join('|');
+      return { key, pilot: p, settings: { ...st } };
     }
-    return out;
+    if (!this.takeoff) return null;
+    const st = this.planner?.settings || savedSignalSettings();
+    const t = this.takeoff;
+    const key = ['pad', this.activeLineIdx, this.profile, t.x.toFixed(1), t.z.toFixed(1),
+      st.antenna, st.powerMw, st.system].join('|');
+    return { key, pilot: { x: t.x, z: t.z, y: this.groundAt(t.x, t.z) + PILOT_EYE }, settings: { ...st } };
   }
 
-  autoSlowAtS(s) {
-    if (!this.slowProfile || REDUCED_MOTION.matches) return 1;
-    return lookupArcProfile(this.slowProfile, s);
+  // Whether signal colouring is active on the current Watch line (chip controls playback; outside
+  // playback opening the Signal planner also colours the line).
+  wantLineSig() {
+    return this.play ? !!this.lineSigOn : (!!this.lineSigOn || this.signalOn);
   }
 
-  autoSlowAt(u) {
-    if (!this.slowProfile || REDUCED_MOTION.matches) return 1;
-    return lookupArcProfile(this.slowProfile, Math.max(0, Math.min(1, u)) * this.slowProfile.totalLength);
-  }
-
-  // with the signal planner on, colour the line green / amber / red by the signal along it
+  // Colour the line green / amber / red by video signal. Watch lines always use the idle-time
+  // linesignal.js job (cached per pilot + kit) so tube, scrubber and cards stay in agreement.
   colourLine() {
-    if (!this.tube) return;
-    const geo = this.tube.geometry, mat = this.tube.material;
-    if (!this.signalOn) {
-      mat.vertexColors = false;
-      mat.color.set(0x38bdf8);
+    if (!this.flightPath) {
+      this.syncLineSigUI(null);
+      if (!this.tube) return;
+      const geo = this.tube.geometry, mat = this.tube.material;
+      if (!this.signalOn) {
+        mat.vertexColors = false;
+        mat.color.set(0x38bdf8);
+        mat.needsUpdate = true;
+        return;
+      }
+      const { tubularSegments: segs, radialSegments: rad } = geo.parameters;
+      const col = new Float32Array((segs + 1) * (rad + 1) * 3), c = new THREE.Color(), pt = new THREE.Vector3();
+      for (let i = 0; i <= segs; i++) {
+        this.line.getPointAt(i / segs, pt);
+        c.setHex(ZONE_HEX[this.signalAt(pt.x, pt.y, pt.z) ?? 0]);
+        for (let j = 0; j <= rad; j++) c.toArray(col, (i * (rad + 1) + j) * 3);
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      mat.vertexColors = true;
+      mat.color.set(0xffffff);
       mat.needsUpdate = true;
       return;
     }
+    const want = this.wantLineSig();
+    if (!want) {
+      this.lineSigTask?.cancel();
+      this.lineSigTask = this.lineSigPendingKey = null;
+    }
+    const sig = want ? this.currentLineSig() : null;
+    this.syncLineSigUI(sig);
+    if (!this.tube) return;
+    if (sig) return this.paintLineSig(sig);
+    if (!want) {
+      const mat = this.tube.material;
+      mat.vertexColors = false;
+      mat.color.set(0x38bdf8);
+      mat.needsUpdate = true;
+    }
+  }
+
+  // vertex colours on the existing tube from line-signal zones (tube u ~ s / path length)
+  paintLineSig(sig) {
+    const geo = this.tube.geometry, mat = this.tube.material;
     const { tubularSegments: segs, radialSegments: rad } = geo.parameters;
-    const col = new Float32Array((segs + 1) * (rad + 1) * 3), c = new THREE.Color(), pt = new THREE.Vector3();
+    const L = this.flightPath?.totalLength || 0, s = sig.s, n = s.length;
+    if (!n || !(L > 0)) return;
+    const col = new Float32Array((segs + 1) * (rad + 1) * 3), c = new THREE.Color();
+    let k = 0;
     for (let i = 0; i <= segs; i++) {
-      this.line.getPointAt(i / segs, pt);
-      c.setHex(ZONE_HEX[this.signalAt(pt.x, pt.y, pt.z) ?? 0]);
+      const si = (i / segs) * L;
+      while (k < n - 1 && (s[k] + s[k + 1]) / 2 < si) k++;
+      c.setHex(ZONE_HEX[sig.zones[k] ?? 0]);
       for (let j = 0; j <= rad; j++) c.toArray(col, (i * (rad + 1) + j) * 3);
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     mat.vertexColors = true;
     mat.color.set(0xffffff);
     mat.needsUpdate = true;
+  }
+
+  // Finished line signal for the active pilot + kit, or null (and starts computing it if needed).
+  currentLineSig() {
+    if (!this.wantLineSig()) return null;
+    const src = this.lineSigSource();
+    if (!src) return null;
+    if (this.lineSig?.key === src.key) return this.lineSig;
+    const hit = this.lineSigCache?.get(src.key);
+    if (hit) return (this.lineSig = hit);
+    this.startLineSig(src);
+    return null;
+  }
+
+  startLineSig(src) {
+    const { key, pilot, settings } = src;
+    if (this.lineSigPendingKey === key) return;
+    this.lineSigTask?.cancel();
+    this.lineSigPendingKey = key;
+    const fp = this.flightPath;
+    const job = marginJob(fp, pilot, settings, this);
+    const task = (this.lineSigTask = runJob(job));
+    task.promise.then(() => {
+      if (this.disposed || this.lineSigTask !== task) return;
+      this.lineSigTask = this.lineSigPendingKey = null;
+      const zones = zonesOf(job.margins);
+      const res = { key, s: job.s, margins: job.margins, zones, runs: zonesToRuns(zones, job.s) };
+      this.lineSigCache ||= new Map();
+      this.lineSigCache.set(key, res);
+      if (this.lineSigCache.size > LINE_SIG_CACHE_MAX) this.lineSigCache.delete(this.lineSigCache.keys().next().value);
+      if (this.flightPath !== fp || !this.wantLineSig() || this.lineSigSource()?.key !== key) return;
+      this.lineSig = res;
+      this.colourLine();
+      if (!this.play) this.render();
+    });
+  }
+
+  toggleLineSignal() {
+    this.lineSigOn = !this.lineSigOn;
+    save(LINE_SIG_KEY, this.lineSigOn);
+    this.colourLine();
+    if (!this.play) this.render();
+  }
+
+  // Signal chip state, red/amber bands under the scrubber, and "Video may break up here" on cards.
+  syncLineSigUI(sig) {
+    if (this.sigChip) {
+      const on = this.wantLineSig();
+      this.sigChip.classList.toggle('on', on);
+      this.sigChip.setAttribute('aria-pressed', String(on));
+      this.sigChip.classList.toggle('busy', on && !sig && !!this.lineSigPendingKey);
+    }
+    const fp = this.flightPath;
+    const stripKey = sig && fp ? sig.key : '';
+    if (this.scrubSig && stripKey !== this._sigStripKey) {
+      this._sigStripKey = stripKey;
+      const bands = [];
+      const dur = fp?.totalTime || 0;
+      if (sig && dur > 0) {
+        const tmp = { position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } };
+        for (const r of sig.runs) {
+          if (!r.zone) continue;
+          const u0 = fp.sampleAtS(r.s0, tmp).t / dur, u1 = fp.sampleAtS(r.s1, tmp).t / dur;
+          bands.push(el('i', {
+            class: `z${r.zone}`,
+            style: `left:${(u0 * 100).toFixed(2)}%;width:${(Math.max(0.004, u1 - u0) * 100).toFixed(2)}%`,
+          }));
+        }
+      }
+      this.scrubSig.replaceChildren(...bands);
+      this.scrubTrack?.classList.toggle('has-sig', bands.length > 0);
+    }
+    for (const ce of this.cardEls || []) {
+      const c = ce.card;
+      const red = !!sig && Number.isFinite(c.startS) && worstZoneIn(sig.runs, c.startS, c.endS) === 2;
+      ce.warn.hidden = !red;
+      ce.el.classList.toggle('sig-red', red);
+    }
   }
 
   buildShot(s) {
@@ -1884,8 +1989,6 @@ export class Preview3D {
       paused: false,
       scrubbing: false,
       rate: 1,
-      autoSlow: 1,
-      lastS: 0,
       camInit: true,
       step: null,
     };
@@ -1948,12 +2051,11 @@ export class Preview3D {
     const cam = new THREE.Vector3(), look = new THREE.Vector3(), want = new THREE.Vector3();
     const _p = new THREE.Vector3(), _ahead = new THREE.Vector3(), _behind = new THREE.Vector3();
     const right = new THREE.Vector3(), upV = new THREE.Vector3(), fwdV = new THREE.Vector3();
-    const _qFwd = new THREE.Vector3(), _qUp = new THREE.Vector3();
     const _camR = new THREE.Vector3(), _camU = new THREE.Vector3(), _camB = new THREE.Vector3();
     const fpvHeading = new THREE.Vector3(0, 0, 1);
     const sideDir = new THREE.Vector3(1, 0, 0), sideSmooth = new THREE.Vector3(1, 0, 0);
     const pilotEye = new THREE.Vector3(), sideLook = new THREE.Vector3(), chaseBack = new THREE.Vector3(0, 0, 1);
-    const basis = new THREE.Matrix4(), qWant = new THREE.Quaternion();
+    const basis = new THREE.Matrix4();
     const _chaseOut = { x: 0, y: 0, z: 0 };
     const chaseGroundAt = (x, z) => this.groundAt(x, z);
     const chaseTopAt = (x, z, y) => this.topAt(x, z, y);
@@ -1978,36 +2080,33 @@ export class Preview3D {
         this.camera.lookAt(look);
       } else {
         const sample = fp.sampleAt(t, _sample);
-        this.play.lastS = sample.s;
-        this.play.autoSlow = this.autoSlowAtS(sample.s);
         const p = _p.set(sample.position.x, sample.position.y, sample.position.z);
         const vel = sample.velocity;
         const att = sample.att;
 
-        upV.set(att.up.x, att.up.y, att.up.z);
-        fwdV.set(att.fwd.x, att.fwd.y, att.fwd.z);
-        right.crossVectors(upV, fwdV).normalize();
+        upV.set(att.up.x, att.up.y, att.up.z).normalize();
+        fwdV.set(att.fwd.x, att.fwd.y, att.fwd.z).normalize();
+        right.crossVectors(upV, fwdV);
+        if (right.lengthSq() > 1e-8) right.normalize();
+        else right.set(1, 0, 0);
+        fwdV.crossVectors(right, upV).normalize();
         basis.makeBasis(right, upV, fwdV);
-        qWant.setFromRotationMatrix(basis);
         this.quad.position.copy(p);
-        if (first || snap || reduced) this.quad.quaternion.copy(qWant);
-        else this.quad.quaternion.slerp(qWant, dampFactor(14, dt));
-        const spin = this.play.paused || this.play.scrubbing ? 0.15 : this.play.rate * this.play.autoSlow;
+        this.quad.quaternion.setFromRotationMatrix(basis);
+        const spin = this.play.paused || this.play.scrubbing ? 0.15 : this.play.rate;
         for (const pr of this.props || []) pr.rotation.y += 40 * dt * spin;
 
         const mode = this.camMode;
 
         if (mode === 'fpv') {
-          _qFwd.set(0, 0, 1).applyQuaternion(this.quad.quaternion);
-          _qUp.set(0, 1, 0).applyQuaternion(this.quad.quaternion);
           let fb;
           if (reduced) {
             if (Math.hypot(vel.x, vel.z) > 0.25) fpvHeading.set(vel.x, 0, vel.z).normalize();
-            fb = fpvCameraBasis(fpvHeading, _qUp, 25, true);
+            fb = fpvCameraBasis(fpvHeading, upV, 25, true);
             this.camera.position.set(p.x, p.y + 0.25, p.z);
           } else {
-            fb = fpvCameraBasis(_qFwd, _qUp, 25, false);
-            this.camera.position.copy(p).addScaledVector(_qUp, 0.25);
+            fb = fpvCameraBasis(fwdV, upV, 25, false);
+            this.camera.position.copy(p).addScaledVector(upV, 0.25);
           }
           _camR.set(fb.right.x, fb.right.y, fb.right.z);
           _camU.set(fb.up.x, fb.up.y, fb.up.z);
@@ -2138,15 +2237,10 @@ export class Preview3D {
       if (!this.play || this.disposed || contextLost || activePreview !== this) return;
       const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      if (this.shotLook) {
-        this.play.autoSlow = 1;
-      } else {
-        this.play.autoSlow = this.autoSlowAtS(this.play.lastS);
-      }
       const advancing = !this.play.paused && !this.play.scrubbing;
       const beforeEnd = this.play.t < dur;
       if (advancing) {
-        this.play.t = Math.min(dur, this.play.t + this.play.rate * this.play.autoSlow * dt);
+        this.play.t = Math.min(dur, this.play.t + this.play.rate * dt);
       }
       step(dt, false);
       if (recState && advancing) this.drawClipFrame(recState);
@@ -2160,7 +2254,7 @@ export class Preview3D {
     this.raf = requestAnimationFrame(loop);
   }
 
-  // ---------- Watch line timeline scrubber (move ticks, play/pause, drag to seek, 0.5x/1x/2x + auto slow-mo)
+  // ---------- Watch line timeline scrubber (move ticks, play/pause, drag to seek, 0.5x/1x/2x)
 
   makeStyleChips() {
     const entries = this.orderedLineEntries();
@@ -2193,10 +2287,24 @@ export class Preview3D {
     this.scrubHead = el('div', { class: 'p3d-scrub-head', hidden: true },
       this.scrubMoveNow, styleChips);
 
+    this.cardStrip = el('div', {
+      class: 'p3d-cards',
+      role: 'region',
+      'aria-label': 'Move cards',
+      hidden: true,
+    });
+    const markCardTouch = () => {
+      this._cardsHandsOffUntil = performance.now() + CARD_HANDS_OFF_MS;
+    };
+    this.cardStrip.addEventListener('pointerdown', markCardTouch, { passive: true });
+    this.cardStrip.addEventListener('touchstart', markCardTouch, { passive: true });
+    this.cardStrip.addEventListener('wheel', markCardTouch, { passive: true });
+
     this.scrubFill = el('div', { class: 'p3d-scrub-fill' });
     this.scrubThumb = el('div', { class: 'p3d-scrub-thumb' });
     this.scrubTicks = el('div', { class: 'p3d-scrub-ticks' });
-    this.scrubRail = el('div', { class: 'p3d-scrub-rail' }, this.scrubFill, this.scrubTicks, this.scrubThumb);
+    this.scrubSig = el('div', { class: 'p3d-scrub-sig', 'aria-hidden': 'true' });
+    this.scrubRail = el('div', { class: 'p3d-scrub-rail' }, this.scrubFill, this.scrubTicks, this.scrubThumb, this.scrubSig);
     this.scrubTrack = el('div', {
       class: 'p3d-scrub-track',
       role: 'slider',
@@ -2273,7 +2381,14 @@ export class Preview3D {
       onclick: () => this.togglePlayPause(),
     });
     this.scrubTime = el('span', { class: 'p3d-scrub-time' }, '0:00 / 0:00');
-    this.scrubSlow = el('span', { class: 'p3d-scrub-slow', hidden: true }, '0.5×');
+    this.sigChip = el('button', {
+      type: 'button',
+      class: 'p3d-sig-chip',
+      title: 'Colour the line by video signal',
+      'aria-pressed': String(!!this.lineSigOn),
+      html: `${svgMarkup('vtx')}<span>Signal</span>`,
+      onclick: () => this.toggleLineSignal(),
+    });
     this.scrubRateBtns = PLAY_RATES.map((r) => el('button', {
       type: 'button',
       class: `p3d-scrub-rate${r === 1 ? ' on' : ''}`,
@@ -2281,10 +2396,105 @@ export class Preview3D {
       onclick: () => this.setPlayRate(r),
     }, `${r}×`));
     const speeds = el('div', { class: 'p3d-scrub-speeds', role: 'group', 'aria-label': 'Playback speed' }, this.scrubRateBtns);
-    const bar = el('div', { class: 'p3d-scrub-bar' }, this.scrubPlayBtn, this.scrubTime, this.scrubSlow, speeds);
+    const barActs = el('div', { class: 'p3d-scrub-acts' }, this.sigChip, speeds);
+    const bar = el('div', { class: 'p3d-scrub-bar' }, this.scrubPlayBtn, this.scrubTime, barActs);
 
-    this.scrubEl = el('div', { class: 'p3d-scrub', hidden: true }, this.scrubHead, this.scrubTrack, bar);
+    this.scrubEl = el('div', { class: 'p3d-scrub', hidden: true }, this.scrubHead, this.cardStrip, this.scrubTrack, bar);
     this.stage.append(this.scrubEl);
+  }
+
+  buildMoveCards() {
+    if (!this.cardStrip) return;
+    this.cardStrip.replaceChildren();
+    this.cardEls = [];
+    this._activeCardIdx = -1;
+    this._cardsHandsOffUntil = 0;
+    const cards = !this.shotLook && this.lineCards?.length ? this.lineCards : [];
+    const hasCards = cards.length > 0;
+    this.cardStrip.hidden = !hasCards;
+    this.scrubEl?.classList.toggle('has-cards', hasCards);
+    this.scrubEl?.classList.toggle('has-styles', (this.availableLines?.length || 0) >= 2 && !this.shotLook);
+    if (!hasCards) return;
+
+    const total = cards.length;
+    this.cardEls = cards.map((c, i) => {
+      const num = el('span', { class: 'p3d-card-num' },
+        el('i', { class: 'p3d-card-dot', style: `--tk:${c.colour}` }),
+        el('span', {}, `${i + 1}/${total}`));
+      const title = el('span', { class: 'p3d-card-title' }, c.title);
+      let diffEl = null;
+      if (c.diff >= 1 && c.diff <= 3) {
+        const d = Math.round(c.diff);
+        diffEl = el('span', { class: 'p3d-card-diff', 'aria-label': `Difficulty ${d} of 3` },
+          el('span', { class: 'on' }, '●'.repeat(d)),
+          el('span', { class: 'off' }, '○'.repeat(3 - d)));
+      }
+      const top = el('span', { class: 'p3d-card-top' }, num, title, diffEl);
+      const factsEl = c.facts?.length
+        ? el('span', { class: 'p3d-card-facts' }, c.facts.map((f) => el('span', { class: 'p3d-card-fact' }, f)))
+        : null;
+      const warn = el('span', { class: 'p3d-card-warn', hidden: true },
+        el('span', { class: 'p3d-card-warn-ico', html: svgMarkup('warn'), 'aria-hidden': 'true' }),
+        el('span', {}, 'Video may break up here'));
+      const btn = el('button', {
+        type: 'button',
+        class: 'p3d-card',
+        'aria-label': `Move ${i + 1} of ${total}: ${c.title}. Tap to jump here and pause.`,
+        onclick: () => this.jumpToCard(i),
+      }, top, factsEl, warn);
+      this.cardStrip.append(btn);
+      return { el: btn, card: c, warn, left: 0, width: 0 };
+    });
+    this._cardStripW = 0;
+    this.cardStrip.scrollLeft = 0;
+  }
+
+  // Cache horizontal card positions outside rAF (on show + resize) so playback never forces sync reflow.
+  measureCards() {
+    if (!this.cardStrip || this.cardStrip.hidden || !this.cardEls?.length) return;
+    this._cardStripW = this.cardStrip.clientWidth;
+    for (const ce of this.cardEls) {
+      ce.left = ce.el.offsetLeft;
+      ce.width = ce.el.offsetWidth;
+    }
+  }
+
+  jumpToCard(i) {
+    if (!this.play || !this.cardEls?.[i]) return;
+    const c = this.cardEls[i].card;
+    const t = Number.isFinite(c.startT) ? c.startT : (this.lineMoves?.[i]?.tStart ?? 0);
+    const u = this.play.dur > 0 ? t / this.play.dur : 0;
+    this._cardsHandsOffUntil = 0;
+    this.play.paused = true;
+    this.syncPauseBtn();
+    this.seekToU(u);
+    this.setActiveCard(i, { scroll: true, force: true });
+  }
+
+  setActiveCard(idx, { scroll = true, force = false } = {}) {
+    if (!this.cardEls?.length) return;
+    const prev = this._activeCardIdx;
+    if (idx === prev && !force) return;
+    const strip = this.cardStrip;
+    const cur = idx >= 0 ? this.cardEls[idx] : null;
+    const wantScroll = Boolean(cur && scroll && strip && !strip.hidden
+      && (force || performance.now() >= (this._cardsHandsOffUntil || 0)));
+    // Measure before mutating classes if metrics haven't been cached yet
+    if (wantScroll && !this._cardStripW) this.measureCards();
+    if (prev >= 0 && this.cardEls[prev]) {
+      this.cardEls[prev].el.classList.remove('on');
+      this.cardEls[prev].el.removeAttribute('aria-current');
+    }
+    this._activeCardIdx = idx;
+    if (!cur) return;
+    cur.el.classList.add('on');
+    cur.el.setAttribute('aria-current', 'true');
+    if (!wantScroll) return;
+    const left = cur.left - Math.max(0, (this._cardStripW - cur.width) / 2);
+    strip.scrollTo({
+      left: Math.max(0, left),
+      behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth',
+    });
   }
 
   showScrubber() {
@@ -2311,15 +2521,22 @@ export class Preview3D {
     });
     const hasMoves = (this.lineMoves?.length || 0) > 0;
     const hasPicker = (this.availableLines?.length || 0) >= 2 && !this.shotLook;
-    this.scrubHead.hidden = !hasMoves && !hasPicker;
-    this.scrubMoveNow.hidden = !hasMoves;
+    const hasSig = !this.shotLook && Boolean(this.flightPath);
     this.syncStyleChips();
+    this.buildMoveCards();
+    const hasCards = (this.cardEls?.length || 0) > 0;
+    if (this.sigChip) this.sigChip.hidden = !hasSig;
+    this.scrubMoveNow.hidden = !hasMoves || hasCards;
+    this.scrubHead.hidden = (!hasMoves || hasCards) && !hasPicker;
+    this._sigStripKey = null;
+    this.colourLine();
     this._lastTimeTxt = '';
     this._lastMoveKey = '';
     this.setPlayRate(1);
     this.syncPauseBtn();
     this.scrubEl.hidden = false;
     this.updateTickLabels();
+    this.measureCards();
     this.syncScrubber(0);
   }
 
@@ -2354,6 +2571,7 @@ export class Preview3D {
     this.closeGapPop();
     if (this.play.paused && this.play.t >= this.play.dur - 0.01) this.play.t = 0;
     this.play.paused = !this.play.paused;
+    if (!this.play.paused) this._cardsHandsOffUntil = 0;
     this.syncPauseBtn();
   }
 
@@ -2383,9 +2601,6 @@ export class Preview3D {
       this.play.paused = true;
       this.syncPauseBtn();
     }
-    if (this.shotLook) {
-      this.play.autoSlow = 1;
-    }
     this.play.camInit = true;
     this.play.step?.(0, true);
   }
@@ -2412,25 +2627,28 @@ export class Preview3D {
   }
 
   syncCurrentMove(t) {
-    if (!this.scrubMoveNow || this.scrubMoveNow.hidden) return -1;
+    if (!this.lineMoves?.length) return -1;
     const { idx, mv, upcoming } = this.findActiveMove(t);
     if (!mv) return -1;
-    const key = `${idx}:${upcoming ? 1 : 0}:${mv.label}:${mv.diff ?? ''}`;
-    if (key !== this._lastMoveKey) {
-      this._lastMoveKey = key;
-      this.scrubMoveNow.classList.toggle('upcoming', upcoming);
-      this.scrubMoveDot.style.setProperty('--tk', mv.colour);
-      this.scrubMoveName.textContent = mv.label;
-      if (mv.diff >= 1 && mv.diff <= 3) {
-        const d = Math.round(mv.diff);
-        this.scrubMoveDiff.hidden = false;
-        this.scrubMoveDiff.setAttribute('aria-label', `Difficulty ${d} of 3`);
-        this.scrubMoveDiff.replaceChildren(
-          el('span', { class: 'on' }, '●'.repeat(d)),
-          el('span', { class: 'off' }, '○'.repeat(3 - d)),
-        );
-      } else {
-        this.scrubMoveDiff.hidden = true;
+    this.setActiveCard(idx, { scroll: true });
+    if (this.scrubMoveNow && !this.scrubMoveNow.hidden) {
+      const key = `${idx}:${upcoming ? 1 : 0}:${mv.label}:${mv.diff ?? ''}`;
+      if (key !== this._lastMoveKey) {
+        this._lastMoveKey = key;
+        this.scrubMoveNow.classList.toggle('upcoming', upcoming);
+        this.scrubMoveDot.style.setProperty('--tk', mv.colour);
+        this.scrubMoveName.textContent = mv.label;
+        if (mv.diff >= 1 && mv.diff <= 3) {
+          const d = Math.round(mv.diff);
+          this.scrubMoveDiff.hidden = false;
+          this.scrubMoveDiff.setAttribute('aria-label', `Difficulty ${d} of 3`);
+          this.scrubMoveDiff.replaceChildren(
+            el('span', { class: 'on' }, '●'.repeat(d)),
+            el('span', { class: 'off' }, '○'.repeat(3 - d)),
+          );
+        } else {
+          this.scrubMoveDiff.hidden = true;
+        }
       }
     }
     return upcoming ? -1 : idx;
@@ -2450,8 +2668,6 @@ export class Preview3D {
       this._lastTimeTxt = txt;
       this.scrubTime.textContent = txt;
     }
-    const slowOn = !this.shotLook && !REDUCED_MOTION.matches && this.play.autoSlow < 0.85;
-    if (this.scrubSlow.hidden === slowOn) this.scrubSlow.hidden = !slowOn;
     const activeMoveIdx = this.syncCurrentMove(this.play.t);
     if (this.scrubTickEls?.length) {
       let near = activeMoveIdx;
@@ -2550,6 +2766,7 @@ export class Preview3D {
     }
     if (this.tube) this.tube.visible = true;
     if (this.poleMesh) this.poleMesh.visible = true;
+    if (this.signalOn && this.flightPath) this.colourLine();
     this.playBtn?.classList.remove('on');
     this.wrap.classList.remove('playing');
     if (this.playBtn) this.playBtn.innerHTML = `${svgMarkup('play')}<span>${this.playLabel}</span>`;
@@ -2676,8 +2893,10 @@ export class Preview3D {
     if (openBtn) this.tools.prepend(openBtn);
 
     const uiStyles = this.makeStyleChips();
-    const rowLines = uiStyles
-      ? el('div', { class: 'p3d-row p3d-line-row' }, el('span', { class: 'p3d-line-lbl' }, 'Line'), uiStyles)
+    const sumTxt = this.line && !this.shotLook ? lineSummary(this.availableLines?.[this.activeLineIdx], this.half) : '';
+    this.lineSumEl = sumTxt ? el('span', { class: 'p3d-line-sum' }, sumTxt) : null;
+    const rowLines = (uiStyles || this.lineSumEl)
+      ? el('div', { class: 'p3d-row p3d-line-row' }, el('span', { class: 'p3d-line-lbl' }, 'Line'), this.lineSumEl, uiStyles)
       : null;
     const fullStyles = this.makeStyleChips();
     if (fullStyles) {
@@ -2755,6 +2974,9 @@ export class Preview3D {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.lineSigTask?.cancel();
+    this.lineSigTask = this.lineSigPendingKey = this.lineSig = null;
+    this.lineSigCache?.clear();
     cancelAnimationFrame(this.shimmerRaf);
     this.shimmerIO?.disconnect();
     this.closeGapPop();
@@ -2800,8 +3022,9 @@ export class Preview3D {
     }
     this.renderer = null;
     this.cls = this.h = this.g = this.treeData = this.gates = this.gateHits = this.quad = this.losRing = null;
-    this.occluders = this.occMeshes = this.losMeshes = this.slowProfile = this.lineMoves = this.lineGates = null;
-    this.flightPath = this.availableLines = this.styleChipEls = this.fullStylesEl = null;
+    this.occluders = this.occMeshes = this.losMeshes = this.lineMoves = null;
+    this.flightPath = this.availableLines = this.styleChipEls = this.fullStylesEl = this.lineSumEl = null;
+    this.lineCards = this.cardEls = this.lineSigCache = null;
     this.wrap.remove();
   }
 }

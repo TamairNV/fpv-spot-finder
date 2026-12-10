@@ -8,6 +8,8 @@ import {
   getProfile,
   buildPowerLoop,
   buildSplitS,
+  buildOverTop,
+  buildDropTurn,
   buildSingleWeave,
 } from './tricks.js';
 
@@ -80,7 +82,7 @@ export function skimLateralShift(x, z, away, groundAt, topAt, clearM = SKIM_CROW
 // Plain move names for moves without v2 trick data (v1 lines, or a v2 move the pipeline left plain).
 export const KIND_NAME = {
   gap: 'Gap', orbit: 'Orbit', dive: 'Dive', skim: 'Proximity skim', edge: 'Edge run', wall: 'Wall run',
-  arch: 'Arch', weave: 'Arch weave',
+  arch: 'Arch', weave: 'Arch weave', over_top: 'Over the top', drop_turn: 'Drop turn',
 };
 
 export const MOVE_COLOUR = {
@@ -88,7 +90,9 @@ export const MOVE_COLOUR = {
   gap_spin: '#ff3b7f',
   orbit: '#ffb800',
   power_loop: '#f97316',
+  over_top: '#f59e0b',
   split_s: '#a855f7',
+  drop_turn: '#c084fc',
   dive: '#b36bff',
   skim: '#38bdf8',
   edge: '#38bdf8',
@@ -206,6 +210,72 @@ function buildTangentialOrbit({ cx, cz, rad, y, prev, nextHint, moveIdx }) {
   return pts;
 }
 
+// Probe vertical room on both sides of a tree for power_loop / split_s.
+// Checks both the bottom corridor AND (for power_loop) the ascending/descending loop faces
+// so trees hemmed in by neighbouring canopy are honestly replaced by upright moves.
+function probeVerticalTrickRoom({
+  cx, cz, dx, dz, pxBase, pzBase, baseLat, alongMin, alongMax, topY, groundAt, topAt, checkLoopArc = false,
+}) {
+  const candidates = [
+    { sideSign: 1, lat: baseLat },
+    { sideSign: -1, lat: baseLat },
+    { sideSign: 1, lat: Math.min(9.0, baseLat + 1.5) },
+    { sideSign: -1, lat: Math.min(9.0, baseLat + 1.5) },
+  ];
+  let best = null;
+  for (const cand of candidates) {
+    let floorY = -Infinity;
+    for (let a = alongMin; a <= alongMax + 1e-6; a += 2) {
+      const sx = cx + dx * a + pxBase * cand.lat * cand.sideSign;
+      const sz = cz + dz * a + pzBase * cand.lat * cand.sideSign;
+      const g = groundAt(sx, sz);
+      const t = topAt(sx, sz, Infinity);
+      const f = Number.isFinite(t) && t > g + 0.5 ? t + 2.5 : g + 2.0;
+      if (f > floorY) floorY = f;
+    }
+    let effTopY = topY;
+    let availH = effTopY - floorY;
+    // Also verify ascending/descending loop faces clear neighbouring trees (not just bottom pass)
+    if (checkLoopArc && availH >= 9.0) {
+      const Ry = clamp(availH / 2, 4.5, 6.5);
+      const botY = effTopY - 2 * Ry;
+      const midY = botY + Ry;
+      const Rx = clamp(Math.max(Math.sqrt(3.75 * Ry) / 0.88, 0.85 * Ry), 3.8, 5.6);
+      let maxHit = 0;
+      for (let k = 1; k < 36; k++) {
+        const phi = (k / 36) * 2 * Math.PI;
+        const along = Rx * Math.sin(phi) * (1 + 0.12 * Math.cos(phi));
+        const y = midY - Ry * Math.cos(phi);
+        const ch = Math.cos(phi * 0.5);
+        const ch2 = ch * ch;
+        const latHere = cand.lat * ch2 * ch2;
+        const sx = cx + dx * along + pxBase * latHere * cand.sideSign;
+        const sz = cz + dz * along + pzBase * latHere * cand.sideSign;
+        const g = groundAt(sx, sz);
+        let tMax = topAt(sx, sz, Infinity);
+        for (const [ox, oz] of [[0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]]) {
+          const tn = topAt(sx + ox, sz + oz, Infinity);
+          if (Number.isFinite(tn) && tn > tMax) tMax = tn;
+        }
+        const req = Number.isFinite(tMax) && tMax > g + 0.5 ? tMax + 0.8 : g + 1.5;
+        if (req - y > maxHit) maxHit = req - y;
+      }
+      if (maxHit > 3.5) {
+        availH = 0; // neighbouring canopy blocks the vertical loop face
+      } else if (maxHit > 0) {
+        // Shift whole loop smoothly upward instead of distorting individual knots
+        effTopY += maxHit;
+        floorY += maxHit;
+        availH = effTopY - floorY;
+      }
+    }
+    if (!best || availH > best.availH + 0.4) {
+      best = { sideSign: cand.sideSign, lat: cand.lat, floorY, topY: effTopY, availH };
+    }
+  }
+  return best;
+}
+
 export function planWaypoints(line, env = {}) {
   const groundAt = env.groundAt || (() => 0);
   const topAt = env.topAt || ((x, z) => groundAt(x, z));
@@ -218,6 +288,9 @@ export function planWaypoints(line, env = {}) {
   const cruise = env.cruiseSpeed ?? prof.cruise;
   const rMin = prof.r_min;
   const gapL = clamp(1.5 * cruise, 6, 12);
+  // Inverted vertical tricks (power_loop / split_s) require both thrust authority >= 1.3 g
+  // and speed authority v^2/r >= 1.3 g (r ~ 4.5 m); cine5 and cine85 use upright moves instead.
+  const canInvertProfile = prof.a_lat >= 1.3 * 9.81 && (prof.cruise * prof.cruise) / 4.5 >= 1.3 * 9.81;
 
   const rawMoves = line?.moves || [];
   const moves = Number.isFinite(half)
@@ -282,10 +355,10 @@ export function planWaypoints(line, env = {}) {
     const xMeta = move.length >= 7 && xRaw && typeof xRaw === 'object' ? xRaw : null;
     if (xMeta) anyV2 = true;
 
-    const trick = xMeta?.trick || kind;
-    const name = xMeta?.name || KIND_NAME[kind] || kind;
+    let trick = xMeta?.trick || kind;
+    let name = xMeta?.name || KIND_NAME[kind] || kind;
     const diff = xMeta?.diff ?? null;
-    const colour = MOVE_COLOUR[trick] || MOVE_COLOUR[kind] || '#ffffff';
+    let colour = MOVE_COLOUR[trick] || MOVE_COLOUR[kind] || '#ffffff';
 
     if (bend) {
       const bx = bend[2];
@@ -503,26 +576,56 @@ export function planWaypoints(line, env = {}) {
       const gTree = groundAt(cx, cz);
       const crownTop = Math.max(gTree + h, topAt(cx, cz));
       const dir = norm2(cx - prev.x, cz - prev.z);
-      const res = buildPowerLoop({
-        centre: { x: cx, z: cz },
-        ground: gTree,
-        crownTop,
-        treeHeight: h,
-        dir,
-        rMin,
-        moveIdx: i,
+      const baseLat = clamp(2.5 + h * 0.25, 5.2, 8.0);
+      const room = probeVerticalTrickRoom({
+        cx, cz, dx: dir.x, dz: dir.z, pxBase: -dir.z, pzBase: dir.x,
+        baseLat, alongMin: -10, alongMax: 10, topY: crownTop + 3.5, groundAt, topAt,
+        checkLoopArc: true,
       });
-      startPtIdx = points.length;
-      for (const lp of res.points) points.push(lp);
-      endPtIdx = points.length - 1;
-      anchorPtIdx = startPtIdx + res.anchorOffset;
-      tricks.push({
-        type: 'power_loop',
-        moveIdx: i,
-        centre: { x: cx, y: res.topY, z: cz },
-        radius: res.radius,
-      });
-      mark = { x: cx, y: res.topY + 3, z: cz };
+      if (canInvertProfile && room && room.availH >= 9.0) {
+        const res = buildPowerLoop({
+          centre: { x: cx, z: cz },
+          ground: gTree,
+          crownTop: Math.max(crownTop, room.topY - 3.5),
+          treeHeight: h,
+          dir,
+          rMin,
+          sideSign: room.sideSign,
+          latOffset: room.lat,
+          floorY: room.floorY,
+          moveIdx: i,
+        });
+        const baseIdx = points.length;
+        for (const lp of res.points) points.push(lp);
+        startPtIdx = baseIdx + res.loopStartOffset;
+        endPtIdx = baseIdx + res.loopEndOffset;
+        anchorPtIdx = baseIdx + res.anchorOffset;
+        tricks.push({
+          type: 'power_loop',
+          moveIdx: i,
+          centre: { x: cx, y: res.topY, z: cz },
+          radius: res.radius,
+        });
+        mark = { x: cx, y: res.topY + 3, z: cz };
+      } else {
+        trick = 'over_top';
+        name = KIND_NAME.over_top;
+        colour = MOVE_COLOUR.over_top;
+        const res = buildOverTop({
+          centre: { x: cx, z: cz },
+          ground: gTree,
+          crownTop,
+          treeHeight: h,
+          dir,
+          groundAt,
+          moveIdx: i,
+        });
+        startPtIdx = points.length;
+        for (const op of res.points) points.push(op);
+        endPtIdx = points.length - 1;
+        anchorPtIdx = startPtIdx + res.anchorOffset;
+        mark = { x: cx, y: res.topY + 3, z: cz };
+      }
     } else if (xMeta && trick === 'split_s') {
       const cx = Array.isArray(xMeta.tree) ? xMeta.tree[0] : x;
       const cz = Array.isArray(xMeta.tree) ? -xMeta.tree[1] : z;
@@ -530,39 +633,71 @@ export function planWaypoints(line, env = {}) {
       const gTree = groundAt(cx, cz);
       const crownTop = Math.max(gTree + h, topAt(cx, cz));
       const dir = norm2(cx - prev.x, cz - prev.z);
-      const res = buildSplitS({
-        centre: { x: cx, z: cz },
-        ground: gTree,
-        crownTop,
-        treeHeight: h,
-        dir,
-        rMin,
-        moveIdx: i,
+      const baseLat = clamp(2.5 + h * 0.24, 5.5, 8.2);
+      const room = probeVerticalTrickRoom({
+        cx, cz, dx: dir.x, dz: dir.z, pxBase: dir.z, pzBase: -dir.x,
+        baseLat, alongMin: -2, alongMax: 8, topY: crownTop + 4, groundAt, topAt,
       });
-      // Level-in lead point at top altitude so climb completes before the half-roll starts
-      const p0 = res.points[0];
-      const leadDist = Math.hypot(p0.x - prev.x, p0.z - prev.z);
-      if (leadDist > 12) {
-        points.push({
-          x: p0.x - dir.x * 6,
-          y: res.topY,
-          z: p0.z - dir.z * 6,
-          tag: 'split_s_in',
+      if (canInvertProfile && room && room.availH >= 9.0) {
+        const res = buildSplitS({
+          centre: { x: cx, z: cz },
+          ground: gTree,
+          crownTop,
+          treeHeight: h,
+          dir,
+          rMin,
+          sideSign: room.sideSign,
+          latOffset: room.lat,
+          floorY: room.floorY,
           moveIdx: i,
-          trick: 'split_s',
         });
+        // Level-in lead point at approach altitude so climb completes at ~8 m/s before the ballistic roll
+        const p0 = res.points[0];
+        const leadDist = Math.hypot(p0.x - prev.x, p0.z - prev.z);
+        if (leadDist > 12) {
+          points.push({
+            x: p0.x - dir.x * 8,
+            y: p0.y - 1.4,
+            z: p0.z - dir.z * 8,
+            tag: 'split_s_in',
+            moveIdx: i,
+            trick: 'split_s',
+            speedCap: 10.5,
+          });
+        }
+        const baseIdx = points.length;
+        for (const sp of res.points) points.push(sp);
+        startPtIdx = baseIdx + res.loopStartOffset;
+        endPtIdx = baseIdx + res.loopEndOffset;
+        anchorPtIdx = baseIdx + res.anchorOffset;
+        tricks.push({
+          type: 'split_s',
+          moveIdx: i,
+          centre: { x: cx, y: res.topY, z: cz },
+          radius: res.radius,
+        });
+        mark = { x: cx, y: res.topY + 3, z: cz };
+      } else {
+        trick = 'drop_turn';
+        name = KIND_NAME.drop_turn;
+        colour = MOVE_COLOUR.drop_turn;
+        const res = buildDropTurn({
+          centre: { x: cx, z: cz },
+          ground: gTree,
+          crownTop,
+          treeHeight: h,
+          dir,
+          rMin,
+          sideSign: room ? room.sideSign : 1,
+          floorY: room ? room.floorY : gTree + 3,
+          moveIdx: i,
+        });
+        startPtIdx = points.length;
+        for (const dp of res.points) points.push(dp);
+        endPtIdx = points.length - 1;
+        anchorPtIdx = startPtIdx + res.anchorOffset;
+        mark = { x: cx, y: res.topY + 3, z: cz };
       }
-      startPtIdx = points.length;
-      for (const sp of res.points) points.push(sp);
-      endPtIdx = points.length - 1;
-      anchorPtIdx = startPtIdx + res.anchorOffset;
-      tricks.push({
-        type: 'split_s',
-        moveIdx: i,
-        centre: { x: cx, y: res.topY, z: cz },
-        radius: res.radius,
-      });
-      mark = { x: cx, y: res.topY + 3, z: cz };
     } else if (xMeta && trick === 'dive' && Array.isArray(xMeta.tree)) {
       const cx = xMeta.tree[0], cz = -xMeta.tree[1], h = xMeta.tree[2] || 18;
       const gTree = groundAt(cx, cz);
