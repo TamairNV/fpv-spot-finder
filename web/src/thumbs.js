@@ -371,7 +371,12 @@ function drain() {
 function enqueue(key, url, ov, alwaysRun = false) {
   const mem = memGet(key);
   if (mem) return Promise.resolve(mem);
-  if (cache.has(key)) return cache.get(key);
+  if (cache.has(key)) {
+    // still queued for a row that has since been redrawn: it's wanted again, so it isn't stale
+    const waiting = queue.find((q) => q.key === key);
+    if (waiting) waiting.gen = generation;
+    return cache.get(key);
+  }
   const p = idbGet(key).then((hit) => {
     if (hit) {
       return memSet(key, hit.src, hit.isBlobUrl);
