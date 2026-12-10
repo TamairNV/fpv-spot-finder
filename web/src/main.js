@@ -1809,14 +1809,19 @@ function renderSeeds(label) {
   ].filter(Boolean));
 }
 
+// MapLibre labels every marker "Map marker", so one that isn't already a button has to say what it is and work from the keyboard.
+function markerButton(label, inner, open) {
+  const node = el('div', { class: 'mk', title: label, role: 'button', tabindex: '0', 'aria-label': label }, inner);
+  const go = (e) => { e.stopPropagation(); if (!state.checking) open(); };
+  node.addEventListener('click', go);
+  node.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(e); } });
+  return node;
+}
+
 function drawSeeds() {
   state.seedMarkers.forEach((m) => m.remove());
   state.seedMarkers = seedsFor(state.profile).map((s) => {
-    const node = el('div', { class: 'mk', title: `Local favourite: ${s.name}` }, el('div', { class: 'seed-pin' }));
-    node.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!state.checking) openSeed(s);
-    });
+    const node = markerButton(`Local favourite: ${s.name}`, el('div', { class: 'seed-pin' }), () => openSeed(s));
     return new maplibregl.Marker({ element: node }).setLngLat([s.lon, s.lat]).addTo(map);
   });
 }
@@ -2224,11 +2229,7 @@ function drawPlaces() {
   if (!map) return;
   state.placeMarkers.forEach((m) => m.remove());
   state.placeMarkers = ratings.placeList().filter((p) => Array.isArray(p.ll)).map((p) => {
-    const node = el('div', { class: 'mk', title: p.name }, el('div', { class: 'place-pin', html: svgMarkup('pin') }));
-    node.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!state.checking) openPlace(p);
-    });
+    const node = markerButton(p.name, el('div', { class: 'place-pin', html: svgMarkup('pin') }), () => openPlace(p));
     return new maplibregl.Marker({ element: node, anchor: 'bottom' }).setLngLat(p.ll).addTo(map);
   });
 }
