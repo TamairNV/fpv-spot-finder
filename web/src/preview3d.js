@@ -15,15 +15,14 @@ import { SignalPlanner, ZONE_HEX, savedSignalSettings } from './signal3d.js';
 import { moveCards, lineSummary } from './movecards.js';
 import { marginJob, runJob, zonesOf, zonesToRuns, worstZoneIn, PILOT_EYE } from './linesignal.js';
 import {
-  damp,
   dampFactor,
   CAM_META,
   validCamMode,
   nextCamMode,
   fpvCameraBasis,
   occluderFadeStep,
-  placeChaseCamera,
 } from './linemotion.js';
+import { buildCameraPath } from './chasecam.js';
 import { clampLinePoints, sampleCurveAtStep } from './lineclamp.js';
 import { planWaypoints, STYLE_ORDER, STYLE_LABEL, layoutScrubTicks } from './lineplan.js';
 import { buildFlightPath } from './flightpath.js';
@@ -2037,29 +2036,20 @@ export class Preview3D {
       moveIdx: -1,
       trick: null,
     };
-    const _sampleS = {
-      s: 0,
-      t: 0,
-      position: { x: 0, y: 0, z: 0 },
-      velocity: { x: 0, y: 0, z: 0 },
-      speed: 0,
-    };
-    const atS = (sM, out) => {
-      const sp = fp.sampleAtS(sM, _sampleS);
-      return out.set(sp.position.x, sp.position.y, sp.position.z);
-    };
     const cam = new THREE.Vector3(), look = new THREE.Vector3(), want = new THREE.Vector3();
-    const _p = new THREE.Vector3(), _ahead = new THREE.Vector3(), _behind = new THREE.Vector3();
+    const _p = new THREE.Vector3();
     const right = new THREE.Vector3(), upV = new THREE.Vector3(), fwdV = new THREE.Vector3();
     const _camR = new THREE.Vector3(), _camU = new THREE.Vector3(), _camB = new THREE.Vector3();
     const fpvHeading = new THREE.Vector3(0, 0, 1);
-    const sideDir = new THREE.Vector3(1, 0, 0), sideSmooth = new THREE.Vector3(1, 0, 0);
-    const pilotEye = new THREE.Vector3(), sideLook = new THREE.Vector3(), chaseBack = new THREE.Vector3(0, 0, 1);
+    const pilotEye = new THREE.Vector3(), sideLook = new THREE.Vector3();
     const basis = new THREE.Matrix4();
-    const _chaseOut = { x: 0, y: 0, z: 0 };
-    const chaseGroundAt = (x, z) => this.groundAt(x, z);
-    const chaseTopAt = (x, z, y) => this.topAt(x, z, y);
-    let first = true, last = performance.now();
+    const camPaths = {};
+    const camPath = (mode) => (camPaths[mode] ||= buildCameraPath(fp, {
+      mode,
+      groundAt: (x, z) => this.groundAt(x, z),
+      topAt: (x, z, y) => this.topAt(x, z, y),
+    }));
+    let first = true, last = null;
     this.setPlayPixelRatio(true);
 
     const step = (dt, snap = false) => {
@@ -2127,23 +2117,7 @@ export class Preview3D {
           }
         } else if (mode === 'side') {
           this.camera.up.set(0, 1, 0);
-          const hlen = Math.hypot(vel.x, vel.z);
-          if (hlen > 0.5) sideDir.set(-vel.z / hlen, 0, vel.x / hlen);
-          if (cut) {
-            sideSmooth.copy(sideDir);
-          } else if (!reduced) {
-            sideSmooth.lerp(sideDir, dampFactor(2.0, dt));
-            if (sideSmooth.lengthSq() > 1e-4) sideSmooth.normalize();
-            else sideSmooth.copy(sideDir);
-          }
-          const bx = hlen > 0.5 ? (vel.x / hlen) * 3 : 0;
-          const bz = hlen > 0.5 ? (vel.z / hlen) * 3 : 0;
-          want.set(p.x + sideSmooth.x * 14 - bx, p.y + 4.5, p.z + sideSmooth.z * 14 - bz);
-          const floor = Math.max(this.groundAt(want.x, want.z) + 2.5, this.topAt(want.x, want.z, want.y) + 2.5);
-          if (want.y < floor) want.y = floor;
-          sideLook.copy(p).lerp(atS(sample.s + 6, _ahead), 0.3);
-          if (snapCam) { cam.copy(want); look.copy(sideLook); }
-          else { cam.lerp(want, dampFactor(4, dt)); look.lerp(sideLook, dampFactor(6, dt)); }
+          camPath('side').sampleAt(t, cam, look);
           this.camera.position.copy(cam);
           this.camera.lookAt(look);
         } else if (mode === 'top') {
@@ -2155,51 +2129,9 @@ export class Preview3D {
           this.camera.position.copy(cam);
           this.camera.lookAt(look);
         } else {
-          // chase camera: behind and above, keeps horizontal standoff during vertical loops/Split-S,
-          // and shifts sideways/up out of tree crowns using the obstacle height grid
+          // chase camera: behind and above, round and over trees, on a path planned before playback
           this.camera.up.set(0, 1, 0);
-          const hVel = Math.hypot(vel.x, vel.z);
-          if (hVel > 1.0) chaseBack.set(-vel.x / hVel, 0, -vel.z / hVel);
-          want.copy(atS(sample.s - 8.5, _behind));
-          const bhDist = Math.hypot(want.x - p.x, want.z - p.z);
-          if (bhDist < 5.0) {
-            const cdx = cam.x - p.x;
-            const cdz = cam.z - p.z;
-            const cDist = cut ? 0 : Math.hypot(cdx, cdz);
-            const ox = cDist > 2 ? cdx / cDist : chaseBack.x;
-            const oz = cDist > 2 ? cdz / cDist : chaseBack.z;
-            want.set(p.x + ox * 9.5, p.y + 3.2, p.z + oz * 9.5);
-          } else {
-            want.y += 3.2;
-          }
-          placeChaseCamera({
-            pos: want,
-            quad: p,
-            vel,
-            groundAt: chaseGroundAt,
-            topAt: chaseTopAt,
-            clearM: 2.5,
-            sideRadius: 3.5,
-            out: _chaseOut,
-          });
-          want.set(_chaseOut.x, _chaseOut.y, _chaseOut.z);
-          const isVerticalTrick = sample.trick === 'power_loop' || sample.trick === 'split_s';
-          if (isVerticalTrick) sideLook.copy(p);
-          else sideLook.copy(p).lerp(atS(sample.s + 6, _ahead), 0.45);
-          if (snapCam) { cam.copy(want); look.copy(sideLook); }
-          else { cam.lerp(want, dampFactor(6, dt)); look.lerp(sideLook, dampFactor(8, dt)); }
-          // Guard the damped camera position too so corner-cutting lerps never enter a crown
-          placeChaseCamera({
-            pos: cam,
-            quad: p,
-            vel,
-            groundAt: chaseGroundAt,
-            topAt: chaseTopAt,
-            clearM: 2.5,
-            sideRadius: 3.5,
-            out: _chaseOut,
-          });
-          cam.set(_chaseOut.x, _chaseOut.y, _chaseOut.z);
+          camPath('chase').sampleAt(t, cam, look);
           this.camera.position.copy(cam);
           this.camera.lookAt(look);
         }
@@ -2233,9 +2165,10 @@ export class Preview3D {
 
     this.play.step = step;
 
-    const loop = () => {
+    // `now` is the frame's own timestamp: steady, where performance.now() wobbles with how busy the page is
+    const loop = (now) => {
       if (!this.play || this.disposed || contextLost || activePreview !== this) return;
-      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+      const dt = last == null ? 0 : Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       const advancing = !this.play.paused && !this.play.scrubbing;
       const beforeEnd = this.play.t < dur;
