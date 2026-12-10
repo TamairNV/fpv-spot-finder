@@ -3,9 +3,12 @@ import { slowNet } from './settle.js';
 // into crisp 512x512 @2x raster tiles of rounded squares with small gaps in the 3 lime bands.
 
 export const HEAT_PALETTE = ['#eef6c4', '#dcf27f', '#c6f432'];
-export const HEAT_FILL_ALPHA = [0.22, 0.32, 0.42];
-// rims a step darker than the fill so even the palest band holds an edge on the light street map
-export const HEAT_RIM = ['#c9dc6a', '#b5d93a', '#9cc71a'];
+// A hint under the map, not a layer on top of it: flat tints with no rims, and the weakest band (half
+// of all squares) left out. Street map: a darker lime, as it's drawn under the roads on near-white ground.
+export const HEAT_INK = {
+  streets: { rgb: ['#eef6c4', '#a9cf3a', '#8fbf1f'], alpha: [0, 0.2, 0.36] },
+  satellite: { rgb: HEAT_PALETTE, alpha: [0, 0.16, 0.3] },
+};
 export const TILE_PX = 512;
 export const CELLS_PER_TILE = 16;
 export const CELL_PITCH = TILE_PX / CELLS_PER_TILE; // 32
@@ -150,9 +153,10 @@ export function sampleTileBands(grid, mercRect, tz, tx, ty, cellsPerTile = CELLS
 const contexts = new Map();
 let nextGen = 0;
 
-export function setHeatContext({ base, profile, corners, loCorners }) {
+export function setHeatContext({ base, profile, corners, loCorners, ink = 'streets' }) {
   const gen = String(++nextGen);
   contexts.set(gen, {
+    ink: HEAT_INK[ink],
     loUrl: `${base}/heatlo_${profile}.png`,
     hiUrl: `${base}/heat_${profile}.png`,
     loRect: cornersToMercRect(loCorners || corners),
@@ -255,7 +259,7 @@ export function drawRoundedRect(ctx, x, y, w, h, r) {
 let tileCanvas = null;
 let tileCtx = null;
 
-export function renderTileToCanvas(bands, palette = HEAT_PALETTE) {
+export function renderTileToCanvas(bands, ink = HEAT_INK.streets) {
   if (!tileCanvas) {
     tileCanvas = document.createElement('canvas');
     tileCanvas.width = TILE_PX;
@@ -265,6 +269,7 @@ export function renderTileToCanvas(bands, palette = HEAT_PALETTE) {
   tileCtx.clearRect(0, 0, TILE_PX, TILE_PX);
 
   for (let b = 1; b <= 3; b++) {
+    if (!ink.alpha[b - 1]) continue;
     let any = false;
     tileCtx.beginPath();
     for (let r = 0; r < CELLS_PER_TILE; r++) {
@@ -282,14 +287,10 @@ export function renderTileToCanvas(bands, palette = HEAT_PALETTE) {
       }
     }
     if (any) {
-      // see-through "glass" squares: a light tint so the map reads through, and a crisp rim that keeps the shape
-      tileCtx.fillStyle = palette[b - 1];
-      tileCtx.globalAlpha = HEAT_FILL_ALPHA[b - 1];
+      tileCtx.fillStyle = ink.rgb[b - 1];
+      tileCtx.globalAlpha = ink.alpha[b - 1];
       tileCtx.fill();
       tileCtx.globalAlpha = 1;
-      tileCtx.lineWidth = 2.5;
-      tileCtx.strokeStyle = HEAT_RIM[b - 1];
-      tileCtx.stroke();
     }
   }
   return tileCanvas;
@@ -355,7 +356,7 @@ export function registerHeatProtocol(maplibregl) {
       const { bands, hasAny } = sampleTileBands(grid, rect, tz, tx, ty);
       if (!hasAny) return { data: await emptyTileData() };
 
-      const canvas = renderTileToCanvas(bands);
+      const canvas = renderTileToCanvas(bands, ctx.ink);
       return { data: await canvasToTileData(canvas) };
     } catch {
       return { data: await emptyTileData() };

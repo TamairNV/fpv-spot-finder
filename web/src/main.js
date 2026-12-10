@@ -959,10 +959,30 @@ function legalTiles(profile) {
   return legalTileUrl(setLegalContext({ url: profile ? `${BASE}/legal_${profile}.png` : null, corners: m.legal_corners }));
 }
 
-function heatOpacityExpr() {
-  return state.base === 'satellite'
-    ? ['interpolate', ['linear'], ['zoom'], 12, 0.95, 16, 0.8]
-    : ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 0.85];
+// The heat map says which areas to look at. Zoomed in, the spots themselves do that, so it fades away.
+const HEAT_OPACITY = ['interpolate', ['linear'], ['zoom'], 12, 1, 13.5, 0.6, 15, 0];
+const HEAT_MAX_ZOOM = 15;
+
+function heatTiles() {
+  const m = state.meta.region;
+  const gen = setHeatContext({
+    base: BASE,
+    profile: state.profile,
+    corners: m.heat_corners,
+    loCorners: m.heat_lo_corners || m.heat_corners,
+    ink: state.base === 'satellite' ? 'satellite' : 'streets',
+  });
+  return [`spotter-heat://${gen}/{z}/{x}/{y}`];
+}
+
+// On the street map the heat goes under water, buildings and roads, so all of them stay crisp on top.
+// On satellite it has to sit above the photo.
+function placeHeat() {
+  if (!map.getLayer('heat')) return;
+  const under = state.base !== 'satellite' && ['waterway', 'building'].find((id) => map.getLayer(id));
+  if (!under) { map.moveLayer('heat', 'legal'); return; }
+  if (map.getLayer('water')) map.moveLayer('water', under);
+  map.moveLayer('heat', map.getLayer('water') ? 'water' : under);
 }
 
 function addOverlays() {
@@ -984,15 +1004,9 @@ function addOverlays() {
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat', layout: { visibility: state.base === 'satellite' ? 'visible' : 'none' } }, before);
   }
   // Rounded lime-square heatmap tiles decoded from the region's heat raster.
-  const heatGen = setHeatContext({
-    base: BASE,
-    profile: state.profile,
-    corners: m.heat_corners,
-    loCorners: m.heat_lo_corners || m.heat_corners,
-  });
   map.addSource('heat', {
     type: 'raster',
-    tiles: [`spotter-heat://${heatGen}/{z}/{x}/{y}`],
+    tiles: heatTiles(),
     tileSize: 256,
     minzoom: 8,
     maxzoom: 16,
@@ -1002,8 +1016,9 @@ function addOverlays() {
     id: 'heat',
     type: 'raster',
     source: 'heat',
+    maxzoom: HEAT_MAX_ZOOM,
     layout: { visibility: $('#lyr-heat')?.checked ? 'visible' : 'none' },
-    paint: { 'raster-opacity': heatOpacityExpr(), 'raster-fade-duration': 0 },
+    paint: { 'raster-opacity': HEAT_OPACITY, 'raster-fade-duration': 0 },
   }, before);
   legalLoaded = legalWanted();
   // smooth outlined + hatched zones drawn per tile from legal_<profile>.png (legalfx.js), not the raw 20 m grid
@@ -1012,6 +1027,7 @@ function addOverlays() {
     tiles: [legalTiles(legalLoaded ? state.profile : null)],
   });
   map.addLayer({ id: 'legal', type: 'raster', source: 'legal', minzoom: 11.5, paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.5, 1], 'raster-fade-duration': 0 } }, before);
+  placeHeat();
   map.addSource('zones', { type: 'geojson', data: `${BASE}/zones.geojson` });
   map.addLayer({
     id: 'zones-fill', type: 'fill', source: 'zones',
@@ -1220,7 +1236,6 @@ function applyTerrain() {
 function applyLayerToggles() {
   const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   vis('heat', $('#lyr-heat').checked);
-  if (map.getLayer('heat')) map.setPaintProperty('heat', 'raster-opacity', heatOpacityExpr());
   vis('legal', $('#lyr-legal').checked);
   vis('zones-fill', $('#lyr-zones').checked);
   vis('zones-line', $('#lyr-zones').checked);
@@ -1260,7 +1275,7 @@ function renderMapLegend() {
   if ($('#lyr-heat')?.checked) {
     items.push(el('li', {},
       el('span', { class: 'sp-key' },
-        el('span', { class: 'sp-key-heat' }, el('i', { class: 'h1' }), el('i', { class: 'h2' }), el('i', { class: 'h3' }))),
+        el('span', { class: 'sp-key-heat' }, el('i', { class: 'h2' }), el('i', { class: 'h3' }))),
       el('span', {}, 'Better ground')));
   }
   if ($('#lyr-spots')?.checked) {
@@ -1307,16 +1322,7 @@ async function setProfile(key) {
   savePrefs();
   loadDetails(key);
   showList();
-  const m = state.meta.region;
-  if (map.getSource('heat')) {
-    const heatGen = setHeatContext({
-      base: BASE,
-      profile: key,
-      corners: m.heat_corners,
-      loCorners: m.heat_lo_corners || m.heat_corners,
-    });
-    map.getSource('heat').setTiles([`spotter-heat://${heatGen}/{z}/{x}/{y}`]);
-  }
+  map.getSource('heat')?.setTiles(heatTiles());
   if (map.getSource('legal')) {
     if (legalLoaded && isA3(key) && $('#lyr-legal')?.checked) {
       map.getSource('legal').setTiles([legalTiles(key)]);
@@ -2690,6 +2696,8 @@ function wireUI() {
     savePrefs();
     syncControls();
     applyLayerToggles();
+    map?.getSource('heat')?.setTiles(heatTiles());
+    if (map) placeHeat();
   }));
   $('#filters').addEventListener('wheel', (e) => {
     const box = e.currentTarget;

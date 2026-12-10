@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMasks, drawLegalTile, sample, TILE } from '../src/legalfx.js';
+import { buildMasks, codesFromRgba, drawLegalTile, sample, TILE } from '../src/legaldraw.js';
+import { jobQueue } from '../src/jobqueue.js';
 import { cornersToMercRect } from '../src/heat.js';
 
 const W = 60, H = 60;
@@ -27,4 +28,29 @@ test('a tile over the zone draws an outline and a see-through interior', () => {
   assert.ok(maxA > 200, 'outline is near opaque');
   assert.ok(inner > 1000, 'interior is mostly see-through');
   assert.equal(drawLegalTile(masks, rect, z, 0, 0, out), false, 'tile far away draws nothing');
+});
+
+test('codesFromRgba: alpha 90 slate = A3, alpha 110 red = prohibited, clear = 0', () => {
+  assert.deepEqual([...codesFromRgba(Uint8ClampedArray.from([51, 65, 85, 90, 194, 31, 78, 110, 51, 65, 85, 0]), 3)], [1, 2, 0]);
+});
+
+test('a tile wholly inside a zone is plain hatch, with no outline', () => {
+  const solid = buildMasks(new Uint8Array(W * H).fill(1), W, H);
+  const rect = { x0: 0.4, y0: 0.4, x1: 0.6, y1: 0.6 };
+  const out = new Uint8ClampedArray(TILE * TILE * 4);
+  assert.equal(drawLegalTile(solid, rect, 6, 32, 32, out), true);
+  const alphas = new Set();
+  for (let i = 3; i < out.length; i += 4) alphas.add(out[i]);
+  assert.ok(Math.max(...alphas) <= Math.round(0.24 * 255) + 1 && Math.min(...alphas) > 0, [...alphas].join());
+});
+
+test('jobQueue keeps to its limit and drops jobs aborted while waiting', async () => {
+  let now = 0, peak = 0;
+  const ran = [], gone = { aborted: false };
+  const add = jobQueue(2, async (j) => { ran.push(j); peak = Math.max(peak, ++now); await new Promise((r) => setTimeout(r, 5)); now--; return j; });
+  const all = [add(1), add(2), add(3, gone), add(4)];
+  gone.aborted = true;
+  assert.deepEqual(await Promise.all(all), [1, 2, null, 4]);
+  assert.deepEqual(ran, [1, 2, 4]);
+  assert.equal(peak, 2);
 });
