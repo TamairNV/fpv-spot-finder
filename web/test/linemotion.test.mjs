@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   damp,
+  dampFactor,
   quadAttitude,
   CAM_MODES,
   validCamMode,
@@ -9,6 +10,7 @@ import {
   fpvCameraBasis,
   autoSlowFactor,
   occluderFadeStep,
+  placeChaseCamera,
 } from '../src/linemotion.js';
 
 const finite = (v) => [v.x, v.y, v.z].every(Number.isFinite);
@@ -131,4 +133,142 @@ test('occluderFadeStep fades to 0.25 when hit and recovers to 1.0 over 0.4 s', (
   assert.ok(Math.abs(half - 0.625) < 1e-9);
   const full = occluderFadeStep(0.25, false, 0.4);
   assert.equal(full, 1);
+});
+
+test('placeChaseCamera keeps chase camera out of tree crowns by shifting sideways or lifting above obstacles', () => {
+  const groundAt = () => 0;
+
+  // 1) Open space: leaves chase position unchanged
+  const openPos = { x: 0, y: 5.2, z: 8.5 };
+  const openRes = placeChaseCamera({
+    pos: openPos,
+    quad: { x: 0, y: 2, z: 0 },
+    vel: { x: 0, y: 0, z: -12 },
+    groundAt,
+    topAt: () => 0,
+  });
+  assert.deepEqual(openRes, openPos);
+
+  // 2) Skim beside a 14 m tree line on the left (x <= -2): chase pos at x = -0.5 sits inside sideRadius=3.0
+  // Should move sideways onto the open flight-path side (x > 1.0) at chase height instead of entering crowns
+  const edgeTop = (x) => (x <= -2 ? 14 : 0);
+  const out = { x: 0, y: 0, z: 0 };
+  const sideRes = placeChaseCamera({
+    pos: { x: -0.5, y: 5.2, z: 8.5 },
+    quad: { x: 0.8, y: 2, z: 0 },
+    vel: { x: 0, y: 0, z: -12 },
+    groundAt,
+    topAt: edgeTop,
+    clearM: 2.5,
+    sideRadius: 3.0,
+    out,
+  });
+  assert.equal(sideRes, out, 'must reuse caller-supplied out object');
+  assert.ok(sideRes.x >= 1.0, `expected sideways shift away from left tree edge (x >= 1.0), got x=${sideRes.x}`);
+  assert.equal(sideRes.y, 5.2, 'expected low chase height preserved when open side clears crowns');
+  assert.equal(edgeTop(sideRes.x), 0, 'camera must not sit inside tree crown');
+
+  // 3) Surrounded on both sides by 14 m canopy: must lift above crown top + clearM (>= 16.5 m)
+  const canopyTop = () => 14;
+  const liftRes = placeChaseCamera({
+    pos: { x: 0, y: 5.2, z: 8.5 },
+    quad: { x: 0, y: 2, z: 0 },
+    vel: { x: 0, y: 0, z: -12 },
+    groundAt,
+    topAt: canopyTop,
+    clearM: 2.5,
+    sideRadius: 3.0,
+  });
+  assert.ok(liftRes.y >= 16.5 - 1e-6, `expected lift above 14+2.5 m canopy, got y=${liftRes.y}`);
+});
+
+test('placeChaseCamera stays continuous with bounded acceleration past a tree edge at 60 Hz and never enters a crown', () => {
+  const groundAt = () => 0;
+  // Discrete 14 m tree edge along x <= -2, z in [-20, 0]
+  const treeTop = (x, z) => (x <= -2 && z >= -20 && z <= 0 ? 14 : 0);
+  const dt = 1 / 60;
+
+  // 1) Direct stateless evaluation at 60 Hz along a 12 m/s pass right beside the crown edge
+  const directPts = [];
+  for (let i = 0; i <= 240; i++) {
+    const z = 10 - 12 * (i * dt);
+    directPts.push(placeChaseCamera({
+      pos: { x: -0.5, y: 5.2, z },
+      quad: { x: 0.5, y: 2, z: z - 8.5 },
+      vel: { x: 0, y: 0, z: -12 },
+      groundAt,
+      topAt: treeTop,
+      clearM: 2.5,
+      sideRadius: 3.0,
+    }));
+  }
+
+  let maxDirectAcc = 0;
+  for (let i = 0; i < directPts.length; i++) {
+    const p = directPts[i];
+    const top = treeTop(p.x, p.z);
+    assert.ok(!(top > 0 && p.y < top), `direct camera entered crown at step ${i}: (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`);
+    if (i >= 2) {
+      const a = Math.hypot(
+        directPts[i].x - 2 * directPts[i - 1].x + directPts[i - 2].x,
+        directPts[i].y - 2 * directPts[i - 1].y + directPts[i - 2].y,
+        directPts[i].z - 2 * directPts[i - 1].z + directPts[i - 2].z,
+      ) / (dt * dt);
+      if (a > maxDirectAcc) maxDirectAcc = a;
+    }
+  }
+  // Old discrete lookup jumped > 10,000 m/s^2 at cell edges; smooth lattice kernel stays well bounded
+  assert.ok(maxDirectAcc < 600, `direct chase camera acceleration spiked to ${maxDirectAcc.toFixed(1)} m/s^2`);
+
+  // 2) Simulated preview3d.js pre- and post-damping chase loop past the same tree edge
+  let cam = null;
+  const dampedPts = [];
+  for (let i = 0; i <= 240; i++) {
+    const z = 10 - 12 * (i * dt);
+    const quad = { x: 0.5, y: 2, z: z - 8.5 };
+    const vel = { x: 0, y: 0, z: -12 };
+    const want = placeChaseCamera({
+      pos: { x: -0.5, y: 5.2, z },
+      quad,
+      vel,
+      groundAt,
+      topAt: treeTop,
+      clearM: 2.5,
+      sideRadius: 3.5,
+    });
+    if (!cam) {
+      cam = { ...want };
+    } else {
+      const f = dampFactor(6, dt);
+      cam.x += (want.x - cam.x) * f;
+      cam.y += (want.y - cam.y) * f;
+      cam.z += (want.z - cam.z) * f;
+      cam = placeChaseCamera({
+        pos: cam,
+        quad,
+        vel,
+        groundAt,
+        topAt: treeTop,
+        clearM: 2.5,
+        sideRadius: 3.5,
+      });
+    }
+    dampedPts.push({ ...cam });
+  }
+
+  let maxDampedAcc = 0;
+  for (let i = 0; i < dampedPts.length; i++) {
+    const p = dampedPts[i];
+    const top = treeTop(p.x, p.z);
+    assert.ok(!(top > 0 && p.y < top), `damped camera entered crown at step ${i}`);
+    if (i >= 2) {
+      const a = Math.hypot(
+        dampedPts[i].x - 2 * dampedPts[i - 1].x + dampedPts[i - 2].x,
+        dampedPts[i].y - 2 * dampedPts[i - 1].y + dampedPts[i - 2].y,
+        dampedPts[i].z - 2 * dampedPts[i - 1].z + dampedPts[i - 2].z,
+      ) / (dt * dt);
+      if (a > maxDampedAcc) maxDampedAcc = a;
+    }
+  }
+  assert.ok(maxDampedAcc < 600, `damped+guarded chase camera acceleration spiked to ${maxDampedAcc.toFixed(1)} m/s^2`);
 });

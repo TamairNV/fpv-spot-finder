@@ -3182,6 +3182,25 @@ function iconSpan(k) {
   return s;
 }
 
+const SAVED_MOVED_M = 150;
+
+function nearestSpot(feats, ll, maxM) {
+  if (!Array.isArray(ll)) return undefined;
+  let best, bd = maxM;
+  for (const g of feats) {
+    const d = haversine(ll, g.geometry.coordinates);
+    if (d <= bd) { bd = d; best = g; }
+  }
+  return best;
+}
+
+// a saved spot that's dropped out of the ranking still opens as a place on the map
+function openSavedOnMap(ll) {
+  closePage();
+  setHash('', false);
+  map.flyTo({ center: ll, zoom: Math.max(map.getZoom(), 15), essential: true, duration: 900 });
+}
+
 function savedEntry(k, item) {
   const i = k.indexOf('/');
   const key = k.slice(0, i), id = k.slice(i + 1);
@@ -3193,16 +3212,19 @@ function savedEntry(k, item) {
   }
   const prof = state.meta.profiles[key];
   if (!prof) return null;
-  const f = state.spots[key]?.features.find((g) => g.properties.id === id);
+  const feats = state.spots[key]?.features || [];
+  // A re-score moves a spot to a neighbouring grid cell, which changes its id: open the one that's there now.
+  const f = feats.find((g) => g.properties.id === id) || nearestSpot(feats, item.ll, SAVED_MOVED_M);
   return { k, key, id, item, list, f, title: item.title || f?.properties.title || id, kind: prof.short || prof.label,
-    score: f?.properties.score, open: () => navigate(`#/spot/${key}/${id}`), preview: f?.properties.preview, ll: item.ll || f?.geometry.coordinates };
+    score: f?.properties.score, open: () => navigate(`#/spot/${key}/${f?.properties.id || id}`), preview: f?.properties.preview, ll: item.ll || f?.geometry.coordinates };
 }
 
 function savedCard(e) {
   const when = e.list === 'been' && e.item.been_t ? `flown ${new Date(e.item.been_t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : null;
   const sub = [state.me && e.ll ? `${metres(haversine(state.me, e.ll))} away` : null, e.f?.properties.locality, when,
     e.f ? null : 'not in the latest ranking'].filter(Boolean).join(' · ');
-  return el('button', { class: 'card', onclick: e.f ? e.open : null, disabled: !e.f, title: e.f ? `Open ${e.title}` : '' },
+  const open = e.f ? e.open : e.ll ? () => openSavedOnMap(e.ll) : null;
+  return el('button', { class: 'card', onclick: open, disabled: !open, title: e.f ? `Open ${e.title}` : open ? `Show ${e.title} on the map` : '' },
     el('div', { class: 'cimg' },
       e.preview ? el('img', { alt: '', 'data-thumb': `${BASE}/${e.preview.file}`, decoding: 'async' }) : iconSpan(e.item.fav ? 'fav' : e.list || 'want'),
       el('span', { class: 'ckind' }, e.kind),
