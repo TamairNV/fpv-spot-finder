@@ -578,18 +578,27 @@ def spot_share_image(region: str, profile_key: str, spot_id: str):
     return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
+LINE_RE = re.compile(r"[\w-]{16,600}", re.ASCII)
+
+
 @app.get("/s/{region}/{profile_key}/{spot_id}", response_class=HTMLResponse)
-def spot_share_card(region: str, profile_key: str, spot_id: str):
+def spot_share_card(region: str, profile_key: str, spot_id: str, l: str = ""):
     if not REGION_RE.match(region) or not DRONE_RE.match(profile_key) or len(spot_id) > 80:
         return RedirectResponse("/")
     p = _load_share_index(region, profile_key).get(spot_id)
-    target = f"/?region={region}#{profile_key}.{spot_id}"
+    # ?l= is a pilot's edited line, packed into the link (web/src/lineedit.js); the web app checks and draws it
+    line = l if LINE_RE.fullmatch(l) else ""
+    q = f"&line={line}" if line else ""
+    target = f"/?region={region}{q}#{profile_key}.{spot_id}"
     if not p:
-        return RedirectResponse(f"/?region={region}")
+        # the line knows where it belongs, so the app can still find the spot after a re-score
+        return RedirectResponse(f"/?region={region}{q}#{profile_key}.{quote(spot_id)}" if line else f"/?region={region}")
     s = p.get("stats") or {}
     pct = int((p.get("legal") or {}).get("a3_clear_pct") or 0)
     a3_label = "A3 Clear (5\")" if pct >= 90 else (f"Part A3 ({pct}%)" if pct >= 30 else "Sub-250g A1")
     title = p.get("title") or "FPV Spot"
+    if line:
+        title = f"A line at {title}"
     loc = p.get("locality") or region.replace("-", " ").title()
     score = int(p.get("score") or 0)
     gaps = int(s.get("gaps") or 0)
@@ -598,7 +607,7 @@ def spot_share_card(region: str, profile_key: str, spot_id: str):
     og_title = f"{title} ({score}/100) — {loc} | FPV Spot Finder"
     og_desc = f"{a3_label} · {gaps} gaps, {lone} lone trees, tallest {tall} m. Explore 1m EA LiDAR terrain and playable 3D flight lines on FPV Spot Finder UK."
     pub = mail.PUBLIC_URL
-    share_url = f"{pub}/s/{region}/{profile_key}/{spot_id}"
+    share_url = f"{pub}/s/{region}/{profile_key}/{spot_id}" + (f"?l={line}" if line else "")
     canonical = f"{pub}/?region={region}#{profile_key}.{spot_id}"
     og_img = f"{pub}/s/og/{region}/{profile_key}/{quote(spot_id)}.png"
     return HTMLResponse(f"""<!doctype html>

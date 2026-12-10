@@ -82,7 +82,7 @@ export function skimLateralShift(x, z, away, groundAt, topAt, clearM = SKIM_CROW
 // Plain move names for moves without v2 trick data (v1 lines, or a v2 move the pipeline left plain).
 export const KIND_NAME = {
   gap: 'Gap', orbit: 'Orbit', dive: 'Dive', skim: 'Proximity skim', edge: 'Edge run', wall: 'Wall run',
-  arch: 'Arch', weave: 'Arch weave', over_top: 'Over the top', drop_turn: 'Drop turn',
+  arch: 'Arch', weave: 'Arch weave', over_top: 'Over the top', drop_turn: 'Drop turn', point: 'Waypoint',
 };
 
 export const MOVE_COLOUR = {
@@ -99,13 +99,15 @@ export const MOVE_COLOUR = {
   wall: '#38bdf8',
   arch: '#fb923c',
   weave: '#fb923c',
+  point: '#4ade80',
 };
 
-export const STYLE_ORDER = ['flowy', 'technical', 'beginner'];
+export const STYLE_ORDER = ['custom', 'flowy', 'technical', 'beginner'];
 export const STYLE_LABEL = {
   flowy: 'Flowy',
   technical: 'Technical',
   beginner: 'Beginner',
+  custom: 'Mine',
 };
 
 export function isV2Line(line) {
@@ -977,8 +979,9 @@ export function planWaypoints(line, env = {}) {
         startPtIdx = points.length;
         anchorPtIdx = startPtIdx;
         endPtIdx = startPtIdx;
-        points.push({ x, y: ground + 2, z, tag: kind, moveIdx: i, trick });
-        mark = { x, y: ground + 6, z };
+        const y = ground + (Number.isFinite(xMeta?.y) ? clamp(xMeta.y, 1, 60) : 2);
+        points.push({ x, y, z, tag: kind, moveIdx: i, trick });
+        mark = { x, y: y + 4, z };
       }
     }
 
