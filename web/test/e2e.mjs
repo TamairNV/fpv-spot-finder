@@ -397,8 +397,8 @@ try {
       bgImgs: cells.map((c) => getComputedStyle(c).backgroundImage),
     };
   });
-  assert.equal(swatchCheck.count, 3, 'Heatmap layer swatch should render 3 rounded-square cells');
-  assert.deepEqual(swatchCheck.classes, ['h1', 'h2', 'h3']);
+  assert.equal(swatchCheck.count, 2, 'Heatmap layer swatch should render 2 rounded-square cells');
+  assert.deepEqual(swatchCheck.classes, ['h2', 'h3']);
   for (const bg of swatchCheck.bgImgs) {
     assert.equal(bg, 'none', `Heatmap swatch cell should use flat token fill, not gradient (${bg})`);
   }
