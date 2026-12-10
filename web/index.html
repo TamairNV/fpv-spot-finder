@@ -58,6 +58,11 @@
         var ls = function (k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } };
         var pf = window.__pf = {};
         var go = function (u) { var a = new URL(u, location.href).href; if (!pf[a]) pf[a] = fetch(a).catch(function () { return null; }); };
+        // the basemap's style and tile index: MapLibre asks for them one after the other once it has loaded,
+        // and finds them in the browser's cache instead
+        if (navigator.onLine !== false) ['styles/positron', 'planet'].forEach(function (u) {
+          fetch('https://tiles.openfreemap.org/' + u).catch(function () {});
+        });
         go('./data/regions.json');
         var reg = q.get('region') || ls('fpvspots:region') || 'newcastle';
         if (!/^[a-z0-9-]+$/.test(reg) || ls('fpvspots:' + reg + ':mine')) return;

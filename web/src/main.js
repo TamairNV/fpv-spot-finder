@@ -423,6 +423,8 @@ async function boot() {
   applySheet();
   holdThumbs(maplibreReady);  // on a slow link the list's small pictures wait for the map engine
   renderList();  // the list first; the map follows when its engine has downloaded
+  // and the map's letters (42 KB), which MapLibre would only ask for after its first tiles
+  if (!SANDBOXED && navigator.onLine !== false) fetch('https://tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/0-255.pbf').catch(() => {});
   updateSavedCount();
   const qParam = params.get('q')?.trim();
   if (!SANDBOXED && qParam && !params.get('region')) {
