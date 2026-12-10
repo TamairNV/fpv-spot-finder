@@ -38,6 +38,8 @@ import './style.css';
 import { $, $$, el, esc, circlePolygon, scoreColour, haversine, metres, store, save, SANDBOXED } from './util.js';
 import { LegalLookup, verdicts } from './legal.js';
 import { Ratings, learnTaste, likeThis, savedList } from './ratings.js';
+import { decodeLine } from './lineedit.js';
+import { fitLine, forgetSharedLink } from './mylines.js';
 import { renderSpot, renderBando, bandoId, nice, BANDO_STATE, starsText, savedIcon } from './detail.js';
 import { nowConditions, sunTimes } from './conditions.js';
 import { watchThumbs } from './thumbs.js';
@@ -1847,6 +1849,7 @@ function select(id, fromList, push = true, opts = {}) {
   closeCheck();  // one thing at a time: a new spot replaces whatever was open
   state.bandoSel = null;
   state.selected = id;
+  if (!opts.sharedLine) forgetSharedLink();
   setHash(`${state.profile}.${id}`, push && !wasOpen);
   markSelected(id);
   showSelection(f);
@@ -1954,7 +1957,7 @@ function showSpot(f, isSeed, opts = {}) {
   state.detail = renderSpot({
     head: $('#spot-head'), body: $('#detail-body'),
     spot: f, meta: state.meta, profile: state.profile, ratings, base: BASE, isSeed,
-    compact: !isSeed, autoPlay: !!opts.autoPlay, explore: !!opts.explore, detailsReady: opts.detailsReady || null,
+    compact: !isSeed, autoPlay: !!opts.autoPlay, explore: !!opts.explore, sharedLine: opts.sharedLine || null, detailsReady: opts.detailsReady || null,
     onOpen: () => navigate(`#/spot/${state.profile}/${f.properties.id}`),
     total: state.spots[state.profile].features.length,
     nav: i < 0 ? null : { prev: stepTo(i - 1), next: stepTo(i + 1) },
@@ -1985,6 +1988,7 @@ function goBack() {
 
 function showList() {
   const last = state.selected;
+  forgetSharedLink();
   state.detail?.dispose();
   state.detail = null;
   state.selected = null;
@@ -2039,8 +2043,16 @@ async function openFromHash() {
   if (profile !== state.profile) await setProfile(profile);
   if (!id) return;
   if (state.selected === id && !$('#view-spot').hidden) return;
-  if (feature(id)) select(id, true, false);
-  else {
+  // a shared line: opens on the spot it was drawn for, even if a re-score has changed that spot's id
+  const code = params.get('line');
+  const from = code ? decodeLine(code) : null;
+  const f = feature(id) || (from && nearestSpot(state.spots[profile].features, from.centre, SAVED_MOVED_M));
+  if (f) {
+    const line = from && fitLine(code, f.geometry.coordinates);
+    params.delete('line');             // once: coming back to this spot shows your own line
+    if (!line) forgetSharedLink();
+    select(f.properties.id, true, false, line ? { sharedLine: line, explore: true, autoPlay: true } : undefined);
+  } else {
     // an old link: the spot isn't in this ranking any more
     setHash('', false);
     const note = $('#taste-note');

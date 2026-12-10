@@ -876,6 +876,72 @@ details.box[open] summary::after { transform: rotate(180deg); }
 .p3d-wrap.full .p3d-time, .p3d-wrap.full .p3d-legend { color: #b9ad9d; }
 .p3d-wrap.playing .p3d-ui { display: none; }
 
+/* Edit line: handles over the canvas + the panel */
+.p3d-line-styles-host { margin-left: auto; display: inline-flex; }
+.p3d-line-styles-host[hidden], .p3d-full-styles[hidden] { display: none; }
+.p3d-wrap:not(.full) .p3d-edit-btn { display: none; }
+.p3d-wrap.playing .p3d-edit-btn { display: none; }
+.p3d-wrap.full.editing :is(.p3d-tools, .p3d-ui, .p3d-full-styles, .p3d-tip, .p3d-tag) { display: none; }
+.p3d-ed-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+.p3d-ed-goals { position: absolute; inset: 0; }
+.p3d-ed-goals i {
+  position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border-radius: 50%;
+  border: 2.5px solid var(--tk); background: color-mix(in srgb, var(--tk) 28%, transparent); box-shadow: 0 0 0 1.5px rgba(20, 17, 15, .7);
+}
+.p3d-ed-dot {
+  position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; padding: 0; border: 0; background: none;
+  display: grid; place-items: center; pointer-events: auto; cursor: grab; touch-action: none;
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.p3d-ed-dot span {
+  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--tk); color: #14110f; border: 2px solid #14110f; box-shadow: 0 0 0 1.5px rgba(251, 243, 228, .75), 0 3px 8px rgba(0, 0, 0, .45);
+  font: 800 13px/1 var(--font-sans); transition: transform .12s ease-out;
+}
+.p3d-ed-dot:focus { outline: none; }
+.p3d-ed-dot:focus-visible span { outline: 3px solid var(--signal); outline-offset: 3px; }
+.p3d-ed-dot.on { z-index: 1; }
+.p3d-ed-dot.on span { transform: scale(1.2); box-shadow: 0 0 0 3px #fbf3e4, 0 3px 8px rgba(0, 0, 0, .45); }
+.p3d-ed-dot.warn::after {
+  content: '!'; position: absolute; top: 1px; right: 1px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--nofly); color: #fff; font: 800 11px/16px var(--font-sans); text-align: center;
+}
+.p3d-ed-dot.drag { cursor: grabbing; z-index: 2; }
+.p3d-ed-dot.drag span { transform: scale(1.3); }
+.p3d-ed-dot.no span { opacity: .55; }
+.p3d-ed {
+  position: absolute; z-index: 5; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  width: min(600px, calc(100% - 16px)); display: grid; gap: 8px; padding: 10px 12px;
+  border-radius: var(--radius-md); background: rgba(32, 29, 26, .96); color: #fbf3e4;
+  border: 1px solid rgba(251, 243, 228, .22); box-shadow: var(--shadow-float);
+}
+.p3d-ed-head, .p3d-ed-row, .p3d-ed-foot { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.p3d-ed-head b { font-size: 14px; white-space: nowrap; }
+.p3d-ed-stats { margin-right: auto; padding-left: 4px; color: #b9ad9d; font: 600 12px/1.2 var(--font-mono, monospace); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p3d-ed-msg { font-size: 13px; line-height: 1.35; min-height: 2.7em; overflow-wrap: anywhere; }
+.p3d-ed-msg.bad { color: #ffc069; }
+.p3d-ed-row { flex-wrap: wrap; min-height: 38px; }
+.p3d-ed-lbl { color: #b9ad9d; font-size: 12px; font-weight: 600; margin-right: 2px; }
+.p3d-ed-h { min-width: 3.2em; text-align: center; font-size: 13px; }
+.p3d-ed-foot { border-top: 1px solid rgba(251, 243, 228, .14); padding-top: 8px; }
+.p3d-ed-foot .p3d-ed-btn:nth-child(2) { margin-right: auto; }
+.p3d-ed-btn {
+  min-height: 38px; padding: 0 12px; border-radius: var(--radius-pill); border: 1px solid rgba(251, 243, 228, .28);
+  background: rgba(255, 255, 255, .07); color: #fbf3e4; font: 700 12.5px/1 var(--font-sans); white-space: nowrap; cursor: pointer;
+  touch-action: manipulation;
+}
+.p3d-ed-btn:hover:not(:disabled) { border-color: #fbf3e4; }
+.p3d-ed-btn:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.p3d-ed-btn:disabled { opacity: .38; cursor: default; }
+.p3d-ed-btn.on, .p3d-ed-btn.primary { background: var(--signal); border-color: var(--signal); color: var(--on-signal); }
+.p3d-ed-btn.bad { color: #ff9a8f; border-color: rgba(255, 154, 143, .5); }
+.p3d-ed-btn.ico { width: 38px; padding: 0; display: grid; place-items: center; }
+.p3d-ed-btn.ico svg { width: 16px; height: 16px; }
+@media (max-width: 420px) {
+  .p3d-ed { padding: 9px 10px; }
+  .p3d-ed-btn { padding: 0 10px; }
+}
+
 /* Watch line scrubber bar (timeline ticks, play/pause, speed) */
 .p3d-scrub {
   position: absolute; z-index: 4;

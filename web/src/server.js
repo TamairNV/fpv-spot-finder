@@ -1184,9 +1184,14 @@ export const openForecast = () => S?.openForecast();
 export const hasServer = () => !!S;
 export const canAccount = () => !!S?.health?.features?.includes('accounts');
 
-export function spotShareUrl(profile, id) {
-  if (S?.region && id) return `${location.origin}/s/${S.region}/${profile}/${id}`;
-  return `${location.origin}${location.pathname}${location.search}#${profile}.${id}`;
+// line: an edited line as a link code (lineedit.js encodeLine); the whole line travels in the address
+export function spotShareUrl(profile, id, line = '') {
+  if (S?.region && id) return `${location.origin}/s/${S.region}/${profile}/${id}${line ? `?l=${line}` : ''}`;
+  const q = new URLSearchParams(location.search);
+  q.delete('line');
+  if (line) q.set('line', line);
+  const qs = q.toString();
+  return `${location.origin}${location.pathname}${qs ? `?${qs}` : ''}#${profile}.${id}`;
 }
 
 export async function spotFlags(profile, id) {

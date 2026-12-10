@@ -26,6 +26,9 @@ import { buildCameraPath } from './chasecam.js';
 import { clampLinePoints, sampleCurveAtStep } from './lineclamp.js';
 import { planWaypoints, STYLE_ORDER, STYLE_LABEL, layoutScrubTicks } from './lineplan.js';
 import { buildFlightPath } from './flightpath.js';
+import { LineEditor } from './lineeditor.js';
+import { toCustom, encodeLine } from './lineedit.js';
+import { myLine, saveMyLine, forgetSharedLink } from './mylines.js';
 import { waterLevels, waterGeometry } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
 import { decodeCls, HARD } from './previewcls.js';
@@ -170,7 +173,7 @@ function shimmer(mat, uniforms) {
 }
 
 export class Preview3D {
-  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose }) {
+  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose, sharedLine = null, shareUrl = null }) {
     this.host = host;
     this.onClose = onClose;
     this.spot = spot;
@@ -179,6 +182,8 @@ export class Preview3D {
     this.profile = profile;
     this.radiusM = radiusM;
     this.autoPlay = autoPlay;
+    this.sharedLine = sharedLine;   // someone else's line, from a link
+    this.shareUrl = shareUrl;       // (code) -> address that opens this spot with that line
     this.disposed = false;
     this.rec = null;
     this.sat = null;
@@ -270,10 +275,16 @@ export class Preview3D {
     this.onKey = (e) => {
       if (e.key === 'Escape') {
         if (this.gapPop) return this.closeGapPop();
+        if (this.editor) return this.editor.adding ? this.editor.setAdding(null) : this.stopEdit();
         if (this.movingPad) return this.toggleMovePad(false);
         if (this.planner?.placing) return this.planner.setPlacing(false);
         if (this.play) this.stopLine();
         else if (this.wrap.classList.contains('full')) this.toggleFull(false);
+        return;
+      }
+      if (this.editor && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) this.editor.redo(); else this.editor.undo();
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || e.target?.closest?.('input, select, textarea')) return;
@@ -1197,7 +1208,7 @@ export class Preview3D {
       if (!down || e.pointerId !== down.id) return;
       this._tapDown = null;
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 8 || performance.now() - down.t >= 450) return;
-      if (this.movingPad || this.planner?.placing || this.planner?.drag) return;
+      if (this.editor || this.movingPad || this.planner?.placing || this.planner?.drag) return;
       if (this.play && !this.play.paused) {
         this.closeGapPop();
         return;
@@ -1444,6 +1455,10 @@ export class Preview3D {
       ? this.spot.lines
       : (this.spot.line ? [this.spot.line] : []);
     this.availableLines = raw.filter((l) => l?.moves?.length);
+    this.padHome = this.takeoff ? { x: this.takeoff.x, z: this.takeoff.z } : null;
+    this.editable = !this.spot.shot && Boolean(this.spot.id) && Boolean(this.takeoff);
+    const mine = this.editable ? this.sharedLine || myLine(this.profile, this.center) : null;
+    if (mine?.moves?.length) this.availableLines.unshift(mine);
     this.activeLineIdx = 0;
     this.lineSigOn = store(LINE_SIG_KEY, true) !== false;
     this.lineSigCache = new Map();
@@ -1462,7 +1477,7 @@ export class Preview3D {
       list.push({
         idx,
         style,
-        label: STYLE_LABEL[style] || `Line ${idx + 1}`,
+        label: style === 'custom' && this.sharedLine ? 'Shared' : STYLE_LABEL[style] || `Line ${idx + 1}`,
         order: order >= 0 ? order : 99 + idx,
       });
     }
@@ -1498,6 +1513,7 @@ export class Preview3D {
       g.normal.copy(g.baseNormal);
     }
     this.line = null;
+    this.linePlan = null;
     this.flightPath = null;
     this.lineSprites = [];
     this.lineMoves = [];
@@ -1508,6 +1524,14 @@ export class Preview3D {
     const activeLine = this.availableLines?.[this.activeLineIdx] || null;
     if (!activeLine && this.spot.shot) return this.buildShot(this.spot.shot);
     if (!activeLine) return;
+    // an edited line brings its own take-off; going back to a suggested one puts the pad back
+    if (activeLine.takeoff) {
+      this.placeTakeoffPad(activeLine.takeoff[0], -activeLine.takeoff[1]);
+      this.padMoved = true;
+    } else if (this.padMoved && this.padHome) {
+      this.placeTakeoffPad(this.padHome.x, this.padHome.z);
+      this.padMoved = false;
+    }
 
     const plan = planWaypoints(activeLine, {
       takeoff: { x: this.takeoff.x, y: this.takeoff.y, z: this.takeoff.z },
@@ -1563,6 +1587,8 @@ export class Preview3D {
     if (fp.positions.length < 2) return;
 
     this.flightPath = fp;
+    this.linePlan = plan;
+    if (activeLine.style === 'custom') activeLine.length_m = Math.round(fp.totalLength);
 
     // Subsample every ~1 m by arc length (fp.s) so tube density stays uniform regardless of fp sample spacing
     const tubePts = [];
@@ -1623,6 +1649,112 @@ export class Preview3D {
     });
     if (this.lineSumEl) this.lineSumEl.textContent = lineSummary(activeLine, this.half);
     this.colourLine();
+  }
+
+  // ---------- editing the line
+
+  startEdit() {
+    if (this.editor || !this.editable || !this.controls) return;
+    this.toggleFull(true);
+    if (this.play) this.stopLine();
+    if (this.signalOn) this.toggleSignal();
+    if (this.movingPad) this.toggleMovePad(false);
+    this.closeGapPop();
+    this.tipDone?.(false);
+    const active = this.availableLines[this.activeLineIdx] || null;
+    const pad = [this.takeoff.x, -this.takeoff.z];
+    const suggested = this.availableLines.find((l) => l.style !== 'custom') || null;
+    const home = active?.style === 'custom' && this.padHome ? [this.padHome.x, -this.padHome.z] : pad;
+    const line = toCustom(active, active?.takeoff || pad, this.half);
+    if (active?.style === 'custom') this.availableLines.shift();
+    this.availableLines.unshift(line);
+    this.activeLineIdx = 0;
+    this.wrap.classList.add('editing');
+    const { mouseButtons: mb, touches: tc } = this.controls;
+    this.dragBefore = { LEFT: mb.LEFT, RIGHT: mb.RIGHT, ONE: tc.ONE };
+    mb.LEFT = THREE.MOUSE.PAN;
+    mb.RIGHT = THREE.MOUSE.ROTATE;
+    tc.ONE = THREE.TOUCH.PAN;
+    let touched = false;
+    this.editor = new LineEditor(this, {
+      line,
+      original: active?.style === 'custom' && suggested ? toCustom(suggested, home, this.half) : line,
+      onChange: (l) => {
+        touched = true;
+        if (this.sharedLine) forgetSharedLink();
+        this.sharedLine = null;        // changed, so it's yours now
+        saveMyLine(this.profile, this.center, l);
+      },
+      onDone: (l, { watch }) => this.stopEdit({ watch }),
+      onShare: (l) => this.shareLine(l),
+    });
+    if (this.sharedLine && myLine(this.profile, this.center)) this.editor.say('You already have a line here. Changing this one replaces it.');
+    this.editor.untouched = () => !touched && active?.style !== 'custom';
+  }
+
+  // Called by the editor on every change: swap the line in, fly it, hand back the solved path.
+  showEdited(line) {
+    this.availableLines[0] = line;
+    this.buildLine();
+    for (const sp of this.lineSprites) sp.visible = false;
+    if (!this.linePlan && line.takeoff) this.placeTakeoffPad(line.takeoff[0], -line.takeoff[1]);
+    return this.linePlan ? { plan: this.linePlan, fp: this.flightPath } : null;
+  }
+
+  stopEdit({ watch = false } = {}) {
+    const ed = this.editor;
+    if (!ed) return;
+    // opened and closed without a change, or everything removed: leave the suggested lines as they were
+    const drop = ed.untouched() || !ed.line.moves.length;
+    ed.dispose();
+    this.editor = null;
+    this.wrap.classList.remove('editing');
+    const { mouseButtons: mb, touches: tc } = this.controls;
+    mb.LEFT = this.dragBefore.LEFT;
+    mb.RIGHT = this.dragBefore.RIGHT;
+    tc.ONE = this.dragBefore.ONE;
+    if (drop) this.availableLines.shift();
+    this.activeLineIdx = 0;
+    this.buildLine();
+    this.refreshLineUI();
+    if (watch && this.line) this.playLine(false);
+    else this.render();
+  }
+
+  // the set of lines changed: chips, the play button and the cached scrubber follow
+  refreshLineUI() {
+    this.styleChipEls = [];
+    this.scrubEl?.remove();
+    this.scrubEl = null;
+    for (const host of [this.rowStyles, this.fullStylesEl]) {
+      const chips = this.makeStyleChips();
+      host?.replaceChildren(...(chips ? [chips] : []));
+      if (host) host.hidden = !chips;
+    }
+    for (const b of [this.playBtn, this.clipBtn]) if (b) b.hidden = !this.line;
+    if (this.editBtn) this.editBtn.lastChild.textContent = this.editLabel();
+    if (this.lineSumEl) {
+      this.lineSumEl.textContent = this.line ? lineSummary(this.availableLines[this.activeLineIdx], this.half) : '';
+    }
+  }
+
+  editLabel() {
+    return this.availableLines?.length ? 'Edit line' : 'Draw a line';
+  }
+
+  async shareLine(line) {
+    const url = this.shareUrl?.(encodeLine(line, this.center));
+    if (!url) return 'Sharing isn\u2019t available here';
+    try {
+      if (navigator.share && COARSE.matches) {
+        await navigator.share({ title: `My line at ${this.spot.title || 'this spot'} (Spotter)`, url });
+        return 'Shared';
+      }
+      await navigator.clipboard.writeText(url);
+      return 'Link copied. Anyone who opens it sees your line.';
+    } catch (e) {
+      return e?.name === 'AbortError' ? '' : `Copy this link: ${url}`;
+    }
   }
 
   selectLine(idx) {
@@ -2792,7 +2924,7 @@ export class Preview3D {
     if (this.wrap.classList.contains('full')) this.signalTip();
 
 
-    if (this.line) {
+    if (this.line || this.editable) {
       this.playLabel = this.shotLook ? 'Watch shot' : 'Watch line';
       if (!SANDBOXED && typeof MediaRecorder !== 'undefined' && this.canvas.captureStream) {
         this.clipBtn = el('button', {
@@ -2819,7 +2951,17 @@ export class Preview3D {
         html: `${svgMarkup('play')}<span>${this.playLabel}</span>`,
         onclick: () => this.playLine(false),
       });
+      if (this.editable) {
+        this.editBtn = el('button', {
+          class: 'p3d-pill p3d-edit-btn',
+          title: 'Move, add or remove the moves of this line',
+          html: `${svgMarkup('move')}<span>${this.editLabel()}</span>`,
+          onclick: () => this.startEdit(),
+        });
+        this.tools.prepend(this.editBtn);
+      }
       this.tools.prepend(this.playBtn);
+      for (const b of [this.playBtn, this.clipBtn]) if (b) b.hidden = !this.line;
     }
     // Explore leads the small view's tool row (on a phone that row scrolls sideways; it was off-screen at the end)
     const openBtn = this.tools.querySelector('.p3d-open');
@@ -2827,13 +2969,14 @@ export class Preview3D {
 
     const uiStyles = this.makeStyleChips();
     const sumTxt = this.line && !this.shotLook ? lineSummary(this.availableLines?.[this.activeLineIdx], this.half) : '';
-    this.lineSumEl = sumTxt ? el('span', { class: 'p3d-line-sum' }, sumTxt) : null;
+    this.lineSumEl = sumTxt || this.editable ? el('span', { class: 'p3d-line-sum' }, sumTxt) : null;
+    this.rowStyles = el('div', { class: 'p3d-line-styles-host', hidden: !uiStyles }, uiStyles);
     const rowLines = (uiStyles || this.lineSumEl)
-      ? el('div', { class: 'p3d-row p3d-line-row' }, el('span', { class: 'p3d-line-lbl' }, 'Line'), this.lineSumEl, uiStyles)
+      ? el('div', { class: 'p3d-row p3d-line-row' }, el('span', { class: 'p3d-line-lbl' }, 'Line'), this.lineSumEl, this.rowStyles)
       : null;
     const fullStyles = this.makeStyleChips();
-    if (fullStyles) {
-      this.fullStylesEl = el('div', { class: 'p3d-full-styles' }, fullStyles);
+    if (fullStyles || this.editable) {
+      this.fullStylesEl = el('div', { class: 'p3d-full-styles', hidden: !fullStyles }, fullStyles);
       this.stage.append(this.fullStylesEl);
     }
     const rowJump = el('div', { class: 'p3d-row p3d-chips' },
@@ -2862,6 +3005,7 @@ export class Preview3D {
     }
     this.wrap.classList.toggle('full', on);
     document.body.classList.toggle('p3d-full', on);
+    if (!on && this.editor) this.stopEdit();
     if (!on && this.play) this.stopLine();
     if (!on && this.movingPad) this.toggleMovePad(false);
     this.closeGapPop();
@@ -2881,6 +3025,7 @@ export class Preview3D {
       this.controls.update();
       this.planner?.frame();
       this.renderer.render(this.scene, this.camera);
+      this.editor?.frame();
     });
   }
 
@@ -2913,6 +3058,8 @@ export class Preview3D {
     cancelAnimationFrame(this.shimmerRaf);
     this.shimmerIO?.disconnect();
     this.closeGapPop();
+    this.editor?.dispose();
+    this.editor = null;
     this.stopLine();
     if (this.onPadClick) this.canvas?.removeEventListener('click', this.onPadClick);
     if (this.onGateDown) this.canvas?.removeEventListener('pointerdown', this.onGateDown);
