@@ -59,7 +59,7 @@ try {
   console.log('1. Testing Boot & Onboarding...');
   await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle', timeout: 30000 });
   const title = await page.title();
-  assert.match(title, /FPV Spot Finder/, `Expected <title> to contain "FPV Spot Finder", got: ${title}`);
+  assert.match(title, /^Spotter: /, `Expected <title> to start with "Spotter:", got: ${title}`);
 
   await page.waitForSelector('.onboard-card .sp-gates-art', { timeout: 10000 });
   const obCards = await page.locator('.ob-drone').count();
