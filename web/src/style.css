@@ -659,6 +659,9 @@ body.deck-collapsed #view-list.ms-list { display: none; }
 .sp-cell.is-on { background: var(--ink); }
 
 /* Verdict strip (compact 4-up readouts) */
+.owner-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid var(--partly); font-size: 14px; font-weight: 600; line-height: 1.35; }
+.owner-note > span:first-child { display: inline-flex; flex: none; color: var(--partly); }
 .verdict-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .vs-cell {
   background: var(--surface-sunken); border-radius: var(--radius-sm); padding: 6px 8px; min-width: 0;
