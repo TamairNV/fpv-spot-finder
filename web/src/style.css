@@ -950,6 +950,36 @@ details.box[open] summary::after { transform: rotate(180deg); }
   .p3d-ed-btn { padding: 0 10px; }
 }
 
+/* Save video: progress, then the finished file (linevideo.js) */
+.p3d-wrap:not(.full) .p3d-vid-btn { display: none; }
+.p3d-pill.p3d-vid-btn svg { color: var(--pop); }
+.p3d-vid {
+  position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; overflow: auto;
+  padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)); background: rgba(20, 17, 15, .9);
+}
+.p3d-vid-card {
+  display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(340px, 100%); padding: 14px;
+  border-radius: var(--radius-lg); background: #201d1a; color: #fbf3e4; border: 1px solid rgba(251, 243, 228, .22);
+}
+.p3d-vid-pic { display: block; height: min(56vh, 480px); aspect-ratio: 9 / 16; border-radius: var(--radius-md); background: #14110f; }
+.p3d-vid-body { display: grid; gap: 8px; width: 100%; min-width: 0; }
+.p3d-vid-body b { font: 800 18px/1.2 var(--font-display); }
+.p3d-vid-body p { margin: 0; font-size: 13px; line-height: 1.4; color: #d6ccbe; overflow-wrap: anywhere; }
+.p3d-vid-body p:empty { display: none; }
+.p3d-vid-body progress {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 8px; border: 0; border-radius: 999px; overflow: hidden;
+  background: rgba(251, 243, 228, .16);
+}
+.p3d-vid-body progress::-webkit-progress-bar { background: transparent; }
+.p3d-vid-body progress::-webkit-progress-value { background: var(--signal); border-radius: 999px; }
+.p3d-vid-body progress::-moz-progress-bar { background: var(--signal); border-radius: 999px; }
+.p3d-vid-left { min-height: 1.2em; color: #b9ad9d; font: 600 12px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; }
+.p3d-vid-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.p3d-vid-foot .p3d-ed-btn { min-height: 44px; padding: 0 16px; font-size: 13.5px; }
+@media (min-width: 700px) {
+  .p3d-vid-card { flex-direction: row; align-items: center; gap: 22px; width: min(600px, 100%); padding: 18px; }
+}
+
 /* Watch line scrubber bar (timeline ticks, play/pause, speed) */
 .p3d-scrub {
   position: absolute; z-index: 4;

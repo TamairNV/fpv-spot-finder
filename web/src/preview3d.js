@@ -4,7 +4,8 @@
 // - Physical sky dome + visible sun disc driven by real SunCalc azimuth/altitude
 // - Banking 3D FPV quad with spinning props & glowing race gates
 // - Signal planner (signal3d.js): pilot, heading and antennas -> where you keep video; movable take-off pad
-// - Watch line flythrough (quad-like attitude, smoothed chase camera) + WebM Clip Recorder
+// - Watch line flythrough (quad-like attitude, smoothed chase camera), saved as a vertical video (linevideo.js)
+//   or, for a cine shot, a WebM clip
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import SunCalc from 'suncalc';
@@ -29,6 +30,7 @@ import { buildFlightPath } from './flightpath.js';
 import { LineEditor } from './lineeditor.js';
 import { toCustom, encodeLine } from './lineedit.js';
 import { myLine, saveMyLine, forgetSharedLink } from './mylines.js';
+import { videoSupport } from './videoplan.js';
 import { waterLevels, waterGeometry } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
 import { decodeCls, HARD } from './previewcls.js';
@@ -187,6 +189,8 @@ export class Preview3D {
     this.shareUrl = shareUrl;       // (code) -> address that opens this spot with that line
     this.disposed = false;
     this.rec = null;
+    this.vid = null;       // filming the line: what to put back afterwards
+    this.vidPanel = null;
     this.sat = null;
     this.satMode = false;
     this.movingPad = false;
@@ -230,8 +234,12 @@ export class Preview3D {
   setCamMode(mode) {
     this.closeGapPop();
     const next = validCamMode(mode);
-    this.camMode = next;
     try { localStorage.setItem(CAM_KEY, next); } catch { /* private mode */ }
+    this.showCamMode(next);
+  }
+
+  showCamMode(next) {
+    this.camMode = next;
     if (this.camBtn) {
       this.camBtn.innerHTML = `${svgMarkup('camera')}<span>${CAM_META[next].label}</span>`;
       this.camBtn.setAttribute('aria-label', `Camera: ${CAM_META[next].label} (press C to switch)`);
@@ -274,6 +282,10 @@ export class Preview3D {
     this.wrap.append(this.stage, close);
     this.host.append(this.wrap);
     this.onKey = (e) => {
+      if (this.vidPanel) {
+        if (e.key === 'Escape') this.vidPanel.close();
+        return;
+      }
       if (e.key === 'Escape') {
         if (this.gapPop) return this.closeGapPop();
         if (this.editor) return this.editor.adding ? this.editor.setAdding(null) : this.stopEdit();
@@ -334,7 +346,7 @@ export class Preview3D {
     await this.compileShaders();
     if (this.disposed) return;
 
-    if (!SANDBOXED && navigator.onLine !== false) this.loadSat();
+    if (!SANDBOXED && navigator.onLine !== false) this.satLoad = this.loadSat();
     if (this.autoPlay && this.line) {
       this.autoPlay = false;
       this.playLine(false);
@@ -372,6 +384,8 @@ export class Preview3D {
     try {
       const sat = await loadSatelliteTexture(this.center, this.half);
       if (!sat || this.disposed) return;
+      while (this.vid) await this.vid.done;      // not halfway through a video
+      if (this.disposed) return;
       this.sat = sat;
       if (this.satBtn) this.satBtn.hidden = false;
       this.setSatMode(true);
@@ -421,6 +435,7 @@ export class Preview3D {
   }
 
   onContextLost() {
+    this.vid?.end();
     if (this.play) this.stopLine();
     if (this.tag) this.tag.textContent = '3D paused (GPU reset)';
   }
@@ -428,6 +443,7 @@ export class Preview3D {
   onContextRestored() {
     this.updateTag();
     this.markShadowsDirty();
+    this.resize();
     this.render();
   }
 
@@ -511,6 +527,7 @@ export class Preview3D {
   }
 
   resize() {
+    if (this.vid) return;      // the canvas has the video's size; endVideo() comes back here
     if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
@@ -1754,11 +1771,16 @@ export class Preview3D {
       host?.replaceChildren(...(chips ? [chips] : []));
       if (host) host.hidden = !chips;
     }
-    for (const b of [this.playBtn, this.clipBtn]) if (b) b.hidden = !this.line;
+    this.syncLineBtns();
     if (this.editBtn) this.editBtn.lastChild.textContent = this.editLabel();
     if (this.lineSumEl) {
       this.lineSumEl.textContent = this.line ? lineSummary(this.availableLines[this.activeLineIdx], this.half) : '';
     }
+  }
+
+  syncLineBtns() {
+    for (const b of [this.playBtn, this.clipBtn]) if (b) b.hidden = !this.line;
+    if (this.vidBtn) this.vidBtn.hidden = !this.line || !this.canFilm;
   }
 
   editLabel() {
@@ -1909,6 +1931,7 @@ export class Preview3D {
   // Whether signal colouring is active on the current Watch line (chip controls playback; outside
   // playback opening the Signal planner also colours the line).
   wantLineSig() {
+    if (this.vid) return false;      // the colours mean nothing without the app round them
     return this.play ? !!this.lineSigOn : (!!this.lineSigOn || this.signalOn);
   }
 
@@ -2314,7 +2337,7 @@ export class Preview3D {
 
       first = false;
       this.play.camInit = false;
-      this.syncScrubber(u);
+      if (!this.vid) this.syncScrubber(u);
       this.renderer.render(this.scene, this.camera);
     };
 
@@ -2339,7 +2362,12 @@ export class Preview3D {
       }
       this.raf = requestAnimationFrame(loop);
     };
-    this.raf = requestAnimationFrame(loop);
+    this.play.start = () => {
+      last = null;
+      cancelAnimationFrame(this.raf);
+      this.raf = requestAnimationFrame(loop);
+    };
+    this.play.start();
   }
 
   // ---------- Watch line timeline scrubber (move ticks, play/pause, drag to seek, 0.5x/1x/2x)
@@ -2869,6 +2897,99 @@ export class Preview3D {
     this.setPlayPixelRatio(false);
   }
 
+  // ---------- save the line as a video (linevideo.js: the panel, the text and the file)
+
+  async saveVideo() {
+    if (this.vidPanel || !this.flightPath || !this.wrap.classList.contains('full')) return;
+    this.closeGapPop();
+    const job = this.vidPanel = { close: () => { this.vidPanel = null; } };      // until the code is here
+    try {
+      const { saveLineVideo } = await import('./linevideo.js');
+      if (this.vidPanel !== job || this.disposed || !this.flightPath) return;
+      this.vidPanel = saveLineVideo(this, { onClose: () => { this.vidPanel = null; } });
+    } catch {
+      this.vidPanel = null;
+      this.vidBtn.lastChild.textContent = 'Couldn\u2019t load, try again';
+    }
+  }
+
+  // The satellite picture, if it's still on its way, so it doesn't pop in after the video
+  satReady(ms) {
+    return Promise.race([this.satLoad, new Promise((r) => setTimeout(r, ms))]);
+  }
+
+  // Hand the renderer to a video of w x h: Chase camera, plain line, its own clock. Nothing here is saved as a
+  // preference. Returns the function that puts the view back as it was (safe to call twice).
+  beginVideo(w, h) {
+    const { camera: c, play: p, renderer: r } = this;
+    if (this.vid || this.disposed || contextLost || activePreview !== this || !this.flightPath) throw new Error('the 3D view is busy');
+    const v = {
+      play: p && { t: p.t, paused: p.paused },
+      camMode: this.camMode, fov: c.fov, near: c.near,
+      pos: c.position.clone(), quat: c.quaternion.clone(), up: c.up.clone(), target: this.controls.target.clone(),
+      planner: Boolean(this.planner?.group?.visible),
+      water: this.waterU?.uTime.value,
+    };
+    v.done = new Promise((r2) => { v.finished = r2; });
+    v.end = () => this.endVideo(v);
+    this.vid = v;
+    if (!p) this.playLine(false);
+    cancelAnimationFrame(this.raf);
+    this.play.paused = false;      // or the props hardly turn
+    this.showCamMode('chase');
+    this.resetOccluders();
+    this.colourLine();
+    v.tubeOpacity = this.tube.material.opacity;
+    this.tube.material.opacity = 0.45;      // the quad flies inside it: in a tall frame the solid line hides it
+    if (v.planner) this.planner.group.visible = false;
+    // without antialiasing (phones, sharp screens) draw bigger and let the copy to w x h smooth the edges
+    r.setPixelRatio(r.getContext().getContextAttributes()?.antialias ? 1 : 1.5);
+    r.setSize(w, h, false);
+    c.aspect = w / h;
+    c.updateProjectionMatrix();
+    return v.end;
+  }
+
+  // Draw the line at flight time t, dt after the last frame. The canvas is only good until the next await.
+  videoFrame(t, dt, first) {
+    if (!this.vid || !this.play || this.disposed || contextLost) throw new Error('the 3D view stopped');
+    this.play.t = t;
+    if (this.waterU) this.waterU.uTime.value = this.vid.water + t;
+    this.play.step(first ? 0 : dt, first);
+    return this.canvas;
+  }
+
+  endVideo(v) {
+    if (this.vid !== v) return;
+    this.vid = null;
+    v.finished();
+    if (this.disposed || !this.renderer) return;
+    const { camera: c, play: p } = this;
+    if (v.planner && this.planner?.group) this.planner.group.visible = true;
+    if (this.tube) this.tube.material.opacity = v.tubeOpacity;
+    this.resetOccluders();
+    if (v.play && p) {
+      p.t = v.play.t;
+      p.paused = v.play.paused;
+      this.setPlayPixelRatio(true);
+      this.showCamMode(v.camMode);      // draws it too
+      p.start();
+    } else {
+      this.camMode = v.camMode;
+      if (p) this.stopLine();
+      else this.setPlayPixelRatio(false);
+      c.position.copy(v.pos);
+      c.quaternion.copy(v.quat);
+      c.up.copy(v.up);
+      c.fov = v.fov;
+      c.near = v.near;
+      c.updateProjectionMatrix();
+      this.controls.target.copy(v.target);
+      this.render();
+    }
+    this.colourLine();
+  }
+
   // ---------- sun & physical sky dome
 
   defaultTime() {
@@ -2949,16 +3070,27 @@ export class Preview3D {
 
     if (this.line || this.editable) {
       this.playLabel = this.shotLook ? 'Watch shot' : 'Watch line';
-      if (!SANDBOXED && typeof MediaRecorder !== 'undefined' && this.canvas.captureStream) {
+      if (this.shotLook && !SANDBOXED && typeof MediaRecorder !== 'undefined' && this.canvas.captureStream) {
         this.clipBtn = el('button', {
           class: 'p3d-pill hero-clip',
-          title: 'Record a WebM video clip of this line',
+          title: 'Record a WebM video clip of this shot',
           html: `${svgMarkup('record')}<span>Clip</span>`,
           onclick: () => (this.rec ? this.stopLine() : this.playLine(true)),
         });
         this.tools.prepend(this.clipBtn);
       }
       if (!this.shotLook) {
+        if (!SANDBOXED) {
+          this.vidBtn = el('button', {
+            class: 'p3d-pill p3d-vid-btn',
+            hidden: true,
+            title: 'Save this line as a vertical video to post',
+            html: `${svgMarkup('film')}<span>Save video</span>`,
+            onclick: () => this.saveVideo(),
+          });
+          this.tools.prepend(this.vidBtn);
+          videoSupport().then((can) => { this.canFilm = Boolean(can); if (!this.disposed) this.syncLineBtns(); });
+        }
         this.camBtn = el('button', {
           class: 'p3d-pill p3d-cam-btn',
           hidden: true,
@@ -2984,7 +3116,7 @@ export class Preview3D {
         this.tools.prepend(this.editBtn);
       }
       this.tools.prepend(this.playBtn);
-      for (const b of [this.playBtn, this.clipBtn]) if (b) b.hidden = !this.line;
+      this.syncLineBtns();
     }
     // Explore leads the small view's tool row (on a phone that row scrolls sideways; it was off-screen at the end)
     const openBtn = this.tools.querySelector('.p3d-open');
@@ -3028,6 +3160,7 @@ export class Preview3D {
     }
     this.wrap.classList.toggle('full', on);
     document.body.classList.toggle('p3d-full', on);
+    if (!on) this.vidPanel?.close();
     if (!on && this.editor) this.stopEdit();
     if (!on && this.play) this.stopLine();
     if (!on && this.movingPad) this.toggleMovePad(false);
@@ -3063,6 +3196,7 @@ export class Preview3D {
     const tick = (t) => {
       if (this.disposed) return;
       this.shimmerRaf = requestAnimationFrame(tick);
+      if (this.vid) return;
       this.waterU.uTime.value = t / 1000;       // the Watch line loop renders by itself and picks this up
       if (this.play || document.hidden || this.onScreen === false || activePreview !== this) return;
       if (t - (this.lastShimmer || 0) < 50) return;
@@ -3075,6 +3209,7 @@ export class Preview3D {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.vidPanel?.close();
     this.lineSigTask?.cancel();
     this.lineSigTask = this.lineSigPendingKey = this.lineSig = null;
     this.lineSigCache?.clear();
