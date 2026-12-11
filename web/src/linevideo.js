@@ -94,6 +94,8 @@ async function recorderWriter(mime, width, height, signal) {
         await onScreen();      // paused because the page went away: the rest of this frame once it's back
         signal.throwIfAborted();
         if (on >= due) break;
+        ctx.drawImage(canvas, 0, 0);      // drawn again, or the stream may not send this frame after the pause
+        settle(ctx);
         run();
       }
       halt();
