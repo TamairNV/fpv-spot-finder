@@ -263,12 +263,19 @@ export function saveLineVideo(view, { onClose }) {
       const [width, height] = SIZES[0];
       ways.push({ width, height, open: () => recorderWriter(can.mime, width, height, signal) });
     }
-    navigator.wakeLock?.request('screen').then((l) => { if (closed) l.release(); else lock = l; }).catch(() => {});
+    // The screen stays on while filming. The browser lets go of that when the page is hidden: asked again on return.
+    let filming = true;
+    const keepAwake = () => navigator.wakeLock?.request('screen').then((l) => {
+      if (closed || !filming) return l.release();
+      lock?.release().catch(() => {});
+      lock = l;
+    }).catch(() => {});
+    keepAwake();
     await view.satReady(8000);
     let blob = null, problem = new Error('no way to record here'), away = false;
     // Phones take the encoder (or the graphics) back from a page that's behind another app: that's a reason
     // to start that way again once, not to drop to the slower recorder
-    const onAway = () => { if (document.hidden) away = true; };
+    const onAway = () => { if (document.hidden) away = true; else keepAwake(); };
     document.addEventListener('visibilitychange', onAway);
     try {
       for (let k = 0; k < ways.length; k++) {
@@ -300,6 +307,7 @@ export function saveLineVideo(view, { onClose }) {
         }
       }
     } finally {
+      filming = false;
       document.removeEventListener('visibilitychange', onAway);
     }
     lock?.release().catch(() => {});
