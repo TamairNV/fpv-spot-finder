@@ -3080,7 +3080,7 @@ function aboutHtml() {
   <p>Spots are suggestions to go and check. Each one says how it sits with the rules: the 800 g 5" flies Open <b>A3</b>
   (150 m from houses, businesses, schools and parks; 50 m from buildings and busy roads), so parks show up but are marked
   <b>sub-250 g only</b> unless they're A3-clear; the 85 mm flies <b>A1</b>. Airport and prison flight restriction zones and
-  MOD land are left out. Land-owner rules (National Trust, English Heritage, Forestry England, Woodland Trust, nature reserves) show as warnings.
+  MOD land are left out. Land-owner rules (National Trust, English Heritage, Forestry England, Woodland Trust, nature reserves) show as warnings, and so do parks and beaches in North Tyneside, where the council bans drones on its land, and County Durham, where you need its licence. Other councils may have rules we don't know about.
   Use <b>Can I fly here?</b>, right-click or long-press the map to check any point.</p>
   <h3>Be real about it</h3>
   <ul>
@@ -3092,7 +3092,7 @@ function aboutHtml() {
   <h3>Your ratings</h3>
   <p>Kept in this browser only. <a href="#" data-export>${SANDBOXED ? 'Copy them' : 'Download them'}</a> to keep or feed back into the pipeline, or
   load a file: <input type="file" accept="application/json" data-import /></p>
-  <p class="muted">Data: OpenStreetMap contributors (ODbL), Overture Maps, Meta/WRI canopy height, Environment Agency LiDAR (OGL),
+  <p class="muted">Data: OpenStreetMap contributors (ODbL), Overture Maps, Meta/WRI canopy height, Environment Agency LiDAR (OGL), ONS council boundaries (OGL, contains OS data © Crown copyright),
   NATS UAS restriction zones, Open-Meteo. Base map © OpenFreeMap, OpenMapTiles. Built ${esc(state.meta.generated_at || '')}.</p>`;
 }
 
