@@ -2947,9 +2947,12 @@ export class Preview3D {
       v.tubeGeo = this.tube.geometry;
       this.tube.geometry = new THREE.TubeGeometry(g.path, g.tubularSegments, g.radius / 2, g.radialSegments, g.closed);
     }
-    // midday of the chosen date: a winter afternoon came out as dusk, and videos are for posting
+    // lit like a summer midday: a winter afternoon came out as dusk (and December noon still grey), and videos are for posting
     v.time = this.time;
-    if (this.center && this.date) this.setTime(SunCalc.getTimes(this.date, this.center[1], this.center[0]).solarNoon);
+    if (this.center) {
+      const june = new Date((this.date || new Date()).getFullYear(), 5, 21, 12);
+      this.setTime(SunCalc.getTimes(june, this.center[1], this.center[0]).solarNoon);
+    }
     if (v.planner) this.planner.group.visible = false;
     // without antialiasing (phones, sharp screens) draw bigger and let the copy to w x h smooth the edges
     r.setPixelRatio(r.getContext().getContextAttributes()?.antialias ? 1 : 1.5);
