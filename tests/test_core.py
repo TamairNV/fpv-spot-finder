@@ -357,6 +357,40 @@ def test_a_country_park_is_recreation_whatever_its_tag():
     assert list(legal.classify_areas(areas)["recreational"]) == [True, True, False, False, False]
 
 
+def test_council_land_flags_follow_the_council_and_the_owner():
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    here = lambda x, y: box(x, y, x + 10, y + 10)
+    longsands, durham_city, newcastle = (436900, 570100), (427500, 542500), (424000, 566000)
+    rows = [
+        ({"natural": "beach", "name": "Longsands"}, longsands, legal.FLAG_COUNCIL_BAN),
+        ({"leisure": "park"}, (430000, 569500), legal.FLAG_COUNCIL_BAN),
+        ({"leisure": "park", "operator": "North Tyneside Council"}, (430000, 569500), legal.FLAG_COUNCIL_BAN),
+        ({"leisure": "nature_reserve", "operator": "Natural History Society of Northumbria."}, (430000, 569500), 0),
+        ({"leisure": "park", "access": "private"}, (430000, 569500), 0),
+        ({"leisure": "pitch"}, (430000, 569500), 0),  # a club's or a school's as often as the council's
+        ({"leisure": "park", "owner": "National Trust"}, durham_city, 0),  # has its own warning
+        ({"landuse": "recreation_ground"}, durham_city, legal.FLAG_COUNCIL_LICENCE),
+        ({"leisure": "park"}, newcastle, 0),  # no written policy found: say nothing
+    ]
+    for tags, xy, want in rows:
+        areas = gpd.GeoDataFrame({"tags": [tags], "osm_id": ["w1"]}, geometry=[here(*xy)], crs="EPSG:27700")
+        shape_, transform = (4, 4), legal.from_origin(xy[0] - 5, xy[1] + 15, 5, 5)
+        got = legal.council_flags(areas, shape_, transform)
+        assert int(np.bitwise_or.reduce(got.ravel())) == want, tags
+        assert got.dtype == np.uint16
+
+
+def test_every_flag_fits_the_lookup_image():
+    assert sum(legal.FLAG_TEXT) < 1 << 16  # R and G of legal_lookup.png
+
+
+def test_council_land_counts_as_needing_permission():
+    flags = np.full((9, 9), legal.FLAG_COUNCIL_BAN, "float32")
+    assert scoring.permission(flags, 2)[4, 4] == 1.0
+
+
 def test_permission_by_share_of_the_spot():
     flags = np.zeros((9, 9), "float32")
     flags[4, 4] = legal.FLAG_NATIONAL_TRUST  # one monument cell in the middle

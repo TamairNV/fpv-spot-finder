@@ -19,6 +19,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
@@ -26,6 +27,7 @@ import pandas as pd
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
 from scipy import ndimage
+from shapely.geometry import box
 
 from .config import BNG, Region
 try:
@@ -83,6 +85,8 @@ FLAG_CROWDS = 1024
 FLAG_QUARRY = 2048
 FLAG_COMMON = 4096
 FLAG_ENGLISH_HERITAGE = 8192
+FLAG_COUNCIL_BAN = 16384
+FLAG_COUNCIL_LICENCE = 32768  # the last bit: legal_lookup.png keeps the flags in two bytes
 
 FLAG_TEXT = {
     FLAG_NATIONAL_TRUST: "National Trust land: they ban drone take-off without a permit",
@@ -99,7 +103,15 @@ FLAG_TEXT = {
     FLAG_QUARRY: "Quarry: private site with workers and vehicles; needs the operator's OK",
     FLAG_COMMON: "Common land / town moor: public open space, so it counts as a recreational area for A3",
     FLAG_ENGLISH_HERITAGE: "English Heritage site: no taking off or landing there, and they ask you not to fly over it",
+    FLAG_COUNCIL_BAN: "North Tyneside open space: the council bans drones on its land, and that's most parks and beaches here",
+    FLAG_COUNCIL_LICENCE: "County Durham open space: if it's council land, you need a drone licence from the council first",
 }
+
+# Public open space that is usually the council's. The map hardly ever records the owner, hence "most" and "if" above.
+COUNCIL_LEISURE = {"park", "common", "recreation_ground", "nature_reserve", "dog_park"}
+COUNCIL_RULE_FLAG = {"ban": FLAG_COUNCIL_BAN, "licence": FLAG_COUNCIL_LICENCE}
+# Only councils with a written policy we've read. Add one = a feature with rule, source and date checked.
+COUNCIL_RULES = Path(__file__).with_name("council_rules.geojson")
 
 NOFLY_FRZ = 1
 NOFLY_PROHIBITED = 2
@@ -247,6 +259,36 @@ def classify_areas(areas: gpd.GeoDataFrame) -> pd.DataFrame:
     }, index=areas.index)
 
 
+def council_open_space(areas: gpd.GeoDataFrame) -> pd.Series:
+    """Public open space that isn't known to belong to someone else."""
+    cls = classify_areas(areas)
+    other_owner = cls.national_trust | cls.english_heritage | cls.forestry | cls.woodland_trust | cls.military | cls.golf
+
+    def public(d: dict) -> bool:
+        if d.get("access") in {"private", "no", "customers"}:
+            return False
+        if any(d.get(k) and "council" not in str(d[k]).lower() for k in ("operator", "owner")):
+            return False
+        return (d.get("leisure") in COUNCIL_LEISURE or d.get("landuse") in RECREATION_LANDUSE
+                or d.get("natural") == "beach" or osm.is_country_park(d))
+
+    return areas["tags"].map(public).astype(bool) & ~other_owner
+
+
+def council_flags(areas: gpd.GeoDataFrame, shape_, transform) -> np.ndarray:
+    """Flag bits for open space in councils with a written drone policy (council_rules.geojson)."""
+    out = np.zeros(shape_, dtype="uint16")
+    west, north = transform.c, transform.f
+    here = box(west, north + transform.e * shape_[0], west + transform.a * shape_[1], north)
+    space = areas[council_open_space(areas)]
+    for _, rule in gpd.read_file(COUNCIL_RULES).set_crs(BNG, allow_override=True).iterrows():
+        edge = rule.geometry.intersection(here)
+        if edge.is_empty or space.empty:
+            continue
+        out[burn(space.geometry.intersection(edge), shape_, transform).astype(bool)] |= COUNCIL_RULE_FLAG[rule["rule"]]
+    return out
+
+
 def build_legal(region: Region) -> LegalGrids:
     shape_, transform = grid(region, SEAM_PAD_M)  # cropped back at the end
     o = osm.extract(region)
@@ -297,6 +339,7 @@ def build_legal(region: Region) -> LegalGrids:
         (FLAG_ENGLISH_HERITAGE, "english_heritage"),
     ]:
         flags[burn(areas[cls[col]].geometry, shape_, transform).astype(bool)] |= bit
+    flags |= council_flags(areas, shape_, transform)
     pedestrian = lu[lu["subtype"] == "pedestrian"]
     flags[burn(pedestrian.geometry, shape_, transform).astype(bool)] |= FLAG_CROWDS
 

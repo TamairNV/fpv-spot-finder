@@ -82,7 +82,8 @@ def permission(flags, r):
     from . import legal
 
     bits = (legal.FLAG_NATIONAL_TRUST | legal.FLAG_ENGLISH_HERITAGE | legal.FLAG_FORESTRY | legal.FLAG_WOODLAND_TRUST
-            | legal.FLAG_NATURE_RESERVE | legal.FLAG_CEMETERY | legal.FLAG_GOLF | legal.FLAG_QUARRY)
+            | legal.FLAG_NATURE_RESERVE | legal.FLAG_CEMETERY | legal.FLAG_GOLF | legal.FLAG_QUARRY
+            | legal.FLAG_COUNCIL_BAN | legal.FLAG_COUNCIL_LICENCE)
     return np.clip(2 * win_mean(((flags.astype("int64") & bits) > 0).astype("float64"), r), 0, 1)
 
 
