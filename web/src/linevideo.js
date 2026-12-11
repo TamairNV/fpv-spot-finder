@@ -51,8 +51,10 @@ async function mp4Writer(config, signal) {
 }
 
 // MediaRecorder stamps frames by the wall clock, so it only runs for 1/30 s per frame and is paused while the
-// next one is drawn. `clock` keeps the sum right: a wait that ran long is taken off the next one. Reading one
+// next one is drawn. `on` keeps the sum right: a wait that ran long is taken off the next one. Reading one
 // pixel back makes the graphics chip finish, so its work is done in the pause and the frame is there in time.
+// Behind another app the timers stop or slow to one a second: the recorder is paused at once then, or that
+// frame would last as long as the page was away.
 const settle = (ctx) => ctx.getImageData(0, 0, 1, 1);
 
 async function recorderWriter(mime, width, height, signal) {
@@ -61,23 +63,40 @@ async function recorderWriter(mime, width, height, signal) {
   const stream = shown.captureStream();
   const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrateFor(width, height) });
   const parts = [];
-  let failed = null, clock = 0;
+  let failed = null, on = 0, since = 0;      // ms recorded so far; when it last started running
   const stopped = new Promise((r) => { rec.onstop = r; });
   rec.ondataavailable = (e) => { if (e.data?.size) parts.push(e.data); };
   rec.onerror = (e) => { failed ||= e.error || new Error('recorder error'); };
+  const run = () => {
+    since = performance.now();
+    if (rec.state === 'inactive') rec.start();
+    else rec.resume();
+  };
+  const halt = () => {
+    if (rec.state !== 'recording') return;
+    rec.pause();
+    on += performance.now() - since;
+  };
+  const onHide = () => { if (document.hidden) halt(); };
+  document.addEventListener('visibilitychange', onHide);
   return {
     async add(canvas, i) {
       if (failed) throw failed;
       settle(canvas.getContext('2d'));
-      const t0 = performance.now();
-      if (i) rec.resume();
-      else rec.start();
       ctx.drawImage(canvas, 0, 0);
       settle(ctx);
-      await wait(Math.max(4, (i + 1) * FRAME_MS - clock));
-      if (failed || rec.state === 'inactive') throw failed || new Error('recorder stopped');
-      rec.pause();
-      clock += performance.now() - t0;
+      const due = (i + 1) * FRAME_MS;
+      run();
+      for (;;) {
+        await wait(Math.max(4, due - on - (performance.now() - since)));
+        if (failed || rec.state === 'inactive') throw failed || new Error('recorder stopped');
+        if (rec.state === 'recording') break;
+        await onScreen();      // paused because the page went away: the rest of this frame once it's back
+        signal.throwIfAborted();
+        if (on >= due) break;
+        run();
+      }
+      halt();
     },
     async finish() {
       rec.stop();
@@ -86,6 +105,7 @@ async function recorderWriter(mime, width, height, signal) {
       return new Blob(parts, { type: mime.split(';')[0] });
     },
     close() {
+      document.removeEventListener('visibilitychange', onHide);
       if (rec.state !== 'inactive') rec.stop();
       stream.getTracks().forEach((t) => t.stop());
       shown.width = shown.height = 0;
