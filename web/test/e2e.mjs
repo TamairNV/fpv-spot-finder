@@ -247,12 +247,15 @@ try {
   // ------------------------------------------------------------ 4. Search, Filters, Sort, Profile Switch
   console.log('4. Testing Search, Filters, Sort & Profile Switch...');
   const totalCountBefore = await page.locator('#list-count').textContent();
+  // Wait for the count itself: the list filters after a short pause, and software WebGL can hold that up.
+  const countSettles = (want, same) => page.waitForFunction(([w, eq]) =>
+    (document.querySelector('#list-count').textContent === w) === eq, [want, same], { timeout: 5000 }).catch(() => {});
   await page.fill('#search', 'park');
-  await page.waitForTimeout(250);
+  await countSettles(totalCountBefore, false);
   const filteredCount = await page.locator('#list-count').textContent();
   assert.notEqual(filteredCount, totalCountBefore, 'Search for "park" should narrow spot count');
   await page.click('#search-clear');
-  await page.waitForTimeout(250);
+  await countSettles(totalCountBefore, true);
   assert.equal(await page.locator('#list-count').textContent(), totalCountBefore, 'Clearing search should restore count');
 
   // Filter chip toggle (A3 clear)
