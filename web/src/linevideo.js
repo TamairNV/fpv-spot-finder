@@ -265,28 +265,42 @@ export function saveLineVideo(view, { onClose }) {
     }
     navigator.wakeLock?.request('screen').then((l) => { if (closed) l.release(); else lock = l; }).catch(() => {});
     await view.satReady(8000);
-    let blob = null, problem = new Error('no way to record here');
-    for (const way of ways) {
-      let t0 = 0;
-      try {
-        blob = await film(view, {
-          ...way, plan, text, canvas, signal,
-          onFrame: (n) => {
-            bar.value = n / plan.frames;
-            if (n === 1) {
-              t0 = performance.now();
-              say.textContent = 'Keep this page open until it’s done.';
-            }
-            const pct = `${Math.floor((100 * n) / plan.frames)}%`;
-            const s = ((performance.now() - t0) / 1000 / Math.max(1, n - 1)) * (plan.frames - n);
-            left.textContent = n > 15 && s >= 1 ? `${pct} · about ${s >= 90 ? `${Math.round(s / 60)} min` : `${Math.ceil(s)} s`} left` : pct;
-          },
-        });
-        break;
-      } catch (e) {
-        if (signal.aborted || view.disposed) return;
-        problem = e;      // an encoder can say yes and then fail: try the other way
+    let blob = null, problem = new Error('no way to record here'), away = false;
+    // Phones take the encoder (or the graphics) back from a page that's behind another app: that's a reason
+    // to start that way again once, not to drop to the slower recorder
+    const onAway = () => { if (document.hidden) away = true; };
+    document.addEventListener('visibilitychange', onAway);
+    try {
+      for (let k = 0; k < ways.length; k++) {
+        const way = ways[k];
+        let t0 = 0;
+        away = false;
+        try {
+          blob = await film(view, {
+            ...way, plan, text, canvas, signal,
+            onFrame: (n) => {
+              bar.value = n / plan.frames;
+              if (n === 1) {
+                t0 = performance.now();
+                say.textContent = 'Keep this page open until it’s done.';
+              }
+              const pct = `${Math.floor((100 * n) / plan.frames)}%`;
+              const s = ((performance.now() - t0) / 1000 / Math.max(1, n - 1)) * (plan.frames - n);
+              left.textContent = n > 15 && s >= 1 ? `${pct} · about ${s >= 90 ? `${Math.round(s / 60)} min` : `${Math.ceil(s)} s`} left` : pct;
+            },
+          });
+          break;
+        } catch (e) {
+          if (signal.aborted || view.disposed) return;
+          problem = e;      // an encoder can say yes and then fail: try the other way
+          if (away && !way.again) {
+            way.again = true;
+            k--;
+          }
+        }
       }
+    } finally {
+      document.removeEventListener('visibilitychange', onAway);
     }
     lock?.release().catch(() => {});
     lock = null;
