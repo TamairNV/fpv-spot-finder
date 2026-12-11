@@ -2941,6 +2941,15 @@ export class Preview3D {
     this.colourLine();
     v.tubeOpacity = this.tube.material.opacity;
     this.tube.material.opacity = 0.45;      // the quad flies inside it: in a tall frame the solid line hides it
+    const g = this.tube.geometry.parameters;  // and half as wide: from the chase camera it filled the lower half
+    if (g?.path) {
+      v.tube = this.tube;
+      v.tubeGeo = this.tube.geometry;
+      this.tube.geometry = new THREE.TubeGeometry(g.path, g.tubularSegments, g.radius / 2, g.radialSegments, g.closed);
+    }
+    // midday of the chosen date: a winter afternoon came out as dusk, and videos are for posting
+    v.time = this.time;
+    if (this.center && this.date) this.setTime(SunCalc.getTimes(this.date, this.center[1], this.center[0]).solarNoon);
     if (v.planner) this.planner.group.visible = false;
     // without antialiasing (phones, sharp screens) draw bigger and let the copy to w x h smooth the edges
     r.setPixelRatio(r.getContext().getContextAttributes()?.antialias ? 1 : 1.5);
@@ -2967,6 +2976,11 @@ export class Preview3D {
     const { camera: c, play: p } = this;
     if (v.planner && this.planner?.group) this.planner.group.visible = true;
     if (this.tube) this.tube.material.opacity = v.tubeOpacity;
+    if (v.tubeGeo && this.tube === v.tube) {  // the line wasn't rebuilt while filming
+      this.tube.geometry.dispose();
+      this.tube.geometry = v.tubeGeo;
+    } else if (v.tubeGeo) v.tubeGeo.dispose();
+    if (v.time) this.setTime(v.time);
     this.resetOccluders();
     if (v.play && p) {
       p.t = v.play.t;
