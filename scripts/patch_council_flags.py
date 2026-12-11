@@ -41,7 +41,7 @@ def main(name: str, web: Path) -> None:
     assert extra.shape == old.shape, (extra.shape, old.shape)
     new = old | extra
     assert (new[..., 2] == old[..., 2]).all() and (new[..., 0] == old[..., 0]).all()
-    Image.fromarray(new, "RGB").save(out / "legal_lookup.png", optimize=True)
+    export.save_lookup(new, out / "legal_lookup.png")
 
     from spotfinder.context import K
 

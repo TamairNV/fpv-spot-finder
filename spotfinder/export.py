@@ -165,6 +165,18 @@ def save_legal_grids(region: Region, g: legal.LegalGrids) -> None:
     (region.out_dir / "zones.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
 
 
+def save_lookup(lookup: np.ndarray, path: Path) -> None:
+    # Exact palette when the codes fit in 256 colours (they nearly always do): ~30% smaller, same pixels.
+    packed = lookup.astype("uint32") @ np.array([1 << 16, 1 << 8, 1], dtype="uint32")
+    colours, inv = np.unique(packed, return_inverse=True)
+    if len(colours) <= 256:
+        im = Image.fromarray(inv.reshape(lookup.shape[:2]).astype("uint8"), "P")
+        im.putpalette(np.stack([colours >> 16, (colours >> 8) & 0xFF, colours & 0xFF], axis=-1).ravel().tolist())
+    else:
+        im = Image.fromarray(lookup, "RGB")
+    im.save(path, optimize=True)
+
+
 def write_legal_layers(region: Region) -> list:
     """Legal lookup image (R,G = flag bits, B = code) and display overlays, on the Mercator grid."""
     from rasterio.enums import Resampling
@@ -174,15 +186,7 @@ def write_legal_layers(region: Region) -> list:
         code20, flags20 = z["code"], z["flags"]
     lookup = np.stack([flags20 & 0xFF, flags20 >> 8, code20], axis=-1).astype("uint8")
     lookup, corners = to_mercator(region, lookup, LEGAL_RES, LEGAL_RES, Resampling.nearest)
-    # Exact palette when the codes fit in 256 colours (they nearly always do): ~30% smaller, same pixels.
-    packed = lookup.astype("uint32") @ np.array([1 << 16, 1 << 8, 1], dtype="uint32")
-    colours, inv = np.unique(packed, return_inverse=True)
-    if len(colours) <= 256:
-        im = Image.fromarray(inv.reshape(lookup.shape[:2]).astype("uint8"), "P")
-        im.putpalette(np.stack([colours >> 16, (colours >> 8) & 0xFF, colours & 0xFF], axis=-1).ravel().tolist())
-    else:
-        im = Image.fromarray(lookup, "RGB")
-    im.save(out / "legal_lookup.png", optimize=True)
+    save_lookup(lookup, out / "legal_lookup.png")
     code = lookup[..., 2]
 
     def overlay(nogo_a3: bool) -> np.ndarray:
