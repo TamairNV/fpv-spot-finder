@@ -59,7 +59,7 @@ try {
   console.log('1. Testing Boot & Onboarding...');
   await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle', timeout: 30000 });
   const title = await page.title();
-  assert.match(title, /FPV Spot Finder/, `Expected <title> to contain "FPV Spot Finder", got: ${title}`);
+  assert.match(title, /^Spotter: /, `Expected <title> to start with "Spotter:", got: ${title}`);
 
   await page.waitForSelector('.onboard-card .sp-gates-art', { timeout: 10000 });
   const obCards = await page.locator('.ob-drone').count();
@@ -542,7 +542,26 @@ try {
   const healthJson = await health.json();
   assert.equal(healthJson.ok, true);
 
-  for (const path of ['/welcome/', '/privacy/', '/terms/']) {
+  // Search engines: real 404s, moved addresses, one canonical page each, and every sitemap entry answers
+  const raw = (path) => page.request.get(`${BASE_URL}${path}`, { maxRedirects: 0 });
+  const gone = await raw('/no-such-page');
+  assert.equal(gone.status(), 404, 'an unknown address should be a 404');
+  assert.match(await gone.text(), /That page isn't here/);
+  const moved = await raw('/spots/gtq46/');
+  assert.equal(moved.status(), 301);
+  assert.match(moved.headers().location, /\/spots\/london\/$/);
+  assert.match((await raw('/manifest.webmanifest')).headers()['content-type'], /manifest\+json/);
+  const locs = [...(await (await raw('/sitemap.xml')).text()).matchAll(/<loc>https:\/\/[^/]+([^<]*)<\/loc><lastmod>/g)].map((m) => m[1]);
+  assert.ok(locs.length > 150, `sitemap has only ${locs.length} pages`);
+  for (const path of locs) {
+    const res = await raw(path);
+    assert.equal(res.status(), 200, `sitemap: ${path} should return 200`);
+    const body = await res.text();
+    assert.ok(body.includes(`<link rel="canonical" href="https://spotter.tamairnv.co.uk${path}"`), `${path} should be its own canonical`);
+    assert.ok(!/<meta name="robots" content="noindex"/.test(body), `${path} is in the sitemap but noindex`);
+  }
+
+  for (const path of ['/welcome/', '/privacy/', '/terms/', '/spots/', '/spots/newcastle/', '/spots/newcastle/jesmond-dene/', '/guides/where-to-fly-fpv-uk/']) {
     const res = await page.goto(`${BASE_URL}${path}`, { waitUntil: 'networkidle' });
     assert.equal(res.status(), 200, `${path} should return 200`);
   }

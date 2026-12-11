@@ -3,25 +3,31 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Spotter — FPV Spot Finder UK</title>
-  <meta name="description" content="Find real UK FPV drone spots across 123 England regions using 1m LiDAR, fly-through gaps, standing bandos, CAA A3/A1 checks and 3D previews." />
+  <title>Spotter: FPV drone spots on a free UK map</title>
+  <meta name="description" content="Find places to fly an FPV drone in England on a free map: gaps, trees, viaducts and bandos measured by LiDAR, CAA rules checked, every spot in 3D." />
   <link rel="canonical" href="https://spotter.tamairnv.co.uk/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Spotter — FPV Spot Finder" />
-  <meta property="og:title" content="Spotter — FPV Spot Finder UK" />
-  <meta property="og:description" content="Find real UK FPV drone spots across 123 England regions using 1m LiDAR, fly-through gaps, standing bandos, CAA A3/A1 checks and 3D previews." />
+  <meta property="og:title" content="Spotter: FPV drone spots on a free UK map" />
+  <meta property="og:description" content="Find places to fly an FPV drone in England on a free map: gaps, trees, viaducts and bandos measured by LiDAR, CAA rules checked, every spot in 3D." />
   <meta property="og:url" content="https://spotter.tamairnv.co.uk/" />
   <meta property="og:image" content="https://spotter.tamairnv.co.uk/og-image.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="Spotter UK 1m LiDAR Map and 3D Line Previews" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Spotter — FPV Spot Finder UK" />
-  <meta name="twitter:description" content="Find real UK FPV drone spots across 123 England regions using 1m LiDAR, fly-through gaps, standing bandos, CAA A3/A1 checks and 3D previews." />
+  <meta name="twitter:title" content="Spotter: FPV drone spots on a free UK map" />
+  <meta name="twitter:description" content="Find places to fly an FPV drone in England on a free map: gaps, trees, viaducts and bandos measured by LiDAR, CAA rules checked, every spot in 3D." />
   <meta name="twitter:image" content="https://spotter.tamairnv.co.uk/og-image.png" />
   <meta name="theme-color" content="#201d1a" />
   <script type="application/ld+json">
-  {
+  [{
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "name": "Spotter",
+    "alternateName": ["Spotter FPV", "FPV Spot Finder UK"],
+    "url": "https://spotter.tamairnv.co.uk/"
+  }, {
     "@context": "https://schema.org",
     "@type": "WebApplication",
     "name": "Spotter — FPV Spot Finder UK",
@@ -38,7 +44,7 @@
       "price": "0",
       "priceCurrency": "GBP"
     }
-  }
+  }]
   </script>
   <script>
     try {
@@ -74,6 +80,7 @@
       } catch (e) { /* the app fetches them itself */ }
     })();
   </script>
+  <link rel="preload" href="./fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./logos/spotter-app-icon.svg" />
@@ -82,7 +89,7 @@
   <div id="app">
     <!-- Top Bar -->
     <header id="topbar" class="ms-top" aria-label="Spotter controls">
-      <h1 class="sr-only">Spotter — FPV Spot Finder UK</h1>
+      <h1 class="sr-only">Spotter: FPV drone spots in the UK</h1>
       <div class="ms-top-left">
         <div class="ms-brand">
           <svg class="ms-mark" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
@@ -194,6 +201,17 @@
           <ol id="spot-list"></ol>
           <div id="list-empty" class="empty" hidden></div>
           <div id="list-foot"></div>
+          <nav class="more-areas" aria-label="More from Spotter">
+            <p>Spotter scans aerial laser heights for every 50 m square of England and ranks what's fun to fly: gaps, tall trees, viaducts, banks, beaches and bandos. It checks each spot against the CAA's distance rules and flight restriction zones, and shows it in 3D.</p>
+            <a href="./guides/where-to-fly-fpv-uk/">Where you can fly in the UK</a>
+            <a href="./spots/newcastle/">Newcastle</a>
+            <a href="./spots/london/">London</a>
+            <a href="./spots/manchester/">Manchester</a>
+            <a href="./spots/birmingham/">Birmingham</a>
+            <a href="./spots/leeds/">Leeds</a>
+            <a href="./spots/bristol/">Bristol</a>
+            <a href="./spots/">All areas</a>
+          </nav>
         </div>
       </section>
 
@@ -223,7 +241,33 @@
       </div>
     </div>
 
-    <div id="onboard" class="onboard-backdrop" hidden></div>
+    <!-- The welcome card, here so a first visit sees it before the app has loaded. showOnboard() in main.js keeps
+         the picture and text and swaps the controls for working ones (same markup: change both). -->
+    <div id="onboard" class="onboard-backdrop" hidden><div class="onboard-card sp-osd" inert><div class="ob-art-wrap"><svg class="sp-gates-art" viewBox="0 0 480 288" aria-hidden="true" focusable="false">
+                <rect class="rg-sig" x="16" y="16" width="216" height="232" rx="12"></rect>
+                <path class="rg-osd" d="M4 20 V4 H20 M228 4 H244 V20 M244 244 V260 H228 M20 260 H4 V244"></path>
+                <path class="rg-gate" stroke-width="7" d="M40 248 V96 A16 16 0 0 1 56 80 H192 A16 16 0 0 1 208 96 V248"></path>
+                <path class="rg-gate" stroke-width="5" d="M70 196 V100 A11 11 0 0 1 81 89 H167 A11 11 0 0 1 178 100 V196"></path>
+                <path class="rg-gate" stroke-width="3.5" d="M91 160 V103 A7 7 0 0 1 98 96 H150 A7 7 0 0 1 157 103 V160"></path>
+                <path class="rg-gate" stroke-width="2.5" d="M105 136 V105 A4 4 0 0 1 109 101 H139 A4 4 0 0 1 143 105 V136"></path>
+                <path class="rg-gate" stroke-width="2" d="M114 120 V106 A2 2 0 0 1 116 104 H132 A2 2 0 0 1 134 106 V120"></path>
+                <path class="rg-path" d="M28 236 C70 214 150 210 138 168 C130 140 118 132 124 112"></path>
+                <rect class="rg-pop" x="264" y="16" width="136" height="112" rx="12"></rect>
+                <rect class="rg-ink" x="264" y="144" width="136" height="104" rx="12"></rect>
+                <rect class="rg-clr" x="416" y="120" width="48" height="48" rx="12"></rect>
+                <rect class="rg-stop" x="416" y="184" width="48" height="64" rx="12"></rect>
+                <rect class="rg-h2" x="416" y="16" width="18" height="18" rx="3"></rect>
+                <rect class="rg-h1" x="438" y="16" width="18" height="18" rx="3"></rect>
+                <rect class="rg-h1" x="416" y="38" width="18" height="18" rx="3"></rect>
+                <rect class="rg-h2" x="438" y="38" width="18" height="18" rx="3"></rect>
+                <rect class="rg-h1" x="460" y="38" width="18" height="18" rx="3"></rect>
+                <rect class="rg-h2" x="438" y="60" width="18" height="18" rx="3"></rect>
+                </svg></div><h2>Find somewhere fun to fly, and know it’s allowed.</h2><p class="ob-sub">1 m EA LiDAR across 123 England regions: fly-through gaps, standing bandos, A3/A1 checks and 3D line previews.</p><div class="ob-label">1. Pick your quad</div><div class="ob-drones"><button type="button" class="ob-drone on"><span class="ob-dico" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l4 4m6 0l4-4M5 19l4-4m6 0l4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path><circle cx="5" cy="5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><circle cx="19" cy="5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><circle cx="5" cy="19" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><circle cx="19" cy="19" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><rect x="9.5" y="9" width="5" height="6" rx="1.5" fill="currentColor"></rect></svg></span><b>5" freestyle</b><span>Open A3 · Gaps &amp; trees</span></button><button type="button" class="ob-drone"><span class="ob-dico" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l4 4m6 0l4-4M5 19l4-4m6 0l4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path><circle cx="5" cy="5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><circle cx="19" cy="5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><circle cx="5" cy="19" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><circle cx="19" cy="19" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><rect x="9.5" y="9" width="5" height="6" rx="1.5" fill="currentColor"></rect></svg></span><b>5" cinematic</b><span>Open A3 · Landmarks &amp; coast</span></button><button type="button" class="ob-drone"><span class="ob-dico" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l4 4m6 0l4-4M5 19l4-4m6 0l4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path><circle cx="5" cy="5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><circle cx="19" cy="5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><circle cx="5" cy="19" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><circle cx="19" cy="19" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><rect x="9.5" y="9" width="5" height="6" rx="1.5" fill="currentColor"></rect></svg></span><b>85 mm cinematic</b><span>Open A1 · Sub-250 g</span></button></div><div class="ob-label">2. Where do you fly?</div><button type="button" class="sp-btn sp-btn-primary ob-cta"><span class="ob-ico" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8.9 3A9 9 0 0 0 13 3.1V1h-2v2.1A9 9 0 0 0 3.1 11H1v2h2.1A9 9 0 0 0 11 20.9V23h2v-2.1A9 9 0 0 0 20.9 13H23v-2h-2.1ZM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"></path></svg></span><span>Use my location</span></button><form class="ob-form"><input class="ob-input" placeholder="UK postcode or town (e.g. M1 1AE, Bristol)" autocomplete="off"><button type="submit" class="sp-btn sp-btn-sm">Go</button></form><div class="ob-err" hidden=""></div><button type="button" class="ob-skip">Or explore Newcastle demo →</button></div></div>
+    <script>
+      try {
+        if (!JSON.parse(localStorage.getItem('fpvspots:onboarded')) && !/[?&](region|q)=./.test(location.search) && location.hash.length <= 1) document.getElementById('onboard').hidden = false;
+      } catch (e) {}
+    </script>
 
     <!-- phones: the main places, at your thumb -->
     <nav id="tabbar" aria-label="Main">
@@ -245,20 +289,6 @@
       <div id="about-body"></div>
     </dialog>
 
-    <section class="sr-only" aria-label="About Spotter — FPV Spot Finder UK">
-      <h2>Discover UK FPV Drone Spots Across 123 England Regions</h2>
-      <p>Spotter (FPV Spot Finder) measures every 50 metre square across 123 England regions from 1 m Environment Agency LiDAR surface heights and OpenStreetMap features to discover real drone flying spots without guesswork or spot-burning.</p>
-      <p>Each map scores fly-through tree and building gaps, lone orbit trees, viaduct arches, coastal cliffs, parks, and LiDAR-verified standing bandos for 5 inch freestyle quads, 5 inch cinema rigs, and sub-250 g 85 mm cinewhoops. Instant CAA Open A3 and A1 checks flag NATS flight restriction zones, residential buffers, and landowner notices, while 3D terrain previews with live satellite draping and golden-hour lighting show each line as a flythrough, and a signal planner shows where your goggles keep video from where you stand, before you drive out.</p>
-      <nav aria-label="Regional FPV spot directories">
-        <a href="./spots/">Browse all 123 England FPV regions</a>
-        <a href="./spots/newcastle/">Newcastle upon Tyne FPV spots</a>
-        <a href="./spots/manchester/">Manchester FPV spots</a>
-        <a href="./spots/london/">London FPV spots</a>
-        <a href="./spots/bristol/">Bristol FPV spots</a>
-        <a href="./spots/birmingham/">Birmingham FPV spots</a>
-        <a href="./spots/leeds/">Leeds FPV spots</a>
-      </nav>
-    </section>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>

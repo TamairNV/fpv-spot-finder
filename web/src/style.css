@@ -1649,3 +1649,10 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 
 /* a list tap made before the map engine has loaded (main.js replays it) */
 .row-item.row-waiting { opacity: .6; cursor: progress; }
+
+/* links out of the app, at the end of the list: how people and search engines reach the area pages */
+.more-areas { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 18px 16px 24px; font-size: 13px; color: var(--ink-muted); }
+#spot-list:empty ~ .more-areas { display: none; } /* would jump down as the list arrives */
+.more-areas p { flex: 1 0 100%; margin: 0 0 8px; line-height: 1.5; }
+.more-areas a { color: var(--ink-muted); padding: 6px 0; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+.more-areas a:hover { color: var(--ink); }

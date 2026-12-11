@@ -48,7 +48,7 @@ import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openF
 import { toggleTheme, themePref, setTheme } from './theme.js';
 import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
 import { svgIcon, svgMarkup } from './icons.js';
-import { legalStatusOf, legalShapeSvg, LEGAL_LABEL, raceGatesSvg } from './shapes.js';
+import { legalStatusOf, legalShapeSvg, LEGAL_LABEL } from './shapes.js';
 import { registerHeatProtocol, setHeatContext, heatBounds } from './heat.js';
 import { registerLegalProtocol, setLegalContext, legalTileUrl } from './legalfx.js';
 
@@ -431,6 +431,9 @@ async function boot() {
     geocodeUK(qParam);
   } else if (!SANDBOXED && !store('fpvspots:onboarded', false) && !params.get('region') && location.hash.length <= 1) {
     showOnboard();
+  } else {  // index.html may have put the card up already
+    $('#onboard').hidden = true;
+    $('#onboard').replaceChildren();
   }
   await maplibreReady;
   initMap();
@@ -1809,15 +1812,21 @@ function renderSeeds(label) {
   ].filter(Boolean));
 }
 
+// A marker with a name of its own: MapLibre calls every one "Map marker", and a plain div may not carry a label at all.
+// 'img', not 'button': the same places are in the list, where the keyboard gets to them.
+function namedMarker(label, inner, open, at, opts = {}) {
+  const node = el('div', { class: 'mk', title: label }, inner);
+  node.addEventListener('click', (e) => { e.stopPropagation(); if (!state.checking) open(); });
+  const marker = new maplibregl.Marker({ element: node, ...opts }).setLngLat(at).addTo(map);
+  node.setAttribute('role', 'img');
+  node.setAttribute('aria-label', label);
+  return marker;
+}
+
 function drawSeeds() {
   state.seedMarkers.forEach((m) => m.remove());
   state.seedMarkers = seedsFor(state.profile).map((s) => {
-    const node = el('div', { class: 'mk', title: `Local favourite: ${s.name}` }, el('div', { class: 'seed-pin' }));
-    node.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!state.checking) openSeed(s);
-    });
-    return new maplibregl.Marker({ element: node }).setLngLat([s.lon, s.lat]).addTo(map);
+    return namedMarker(`Local favourite: ${s.name}`, el('div', { class: 'seed-pin' }), () => openSeed(s), [s.lon, s.lat]);
   });
 }
 
@@ -2224,12 +2233,7 @@ function drawPlaces() {
   if (!map) return;
   state.placeMarkers.forEach((m) => m.remove());
   state.placeMarkers = ratings.placeList().filter((p) => Array.isArray(p.ll)).map((p) => {
-    const node = el('div', { class: 'mk', title: p.name }, el('div', { class: 'place-pin', html: svgMarkup('pin') }));
-    node.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!state.checking) openPlace(p);
-    });
-    return new maplibregl.Marker({ element: node, anchor: 'bottom' }).setLngLat(p.ll).addTo(map);
+    return namedMarker(p.name, el('div', { class: 'place-pin', html: svgMarkup('pin') }), () => openPlace(p), p.ll, { anchor: 'bottom' });
   });
 }
 
@@ -2559,10 +2563,12 @@ function showOnboard() {
     }
   });
 
-  const card = el('div', { class: 'onboard-card sp-osd' },
-    el('div', { class: 'ob-art-wrap', html: raceGatesSvg() }),
-    el('h2', {}, 'Find somewhere fun to fly, and know it’s allowed.'),
-    el('p', { class: 'ob-sub' }, '1 m EA LiDAR across 123 England regions: fly-through gaps, standing bandos, A3/A1 checks and 3D line previews.'),
+  // index.html has already painted the card; its picture and text stay (painting them again counts as the page
+  // loading late), and the controls below them are swapped for working ones
+  const card = host.querySelector('.onboard-card');
+  const intro = card.querySelector('.ob-sub');
+  while (intro.nextSibling) intro.nextSibling.remove();
+  card.append(
     el('div', { class: 'ob-label' }, '1. Pick your quad'),
     el('div', { class: 'ob-drones' }, cards),
     el('div', { class: 'ob-label' }, '2. Where do you fly?'),
@@ -2570,8 +2576,7 @@ function showOnboard() {
     pcForm,
     locErr,
     el('button', { type: 'button', class: 'ob-skip', onclick: dismiss }, 'Or explore Newcastle demo →'));
-
-  host.replaceChildren(card);
+  card.inert = false;
   host.hidden = false;
 }
 
