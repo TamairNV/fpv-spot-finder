@@ -137,6 +137,22 @@ pytest                                           # quick checks
 
 Outputs land in `web/public/data/<region>/`, which is what the app reads.
 
+**The score scale is frozen.** A score of 100 is the best rule score in the reference region (the
+first in `config/regions.toml`, Newcastle), kept with the scoring version in `config/score_scale.json`,
+and every region, Newcastle included, is read against it. Plain `score` (and the app's re-rank) never
+changes it, so the order regions are scored in, or `queue --jobs`, doesn't matter. After changing
+the rules or the features they read, rescore in this order:
+
+```bash
+# 1. bump SCORING_VERSION in spotfinder/scoring.py
+python -m spotfinder eval --region newcastle                 # 2. check it (eval scales Newcastle on itself)
+python -m spotfinder score --region newcastle --set-scale    # 3. freeze the new scale
+python -m spotfinder score --region all                      # 4. rescore every other region against it
+```
+
+`queue` refuses to start while the scale file's version doesn't match the code
+(`--ignore-stale-scale` overrides), and `score` warns loudly.
+
 ### LiDAR (much better heights)
 
 The Environment Agency's national LiDAR is hundreds of GB as downloads, so this doesn't download it.
@@ -150,14 +166,36 @@ python -m spotfinder features && python -m spotfinder score
 ```
 
 Squares without LiDAR fall back to the tree-height model, so a partial fetch is fine. Each spot card
-says which heights it used.
+says which heights it used. `lidar --built` fetches the built-up squares; `lidar --built --top 50` those
+plus the squares under the best 50 spots of each drone from the last `score`.
+
+Gap, orbit and run finding is tuned for 1 m LiDAR; on the smoother canopy model it finds gaps that
+aren't there and misses others. So where a spot has little LiDAR (`lidar_frac`, averaged over the
+spot), its obstacle-detail scores (gaps, lone trees, runs, room under trees) are pulled towards a
+neutral value (that component's average over the region's canopy-model cells): a canopy-only spot
+keeps half its distance from neutral (`scoring.CANOPY_TRUST`), one 80%+ under LiDAR all of it
+(`scoring.lidar_confidence`). A region with no LiDAR at all is left as it is. To give the best open
+country spots real LiDAR, the queue's `--lidar built+top` scores a region once on built-up LiDAR, then
+fetches the squares under each drone's best `--lidar-top` (50) spots, recomputes the height features of
+just those squares (`pipeline.update_height_tiles`) and scores again.
 
 ### Teach it your taste
 
 In the app, 👍 / 👎 re-rank the list straight away ("My taste"). To make the whole region learn,
 not just the listed spots: **Download my ratings and notes** (bottom left), save the file as
 `config/ratings/<region>.json` and run `python -m spotfinder score`. Thumbs-up spots become extra
-seeds; places like your thumbs-down spots get pulled down.
+seeds; places like your thumbs-down spots get pulled down. Taste is 15% of the score with the seed
+spots alone and grows with each rating for that drone, to 40% at 10 ratings.
+
+Everyone's feedback, anonymised: `python -m spotfinder feedback-export --db <spotter.db>` reads the
+API's database read-only and writes the crowd's net thumbs per spot into `config/ratings/<region>.json`
+(the same format, hand-made entries kept) plus ground-truth flags ("clear", "no drones", "fenced",
+"busy") into `config/feedback/<region>.json`. A vote is a thumb, a review (4-5 stars up, 1-2 down) or a
+"been there" / favourite save, one per person per spot; a spot is only exported once `--min-people`
+(default 2) different people said something, and the files hold counts only: no emails, usernames,
+ids, IPs or note text. On the server (needs the pipeline's Python deps: `python3 -m venv .venv &&
+.venv/bin/pip install -e .` once; the live checkout has none yet), e.g. nightly from cron:
+`cd ~/fpv-spot-finder && .venv/bin/python -m spotfinder feedback-export --db ~/fpv-spot-finder-data/spotter.db`.
 
 ### Check it against real spots
 
@@ -167,7 +205,14 @@ scores the region the same way `score` does, writes nothing to the app, and says
 whether a listed spot lands on it, at what rank, and which parts of the score lifted or sank it
 (`--json out.json` for the full breakdown). It also checks the bando layer: real derelict buildings
 that should have a dot, and parks on old pit sites that shouldn't. Run it before and after a scoring
-change.
+change. It ends with one line per profile: recall@50 (share of known spots with a listed spot in the
+top 50) and MRR, plus how the app's feedback scores. Spots outside the region being scored (the list
+also has well-known ones across England) are skipped.
+
+`python -m spotfinder fit --region newcastle [--verify]` proposes rule weights from the known spots and
+the feedback: a pairwise ranking fit over each profile's components, pulled towards the current weights
+(`--lam`), signs kept, with a k-fold held-out score before and after. It only writes
+`config/weights_proposed.json`; copying weights into `scoring.PROFILES` is up to you.
 
 ### New region or new favourite spots
 
@@ -192,7 +237,9 @@ change.
   finished regions with `data/out/<region>/done.json` and skips them on a rerun, so stop and restart
   it whenever. `--lidar built` only streams LiDAR for 1 km squares with 200+ buildings (and their
   neighbours), which is where it matters most; open country uses the tree-height model. About 6 min
-  a region that way, ~12 hours for England; `--lidar all` is about twice that.
+  a region that way, ~12 hours for England; `--lidar all` is about twice that. `--lidar built+top`
+  adds a second pass for the squares under the best spots (see LiDAR above): a few hundred more
+  requests and a second score per region.
 
   `--region` also takes a comma list (`--region durham,leeds`) or `all`. Each `score` rewrites
   `web/public/data/regions.json`, the list the app's region picker reads; `python -m spotfinder regions`
@@ -228,9 +275,11 @@ change.
    fly straight, so most lines were two or three moves. Trees hanging over a river block a link too
    (heights over water are otherwise zeroed). Before any of this, winter LiDAR crowns are "leafed on":
    1-2 m holes inside a crown are filled to the crown height, and an orbit needs a full 10 m circle of
-   clear air round its crown. From each node a greedy walk picks the next obstacle by its value, a
-   change of move and a smooth heading (no turns over 115°), up to 12 moves, and scores the run with a
-   bonus for variety. Each spot's "flow" is the best run that starts in it, and the spot card gets that
+   clear air round its crown. From each node a small beam search (`lines.BEAM` = 4 runs kept per step)
+   picks the next obstacles by their value, a change of move and a smooth heading (no turns over 115°),
+   up to 12 moves, and scores the run with a bonus for variety; the old greedy walk is run too and kept
+   when it happens to do better, so a run never scores lower than it did, and a tempting dead end no
+   longer hides the longer line past it. Each spot's "flow" is the best run that starts in it, and the spot card gets that
    run as a suggested line, with a take-off on open ground 8 m+ clear of the first obstacle and a
    straight leg to it that keeps off the same homes, car parks, playgrounds, railways and roads and
    doesn't go through a wall, building or viaduct deck (trees it hops over). If the best run has no such
@@ -295,7 +344,13 @@ change.
    courses, cemeteries, railways (not ones in tunnels) and power lines are flagged. Land that needs the
    owner's OK costs a spot points by how much of the spot is on it, the full amount from half the spot
    on: you can take off beside Penshaw Monument or Tynemouth Priory, not in the middle of a golf course.
-5. **Score**: a weighted rule score blended 60/40 with similarity to your seed spots. For the 5",
+5. **Score**: a weighted rule score blended with similarity to your seed spots and 👍 ratings
+   (taste: 15% with seeds alone, up to 40% with 10+ ratings for that drone). Similarity is measured
+   on the 0..1 style components with a fixed width (`SIM_SIGMA`), the same in every region: a cell
+   just like a seed gets 1, a typical cell next to nothing, so taste lifts the places that look like
+   your spots rather than half the map. A spot needs a final score of at least 40 to be listed (up to
+   250 per drone), so a dull region lists fewer, and the heat layer shows the same absolute score as
+   the cards (coloured from 40), not each region's own percentile. For the 5",
    public land (parks, commons, country parks, beaches), bridges and viaducts, and bandos most of all
    weigh in, and public land is part of the taste match too: without it the taste part filled the top
    with private fields that happen to look like the Town Moor. Height to dive (tall trees or walls, a
@@ -306,7 +361,15 @@ change.
    spot, so the best cell is on them, not 300 m away in the next field. 5" cine is led by its subject (landmarks, the coast,
    bridges) more than by water, hills and sunsets, which every river valley has, a hero most of all
    (a nameless bend of the Browney no longer outranks the Angel), and being busy only
-   costs it a little: you film at first light. Spots are
+   costs it a little: you film at first light. The rule score isn't a plain sum: the subjects (bando,
+   bridge, beach for the 5"; landmark, hero, coast, bridge, bando for cine) share one budget as a
+   noisy-OR, so one brilliant subject alone earns 1.5 times its weight and a second adds less than its
+   own (the whoop's subjects are light and still add); gaps, lone trees and edges count less where the best line (`flow`) already flies through them;
+   and a power line (or, for the 5", a main road) through the very middle multiplies the score down
+   (`Profile.caps`), while one crossing a corner only costs a few points. Busy is shops, cafés, pubs and
+   the like (an office or a trade counts a quarter) plus pedestrian streets; paths only mean you can walk
+   in. Sunrise views count half, except near the east-facing coast and for 5" cine (first light). `scoring.rule_parts` takes the score
+   apart, and the spot card's reasons and `eval` use it, so they add up to the score. Spots are
    suggestions to go and look at, so legality is a label rather than a filter: anywhere outside
    flight restriction zones and away from MOD land can be picked, and each spot says how much of it
    is A3-clear. `python -m spotfinder score --strict` brings back the old behaviour (the 5" only
@@ -338,6 +401,34 @@ change.
    off the ground a line keeps off, with the ground (from the DTM) and everything on it at least 5 m
    under them, so a viaduct's pass is the stretch over its valley and an orbit doesn't cut into the
    hillside behind a monument. A subject over 120 m across (a castle's whole grounds) gets none.
+
+### Seams between regions
+
+Regions are separate boxes: the country grid is abutting 40 km boxes, and the hand-made regions in
+`regions.toml` overlap the grid and each other (Newcastle and Durham by 10 km). Everything that looks
+around a cell used to stop at the box edge, so a place near a seam scored as if the world ended there
+(fewer gaps in its window, a field cut short, no skyline past the edge) and a viaduct on a seam could
+drop out of both regions. Now (`spotfinder/seams.py`):
+
+- **Scoring** works on the region's cells plus a halo of 45 cells (2.25 km: the 2 km sunset skyline
+  plus a spot window) taken from the neighbouring regions' `cells.npz` where they've been computed
+  (every region is on the same 50 m BNG grid, so cells paste straight in), and mirrored from the
+  region's own edge where they haven't (better than empty). Scores are cropped back to the box. A
+  cell by a seam scores exactly what it would in the middle of one big region once its neighbour is
+  computed; a region scored before its neighbour is improved by rescoring it afterwards.
+- **Legal and context grids** (A3 distances, flags, distances to paths, water, bridges...) are built
+  on the box plus 1 km (`legal.SEAM_PAD_M`, the pad the OSM and Overture extracts already have) and
+  cropped, so a house or a path just over the edge counts. Needs `legal` and `context` rerun (fast).
+- **Height features**: a tile on the region's edge reads its 40 m margin from the neighbouring
+  regions' 1 m rasters when they're there (`HeightReader`), so gaps and runs across the seam are found.
+  Needs `features` rerun.
+- **One region per place**: a cell belongs to one region, of those computed whose box holds its
+  centre: hand-made regions before grid boxes, then the one whose centre is nearest, then the one
+  listed first. A region only picks spots on cells it owns, and the national map (`export.owner_of`)
+  uses the same rule, so nothing is listed twice with two scores. A hand region that hasn't been
+  computed doesn't take ground away from the grid box under it; rescore the grid box once it has.
+
+Still cut at the edge: the terrain features (`relief_250`, slopes) come from the region's own DTM.
 
 ## Be real about it
 
