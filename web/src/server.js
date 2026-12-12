@@ -862,6 +862,10 @@ class Server {
     const n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
     body.push(el('p', {}, `On here: ${n(saved, 'saved spot')}, ${n(places, 'place')} of your own, ${n(reviews, 'review')}, ${n(this.allFlights().length, 'flight')}.`));
     body.push(el('p', { class: 'muted small' }, 'Star reviews show to other pilots under your name. Notes, flights and photos are only yours.'));
+    if (this.health?.features?.includes('builds')) {
+      body.push(el('a', { class: 'srv-pro srv-me', href: '#/me' },
+        el('b', {}, 'My spots'), el('span', {}, 'Spots you\u2019ve built, saved and your own lines, in one place \u2192')));
+    }
     body.push(el('a', { class: 'srv-pro', href: '/pro/?from=account' },
       el('b', {}, 'Spotter Pro is coming'), el('span', {}, 'Everything here stays free. See what Pro adds and tell us what you\u2019d use \u2192')));
 
@@ -1182,6 +1186,8 @@ export const openFlights = () => S?.openFlights();
 export const openForecast = () => S?.openForecast();
 export const hasServer = () => !!S;
 export const canAccount = () => !!S?.health?.features?.includes('accounts');
+export const hasFeature = (f) => !!S?.health?.features?.includes(f);
+export const toast = (text) => S?.toast(text);
 
 // line: an edited line as a link code (lineedit.js encodeLine); the whole line travels in the address
 export function spotShareUrl(profile, id, line = '') {

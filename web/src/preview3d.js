@@ -176,7 +176,7 @@ function shimmer(mat, uniforms) {
 }
 
 export class Preview3D {
-  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose, sharedLine = null, shareUrl = null }) {
+  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose, sharedLine = null, shareUrl = null, legalSrc = null, rise = false, onRisen = null }) {
     this.host = host;
     this.onClose = onClose;
     this.spot = spot;
@@ -187,6 +187,11 @@ export class Preview3D {
     this.autoPlay = autoPlay;
     this.sharedLine = sharedLine;   // someone else's line, from a link
     this.shareUrl = shareUrl;       // (code) -> address that opens this spot with that line
+    this.legalSrc = legalSrc;       // { meta, url } of the region's legal lookup, for Where to stand
+    this.rise = rise;               // a freshly built spot: the ground grows out of the flat (buildui.js)
+    this.onRisen = onRisen;
+    this.stand = null;              // Where to stand (standui.js), loaded on first use
+    this.standPilot = null;         // where Where to stand has the pilot, while it's open
     this.disposed = false;
     this.rec = null;
     this.vid = null;       // filming the line: what to put back afterwards
@@ -289,6 +294,7 @@ export class Preview3D {
       if (e.key === 'Escape') {
         if (this.gapPop) return this.closeGapPop();
         if (this.editor) return this.editor.adding ? this.editor.setAdding(null) : this.stopEdit();
+        if (this.stand?.on && !this.play) return this.stand.close();
         if (this.movingPad) return this.toggleMovePad(false);
         if (this.planner?.placing) return this.planner.setPlacing(false);
         if (this.play) this.stopLine();
@@ -345,12 +351,51 @@ export class Preview3D {
     }
     await this.compileShaders();
     if (this.disposed) return;
+    if (this.rise) await this.riseUp();
+    if (this.disposed) return;
 
     if (!SANDBOXED && navigator.onLine !== false) this.satLoad = this.loadSat();
     if (this.autoPlay && this.line) {
       this.autoPlay = false;
       this.playLine(false);
     }
+  }
+
+  // A freshly built spot: everything grows up out of a flat plate over ~1 s (lowest ground stays put).
+  async riseUp() {
+    this.rise = false;
+    const parts = this.scene.children.filter((o) => !o.isLight && o !== this.skyMesh && o !== this.sun?.target);
+    if (!REDUCED_MOTION.matches && parts.length) {
+      let base = Infinity;
+      for (let k = 0; k < this.g.length; k++) if (this.g[k] < base) base = this.g[k];
+      const was = parts.map((o) => ({ o, y: o.position.y, s: o.scale.y }));
+      const set = (k) => {
+        for (const w of was) {
+          w.o.scale.y = w.s * Math.max(0.002, k);
+          w.o.position.y = base + (w.y - base) * k;
+        }
+      };
+      this.wrap.classList.add('rising');
+      await new Promise((done) => {
+        const t0 = performance.now(), dur = 1100;
+        const tick = (now) => {
+          if (this.disposed || !this.renderer || contextLost || activePreview !== this) { set(1); return done(); }
+          const t = Math.min(1, (now - t0) / dur);
+          // a soft overshoot at the end, like ground settling
+          const k = t < 1 ? 1 - (1 - t) ** 3 * Math.cos(t * 2.2) : 1;
+          set(Math.min(1.035, k));
+          this.renderer.render(this.scene, this.camera);
+          if (t < 1) requestAnimationFrame(tick);
+          else { set(1); done(); }
+        };
+        set(0.002);
+        requestAnimationFrame(tick);
+      });
+      this.wrap.classList.remove('rising');
+      this.markShadowsDirty();
+    }
+    this.render();
+    this.onRisen?.();
   }
 
   // Let the graphics driver compile the scene's shaders in the background, then draw. Drawing first would
@@ -1396,6 +1441,19 @@ export class Preview3D {
     setTimeout(() => this.tipDone && tip.isConnected && this.tipDone(false), 14000);
   }
 
+  // Where to stand needs a line; without one the button opens the line editor to draw it
+  toggleStand() {
+    this.tipDone?.();
+    if (!this.flightPath) return this.startEdit();
+    if (this.stand?.on) return this.stand.close();
+    if (this.standLoading) return;
+    this.standLoading = import('./standui.js').then(({ StandFinder }) => {
+      this.standLoading = null;
+      if (this.disposed) return;
+      (this.stand ||= new StandFinder(this)).open();
+    }).catch(() => { this.standLoading = null; });
+  }
+
   toggleSignal() {
     this.tipDone?.();
     (this.planner ||= new SignalPlanner(this)).toggle();
@@ -1696,6 +1754,7 @@ export class Preview3D {
   startEdit() {
     if (this.editor || !this.editable || !this.controls) return;
     this.toggleFull(true);
+    this.stand?.close();
     if (this.play) this.stopLine();
     if (this.signalOn) this.toggleSignal();
     if (this.movingPad) this.toggleMovePad(false);
@@ -1730,6 +1789,22 @@ export class Preview3D {
     });
     if (this.sharedLine && myLine(this.profile, this.center)) this.editor.say('You already have a line here. Changing this one replaces it.');
     this.editor.untouched = () => !touched && active?.style !== 'custom';
+  }
+
+  // Where to stand -> "Stand here": the line becomes yours, taking off at (x, z), kept like an edited line.
+  standHere(x, z) {
+    const active = this.availableLines?.[this.activeLineIdx];
+    if (!active || !this.editable) return false;
+    const line = toCustom(active, [x, -z], this.half);
+    if (active.style === 'custom') this.availableLines.splice(this.activeLineIdx, 1);
+    this.availableLines.unshift(line);
+    this.activeLineIdx = 0;
+    this.sharedLine = null;
+    saveMyLine(this.profile, this.center, line);
+    this.buildLine();
+    this.refreshLineUI();
+    this.render();
+    return true;
   }
 
   // Called by the editor on every change: swap the line in, fly it, hand back the solved path.
@@ -1780,6 +1855,10 @@ export class Preview3D {
 
   syncLineBtns() {
     for (const b of [this.playBtn, this.clipBtn]) if (b) b.hidden = !this.line;
+    if (this.standBtn) {
+      this.standBtn.lastChild.textContent = this.flightPath ? 'Where to stand' : 'Draw a line first';
+      this.standBtn.title = this.flightPath ? 'Find the best places to stand for this line' : 'Where to stand works out from a line: draw one first';
+    }
     if (this.vidBtn) this.vidBtn.hidden = !this.line || !this.canFilm;
   }
 
@@ -1913,6 +1992,11 @@ export class Preview3D {
   // otherwise stands at the take-off pad (eye height 1.7 m) with saved/planner kit settings.
   lineSigSource() {
     if (!this.flightPath || this.shotLook) return null;
+    if (this.standPilot) {
+      const p = this.standPilot, st = this.planner?.settings || savedSignalSettings();
+      const key = ['stand', this.activeLineIdx, this.profile, p.x.toFixed(1), p.z.toFixed(1), st.antenna, st.powerMw, st.system].join('|');
+      return { key, pilot: { ...p }, settings: { ...st } };
+    }
     if (this.signalOn && this.planner) {
       const p = this.planner.pilotPos();
       const st = this.planner.settings;
@@ -1932,6 +2016,7 @@ export class Preview3D {
   // playback opening the Signal planner also colours the line).
   wantLineSig() {
     if (this.vid) return false;      // the colours mean nothing without the app round them
+    if (this.standPilot && !this.play) return true;
     return this.play ? !!this.lineSigOn : (!!this.lineSigOn || this.signalOn);
   }
 
@@ -3080,6 +3165,15 @@ export class Preview3D {
       onclick: () => this.toggleMovePad(),
     });
     this.tools.prepend(this.moveBtn);
+    if (!this.shotLook && (this.line || this.editable)) {
+      this.standBtn = el('button', {
+        class: 'p3d-pill p3d-stand-btn',
+        title: 'Find the best places to stand for this line',
+        html: `${svgMarkup('pin')}<span>Where to stand</span>`,
+        onclick: () => this.toggleStand(),
+      });
+      this.tools.prepend(this.standBtn);
+    }
     this.tools.prepend(this.signalBtn);
     this.tools.prepend(this.satBtn);
     if (this.wrap.classList.contains('full')) this.signalTip();
@@ -3179,6 +3273,7 @@ export class Preview3D {
     document.body.classList.toggle('p3d-full', on);
     if (!on) this.vidPanel?.close();
     if (!on && this.editor) this.stopEdit();
+    if (!on) this.stand?.close();
     if (!on && this.play) this.stopLine();
     if (!on && this.movingPad) this.toggleMovePad(false);
     this.closeGapPop();
@@ -3199,6 +3294,7 @@ export class Preview3D {
       this.planner?.frame();
       this.renderer.render(this.scene, this.camera);
       this.editor?.frame();
+      this.stand?.frame();
     });
   }
 
@@ -3235,6 +3331,8 @@ export class Preview3D {
     this.closeGapPop();
     this.editor?.dispose();
     this.editor = null;
+    this.stand?.close();
+    this.stand = null;
     this.stopLine();
     if (this.onPadClick) this.canvas?.removeEventListener('click', this.onPadClick);
     if (this.onGateDown) this.canvas?.removeEventListener('pointerdown', this.onGateDown);
