@@ -96,11 +96,13 @@ export function legalBadge(p, a3, big = false) {
 function scoreBlock(p, label, total, isSeed) {
   const score = p.score;
   if (score == null) return null;
-  const context = isSeed ? 'Local favourite' : `#${p.rank}${total ? ` of ${total}` : ''} for ${label}`;
+  const context = p.built
+    ? `${p.build?.shared ? `Built by ${p.build.by || 'a pilot'} on Spotter` : 'Built by you'} \u00b7 ${label}`
+    : isSeed ? 'Local favourite' : `#${p.rank}${total ? ` of ${total}` : ''} for ${label}`;
   const parts = [];
   if (p.rules != null) parts.push({ label: 'Rules', value: p.rules });
   if (p.taste != null) parts.push({ label: 'Like local favourites', value: p.taste });
-  return el('section', { class: 'sp-score', 'aria-label': 'Spot score' },
+  return el('section', { class: `sp-score${p.built ? ' sp-score-built' : ''}`, 'aria-label': 'Spot score' },
     el('div', { class: 'sp-score-head' },
       el('div', { class: 'sp-score-num sp-osd' }, String(score)),
       el('div', { class: 'sp-score-of' },
@@ -282,7 +284,7 @@ function takeoffBox(p) {
       el('a', { href: `https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}`, target: '_blank', rel: 'noopener' }, 'Directions to take-off')));
 }
 
-export function renderSpot({ head, body, spot, meta, profile, ratings, base, isSeed = false, total, nav, nearBandos, onRate, onLike, onBack, onNote, onBando, onSave, compact = false, autoPlay = false, explore = false, sharedLine = null, detailsReady = null, onOpen, backLabel = 'Back to the list' }) {
+export function renderSpot({ head, body, spot, meta, profile, ratings, base, isSeed = false, total, nav, nearBandos, onRate, onLike, onBack, onNote, onBando, onSave, compact = false, autoPlay = false, explore = false, sharedLine = null, detailsReady = null, onOpen, backLabel = 'Back to the list', rise = false }) {
   const p = spot.properties;
   const [lon, lat] = spot.geometry.coordinates;
   let rating = ratings.get(profile, p.id);
@@ -323,6 +325,15 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
   }
   if (phone) topKids.push(p3dHost);
   topKids.push(scoreBlock(p, label, total, isSeed));
+  if (p.built && p.score != null && p.score < 45) {
+    // a poor built spot says plainly why, so a number on its own never oversells it
+    const low = el('p', { class: 'built-low', role: 'note' });
+    topKids.push(low);
+    import('./builds.js').then(({ lowReasons }) => {
+      const r = lowReasons(p);
+      low.replaceChildren(el('b', {}, 'Why it scores low: '), r.length ? `${r.join('. ')}.` : 'not much here suits this drone.');
+    }).catch(() => low.remove());
+  }
   if (p.legal) topKids.push(verdictStrip(p, a3, lon, lat, profile));
   if (!phone) topKids.push(p3dHost);
 
@@ -482,7 +493,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
         if (w) whyHost.replaceChildren(el('div', { class: 'muted small' }, 'Why it stands out'), w);
       }
       const model = p.preview
-        ? Promise.resolve({ preview: p.preview, url: `${base}/${p.preview.file}` })
+        ? Promise.resolve({ preview: p.preview, url: p.preview.url || `${base}/${p.preview.file}` })
         : fetchModel(meta.region?.key, profile, p.id).then((m) => {
           if (!m) return null;
           p.preview = m.preview;
@@ -508,6 +519,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
           spot: p, preview: m.preview, center: m.preview.center, profile,
           radiusM: meta.profiles[profile].radius_m, autoPlay, explore, sharedLine,
           legalSrc: base && meta.region?.legal_corners ? { meta, url: `${base}/legal_lookup.png` } : null,
+          rise,
           shareUrl: SANDBOXED || isSeed ? null : (code) => spotShareUrl(profile, p.id, code),
         });
         return preview.load(m.url);

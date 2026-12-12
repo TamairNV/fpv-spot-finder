@@ -44,7 +44,7 @@ import { renderSpot, renderBando, bandoId, nice, BANDO_STATE, starsText, savedIc
 import { nowConditions, sunTimes } from './conditions.js';
 import { holdThumbs, watchThumbs } from './thumbs.js';
 import { guardRenderQueue } from './mapguard.js';
-import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal } from './server.js';
+import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal, hasFeature, toast } from './server.js';
 import { toggleTheme, themePref, setTheme } from './theme.js';
 import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
 import { svgIcon, svgMarkup } from './icons.js';
@@ -1748,7 +1748,56 @@ function drawPins() {
 }
 
 function feature(id) {
-  return activeEntry?.byId?.[state.profile]?.get(id) || null;
+  return activeEntry?.byId?.[state.profile]?.get(id) || builtSpots.get(`${state.profile}/${id}`) || null;
+}
+
+// ---------------------------------------------------------------- built spots (Build a spot, Pro preview)
+
+// "<drone>/<id>" -> Feature for spots you built (id b<n>) or opened from someone's share link (s<token>)
+const builtSpots = new Map();
+
+function buildCtx() {
+  return {
+    map, maplibregl,
+    drone: () => state.profile,
+    mapBottom: () => (PHONE.matches ? $('#panel')?.getBoundingClientRect().top ?? innerHeight : innerHeight),
+    needsAccount: () => canAccount() && !signedInAs(),
+    openAccount: () => openAccount(),
+    toast: (t) => toast(t),
+    openSpot: (ex) => openListed(ex.drone, ex.id),
+    openBuilt: (b, opts) => openBuilt(b, opts),
+  };
+}
+
+async function openListed(drone, id) {
+  if (!state.meta?.profiles?.[drone]) return;
+  await ensureProfile(drone);
+  if (drone !== state.profile) await setProfile(drone);
+  if (feature(id)) select(id, true);
+}
+
+// Put a build's spots (one per drone) where feature() finds them; resolves to the one for `drone` (or the
+// first there is).
+async function addBuilt(b, drone = state.profile) {
+  const { builtFeature } = await import('./builds.js');
+  const drones = Object.keys(b?.spots || {}).filter((d) => state.meta.profiles?.[d]);
+  if (!drones.length) return null;
+  for (const d of drones) {
+    const f = builtFeature(b, d);
+    if (f) builtSpots.set(`${d}/${f.properties.id}`, f);
+  }
+  const d = drones.includes(drone) ? drone : drones[0];
+  return { drone: d, f: builtSpots.get(`${d}/${b.shared ? `s${b.share}` : b.id}`) };
+}
+
+async function openBuilt(b, opts = {}) {
+  const got = await addBuilt(b, opts.drone || state.profile);
+  if (!got?.f) return;
+  closePage();
+  await ensureProfile(got.drone);
+  if (got.drone !== state.profile) await setProfile(got.drone);
+  // a fresh build rises out of the ground and flies its line once
+  select(got.f.properties.id, true, !opts.replace, opts.rise ? { rise: true, autoPlay: !!got.f.properties.line } : {});
 }
 
 // ---------------------------------------------------------------- seeds ("your spots")
@@ -1884,7 +1933,7 @@ function select(id, fromList, push = true, opts = {}) {
   const key = state.profile;
   // Just this spot's extras (a few KB) rather than waiting on the whole region's file; the whole file
   // still comes in the background on a fast link (rows and "more like this" use it).
-  const detailsReady = detailsDone.has(key) ? null : loadSpotDetails(key, f);
+  const detailsReady = f.properties.built || detailsDone.has(key) ? null : loadSpotDetails(key, f);
   if (!detailsDone.has(key) && !slowNet()) loadDetails(key);
   showSpot(f, false, { ...opts, detailsReady });
   if (detailsReady) {
@@ -1986,6 +2035,7 @@ function showSpot(f, isSeed, opts = {}) {
     head: $('#spot-head'), body: $('#detail-body'),
     spot: f, meta: state.meta, profile: state.profile, ratings, base: BASE, isSeed,
     compact: !isSeed, autoPlay: !!opts.autoPlay, explore: !!opts.explore, sharedLine: opts.sharedLine || null, detailsReady: opts.detailsReady || null,
+    rise: !!opts.rise,
     onOpen: () => navigate(`#/spot/${state.profile}/${f.properties.id}`),
     total: state.spots[state.profile].features.length,
     nav: i < 0 ? null : { prev: stepTo(i - 1), next: stepTo(i + 1) },
@@ -2121,10 +2171,16 @@ function onMapClick(e) {
   if (ob) return openOtherBando(ob.properties);
   const b = bandoAt(e.point);
   if (b) return showBando(b);
-  // a tap on empty map puts away whatever was open
-  if (!$('#check-card').hidden) closeCheck();
+  // a tap on empty map puts away whatever was open; with nothing open it offers to build a spot there
+  if (buildUi?.chipOpen()) buildUi.closeChip();
+  else if (!$('#check-card').hidden) closeCheck();
   else if (!$('#view-spot').hidden) goBack();
+  else if (hasFeature('builds')) {
+    import('./buildui.js').then((m) => { buildUi = m; return m.showChip(buildCtx(), e.lngLat); })
+      .catch((err) => reportError(err, 'build chip'));
+  }
 }
+let buildUi = null;   // buildui.js once loaded
 
 // "Can I fly here?" and your own places take over from an open spot or bando, so the panel never
 // shows something other than what you last picked.

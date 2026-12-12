@@ -351,12 +351,51 @@ export class Preview3D {
     }
     await this.compileShaders();
     if (this.disposed) return;
+    if (this.rise) await this.riseUp();
+    if (this.disposed) return;
 
     if (!SANDBOXED && navigator.onLine !== false) this.satLoad = this.loadSat();
     if (this.autoPlay && this.line) {
       this.autoPlay = false;
       this.playLine(false);
     }
+  }
+
+  // A freshly built spot: everything grows up out of a flat plate over ~1 s (lowest ground stays put).
+  async riseUp() {
+    this.rise = false;
+    const parts = this.scene.children.filter((o) => !o.isLight && o !== this.skyMesh && o !== this.sun?.target);
+    if (!REDUCED_MOTION.matches && parts.length) {
+      let base = Infinity;
+      for (let k = 0; k < this.g.length; k++) if (this.g[k] < base) base = this.g[k];
+      const was = parts.map((o) => ({ o, y: o.position.y, s: o.scale.y }));
+      const set = (k) => {
+        for (const w of was) {
+          w.o.scale.y = w.s * Math.max(0.002, k);
+          w.o.position.y = base + (w.y - base) * k;
+        }
+      };
+      this.wrap.classList.add('rising');
+      await new Promise((done) => {
+        const t0 = performance.now(), dur = 1100;
+        const tick = (now) => {
+          if (this.disposed || !this.renderer || contextLost || activePreview !== this) { set(1); return done(); }
+          const t = Math.min(1, (now - t0) / dur);
+          // a soft overshoot at the end, like ground settling
+          const k = t < 1 ? 1 - (1 - t) ** 3 * Math.cos(t * 2.2) : 1;
+          set(Math.min(1.035, k));
+          this.renderer.render(this.scene, this.camera);
+          if (t < 1) requestAnimationFrame(tick);
+          else { set(1); done(); }
+        };
+        set(0.002);
+        requestAnimationFrame(tick);
+      });
+      this.wrap.classList.remove('rising');
+      this.markShadowsDirty();
+    }
+    this.render();
+    this.onRisen?.();
   }
 
   // Let the graphics driver compile the scene's shaders in the background, then draw. Drawing first would

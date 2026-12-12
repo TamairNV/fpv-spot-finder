@@ -1182,6 +1182,8 @@ export const openFlights = () => S?.openFlights();
 export const openForecast = () => S?.openForecast();
 export const hasServer = () => !!S;
 export const canAccount = () => !!S?.health?.features?.includes('accounts');
+export const hasFeature = (f) => !!S?.health?.features?.includes(f);
+export const toast = (text) => S?.toast(text);
 
 // line: an edited line as a link code (lineedit.js encodeLine); the whole line travels in the address
 export function spotShareUrl(profile, id, line = '') {
