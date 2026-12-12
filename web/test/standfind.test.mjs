@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  standable, findStands, standScore, nearScore, marginTo, cellIndex, EYE,
+  pickLabel, standable, findStands, standScore, nearScore, marginTo, cellIndex, EYE,
 } from '../src/standfind.js';
 import { linkMargin, pathSamples, DEFAULTS } from '../src/signal.js';
 
@@ -199,4 +199,14 @@ test('the worker job posts progress, then done with picks', async () => {
   assert.ok(done.picks.length >= 1);
   for (const p of done.picks) assert.ok(p.x < 42, `pick in the no-go zone at x ${p.x}`);
   assert.ok(typeof done.picks[0].signalPct === 'number' && !('details' in done));
+});
+
+test('a pick only claims the whole line when it really sees it', () => {
+  assert.equal(pickLabel({ kind: 'sight', sightPct: 97 }), 'Sees the whole line');
+  assert.equal(pickLabel({ kind: 'sight', sightPct: 95 }), 'Sees the whole line');
+  assert.equal(pickLabel({ kind: 'sight', sightPct: 60 }), 'Best view of the line');
+  assert.equal(pickLabel({ kind: 'signal', also: ['sight'], sightPct: 60 }), 'Best signal · Best view');
+  assert.equal(pickLabel({ kind: 'signal', also: ['sight'], sightPct: 99 }), 'Best signal · Sees the whole line');
+  assert.equal(pickLabel({ kind: 'path', also: [], sightPct: 30 }), 'Nearest the path');
+  assert.equal(pickLabel({ kind: 'signal', also: ['sight', 'path'], sightPct: 70 }), 'Best signal · Best view · Nearest the path');
 });

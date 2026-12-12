@@ -7,7 +7,7 @@ for (const p of ['playwright', 'playwright-core', '/home/tnv/.npm/_npx/e41f203b7
 const B = process.argv[2] || 'http://127.0.0.1:5197';
 const O = (process.env.SHOTS || '/tmp/claude-1000/s/631496783314/scratchpad/shots') + '/stand-';
 const LINE_SPOT = process.env.LINE_SPOT || '500-262', NO_LINE_SPOT = process.env.NO_LINE_SPOT || '307-642';
-const LABELS = /^(Best signal|Sees the whole line|Nearest the path)( · (Best signal|Sees the whole line|Nearest the path))*$/;
+const LABELS = /^(Best signal|Sees the whole line|Best view of the line|Best view|Nearest the path)( · (Best signal|Sees the whole line|Best view|Nearest the path))*$/;
 const b = await pw.chromium.launch({ executablePath: '/home/tnv/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome', args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
 let fails = 0;
 const ok = (n, c, x = '') => { if (!c) fails++; console.log(c ? 'ok  ' : 'FAIL', n, x); };

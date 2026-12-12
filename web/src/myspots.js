@@ -1,7 +1,9 @@
 // My spots (#/me): everything that's yours on one page. Built (your Build a spot results, with live
-// progress for ones still building), Saved (every saved spot in this region, all drones) and My lines (lines
-// you drew or edited, kept on this device). Saved is per region, like the Saved page.. Loaded on demand by main.js route().
+// progress for ones still building), Saved (every saved spot, every region and drone) and My lines (lines
+// you drew or edited, kept on this device). Saved covers every region, grouped by region when there's more
+// than one. Loaded on demand by main.js route().
 import { el, store } from './util.js';
+import { thumb } from './thumbs.js';
 import { svgMarkup } from './icons.js';
 import { batteryCellsEl } from './shapes.js';
 import { decodeLine } from './lineedit.js';
@@ -41,7 +43,7 @@ export function renderMySpots(ctx) {
   const linesBox = el('div');
   ctx.body.replaceChildren(creditsBox,
     ...(ctx.canBuild() || ctx.needsAccount() ? [el('h2', { class: 'ms-h' }, el('span', { class: 'sv-ico ms-spark', html: svgMarkup('spark') }), 'Built', el('small', {}, 'spots made for you')), builtList] : []),
-    el('h2', { class: 'ms-h' }, el('span', { class: 'sv-ico', html: svgMarkup('fav') }), 'Saved', el('small', {}, 'every drone')), savedBox,
+    el('h2', { class: 'ms-h' }, el('span', { class: 'sv-ico', html: svgMarkup('fav') }), 'Saved', el('small', {}, 'every region, every drone')), savedBox,
     el('h2', { class: 'ms-h' }, el('span', { class: 'sv-ico', html: svgMarkup('move') }), 'My lines', el('small', {}, 'drawn or edited on this device')), linesBox);
 
   // ---- Built
@@ -128,10 +130,33 @@ export function renderMySpots(ctx) {
   drawBuilt(true);
 
   // ---- Saved
-  const entries = ctx.savedEntries();
-  savedBox.replaceChildren(entries.length
-    ? el('div', { class: 'cards' }, entries.map((e) => ctx.savedCard(e)))
-    : el('div', { class: 'saved-empty' }, 'Nothing saved yet. Press Save on any spot, built or listed, and it’s kept here.'));
+  // A card's picture: the same painted height map as the list (or a built spot's own model), else the
+  // satellite view of the place, else the tidy save icon.
+  const sat = (e) => (e.ll ? satThumb(e.ll[1], e.ll[0]) : null);
+  const group = (name, list) => [name ? el('h3', { class: 'ms-region' }, name) : null,
+    el('div', { class: 'cards' }, list.map((e) => {
+      const c = ctx.savedCard({ ...e, picture: () => sat(e) });
+      const img = c.querySelector('img[data-thumb]');
+      if (img) {
+        thumb(img.dataset.thumb).then((src) => {
+          img.src = src;
+          img.classList.add('ready');
+        }, () => img.replaceWith(sat(e) || el('span')));
+      }
+      return c;
+    }))];
+  const here = ctx.savedEntries();
+  const drawSaved = (others = []) => {
+    if (gone) return;
+    const parts = [
+      ...(here.length ? group(others.length ? ctx.regionName : null, here) : []),
+      ...others.flatMap((g) => group(g.name, g.entries)),
+    ].filter(Boolean);
+    savedBox.replaceChildren(...(parts.length ? parts
+      : [el('div', { class: 'saved-empty' }, 'Nothing saved yet. Press Save on any spot, built or listed, and it\u2019s kept here.')]));
+  };
+  drawSaved();
+  ctx.otherSaved?.().then((others) => { if (others?.length) drawSaved(others); }).catch(() => {});
 
   // ---- My lines
   const raw = store('fpvspots:mylines', []);

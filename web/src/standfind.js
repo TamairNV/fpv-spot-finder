@@ -269,3 +269,14 @@ export function runStandJob({ grid, stations, settings, legal, step = 4, maxMs =
 }
 
 export { WATER, ROAD, PATH, TREE, BUILDING, DECK, GROUND };
+
+// What a pick is called, on its pin and tab. "Sees the whole line" only when it does (95 %+ in sight);
+// otherwise the sight pick is the best view there is, said as such.
+export const WHOLE_LINE = 95;
+export function pickLabel(p) {
+  const kinds = [p.kind, ...(p.also || [])];
+  const whole = p.sightPct >= WHOLE_LINE;
+  return kinds.map((k) => (k === 'signal' ? 'Best signal'
+    : k === 'path' ? 'Nearest the path'
+      : whole ? 'Sees the whole line' : kinds.length > 1 ? 'Best view' : 'Best view of the line')).join(' · ');
+}

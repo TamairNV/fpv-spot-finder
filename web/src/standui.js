@@ -1,6 +1,6 @@
 // Where to stand, inside the full 3D view: a scan band sweeps the tile while stand.worker.js scores every
 // place a pilot could stand (standfind.js), the ground fills in green / amber / red behind the band, then
-// up to three pins drop: Best signal, Sees the whole line, Nearest the path. Tapping a pin walks the pilot
+// up to three pins drop: Best signal, the best view of the line, Nearest the path. Tapping a pin walks the pilot
 // there and recolours the line from that spot; "Stand here" makes it the line's take-off.
 // Loaded on demand by Preview3D.toggleStand().
 import * as THREE from 'three';
@@ -9,7 +9,7 @@ import { svgMarkup } from './icons.js';
 import { stations } from './linesignal.js';
 import { savedSignalSettings, ZONE_HEX } from './signal3d.js';
 import { LegalLookup } from './legal.js';
-import { runStandJob } from './standfind.js';
+import { runStandJob, pickLabel } from './standfind.js';
 
 const STEP = 4;
 const STATION_M = 8;
@@ -18,7 +18,6 @@ const SWEEP_MS = 1300;
 const REDUCED = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: true };
 const LIME = '#c6ff33';
 const ZONE_RGB = ZONE_HEX.map((h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255]);
-export const PICK_LABEL = { signal: 'Best signal', sight: 'Sees the whole line', path: 'Nearest the path' };
 const EYE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C6.5 5 2.7 9.2 1.5 12c1.2 2.8 5 7 10.5 7s9.3-4.2 10.5-7C21.3 9.2 17.5 5 12 5Zm0 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-2.3a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z"/></svg>';
 const PATH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 3c1.6 0 2.5 1.7 2.5 3.6 0 1.6-.6 3-1.1 4.2l-4.3-.6C5.3 9 5 7.9 5 6.8 5 4.8 6.6 3 8.5 3Zm-3 9.2 4.2.6-.3 1.9c-.2 1.3-1.2 2.1-2.4 1.9-1.2-.2-1.9-1.3-1.7-2.5l.2-1.9ZM15.5 8c1.9 0 3.5 1.8 3.5 3.8 0 1.1-.3 2.2-.6 3.4l-4.3.6c-.5-1.2-1.1-2.6-1.1-4.2 0-1.9.9-3.6 2.5-3.6Zm-1.2 8.8 4.2-.6.2 1.9c.2 1.2-.5 2.3-1.7 2.5-1.2.2-2.2-.6-2.4-1.9l-.3-1.9Z"/></svg>';
 const ICON = { signal: () => svgMarkup('vtx'), sight: () => EYE_SVG, path: () => PATH_SVG };
@@ -355,7 +354,7 @@ export class StandFinder {
   }
 
   label(p) {
-    return [p.kind, ...(p.also || [])].map((k) => PICK_LABEL[k]).join(' · ');
+    return pickLabel(p);
   }
 
   select(i) {

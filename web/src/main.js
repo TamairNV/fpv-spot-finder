@@ -3422,7 +3422,8 @@ function savedEntry(k, item) {
     // a built spot (b<id>) or one shared with you (s<token>): it opens by its id, never "the nearest spot"
     const f = builtSpots.get(k);
     return { k, key, id, item, list, f: f || { properties: {} }, title: item.title || f?.properties.title || 'Built spot',
-      kind: id.startsWith('s') ? 'Shared' : 'Built', score: f?.properties.score, preview: null, ll: item.ll || f?.geometry.coordinates,
+      kind: id.startsWith('s') ? 'Shared' : 'Built', score: f?.properties.score, preview: null, thumbUrl: f?.properties.preview?.url || null,
+      ll: item.ll || f?.geometry.coordinates,
       open: () => { closePage(); setHash(`${key}.${id}`, true); openFromHash(); } };
   }
   if (key === 'bando') {
@@ -3446,7 +3447,8 @@ function savedCard(e) {
   const open = e.f ? e.open : e.ll ? () => openSavedOnMap(e.ll) : null;
   return el('button', { class: 'card', onclick: open, disabled: !open, title: e.f ? `Open ${e.title}` : open ? `Show ${e.title} on the map` : '' },
     el('div', { class: 'cimg' },
-      e.preview ? el('img', { alt: '', 'data-thumb': `${BASE}/${e.preview.file}`, decoding: 'async' }) : iconSpan(e.item.fav ? 'fav' : e.list || 'want'),
+      e.thumbUrl || e.preview ? el('img', { alt: '', 'data-thumb': e.thumbUrl || `${BASE}/${e.preview.file}`, decoding: 'async' })
+        : e.picture?.() || iconSpan(e.item.fav ? 'fav' : e.list || 'want'),
       el('span', { class: 'ckind' }, e.kind),
       e.score != null ? el('span', { class: 'cscore', style: `--c:${scoreColour(e.score)}` }, e.score) : null),
     el('div', { class: 'cbody' },
@@ -3482,6 +3484,8 @@ async function mySpotsPage() {
     head: $('#page-head'), body: $('#page-body'), back, meta: state.meta,
     savedEntries: () => Object.entries(ratings.saved).map(([k, it]) => savedEntry(k, it)).filter(Boolean).sort((a, b) => (b.item.t || 0) - (a.item.t || 0)),
     savedCard,
+    regionName: regionName(REGION),
+    otherSaved: otherRegionSaves,
     drone: () => state.profile,
     openBuilt: (b, drone) => openBuilt(b, { drone }),
     openCard: (b) => { toMap(); import('./buildui.js').then((m) => { buildUi = m; m.openCard(buildCtx(), b); }); },
@@ -3502,8 +3506,53 @@ async function mySpotsPage() {
       } else map?.flyTo({ center: centre, zoom: 16, essential: true });
     },
   });
-  watchThumbs($('#page'), $('#page-body'));
   document.title = 'My spots · FPV Spot Finder';
+}
+
+const regionName = (key) => national?.regions?.[national.index.get(key)]?.name
+  || (key === REGION ? state.meta?.region?.name : null) || key.replace(/(^|-)(\w)/g, (_, d, c) => (d ? ' ' : '') + c.toUpperCase());
+
+// Saved spots of the regions that aren't open (each region keeps its own in fpvspots:<region>:saved).
+// Listed spots get their score and picture from that region's published spot file (fetched only when
+// there's something saved there); they open by switching region.
+async function otherRegionSaves() {
+  const regions = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const m = /^fpvspots:(.+):saved$/.exec(localStorage.key(i) || '');
+    if (m && m[1] !== REGION && /^[\w-]+$/.test(m[1])) regions.push(m[1]);
+  }
+  const files = new Map();
+  const spotsOf = (r, drone) => {
+    const k = `${r}/${drone}`;
+    if (!files.has(k)) {
+      files.set(k, Promise.race([
+        fetch(`${DATA}/${r}/spots_${drone}.geojson`).then((res) => (res.ok ? res.json() : null)),
+        new Promise((ok) => setTimeout(() => ok(null), 6000)),
+      ]).catch(() => null));
+    }
+    return files.get(k);
+  };
+  const groups = await Promise.all(regions.sort().map(async (r) => {
+    const saved = store(`fpvspots:${r}:saved`, {});
+    const entries = await Promise.all(Object.entries(saved || {}).map(async ([k, item]) => {
+      const i = k.indexOf('/');
+      const key = k.slice(0, i), id = k.slice(i + 1), list = savedList(item);
+      const go = (hash) => () => location.assign(`${location.pathname}?region=${encodeURIComponent(r)}#${hash}`);
+      const base = { k, key, id, item, list, ll: item.ll, title: item.title || 'Saved spot', f: { properties: {} } };
+      if (key === 'bando') return { ...base, kind: 'Bando', open: go(`/bando/${id}`) };
+      const prof = state.meta.profiles?.[key];
+      if (!prof) return null;
+      if (isBuiltId(id)) return { ...base, kind: id.startsWith('s') ? 'Shared' : 'Built', open: go(`${key}.${id}`) };
+      const feats = (await spotsOf(r, key))?.features || [];
+      const f = feats.find((g) => g.properties.id === id) || (item.ll ? nearestSpot(feats, item.ll, SAVED_MOVED_M) : null);
+      return { ...base, kind: prof.short || prof.label, f: f || base.f, title: item.title || f?.properties.title || id,
+        score: f?.properties.score, ll: item.ll || f?.geometry.coordinates,
+        thumbUrl: f?.properties.preview?.file ? `${DATA}/${r}/${f.properties.preview.file}` : null,
+        open: go(`${key}.${f?.properties.id || id}`) };
+    }));
+    return { region: r, name: regionName(r), entries: entries.filter(Boolean).sort((a, b) => (b.item.t || 0) - (a.item.t || 0)) };
+  }));
+  return groups.filter((g) => g.entries.length);
 }
 
 // a build card's sharing buttons: Share (copies or shares the /s/b/ link) and, once shared, Stop sharing
