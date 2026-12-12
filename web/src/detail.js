@@ -507,6 +507,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
         preview = new Preview3D(p3dHost, {
           spot: p, preview: m.preview, center: m.preview.center, profile,
           radiusM: meta.profiles[profile].radius_m, autoPlay, explore, sharedLine,
+          legalSrc: base && meta.region?.legal_corners ? { meta, url: `${base}/legal_lookup.png` } : null,
           shareUrl: SANDBOXED || isSeed ? null : (code) => spotShareUrl(profile, p.id, code),
         });
         return preview.load(m.url);
