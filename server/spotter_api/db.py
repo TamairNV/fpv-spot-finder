@@ -139,7 +139,9 @@ CREATE TABLE IF NOT EXISTS builds (
   error TEXT,
   created REAL NOT NULL,
   started REAL,
-  done REAL
+  done REAL,
+  secret TEXT NOT NULL DEFAULT '',  -- in the preview picture's address, so <img> can load it without a key
+  share TEXT UNIQUE                 -- the public link's token while the owner shares it, else NULL
 );
 CREATE INDEX IF NOT EXISTS builds_owner ON builds (owner, created);
 CREATE INDEX IF NOT EXISTS builds_status ON builds (status, id);
@@ -151,7 +153,7 @@ CREATE TABLE IF NOT EXISTS build_credits (
 );
 """
 
-BUILD_FIELDS = {"status", "step", "name", "error", "started", "done", "region", "r", "c"}
+BUILD_FIELDS = {"status", "step", "name", "error", "started", "done", "region", "r", "c", "share"}
 
 
 def hash_key(key: str) -> str:
@@ -591,8 +593,8 @@ class DB:
 
     def build_create(self, owner: str, region: str, lat: float, lon: float, r: int, c: int) -> int:
         return self.write(lambda c_: c_.execute(
-            "INSERT INTO builds (owner, region, lat, lon, r, c, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (owner, region, lat, lon, r, c, time.time())).lastrowid)
+            "INSERT INTO builds (owner, region, lat, lon, r, c, created, secret) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (owner, region, lat, lon, r, c, time.time(), secrets.token_urlsafe(12))).lastrowid)
 
     def build_get(self, bid: int) -> dict | None:
         row = self.one("SELECT * FROM builds WHERE id = ?", bid)
@@ -607,6 +609,18 @@ class DB:
             raise ValueError(f"not a build field: {sorted(bad)}")
         cols = ", ".join(f"{k} = ?" for k in fields)
         self.write(lambda c: c.execute(f"UPDATE builds SET {cols} WHERE id = ?", (*fields.values(), bid)))
+
+    def build_by_share(self, token: str) -> dict | None:
+        row = self.one("SELECT * FROM builds WHERE share = ?", token) if token else None
+        return dict(row) if row else None
+
+    def build_delete_owner(self, owner: str) -> list[int]:
+        """Every build of an owner (an account being deleted); returns their ids for the files."""
+        def go(c):
+            ids = [r["id"] for r in c.execute("SELECT id FROM builds WHERE owner = ?", (owner,)).fetchall()]
+            c.execute("DELETE FROM builds WHERE owner = ?", (owner,))
+            return ids
+        return self.write(go)
 
     def build_next_queued(self) -> dict | None:
         row = self.one("SELECT * FROM builds WHERE status = 'queued' ORDER BY id LIMIT 1")

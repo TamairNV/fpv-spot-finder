@@ -12,6 +12,8 @@ import json
 import logging
 import os
 import re
+import secrets
+import shutil
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -20,13 +22,13 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from . import forecast, ogcard, photos
 from sitestats import Stats
 
-from . import mail, turnstile
+from . import builder, credits, mail, turnstile
 from .db import DATA_DIR, DB, NotVerified, Taken, check_pw, hash_key
 from .models import Models, NotHere
 from .buildworker import BuildWorker
@@ -134,7 +136,7 @@ def client_ip(req: Request) -> str:
 def health():
     accts = ["accounts", "magic"] if mail.configured() else []
     return {"ok": True, "features": ["sync", "flights", "photos", "forecast", "rerank", "reviews", "flags", "feedback"]
-            + accts + (["push"] if push else []),
+            + accts + (["push"] if push else []) + (["builds"] if _builds_ready() else []),
             "turnstile": turnstile.SITE_KEY or None}
 
 
@@ -358,6 +360,7 @@ def delete_account(body: Delete, req: Request, pid: int = Depends(profile)):
         raise HTTPException(403, "that's not your password")
     ids = [r["id"] for r in db.q("SELECT id FROM photos WHERE profile_id = ?", pid)]
     db.delete_account(pid)
+    drop_builds(pid)
     stats.event("account_deleted", req)
     for i in ids:
         photos.delete(i, PHOTO_DIR)
@@ -892,6 +895,169 @@ def get_model_png(region: str, name: str):
     if not path or not path.exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
+
+
+# ---------------------------------------------------------------- build a spot (Pro preview)
+#
+# Tap a place inside a processed region and the server builds it into a full spot for all three drones
+# (builder.py, run one at a time by buildworker.py). Accounts only, unless SPOTTER_BUILDS_OPEN=1 (staging,
+# which has no accounts): then any device key builds. Built spots are private to their owner.
+
+MAX_BUILDS = 50          # kept per owner until they delete some
+NEAR_OWN_M = 50          # a tap this close to your own build opens it, free
+BUILD_POSTS_PER_HOUR = 20
+_build_posts: dict[str, list[float]] = defaultdict(list)
+_build_lock = __import__("threading").Lock()  # one owner's checks, charge and queueing happen together
+BUILD_ID_RE = re.compile(r"^b(\d{1,9})$")
+
+
+def _builds_ready() -> bool:
+    try:
+        return bool(builder.ready_regions())
+    except Exception:
+        log.exception("checking build regions")
+        return False
+
+
+def builds_open() -> bool:
+    return os.environ.get("SPOTTER_BUILDS_OPEN") == "1"
+
+
+def build_owner(pid: int = Depends(profile)) -> str:
+    if builds_open():
+        return f"p{pid}"
+    acct = db.account(pid)
+    if not acct or not acct["verified"]:
+        raise HTTPException(401, "sign in to build spots")
+    return f"a{pid}"
+
+
+def _ms(t):
+    return int(t * 1000) if t else None
+
+
+def _with_preview_url(spots: dict, url: str) -> dict:
+    for s in spots.values():
+        for prev in ((s.get("feature") or {}).get("properties", {}).get("preview"), (s.get("model") or {}).get("preview")):
+            if isinstance(prev, dict):
+                prev["file"] = url
+    return spots
+
+
+def _build_json(b: dict, preview_url: str | None = None) -> dict:
+    bid = f"b{b['id']}"
+    spots = None
+    if b["status"] == "ready":
+        try:
+            spots = json.loads((DATA_DIR / "builds" / bid / "spot.json").read_text())["spots"]
+        except (OSError, ValueError, KeyError):
+            log.warning("build %s is ready but its files are missing", bid)
+        if spots is not None:
+            _with_preview_url(spots, preview_url or f"api/builds/{bid}/preview.png?t={b['secret']}")
+    return {"id": bid, "status": b["status"], "step": b["step"], "steps": builder.STEPS,
+            "ahead": db.builds_queued_before(b["id"]) if b["status"] == "queued" else 0,
+            "lat": b["lat"], "lon": b["lon"], "region": b["region"], "name": b["name"],
+            "created": _ms(b["created"]), "done": _ms(b["done"]), "error": b["error"], "spots": spots,
+            "share": b["share"]}
+
+
+def _own_build(bid: str, owner: str) -> dict:
+    m = BUILD_ID_RE.match(bid)
+    b = db.build_get(int(m[1])) if m else None
+    if not b or b["owner"] != owner:
+        raise HTTPException(404, "no such build")
+    return b
+
+
+def drop_builds(pid: int) -> None:
+    """An account (and so its profile) was deleted: its builds, their files and share links go too."""
+    for owner in (f"a{pid}", f"p{pid}"):
+        for i in db.build_delete_owner(owner):
+            shutil.rmtree(DATA_DIR / "builds" / f"b{i}", ignore_errors=True)
+        credits.forget(db, owner)
+
+
+class BuildReq(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    drone: str | None = Field(default=None, max_length=40)  # the drone the app shows: its listed spots count
+
+
+@app.get("/api/builds")
+def list_builds(owner: str = Depends(build_owner)):
+    return {"credits": credits.state(db, owner), "regions": builder.ready_regions(),
+            "builds": [_build_json(b) for b in db.build_list(owner)]}
+
+
+@app.post("/api/builds")
+def create_build(body: BuildReq, req: Request, owner: str = Depends(build_owner)):
+    ip, now = client_ip(req), time.time()
+    recent = _build_posts[ip] = [t for t in _build_posts[ip] if now - t < 3600]
+    if len(recent) >= BUILD_POSTS_PER_HOUR:
+        return JSONResponse({"error": "That's a lot of builds from here: try again in an hour.", "build": None}, 429)
+    recent.append(now)
+    region = builder.region_for(body.lat, body.lon)
+    if region is None:
+        return JSONResponse({"error": "outside", "regions": builder.ready_regions()}, 422)
+    with _build_lock:
+        mine = db.build_list(owner)
+        for b in mine:  # your own build right here: open it, no charge
+            if b["status"] != "failed" and b["region"] == region and builder._metres(body.lat, body.lon, b["lat"], b["lon"]) <= NEAR_OWN_M:
+                return JSONResponse(_build_json(b), 200)
+        drones = [body.drone] if body.drone in builder_drones() else builder_drones()
+        near = [x for d in drones if (x := builder.near_listed(region, d, body.lat, body.lon))]
+        if near:
+            return JSONResponse({"existing": near[0]}, 409)
+        busy = [b for b in mine if b["status"] in ("queued", "building")]
+        if busy:
+            return JSONResponse({"error": "You have a build on the way: wait for it to finish.", "build": _build_json(busy[0])}, 429)
+        if len(mine) >= MAX_BUILDS:
+            return JSONResponse({"error": "full", "message": f"You have {MAX_BUILDS} built spots: delete some to build more."}, 409)
+        if not credits.spend(db, owner, now):
+            left = credits.state(db, owner, now)
+            return JSONResponse({"error": "No builds left today.", "next_in_s": left["next_in_s"]}, 402)
+        rc = builder.cell_for(region, body.lat, body.lon) or (0, 0)
+        bid = db.build_create(owner, region, body.lat, body.lon, int(rc[0]), int(rc[1]))
+    stats.event("build_created", req)
+    build_worker.kick()
+    return JSONResponse(_build_json(db.build_get(bid)), 201)
+
+
+def builder_drones() -> list[str]:
+    from spotfinder import scoring
+    return list(scoring.PROFILES)
+
+
+@app.get("/api/builds/{bid}")
+def get_build(bid: str, owner: str = Depends(build_owner)):
+    return _build_json(_own_build(bid, owner))
+
+
+@app.delete("/api/builds/{bid}", status_code=204)
+def delete_build(bid: str, owner: str = Depends(build_owner)):
+    b = _own_build(bid, owner)
+    db.build_delete(b["id"])
+    shutil.rmtree(DATA_DIR / "builds" / f"b{b['id']}", ignore_errors=True)
+    return Response(status_code=204)
+
+
+@app.get("/api/builds/{bid}/preview.png")
+def build_preview(bid: str, t: str = "", authorization: str = Header(default="")):
+    """The owner's built spot's 3D picture: with the owner's key, or the secret in its address (so <img>
+    tags and the 3D loader can fetch it)."""
+    m = BUILD_ID_RE.match(bid)
+    b = db.build_get(int(m[1])) if m else None
+    ok = False
+    if b and t:
+        ok = secrets.compare_digest(t, b["secret"])
+    elif b and authorization:
+        key = authorization.removeprefix("Bearer ").strip()
+        pid = db.profile_for(key) if key else None
+        ok = pid is not None and b["owner"] in (f"a{pid}", f"p{pid}")
+    path = DATA_DIR / "builds" / f"b{b['id']}" / "preview.png" if b else None
+    if not ok or not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=604800"})
 
 
 # ---------------------------------------------------------------- push
