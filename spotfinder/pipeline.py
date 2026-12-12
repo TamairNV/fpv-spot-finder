@@ -320,6 +320,19 @@ def score_and_export(region: Region, n_spots: int = 250, previews: int = 100_000
     if not set_scale:
         check_scale(strict_version=False)
     rasterize.build_land_raster(region)  # the lines keep off its homes, car parks and school grounds
+    cells, results, meta, park_grid, park_list = score_region(region, n_spots, strict, set_scale)
+    seeds = load_seeds()
+    export.write_all(region, cells, results, meta, seeds, previews=previews, parks=(park_grid, park_list))
+    export.write_regions_index()
+    return results
+
+
+def score_region(region: Region, n_spots: int = 250, strict: bool = False, set_scale: bool = False,
+                 pick: bool = True) -> tuple[dict, dict, dict, np.ndarray, list]:
+    """The scoring half of score_and_export: every cell of the region scored for each drone, and (with
+    pick) the spots picked. Writes nothing but the frozen scale (set_scale only). The server's "Build a
+    spot" reads one cell's score from this, so a built spot scores exactly as a listed one would.
+    Returns (cells, results per drone, meta, park grid, parks)."""
     # Window scores are worked out with the neighbouring regions' cells round the box, then cropped to it.
     cells_h, core = scoring_cells(region)
     cells = seams.crop(cells_h, core)
@@ -380,11 +393,13 @@ def score_and_export(region: Region, n_spots: int = 250, previews: int = 100_000
         style_n = scoring.soft_cap(scoring.rule_score(style, profile) / max(top, 1e-6))
         style_final = scoring.blend(style_n, sim, taste)
         # best first, down to MIN_LIST: a dull region lists a few spots, not always n_spots
-        spots = scoring.pick_spots(final, eligible, profile.spacing_m, n_spots, anchor=profile.anchor(cells),
-                                   min_score=scoring.MIN_LIST)
-        # every park without a spot gets one at its best place, listed after the ranking
-        park_spots = parks.picks(park_grid, park_list, final, eligible, spots, profile.spacing_m)
-        spots += park_spots
+        spots, park_spots = [], []
+        if pick:
+            spots = scoring.pick_spots(final, eligible, profile.spacing_m, n_spots, anchor=profile.anchor(cells),
+                                       min_score=scoring.MIN_LIST)
+            # every park without a spot gets one at its best place, listed after the ranking
+            park_spots = parks.picks(park_grid, park_list, final, eligible, spots, profile.spacing_m)
+            spots += park_spots
         # The heat layer shows the same absolute score as the cards (not each region's own percentile),
         # so a dull region looks dull next to a great one.
         results[key] = dict(top=top, comps=comps, style=style, rule=rule, rule_rank=rule_n, sim=sim, final=final,
@@ -393,6 +408,4 @@ def score_and_export(region: Region, n_spots: int = 250, previews: int = 100_000
                             park_spots=set(park_spots), seed_cells=seed_cells)
         log.info("%s: %d eligible cells, %d spots + %d park spots", key, int(eligible.sum()), len(spots) - len(park_spots),
                  len(park_spots))
-    export.write_all(region, cells, results, meta, seeds, previews=previews, parks=(park_grid, park_list))
-    export.write_regions_index()
-    return results
+    return cells, results, meta, park_grid, park_list
