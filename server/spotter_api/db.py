@@ -122,7 +122,36 @@ CREATE TABLE IF NOT EXISTS feedback (
   ip_hash TEXT NOT NULL,
   created REAL NOT NULL
 );
+-- "Build a spot": one row per place someone asked us to build. owner is "a<profile id>" for an account,
+-- or "p<profile id>" where builds are open to any device (staging). The results live in
+-- DATA_DIR/builds/<id>/ (spot.json, preview.png).
+CREATE TABLE IF NOT EXISTS builds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner TEXT NOT NULL,
+  region TEXT NOT NULL,
+  lat REAL NOT NULL,
+  lon REAL NOT NULL,
+  r INTEGER NOT NULL,
+  c INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  step INTEGER NOT NULL DEFAULT 0,
+  name TEXT NOT NULL DEFAULT '',
+  error TEXT,
+  created REAL NOT NULL,
+  started REAL,
+  done REAL
+);
+CREATE INDEX IF NOT EXISTS builds_owner ON builds (owner, created);
+CREATE INDEX IF NOT EXISTS builds_status ON builds (status, id);
+-- build credits per owner: what's left, and the UTC day (days since 1970) they were last topped up
+CREATE TABLE IF NOT EXISTS build_credits (
+  owner TEXT PRIMARY KEY,
+  left_n INTEGER NOT NULL,
+  day INTEGER NOT NULL
+);
 """
+
+BUILD_FIELDS = {"status", "step", "name", "error", "started", "done", "region", "r", "c"}
 
 
 def hash_key(key: str) -> str:
@@ -557,6 +586,43 @@ class DB:
             if r["flag"] != "gap" and r["note"] and len(recent) < 5:
                 recent.append({"flag": r["flag"], "note": r["note"], "t": int(r["created"] * 1000)})
         return {"counts": counts, "total": sum(counts.values()), "recent": recent}
+
+    # ---- builds ("Build a spot")
+
+    def build_create(self, owner: str, region: str, lat: float, lon: float, r: int, c: int) -> int:
+        return self.write(lambda c_: c_.execute(
+            "INSERT INTO builds (owner, region, lat, lon, r, c, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (owner, region, lat, lon, r, c, time.time())).lastrowid)
+
+    def build_get(self, bid: int) -> dict | None:
+        row = self.one("SELECT * FROM builds WHERE id = ?", bid)
+        return dict(row) if row else None
+
+    def build_list(self, owner: str) -> list[dict]:
+        return [dict(r) for r in self.q("SELECT * FROM builds WHERE owner = ? ORDER BY id DESC", owner)]
+
+    def build_set(self, bid: int, **fields) -> None:
+        bad = set(fields) - BUILD_FIELDS
+        if bad:
+            raise ValueError(f"not a build field: {sorted(bad)}")
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self.write(lambda c: c.execute(f"UPDATE builds SET {cols} WHERE id = ?", (*fields.values(), bid)))
+
+    def build_next_queued(self) -> dict | None:
+        row = self.one("SELECT * FROM builds WHERE status = 'queued' ORDER BY id LIMIT 1")
+        return dict(row) if row else None
+
+    def build_requeue_running(self) -> int:
+        """After a restart: builds that were half done start again from the top."""
+        return self.write(lambda c: c.execute(
+            "UPDATE builds SET status = 'queued', step = 0, started = NULL WHERE status = 'building'").rowcount)
+
+    def build_delete(self, bid: int) -> None:
+        self.write(lambda c: c.execute("DELETE FROM builds WHERE id = ?", (bid,)))
+
+    def builds_queued_before(self, bid: int) -> int:
+        """How many queued builds are ahead of this one (the API's `ahead`)."""
+        return self.one("SELECT COUNT(*) AS n FROM builds WHERE status = 'queued' AND id < ?", bid)["n"]
 
     def add_feedback(self, kind: str, message: str, email: str, page: str, ip_hash: str) -> None:
         self.write(lambda c: c.execute(
