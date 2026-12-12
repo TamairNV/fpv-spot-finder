@@ -462,6 +462,8 @@ async function boot() {
     if (s && /^#\/(account|flights)/.test(location.hash)) route();
     server = s;
     if (s) renderList();
+    serverUp();
+    if (s) loadMyBuilds();
   });
 }
 
@@ -1641,6 +1643,11 @@ function renderList() {
   ul.replaceChildren();
   const initialCount = Math.min(LIST_BATCH, list.length);
   const frag = document.createDocumentFragment();
+  const mineBuilt = state.query || state.like ? [] : builtHere();
+  if (mineBuilt.length) {
+    frag.append(el('li', { class: 'built-head', 'aria-hidden': 'true' }, 'Built by you'), ...mineBuilt.map(builtRow),
+      el('li', { class: 'built-sep', 'aria-hidden': 'true' }));
+  }
   for (let i = 0; i < initialCount; i++) frag.append(spotRow(list[i], i));
   listState.rendered = initialCount;
   if (initialCount < list.length) {
@@ -1745,6 +1752,38 @@ function drawPins() {
     pinById.set(p.id, wrap);
     state.pins.push(new maplibregl.Marker({ element: wrap, anchor: 'center' }).setLngLat(f.geometry.coordinates).addTo(map));
   });
+  // your built spots: their own pin, no rank number
+  builtHere().forEach((f) => {
+    const p = f.properties;
+    const on = state.selected === p.id;
+    const btn = el('button', {
+      type: 'button', class: 'sp-pin sp-pin-built', title: `${p.title} (built by you)`,
+      'aria-label': `Your built spot, ${p.title}, score ${p.score}`, 'aria-pressed': String(on),
+    },
+    el('span', { class: 'sp-pin-disc' }, el('span', { class: 'sp-pin-yours', html: svgMarkup('spark') }), pinMark(ratings.savedItem(state.profile, p.id))),
+    el('span', { class: 'sp-pin-label' }, p.title));
+    const wrap = el('div', { class: `mk mk-built${on ? ' on' : ''}`, 'data-id': p.id }, btn);
+    if (on) prevSelectedPinEl = wrap;
+    wrap.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state.checking) return;
+      select(p.id, false);
+    });
+    if (!show) wrap.style.display = 'none';
+    pinById.set(p.id, wrap);
+    state.pins.push(new maplibregl.Marker({ element: wrap, anchor: 'center' }).setLngLat(f.geometry.coordinates).addTo(map));
+  });
+}
+
+function builtRow(f) {
+  const p = f.properties;
+  return el('li', { class: `row-item built-row${state.selected === p.id ? ' on' : ''}`, 'data-id': p.id },
+    el('span', { class: 'sp-row-rank sp-row-built', title: 'Built by you', html: svgMarkup('spark') }),
+    el('span', { class: 'thumb none built-thumb', 'aria-hidden': 'true' }),
+    el('div', { class: 'sp-row-main' },
+      el('span', { class: 'sp-row-name' }, p.title, ...savedMarks(ratings.savedItem(state.profile, p.id))),
+      el('span', { class: 'sp-row-meta' }, el('span', { class: 'sp-row-meta-txt' }, ['Built by you', p.locality].filter(Boolean).join(' \u00b7 ')))),
+    el('div', { class: 'row-side' }, el('span', { class: 'sp-row-score' }, p.score)));
 }
 
 function feature(id) {
@@ -1755,6 +1794,48 @@ function feature(id) {
 
 // "<drone>/<id>" -> Feature for spots you built (id b<n>) or opened from someone's share link (s<token>)
 const builtSpots = new Map();
+let serverUp;
+const serverReady = new Promise((r) => { serverUp = r; });
+const isBuiltId = (id) => /^(b\d+|s[\w-]+)$/.test(id || '');
+
+// your ready builds in this region for this drone: pins on the map and rows at the top of the list
+function builtHere() {
+  const out = [];
+  for (const [k, f] of builtSpots) {
+    if (k.startsWith(`${state.profile}/b`) && f.properties.build?.region === REGION) out.push(f);
+  }
+  return out.sort((a, b) => (b.properties.build?.created || 0) - (a.properties.build?.created || 0));
+}
+
+let myBuildsLoad = null;
+function loadMyBuilds(fresh = false) {
+  if (!hasFeature('builds') || (canAccount() && !signedInAs())) return Promise.resolve();
+  if (myBuildsLoad && !fresh) return myBuildsLoad;
+  myBuildsLoad = import('./builds.js').then(async ({ builds }) => {
+    const info = await builds.list({ fresh });
+    if (!info) return;
+    const ready = (info.builds || []).filter((b) => b.status === 'ready' && b.spots);
+    for (const k of [...builtSpots.keys()]) {
+      const id = k.slice(k.indexOf('/') + 1);
+      if (/^b\d+$/.test(id) && !ready.some((b) => b.id === id)) builtSpots.delete(k);
+    }
+    await Promise.all(ready.map((b) => addBuilt(b)));
+    renderList();
+  }).catch((e) => reportError(e, 'my builds'));
+  return myBuildsLoad;
+}
+window.addEventListener('fpvspots:builds-changed', () => { if (state.meta) loadMyBuilds(true); });
+
+// a built spot's link (#<drone>.b<id>, or s<token> for one shared with you) opened cold
+async function loadBuiltById(drone, id) {
+  await serverReady;
+  if (!hasFeature('builds')) return null;
+  const { builds } = await import('./builds.js');
+  const b = id.startsWith('s') ? await builds.shared(id.slice(1)) : await builds.get(id);
+  if (b?.status !== 'ready') return null;
+  await addBuilt(b, drone);
+  return builtSpots.get(`${drone}/${id}`) || null;
+}
 
 function buildCtx() {
   return {
@@ -2124,7 +2205,8 @@ async function openFromHash() {
   // a shared line: opens on the spot it was drawn for, even if a re-score has changed that spot's id
   const code = params.get('line');
   const from = code ? decodeLine(code) : null;
-  const f = feature(id) || (from && nearestSpot(state.spots[profile].features, from.centre, SAVED_MOVED_M));
+  const f = feature(id) || (isBuiltId(id) ? await loadBuiltById(profile, id) : null)
+    || (from && nearestSpot(state.spots[profile].features, from.centre, SAVED_MOVED_M));
   if (f) {
     const line = from && fitLine(code, f.geometry.coordinates);
     params.delete('line');             // once: coming back to this spot shows your own line

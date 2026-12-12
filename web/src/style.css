@@ -1913,3 +1913,20 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
   .bd-sweep { animation: none; transform: none; opacity: .25; }
   .bd-chip-pt, .bd-step.now .bd-step-mk::after { animation: none; }
 }
+
+/* your built spots on the map and at the top of the list */
+.sp-pin-built .sp-pin-disc {
+  background: var(--signal); color: var(--on-signal); border-radius: 8px;
+  box-shadow: 0 0 0 2px #14110f, 0 0 0 4px var(--signal), 0 0 0 5.5px #14110f, var(--shadow-float);
+}
+.sp-pin-yours svg { width: 15px; height: 15px; fill: currentColor; display: block; }
+.built-head { list-style: none; padding: 10px 12px 4px; font: 700 11px/1 var(--font-mono, monospace); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); }
+.sp-row-rank.sp-row-built { display: grid; place-items: center; color: var(--on-signal); background: var(--signal); border-radius: 6px; width: 24px; height: 24px; }
+.sp-row-rank.sp-row-built svg { width: 14px; height: 14px; fill: currentColor; }
+.built-row .sp-row-meta-txt { color: var(--ink); font-weight: 600; }
+.built-sep { list-style: none; height: 0; margin: 8px 12px 6px; border-top: 1.5px dashed var(--line); }
+.built-thumb {
+  background-color: var(--surface-sunken);
+  background-image: linear-gradient(color-mix(in srgb, var(--signal) 35%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--signal) 35%, transparent) 1px, transparent 1px);
+  background-size: 9px 9px;
+}

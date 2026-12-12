@@ -1,7 +1,7 @@
 // Browser check for Build a spot (builds.js, buildui.js) against a faked API (fakeapi.mjs), desktop + phone.
 // node web/test/build-check.mjs [base url]   (default http://127.0.0.1:5197)
 import { createRequire } from 'node:module';
-import { FakeApi, signedIn } from './fakeapi.mjs';
+import { FakeApi, signedIn, readySpots } from './fakeapi.mjs';
 const require = createRequire('/home/tnv/apps/fpv-spotter/web/test/');
 let pw;
 for (const p of ['playwright', 'playwright-core', '/home/tnv/.npm/_npx/e41f203b7505f1fb/node_modules/playwright-core']) { try { pw = require(p); break; } catch { /* next */ } }
@@ -42,7 +42,7 @@ async function tapEmpty(p, n) {
   return null;
 }
 
-for (const n of ['desk', 'phone']) {
+for (const n of process.env.ONLY === 'a4' ? [] : ['desk', 'phone']) {
   // signed out (accounts on): sign in first
   {
     const api = new FakeApi();
@@ -176,6 +176,35 @@ for (const n of ['desk', 'phone']) {
     } catch (e) { fails++; console.log('FAILED', n, 'build', e.message.slice(0, 400)); await p.screenshot({ path: O + n + '-fail2.png' }); }
     await c.close();
   }
+}
+
+// built spots on the map and in the list (task A4)
+for (const n of ['desk', 'phone']) {
+  const api = new FakeApi();
+  api.build({ id: 'b5', status: 'ready', step: 4, ahead: 0, spots: readySpots('500-262', 'b5') });
+  const { c, p } = await session(n, api);
+  try {
+    await p.waitForSelector('.mk-built', { timeout: 20000, state: 'attached' });
+    ok(`${n}: your build has its own pin`, (await p.locator('.mk-built').count()) === 1);
+    const rows = await p.locator('#spot-list .row-item').evaluateAll((r) => r.slice(0, 3).map((x) => [x.classList.contains('built-row'), x.querySelector('.sp-row-rank')?.textContent || '']));
+    ok(`${n}: listed first as Built by you, not numbered; the ranking still starts at 1`, rows[0][0] && rows[0][1] === '' && rows[1][1] === '1', JSON.stringify(rows));
+    if (n === 'desk') await p.locator('.mk-built .sp-pin').click();
+    else await p.locator('#spot-list .built-row').click();
+    await p.waitForSelector('#view-spot:not([hidden]) .sp-score-built', { timeout: 20000 });
+    ok(`${n}: opens from the ${n === 'desk' ? 'pin' : 'list'}`, /#freestyle5\.b5$/.test(p.url()), p.url());
+    await p.locator('#view-spot .act-save').first().click();
+    await p.waitForTimeout(300);
+    await p.locator('#view-spot .sv-want').first().click();
+    await p.waitForTimeout(500);
+    const saved = await p.evaluate(() => Object.keys(localStorage).filter((k) => /saved/.test(k)).map((k) => localStorage.getItem(k)).join(' '));
+    ok(`${n}: can be saved as freestyle5/b5`, /"freestyle5\/b5"/.test(saved), saved.slice(0, 160));
+    await p.goto(`${B}/?region=newcastle#freestyle5.b5`);
+    await p.waitForSelector('#view-spot:not([hidden]) .sp-score-built', { timeout: 60000 });
+    ok(`${n}: opens cold from #freestyle5.b5`, /Built by you/.test(await p.locator('#view-spot .sp-score').innerText()));
+    if (n === 'desk') await p.screenshot({ path: O + n + '-pin.png' });
+    ok(`${n}: no errors (built spots)`, !p.E.length, p.E.join(' ; '));
+  } catch (e) { fails++; console.log('FAILED', n, 'A4', e.message.slice(0, 400)); await p.screenshot({ path: O + n + '-fail4.png' }); }
+  await c.close();
 }
 await b.close();
 console.log(fails ? fails + ' FAILED' : 'ALL PASS');
