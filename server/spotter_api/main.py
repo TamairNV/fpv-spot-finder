@@ -29,6 +29,7 @@ from sitestats import Stats
 from . import mail, turnstile
 from .db import DATA_DIR, DB, NotVerified, Taken, check_pw, hash_key
 from .models import Models, NotHere
+from .buildworker import BuildWorker
 from .rerank import Busy, Reranker
 
 log = logging.getLogger("spotter")
@@ -37,6 +38,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s
 db = DB()
 reranker = Reranker(db, DATA_DIR)
 models = Models(DATA_DIR)
+build_worker = BuildWorker(db, DATA_DIR)  # "Build a spot": started with the app (lifespan)
 PHOTO_DIR = DATA_DIR / "photos"
 REGION_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 KINDS = {"rating", "note", "flight", "saved", "place", "review"}
@@ -57,7 +59,9 @@ except Exception as e:  # pragma: no cover - the rest works without push
 @asynccontextmanager
 async def lifespan(app):
     task = asyncio.create_task(notify_loop()) if push else None
+    build_worker.start()
     yield
+    build_worker.stop()
     if task:
         task.cancel()
 

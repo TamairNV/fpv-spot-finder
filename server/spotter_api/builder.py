@@ -42,6 +42,10 @@ NEEDS = {
 }
 LISTED_WITHIN_M = 150
 
+class Outside(ValueError):
+    """The place isn't inside a region this machine can build in."""
+
+
 _lock = threading.RLock()  # one build at a time per process: rasterio handles and caches aren't shared
 _scores: dict[str, "Scores"] = {}
 _contexts: dict[str, object] = {}
@@ -283,7 +287,7 @@ def build(region: str, lat: float, lon: float, out_dir: Path, on_step: Callable[
     with _lock:
         rc = cell_for(region, lat, lon)
         if rc is None or not _has_data(region):
-            raise ValueError("outside")
+            raise Outside("outside")
         r, c = rc
         reg = load_regions()[region]
         x, y = export.cell_center(reg, r, c)
@@ -308,7 +312,7 @@ def build(region: str, lat: float, lon: float, out_dir: Path, on_step: Callable[
         s = scores(region)
         H, W = s.results[next(iter(s.results))]["final"].shape
         if not (0 <= r < H and 0 <= c < W):
-            raise ValueError("outside")
+            raise Outside("outside")
         times["features"] = time.time() - t
 
         # 2: rules: what keeps a place off the list (the flags, council rules included, are in Scores)
@@ -346,3 +350,37 @@ def build(region: str, lat: float, lon: float, out_dir: Path, on_step: Callable[
              ", ".join(f"{k} {v:.2f} s" for k, v in times.items()))
     return {"name": name, "r": r, "c": c, "spots": spots, "times": {k: round(v, 2) for k, v in times.items()}}
 
+
+
+def serve() -> None:
+    """The builder process (see buildworker.ChildBuilder): one JSON request per line on stdin,
+    {region, lat, lon, out_dir}; answers on stdout with {"step": i} lines, then {"ok": result} or
+    {"error": text} (kind "outside" for a place outside the region). Exits when stdin closes."""
+    import sys
+
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(name)s %(message)s")
+    out = sys.stdout
+    sys.stdout = sys.stderr  # anything else printed must not get mixed into the answers
+
+    def say(msg: dict) -> None:
+        out.write(json.dumps(msg, separators=(",", ":")) + "\n")
+        out.flush()
+
+    for line in sys.stdin:
+        try:
+            req = json.loads(line)
+            res = build(req["region"], float(req["lat"]), float(req["lon"]), Path(req["out_dir"]),
+                        lambda i: say({"step": i}))
+            say({"ok": res})
+        except Outside as e:
+            say({"error": str(e), "kind": "outside"})
+        except Exception as e:  # reported to the worker, which logs it and marks the build failed
+            log.exception("build failed")
+            say({"error": f"{type(e).__name__}: {e}"[:500]})
+
+
+if __name__ == "__main__":
+    import sys
+
+    if sys.argv[1:] == ["serve"]:
+        serve()
