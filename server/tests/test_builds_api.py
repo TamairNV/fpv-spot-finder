@@ -311,3 +311,42 @@ def test_unknown_tokens():
     assert c.get("/api/shared/nope-not-a-token").status_code == 404
     assert c.get("/api/shared/x").status_code == 404
     assert c.get("/s/b/%3Cscript%3E", follow_redirects=False).headers["location"] == "/"
+
+
+# ---- review fixes
+
+def test_odd_preview_secret_is_404_not_500():
+    key, _ = account()
+    b = ready_build(key)
+    assert c.get(f"/api/builds/{b['id']}/preview.png?t=%C3%A9%C3%A9").status_code == 404
+    assert c.get("/api/builds/b999999/preview.png?t=%C3%A9").status_code == 404
+
+
+def test_a_failure_after_charging_gives_the_credit_back(monkeypatch):
+    key, pid = account()
+
+    def boom(*a, **k):
+        raise RuntimeError("disk full")
+    monkeypatch.setattr(main.db, "build_create", boom)
+    with pytest.raises(RuntimeError):
+        post(key, *PARK)
+    assert credits.state(main.db, f"a{pid}")["left"] == 5
+
+
+def test_sharing_twice_at_once_keeps_one_token():
+    key, _ = account()
+    b = ready_build(key)
+    n = int(b["id"][1:])
+    first = main.db.build_share_set(n, "aaaaaaaaaaaaaaaa")
+    second = main.db.build_share_set(n, "bbbbbbbbbbbbbbbb")
+    assert first == second == "aaaaaaaaaaaaaaaa"
+    assert c.post(f"/api/builds/{b['id']}/share", headers=auth(key)).json()["token"] == "aaaaaaaaaaaaaaaa"
+
+
+def test_post_counter_forgets_old_addresses():
+    key, _ = account()
+    old = time.time() - 7200
+    for i in range(600):
+        main._build_posts[f"10.0.{i // 250}.{i % 250}"] = [old]
+    post(key, *PARK)
+    assert len(main._build_posts) < 10

@@ -1065,10 +1065,14 @@ def list_builds(owner: str = Depends(build_owner)):
 @app.post("/api/builds")
 def create_build(body: BuildReq, req: Request, owner: str = Depends(build_owner)):
     ip, now = client_ip(req), time.time()
-    recent = _build_posts[ip] = [t for t in _build_posts[ip] if now - t < 3600]
-    if len(recent) >= BUILD_POSTS_PER_HOUR:
-        return JSONResponse({"error": "That's a lot of builds from here: try again in an hour.", "build": None}, 429)
-    recent.append(now)
+    with _build_lock:
+        if len(_build_posts) > 500:  # forget addresses with nothing in the last hour
+            for k in [k for k, v in _build_posts.items() if not v or now - v[-1] >= 3600]:
+                del _build_posts[k]
+        recent = _build_posts[ip] = [t for t in _build_posts[ip] if now - t < 3600]
+        if len(recent) >= BUILD_POSTS_PER_HOUR:
+            return JSONResponse({"error": "That's a lot of builds from here: try again in an hour.", "build": None}, 429)
+        recent.append(now)
     region = builder.region_for(body.lat, body.lon)
     if region is None:
         return JSONResponse({"error": "outside", "regions": builder.ready_regions()}, 422)
@@ -1086,11 +1090,15 @@ def create_build(body: BuildReq, req: Request, owner: str = Depends(build_owner)
             return JSONResponse({"error": "You have a build on the way: wait for it to finish.", "build": _build_json(busy[0])}, 429)
         if len(mine) >= MAX_BUILDS:
             return JSONResponse({"error": "full", "message": f"You have {MAX_BUILDS} built spots: delete some to build more."}, 409)
+        rc = builder.cell_for(region, body.lat, body.lon) or (0, 0)
         if not credits.spend(db, owner, now):
             left = credits.state(db, owner, now)
             return JSONResponse({"error": "No builds left today.", "next_in_s": left["next_in_s"]}, 402)
-        rc = builder.cell_for(region, body.lat, body.lon) or (0, 0)
-        bid = db.build_create(owner, region, body.lat, body.lon, int(rc[0]), int(rc[1]))
+        try:
+            bid = db.build_create(owner, region, body.lat, body.lon, int(rc[0]), int(rc[1]))
+        except BaseException:
+            credits.refund(db, owner, now)  # charged but not queued: give it back
+            raise
     stats.event("build_created", req)
     build_worker.kick()
     return JSONResponse(_build_json(db.build_get(bid)), 201)
@@ -1122,7 +1130,7 @@ def build_preview(bid: str, t: str = "", authorization: str = Header(default="")
     b = db.build_get(int(m[1])) if m else None
     ok = False
     if b and t:
-        ok = secrets.compare_digest(t, b["secret"])
+        ok = secrets.compare_digest(t.encode(), b["secret"].encode())  # (bytes: odd characters can't raise)
     elif b and authorization:
         key = authorization.removeprefix("Bearer ").strip()
         pid = db.profile_for(key) if key else None
@@ -1143,10 +1151,7 @@ def share_build(bid: str, owner: str = Depends(build_owner)):
     b = _own_build(bid, owner)
     if b["status"] != "ready":
         return JSONResponse({"error": "Only a finished build can be shared."}, 409)
-    tok = b["share"]
-    if not tok:
-        tok = secrets.token_urlsafe(12)  # 16 characters
-        db.build_set(b["id"], share=tok)
+    tok = b["share"] or db.build_share_set(b["id"], secrets.token_urlsafe(12))  # 16 characters
     return {"token": tok, "url": f"/s/b/{tok}"}
 
 

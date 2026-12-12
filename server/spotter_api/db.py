@@ -610,6 +610,14 @@ class DB:
         cols = ", ".join(f"{k} = ?" for k in fields)
         self.write(lambda c: c.execute(f"UPDATE builds SET {cols} WHERE id = ?", (*fields.values(), bid)))
 
+    def build_share_set(self, bid: int, token: str) -> str | None:
+        """Give a build a share token unless it already has one; returns the token it ends up with."""
+        def go(c):
+            c.execute("UPDATE builds SET share = ? WHERE id = ? AND share IS NULL", (token, bid))
+            row = c.execute("SELECT share FROM builds WHERE id = ?", (bid,)).fetchone()
+            return row["share"] if row else None
+        return self.write(go)
+
     def build_by_share(self, token: str) -> dict | None:
         row = self.one("SELECT * FROM builds WHERE share = ?", token) if token else None
         return dict(row) if row else None

@@ -2,6 +2,7 @@
 half-done builds started again after a restart. Uses a stand-in build function, except the last test,
 which runs the real builder in its own process (skipped without the Newcastle data)."""
 import json
+import sys
 import os
 import threading
 import time
@@ -140,3 +141,86 @@ def test_real_build_in_its_own_process(tmp_path):
     assert (b["r"], b["c"]) == (saved["r"], saved["c"])
     assert wait_for(lambda: not child.alive(), 15)  # the builder process goes away when idle
     w.stop()
+
+
+# ---- the builder process: protocol kept clean and the process reset on any trouble (review fixes)
+
+CHILD = r'''
+import os, sys, time
+sys.path.insert(0, os.getcwd())
+from spotter_api import builder
+def fake(region, lat, lon, out_dir, on_step):
+    os.write(1, b"GDAL says hello on fd 1\n")   # C libraries write straight to fd 1
+    print("a stray print")
+    for i in range(5):
+        on_step(i)
+    if lat > 80:
+        time.sleep(30)
+    return {"name": f"n{lat}", "r": 1, "c": 2, "spots": {}}
+builder.serve(fake)
+'''
+
+
+def child(**kw):
+    return ChildBuilder(cmd=[sys.executable, "-c", CHILD], **kw)
+
+
+def test_noise_on_fd1_doesnt_break_the_answers(tmp_path):
+    cb = child()
+    steps = []
+    assert cb("x", 1.0, 0, tmp_path / "b1", steps.append)["name"] == "n1.0"
+    assert steps == [0, 1, 2, 3, 4]
+    assert cb("x", 2.0, 0, tmp_path / "b2", lambda i: None)["name"] == "n2.0"
+    cb.close()
+
+
+def test_a_failing_step_callback_resets_the_process(tmp_path):
+    cb = child()
+
+    def bad(i):
+        if i == 1:
+            raise RuntimeError("db gone")
+    with pytest.raises(RuntimeError):
+        cb("x", 1.0, 0, tmp_path / "b1", bad)
+    old = cb.last_proc
+    assert old.returncode is not None  # killed and waited for: no zombie
+    # the next build gets its own answer, not what was left of the last one
+    assert cb("x", 2.0, 0, tmp_path / "b2", lambda i: None)["name"] == "n2.0"
+    cb.close()
+
+
+def test_timeout_kills_and_reaps(tmp_path):
+    cb = child(timeout_s=1)
+    with pytest.raises(Exception):
+        cb("x", 85.0, 0, tmp_path / "b1", lambda i: None)
+    assert cb.last_proc.returncode is not None and not cb.alive()
+    assert cb("x", 3.0, 0, tmp_path / "b2", lambda i: None)["name"] == "n3.0"
+    cb.close()
+
+
+def test_close_during_a_build_is_quick(tmp_path):
+    cb = child()
+    t = threading.Thread(target=lambda: pytest.raises(Exception, cb, "x", 85.0, 0, tmp_path / "b1", lambda i: None))
+    t.start()
+    time.sleep(1.5)
+    t0 = time.time()
+    cb.close()
+    assert time.time() - t0 < 5
+    t.join(5)
+    assert not t.is_alive() and not cb.alive()
+
+
+def test_stopping_mid_build_is_quick_and_the_build_runs_again_later(tmp_path):
+    db = DB(tmp_path / "s.db")
+    credits.spend(db, "a1")
+    cb = child()
+    w = BuildWorker(db, tmp_path, build_fn=cb)
+    bid = db.build_create("a1", "newcastle", 85.0, 0, 1, 2)  # lat > 80: the stand-in takes 30 s
+    w.start()
+    assert wait_for(lambda: db.build_get(bid)["step"] == 4)
+    t0 = time.time()
+    w.stop()
+    assert time.time() - t0 < 5
+    assert db.build_get(bid)["status"] == "building"  # not failed: the next start puts it back in the queue
+    assert credits.state(db, "a1")["left"] == 4
+    assert db.build_requeue_running() == 1

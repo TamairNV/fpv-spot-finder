@@ -186,32 +186,39 @@ def _make_scores(key: str, folder: Path, fp: str) -> None:
     reg = load_regions()[key]
     cells, results, _meta, park_grid, park_list = score_region(reg, pick=False)
     tmp = folder.with_name(f".{folder.name}-{os.getpid()}")
-    shutil.rmtree(tmp, ignore_errors=True)
+    for left in folder.parent.glob(f".{folder.name}-*"):  # half-written by a process that was killed
+        shutil.rmtree(left, ignore_errors=True)
+    for left in folder.parent.glob(f".old-{folder.name}-*"):
+        shutil.rmtree(left, ignore_errors=True)
     tmp.mkdir(parents=True)
-    save = lambda name, a: np.save(tmp / f"{name}.npy", np.ascontiguousarray(a))
-    for k, a in cells.items():
-        save(f"cells.{k}", a)
-    info = {"fingerprint": fp, "made": time.time(), "cells": sorted(cells), "park_names": [p[0] for p in park_list],
-            "drones": {}}
-    for drone, res in results.items():
-        for k in ("final", "rule_rank", "eligible"):
-            save(f"{drone}.{k}", res[k])
-        for k, a in res["comps"].items():
-            save(f"{drone}.comp.{k}", a)
-        if res["sim"] is not None:
-            save(f"{drone}.sim", res["sim"])
-        info["drones"][drone] = {"comps": sorted(res["comps"]), "has_sim": res["sim"] is not None,
-                                 "top": float(res["top"]), "taste": float(res["taste"])}
-    save("park_grid", park_grid)
-    # Council drone rules on the cell grid, as scripts/patch_council_flags.py adds them to the published data.
-    shape_, transform = legal.grid(reg)
-    areas = osm.extract(reg)["areas"]
-    areas = areas[areas.geom_type.isin(["Polygon", "MultiPolygon"])]
-    fine = legal.council_flags(areas, shape_, transform)
-    H, W = shape_[0] // K, shape_[1] // K
-    council = np.bitwise_or.reduce(np.bitwise_or.reduce(fine[:H * K, :W * K].reshape(H, K, W, K), axis=3), axis=1)
-    save("council", council.astype("int64"))
-    (tmp / "info.json").write_text(json.dumps(info))
+    try:
+        save = lambda name, a: np.save(tmp / f"{name}.npy", np.ascontiguousarray(a))
+        for k, a in cells.items():
+            save(f"cells.{k}", a)
+        info = {"fingerprint": fp, "made": time.time(), "cells": sorted(cells), "park_names": [p[0] for p in park_list],
+                "drones": {}}
+        for drone, res in results.items():
+            for k in ("final", "rule_rank", "eligible"):
+                save(f"{drone}.{k}", res[k])
+            for k, a in res["comps"].items():
+                save(f"{drone}.comp.{k}", a)
+            if res["sim"] is not None:
+                save(f"{drone}.sim", res["sim"])
+            info["drones"][drone] = {"comps": sorted(res["comps"]), "has_sim": res["sim"] is not None,
+                                     "top": float(res["top"]), "taste": float(res["taste"])}
+        save("park_grid", park_grid)
+        # Council drone rules on the cell grid, as scripts/patch_council_flags.py adds them to the published data.
+        shape_, transform = legal.grid(reg)
+        areas = osm.extract(reg)["areas"]
+        areas = areas[areas.geom_type.isin(["Polygon", "MultiPolygon"])]
+        fine = legal.council_flags(areas, shape_, transform)
+        H, W = shape_[0] // K, shape_[1] // K
+        council = np.bitwise_or.reduce(np.bitwise_or.reduce(fine[:H * K, :W * K].reshape(H, K, W, K), axis=3), axis=1)
+        save("council", council.astype("int64"))
+        (tmp / "info.json").write_text(json.dumps(info))
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     old = folder.with_name(f".old-{folder.name}-{os.getpid()}")
     if folder.exists():
         folder.rename(old)
@@ -299,9 +306,12 @@ def build(region: str, lat: float, lon: float, out_dir: Path, on_step: Callable[
         ctx = _context(region)
         out_dir.mkdir(parents=True, exist_ok=True)
         tmp = out_dir / f".{os.getpid()}-preview.png"
-        pm = export.write_preview(ctx.reader, ctx.dtm, reg, x, y, tmp, decks=ctx.decks)
-        export._flush_pngs()
-        tmp.replace(out_dir / "preview.png")
+        try:
+            pm = export.write_preview(ctx.reader, ctx.dtm, reg, x, y, tmp, decks=ctx.decks)
+            export._flush_pngs()
+            tmp.replace(out_dir / "preview.png")
+        finally:
+            tmp.unlink(missing_ok=True)
         preview = {"file": f"api/builds/{bid}/preview.png", **pm, "center": [round(clon, 6), round(clat, 6)],
                    "bng": [x, y]}
         times["scan"] = time.time() - t
@@ -352,25 +362,33 @@ def build(region: str, lat: float, lon: float, out_dir: Path, on_step: Callable[
 
 
 
-def serve() -> None:
+def serve(build_fn: Callable | None = None) -> None:
     """The builder process (see buildworker.ChildBuilder): one JSON request per line on stdin,
-    {region, lat, lon, out_dir}; answers on stdout with {"step": i} lines, then {"ok": result} or
-    {"error": text} (kind "outside" for a place outside the region). Exits when stdin closes."""
+    {job, region, lat, lon, out_dir}; answers on its stdout with {"job", "step": i} lines, then
+    {"job", "ok": result} or {"job", "error": text} (kind "outside" for a place outside the region).
+    Exits when stdin closes. Answers go on a private copy of fd 1, and fd 1 itself is pointed at stderr,
+    so anything else printed, by Python or by C libraries such as GDAL, can't get mixed into them."""
     import sys
 
+    build_fn = build_fn or build
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(name)s %(message)s")
-    out = sys.stdout
-    sys.stdout = sys.stderr  # anything else printed must not get mixed into the answers
-
-    def say(msg: dict) -> None:
-        out.write(json.dumps(msg, separators=(",", ":")) + "\n")
-        out.flush()
+    sys.stdout.flush()
+    out = os.fdopen(os.dup(1), "w", buffering=1)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
 
     for line in sys.stdin:
+        job = None
+
+        def say(msg: dict) -> None:
+            out.write(json.dumps({"job": job, **msg}, separators=(",", ":")) + "\n")
+            out.flush()
+
         try:
             req = json.loads(line)
-            res = build(req["region"], float(req["lat"]), float(req["lon"]), Path(req["out_dir"]),
-                        lambda i: say({"step": i}))
+            job = req.get("job")
+            res = build_fn(req["region"], float(req["lat"]), float(req["lon"]), Path(req["out_dir"]),
+                           lambda i: say({"step": i}))
             say({"ok": res})
         except Outside as e:
             say({"error": str(e), "kind": "outside"})
