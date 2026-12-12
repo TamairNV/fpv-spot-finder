@@ -429,7 +429,7 @@ async function boot() {
   const qParam = params.get('q')?.trim();
   if (!SANDBOXED && qParam && !params.get('region')) {
     geocodeUK(qParam);
-  } else if (!SANDBOXED && !store('fpvspots:onboarded', false) && !params.get('region') && location.hash.length <= 1) {
+  } else if (!SANDBOXED && !store('fpvspots:onboarded', false) && !params.get('region') && !params.get('b') && location.hash.length <= 1) {
     showOnboard();
   } else {  // index.html may have put the card up already
     $('#onboard').hidden = true;
@@ -1172,7 +1172,8 @@ function addOverlays() {
   } else if (state.bandoSel) showBandoSelection(state.bandoSel);
   if (!state.booted) {
     state.booted = true;
-    if (location.hash.length > 1) route();
+    if (params.get('b')) openSharedParam();
+    else if (location.hash.length > 1) route();
   }
   // Start with the attribution folded away; the (i) button opens it.
   $('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
@@ -1872,6 +1873,37 @@ async function addBuilt(b, drone = state.profile) {
   return { drone: d, f: builtSpots.get(`${d}/${b.shared ? `s${b.share}` : b.id}`) };
 }
 
+// /?b=<token> (where /s/b/<token> sends people): someone's built spot, shared with you. It opens on the
+// drone it scores best for, unless the link names one; ?b= is then dropped, the spot's own hash keeps it.
+async function openSharedParam() {
+  const token = params.get('b');
+  await Promise.race([serverReady, new Promise((r) => setTimeout(r, 8000))]);
+  const { builds, bestDrone } = await import('./builds.js');
+  const b = /^[\w-]{1,64}$/.test(token) && hasFeature('builds') ? await builds.shared(token).catch(() => null) : null;
+  if (b?.region && b.region !== REGION && state.meta?.regions?.some?.((r) => r.key === b.region)) {
+    location.replace(`/?region=${encodeURIComponent(b.region)}&b=${encodeURIComponent(token)}`);
+    return;
+  }
+  params.delete('b');
+  try { history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : '') + location.hash); } catch { /* embeds */ }
+  if (!b) return sharedGone();
+  const want = /^#(\w+)\./.exec(location.hash)?.[1];
+  await openBuilt(b, { drone: want && b.spots?.[want] ? want : bestDrone(b), replace: true });
+}
+
+function sharedGone() {
+  const note = $('#taste-note');
+  note.hidden = false;
+  note.textContent = 'This spot is no longer shared. The person who built it has stopped sharing it. Here are the best spots nearby.';
+}
+
+// "Build your own spot" on a spot someone shared with you
+window.addEventListener('fpvspots:build-own', () => {
+  if (canAccount() && !signedInAs()) return openAccount();
+  goBack();
+  toast('Tap anywhere on the map to build a spot there.');
+});
+
 async function openBuilt(b, opts = {}) {
   const got = await addBuilt(b, opts.drone || state.profile);
   if (!got?.f) return;
@@ -2215,8 +2247,9 @@ async function openFromHash() {
     if (!line) forgetSharedLink();
     select(f.properties.id, true, false, line ? { sharedLine: line, explore: true, autoPlay: true } : undefined);
   } else {
-    // an old link: the spot isn't in this ranking any more
+    // an old link: the spot isn't in this ranking any more (or a built spot that's no longer shared)
     setHash('', false);
+    if (/^s/.test(id) && isBuiltId(id)) return sharedGone();
     const note = $('#taste-note');
     note.hidden = false;
     note.textContent = 'That shared spot isn\'t in the latest ranking (the scores have been updated since). Here are the best ones now.';
@@ -3456,6 +3489,7 @@ async function mySpotsPage() {
     needsAccount: () => hasFeature('builds') && canAccount() && !signedInAs(),
     canBuild: () => hasFeature('builds') && !(canAccount() && !signedInAs()),
     openAccount: () => openAccount(),
+    share: (b, redraw) => shareControls(b, redraw),
     lineHome: (profile, centre) => {
       const f = nearestSpot(state.spots[profile]?.features || [], centre, SAVED_MOVED_M);
       return f ? { id: f.properties.id, title: f.properties.title } : null;
@@ -3470,6 +3504,41 @@ async function mySpotsPage() {
   });
   watchThumbs($('#page'), $('#page-body'));
   document.title = 'My spots · FPV Spot Finder';
+}
+
+// a build card's sharing buttons: Share (copies or shares the /s/b/ link) and, once shared, Stop sharing
+function shareControls(b, redraw) {
+  const shared = !!b.share;
+  const link = (t) => new URL(`/s/b/${encodeURIComponent(t)}`, location.origin).href;
+  const share = el('button', {
+    class: `ms-mini${shared ? ' on' : ''}`, 'aria-label': shared ? 'Shared: copy the link again' : 'Share this spot',
+    onclick: async (e) => {
+      e.stopPropagation();
+      share.disabled = true;
+      const { builds } = await import('./builds.js');
+      const t = b.share || (await builds.share(b.id))?.token;
+      share.disabled = false;
+      if (!t) return toast('Can\u2019t share it right now.');
+      try {
+        if (navigator.share) await navigator.share({ title: `${b.name || 'A spot'} (Spotter)`, url: link(t) });
+        else { await navigator.clipboard.writeText(link(t)); toast('Link copied'); }
+      } catch { /* closed */ }
+      if (!b.share) redraw();
+    },
+  }, shared ? 'Shared' : 'Share');
+  if (!shared) return share;
+  const stop = el('button', {
+    class: 'ms-mini',
+    onclick: async (e) => {
+      e.stopPropagation();
+      if (!confirm('Stop sharing? The link will stop working for everyone who has it.')) return;
+      stop.disabled = true;
+      const { builds } = await import('./builds.js');
+      await builds.unshare(b.id);
+      redraw();
+    },
+  }, 'Stop sharing');
+  return el('span', { class: 'ms-share' }, share, stop);
 }
 
 // the header's My spots button, once the server says builds are on

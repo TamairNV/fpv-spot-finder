@@ -64,7 +64,12 @@ export class FakeApi {
   view(b, shared = false) {
     const v = { ...b };
     delete v.from; delete v.failAt; delete v.score;
-    if (shared) return { ...v, shared: true, by: this.user || null };
+    if (shared) {
+      // a shared build's model images come from the shared address, like the real API's
+      const spots = JSON.parse(JSON.stringify(v.spots || {}));
+      for (const part of Object.values(spots)) if (part.model?.preview) part.model.preview.file = `api/shared/${b.share}/preview.png`;
+      return { ...v, spots, shared: true, by: this.user || null };
+    }
     return v;
   }
 

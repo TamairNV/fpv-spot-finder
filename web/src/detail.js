@@ -334,6 +334,11 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
       low.replaceChildren(el('b', {}, 'Why it scores low: '), r.length ? `${r.join('. ')}.` : 'not much here suits this drone.');
     }).catch(() => low.remove());
   }
+  if (p.built && p.build?.shared) {
+    topKids.push(el('div', { class: 'built-cta' },
+      el('span', {}, el('b', {}, 'Want one for your own patch?'), ' Tap anywhere on the map and Spotter builds a spot there.'),
+      el('button', { class: 'sp-btn sp-btn-sm sp-btn-primary', onclick: () => dispatchEvent(new CustomEvent('fpvspots:build-own')) }, 'Build your own spot')));
+  }
   if (p.legal) topKids.push(verdictStrip(p, a3, lon, lat, profile));
   if (!phone) topKids.push(p3dHost);
 
@@ -377,9 +382,18 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
       class: 'act-mini',
       onclick: async () => {
         try {
-          if (navigator.share) await navigator.share({ title: `${p.title} (Spotter)`, url });
+          // a built spot is shared by its own link (/s/b/<token>): yours is made on the first tap
+          let link = url;
+          if (p.built) {
+            const { builds } = await import('./builds.js');
+            const token = p.build?.share || (p.build?.shared ? null : (await builds.share(p.build?.id))?.token);
+            if (!token) { shareBtn.lastChild.textContent = 'Can\u2019t share now'; return; }
+            if (p.build) p.build.share = token;
+            link = new URL(`/s/b/${encodeURIComponent(token)}`, location.origin).href;
+          }
+          if (navigator.share) await navigator.share({ title: `${p.title} (Spotter)`, url: link });
           else {
-            await navigator.clipboard.writeText(url);
+            await navigator.clipboard.writeText(link);
             shareBtn.lastChild.textContent = 'Copied';
             setTimeout(() => { if (shareBtn.isConnected) shareBtn.lastChild.textContent = 'Share'; }, 1600);
           }

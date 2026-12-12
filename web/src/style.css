@@ -1986,3 +1986,11 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 @media (prefers-reduced-motion: reduce) {
   .ms-card.s-queued .cimg::after, .ms-card.s-building .cimg::after, .ms-bar i.now { animation: none; }
 }
+.built-cta {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: 10px 0; padding: 12px 14px; border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--signal) 14%, var(--surface-raised)); border: 1.5px solid color-mix(in srgb, var(--signal) 55%, var(--line));
+}
+.built-cta span { font-size: 13.5px; color: var(--ink-muted); flex: 1 1 200px; }
+.built-cta b { color: var(--ink); font-family: var(--font-display); font-size: 15px; display: block; }
+.ms-share { display: inline-flex; gap: 6px; }
