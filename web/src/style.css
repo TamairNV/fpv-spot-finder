@@ -909,6 +909,7 @@ details.box[open] summary::after { transform: rotate(180deg); }
 .p3d-ed-dot:focus { outline: none; }
 .p3d-ed-dot:focus-visible span { outline: 3px solid var(--signal); outline-offset: 3px; }
 .p3d-ed-dot.on { z-index: 1; }
+.p3d-ed-dots.adding .p3d-ed-dot { pointer-events: none; cursor: crosshair; }
 .p3d-ed-dot.on span { transform: scale(1.2); box-shadow: 0 0 0 3px #fbf3e4, 0 3px 8px rgba(0, 0, 0, .45); }
 .p3d-ed-dot.warn::after {
   content: '!'; position: absolute; top: 1px; right: 1px; width: 16px; height: 16px; border-radius: 50%;

@@ -135,6 +135,8 @@ export class LineEditor {
   // One handle per move plus the take-off; kept between rebuilds so a drag never loses its element.
   syncHandles() {
     const want = this.line.moves.length + 1;
+    // while placing a new move, taps go through the handles to the 3D view: a waypoint can sit on a tree that already has a move
+    this.dots.classList.toggle('adding', Boolean(this.adding));
     while (this.dots.children.length > want) this.dots.lastChild.remove();
     while (this.dots.children.length < want) this.dots.append(this.makeHandle(this.dots.children.length - 1));
     [...this.dots.children].forEach((h, k) => {
