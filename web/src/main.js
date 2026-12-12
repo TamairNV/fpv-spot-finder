@@ -464,6 +464,7 @@ async function boot() {
     if (s) renderList();
     serverUp();
     if (s) loadMyBuilds();
+    if (s) addMySpotsButton();
   });
 }
 
@@ -2188,6 +2189,7 @@ function setHash(h, push) {
 }
 
 async function openFromHash() {
+  if (location.hash === '#me') return navigate('#/me', true);
   const [profile, id] = location.hash.slice(1).split(/[./]/);
   if (profile === 'bando' && id && hasBandos()) {
     loadBandos().then(() => {
@@ -3080,7 +3082,8 @@ function setTab(t) {
 function route() {
   const h = location.hash;
   const top = h.startsWith('#/') ? h.slice(2).split('/')[0] : 'map';
-  setTab({ saved: 'saved', about: 'about', account: 'account', flights: 'account' }[top] || 'map');
+  setTab({ saved: 'saved', me: 'saved', about: 'about', account: 'account', flights: 'account' }[top] || 'map');
+  if (h === '#me') return navigate('#/me', true);
   if (!h.startsWith('#/')) {
     closePage();
     if (h.length > 1) openFromHash();
@@ -3091,6 +3094,7 @@ function route() {
   if (kind === 'bando') return bandoPage(a);
   if (kind === 'about') return aboutPage();
   if (kind === 'saved') return savedPage();
+  if (kind === 'me') return mySpotsPage();
   // no server (yet): leave the map up; attachServer routes again once it's there
   if (kind === 'account') return hasServer() ? openAccount(a) : closePage();
   if (kind === 'flights') return hasServer() ? openFlights() : closePage();
@@ -3381,6 +3385,13 @@ function savedEntry(k, item) {
   const i = k.indexOf('/');
   const key = k.slice(0, i), id = k.slice(i + 1);
   const list = savedList(item);
+  if (isBuiltId(id) && state.meta.profiles[key]) {
+    // a built spot (b<id>) or one shared with you (s<token>): it opens by its id, never "the nearest spot"
+    const f = builtSpots.get(k);
+    return { k, key, id, item, list, f: f || { properties: {} }, title: item.title || f?.properties.title || 'Built spot',
+      kind: id.startsWith('s') ? 'Shared' : 'Built', score: f?.properties.score, preview: null, ll: item.ll || f?.geometry.coordinates,
+      open: () => { closePage(); setHash(`${key}.${id}`, true); openFromHash(); } };
+  }
   if (key === 'bando') {
     const f = findBando(id);
     return { k, key, id, item, list, f, title: item.title || f?.properties.n || f?.properties.k || 'Bando', kind: 'Bando',
@@ -3415,6 +3426,59 @@ function signedOutBanner() {
   return el('div', { class: 'saved-banner' },
     el('span', {}, 'These are kept on this device. Sign in to keep them on your phone and computer too.'),
     el('button', { class: 'btn', onclick: () => openAccount() }, 'Sign in'));
+}
+
+// ---------------------------------------------------------------- My spots (#/me): built, saved, your lines
+
+async function mySpotsPage() {
+  await Promise.race([serverReady, new Promise((r) => setTimeout(r, 5000))]);
+  const savedProfiles = [...new Set(Object.keys(ratings.saved).map((k) => k.slice(0, k.indexOf('/'))).filter((k) => k !== 'bando' && state.meta.profiles?.[k]))];
+  await Promise.all([
+    ...savedProfiles.map((k) => ensureProfile(k)),
+    hasBandos() && Object.keys(ratings.saved).some((k) => k.startsWith('bando/')) ? loadBandos() : null,
+    loadMyBuilds(),
+  ].filter(Boolean));
+  const { renderMySpots } = await import('./myspots.js');
+  if (location.hash !== '#/me') return;
+  showPage();
+  setTab('saved');
+  const back = el('button', { class: 'icon-btn', 'aria-label': 'Back to the map', title: 'Back to the map', onclick: pageBack });
+  back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg>';
+  const toMap = () => { closePage(); setHash('', false); };
+  state.page = renderMySpots({
+    head: $('#page-head'), body: $('#page-body'), back, meta: state.meta,
+    savedEntries: () => Object.entries(ratings.saved).map(([k, it]) => savedEntry(k, it)).filter(Boolean).sort((a, b) => (b.item.t || 0) - (a.item.t || 0)),
+    savedCard,
+    drone: () => state.profile,
+    openBuilt: (b, drone) => openBuilt(b, { drone }),
+    openCard: (b) => { toMap(); import('./buildui.js').then((m) => { buildUi = m; m.openCard(buildCtx(), b); }); },
+    goMap: toMap,
+    needsAccount: () => hasFeature('builds') && canAccount() && !signedInAs(),
+    canBuild: () => hasFeature('builds') && !(canAccount() && !signedInAs()),
+    openAccount: () => openAccount(),
+    lineHome: (profile, centre) => {
+      const f = nearestSpot(state.spots[profile]?.features || [], centre, SAVED_MOVED_M);
+      return f ? { id: f.properties.id, title: f.properties.title } : null;
+    },
+    openLine: async (profile, centre, where) => {
+      toMap();
+      if (where) {
+        if (profile !== state.profile) await setProfile(profile);
+        select(where.id, true);
+      } else map?.flyTo({ center: centre, zoom: 16, essential: true });
+    },
+  });
+  watchThumbs($('#page'), $('#page-body'));
+  document.title = 'My spots · FPV Spot Finder';
+}
+
+// the header's My spots button, once the server says builds are on
+function addMySpotsButton() {
+  if (!hasFeature('builds') || $('#btn-me')) return;
+  const b = el('button', { id: 'btn-me', class: 'sp-btn sp-btn-ghost sp-btn-sm tb-btn', title: 'My spots: what you\u2019ve built, saved and drawn', 'aria-label': 'My spots' },
+    el('span', { class: 'tb-me-ico', html: svgMarkup('spark') }), el('span', { class: 'lbl' }, 'My spots'));
+  b.addEventListener('click', () => (location.hash === '#/me' ? pageBack() : navigate('#/me')));
+  $('#btn-saved')?.after(b);
 }
 
 // ---------------------------------------------------------------- account and flights as pages
