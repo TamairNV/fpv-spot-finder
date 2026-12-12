@@ -9,6 +9,7 @@ import { flightBox, fetchModel, spotReviews, signedInAs, openAccount, canAccount
 import { svgIcon, svgMarkup } from './icons.js';
 import { legalStatusOf, legalShapeSvg, batteryCellsEl } from './shapes.js';
 import { lineSummary, trickName } from './movecards.js';
+import { ownerNote } from './ownernote.js';
 
 const NICE = {
   gaps: 'Gaps', lone: 'Lone trees', edges: 'Tree lines / edges', space: 'Open space', mix: 'Obstacle mix',
@@ -314,6 +315,12 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
   const topKids = [];
   const p3dHost = el('div');
   const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 820px)').matches;
+  const owner = ownerNote(p.legal?.flags);
+  if (owner) {
+    topKids.push(el('p', { class: 'owner-note', role: 'note' },
+      el('span', { html: legalShapeSvg('partly', 14) }),
+      el('span', {}, owner.text, owner.more ? ` (+${owner.more} more)` : '')));
+  }
   if (phone) topKids.push(p3dHost);
   topKids.push(scoreBlock(p, label, total, isSeed));
   if (p.legal) topKids.push(verdictStrip(p, a3, lon, lat, profile));

@@ -37,6 +37,8 @@ CAA_ID = "https://www.caa.co.uk/drones/open-category/drone-code/getting-what-you
 CAA_FPV = "https://www.caa.co.uk/drones/open-category/moving-on-to-more-advanced-flying/first-person-view-fpv/"
 NT_DRONES = "https://www.nationaltrust.org.uk/who-we-are/about-us/flying-drones-at-our-places"
 NTYNE_DRONES = "https://www.northtyneside.gov.uk/property/events-and-activities-council-land"
+# Policy of April 2025 (version 2), read 2026-12-11
+DURHAM_DRONES = "https://www.durham.gov.uk/media/48160/Policy-on-flying-of-drones-over-Council-land/pdf/DronePolicy-FlyingOverCouncilLand.pdf"
 
 # Places with a page of their own, checked by hand: parks, viaducts and beaches people know by name. Left out on
 # purpose: live railways, city-centre road bridges, private houses and clubs, and places whose owner we couldn't tell.
@@ -383,6 +385,10 @@ def verdict(g: dict) -> tuple[str, str, str, str]:
         return ("no", "Not on council land.",
                 f'North Tyneside Council lists drone use among the <a href="{NTYNE_DRONES}">activities it doesn\'t allow</a> on land it owns or manages, and most parks and beaches here are council land. Ask the council before you plan a flight.',
                 "North Tyneside Council doesn't allow drones on its land.")
+    if any(f.startswith("County Durham open space") for f in flags):
+        return ("part", "On council land, only with a licence.",
+                f'Durham County Council wants you to have its <a href="{DURHAM_DRONES}">drone licence</a> before you fly on or over its land. It gives them to named flyers for set dates, and asks for £5m of public liability insurance. We can\'t see who owns this land, so ask the council first.',
+                "On council land you need Durham County Council's licence.")
     if a3 >= 80:
         ans = ("yes", "By the CAA's distance rules, yes, even a 5-inch quad.",
                f"Up to {a3}% of the ground in the best spot is 150 m from houses, businesses and parks, and 50 m from buildings, which is what a quad over 250 g needs. {small}", f"{a3}% clear for a 5-inch quad.")
@@ -540,7 +546,7 @@ def guide(entries: list[dict]) -> None:
       <table><thead><tr><th>Easiest for a 5-inch</th><th>Mostly clear spots</th><th>Share</th></tr></thead><tbody>{"".join(map(row, hi))}</tbody></table>
       <table><thead><tr><th>Hardest for a 5-inch</th><th>Mostly clear spots</th><th>Share</th></tr></thead><tbody>{"".join(map(row, lo))}</tbody></table>
       <h2>Can you fly in a park?</h2>
-      <p>With a drone under 250 g the CAA's rules allow it. With a 5-inch they don't, because a park counts as a recreational area. Then there's the owner: councils can and do ban drones. <a href="{NTYNE_DRONES}">North Tyneside</a>, for one, lists drone use among the activities not allowed on council land. Byelaws are rarely shown in apps, so check the council's site and the signs at the gate.</p>
+      <p>With a drone under 250 g the CAA's rules allow it. With a 5-inch they don't, because a park counts as a recreational area. Then there's the owner: councils can and do ban drones. <a href="{NTYNE_DRONES}">North Tyneside</a>, for one, lists drone use among the activities not allowed on council land. <a href="{DURHAM_DRONES}">County Durham</a> wants you to get a licence from the council first. Byelaws are rarely shown in apps, so check the council's site and the signs at the gate.</p>
       <h2>National Trust land</h2>
       <p>No. The Trust <a href="{NT_DRONES}">doesn't authorise personal drone flying</a> on or over its places, and its byelaws say so. Spotter marks Trust land on the map.</p>
       <h2>Airports and restricted areas</h2>

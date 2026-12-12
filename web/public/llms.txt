@@ -13,14 +13,14 @@
 - [Hagg Bank Bridge, Northumberland](https://spotter.tamairnv.co.uk/spots/newcastle/hagg-bank-bridge/): best score 88/100. Partly: some of it is clear for a 5-inch quad.
 - [Marsden Rock, South Shields](https://spotter.tamairnv.co.uk/spots/newcastle/marsden-rock/): best score 87/100. Not without the National Trust's permission.
 - [Armstrong Bridge, Newcastle](https://spotter.tamairnv.co.uk/spots/newcastle/armstrong-bridge/): best score 86/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
-- [Allensford Park, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/allensford-park/): best score 86/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
+- [Allensford Park, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/allensford-park/): best score 86/100. On council land, only with a licence.
 - [King Edward's Bay, North Tyneside](https://spotter.tamairnv.co.uk/spots/newcastle/king-edwards-bay/): best score 84/100. Not on council land.
 - [Paddy Freeman's Park, Newcastle](https://spotter.tamairnv.co.uk/spots/newcastle/paddy-freemans-park/): best score 83/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Riverside Park, South Shields](https://spotter.tamairnv.co.uk/spots/newcastle/riverside-park/): best score 81/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Northumberlandia, Northumberland](https://spotter.tamairnv.co.uk/spots/newcastle/northumberlandia/): best score 81/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Jesmond Dene, Newcastle](https://spotter.tamairnv.co.uk/spots/newcastle/jesmond-dene/): best score 80/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
-- [Blackhill & Consett Park, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/blackhill-and-consett-park/): best score 79/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
-- [The Heaps Country Park, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/the-heaps-country-park/): best score 79/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
+- [Blackhill & Consett Park, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/blackhill-and-consett-park/): best score 79/100. On council land, only with a licence.
+- [The Heaps Country Park, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/the-heaps-country-park/): best score 79/100. On council land, only with a licence.
 - [Derwent Walk Country Park, Gateshead](https://spotter.tamairnv.co.uk/spots/newcastle/derwent-walk-country-park/): best score 79/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Longsands, North Tyneside](https://spotter.tamairnv.co.uk/spots/newcastle/longsands/): best score 78/100. Not on council land.
 - [Derwenthaugh Country Park, Gateshead](https://spotter.tamairnv.co.uk/spots/newcastle/derwenthaugh-country-park/): best score 78/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
@@ -28,7 +28,7 @@
 - [Saltwell Park, Gateshead](https://spotter.tamairnv.co.uk/spots/newcastle/saltwell-park/): best score 77/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Windmill Hills Park, Gateshead](https://spotter.tamairnv.co.uk/spots/newcastle/windmill-hills-park/): best score 77/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Derwent Park, Rowlands Gill, Gateshead](https://spotter.tamairnv.co.uk/spots/newcastle/derwent-park-rowlands-gill/): best score 77/100. Not without the National Trust's permission.
-- [Sacriston Wood Local Nature Reserve, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/sacriston-wood-local-nature-reserve/): best score 76/100. By the CAA's distance rules, yes, even a 5-inch quad.
+- [Sacriston Wood Local Nature Reserve, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/sacriston-wood-local-nature-reserve/): best score 76/100. On council land, only with a licence.
 - [Elswick Park, Newcastle](https://spotter.tamairnv.co.uk/spots/newcastle/elswick-park/): best score 75/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Belmont Viaduct, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/belmont-viaduct/): best score 75/100. By the CAA's distance rules, yes, even a 5-inch quad.
 - [Hendon Beach, Sunderland](https://spotter.tamairnv.co.uk/spots/newcastle/hendon-beach/): best score 74/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
@@ -42,7 +42,7 @@
 - [Heaton Park, Newcastle](https://spotter.tamairnv.co.uk/spots/newcastle/heaton-park/): best score 73/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Hodgkin Park, Newcastle](https://spotter.tamairnv.co.uk/spots/newcastle/hodgkin-park/): best score 73/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Chirton Dene Park, North Tyneside](https://spotter.tamairnv.co.uk/spots/newcastle/chirton-dene-park/): best score 72/100. Not on council land.
-- [Genesis Way Park, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/genesis-way-park/): best score 72/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
+- [Genesis Way Park, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/genesis-way-park/): best score 72/100. On council land, only with a licence.
 - [Causey Arch, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/causey-arch/): best score 71/100. By the CAA's distance rules, yes, even a 5-inch quad.
 - [Whitley Sands, North Tyneside](https://spotter.tamairnv.co.uk/spots/newcastle/whitley-sands/): best score 70/100. Not on council land.
 - [Herrington Country Park, Sunderland](https://spotter.tamairnv.co.uk/spots/newcastle/herrington-country-park/): best score 69/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
@@ -52,7 +52,7 @@
 - [Hownsgill Viaduct, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/hownsgill-viaduct/): best score 68/100. By the CAA's distance rules, yes, even a 5-inch quad.
 - [Ryton Willows Local Nature Reserve, Gateshead](https://spotter.tamairnv.co.uk/spots/newcastle/ryton-willows-local-nature-reserve/): best score 68/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Milkwellburn Wood, Gateshead](https://spotter.tamairnv.co.uk/spots/newcastle/milkwellburn-wood/): best score 68/100. By the CAA's distance rules, yes, even a 5-inch quad.
-- [Dawdon Park, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/dawdon-park/): best score 68/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
+- [Dawdon Park, County Durham](https://spotter.tamairnv.co.uk/spots/newcastle/dawdon-park/): best score 68/100. On council land, only with a licence.
 - [Armstrong Park, Newcastle](https://spotter.tamairnv.co.uk/spots/newcastle/armstrong-park/): best score 68/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
 - [Northumberland Park, North Tyneside](https://spotter.tamairnv.co.uk/spots/newcastle/northumberland-park/): best score 68/100. Not on council land.
 - [Town Moor, Newcastle](https://spotter.tamairnv.co.uk/spots/newcastle/town-moor/): best score 67/100. A drone under 250 g, yes by the CAA's distance rules. A 5-inch quad, no.
