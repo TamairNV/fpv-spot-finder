@@ -232,3 +232,82 @@ def test_account_deletion_deletes_builds():
     assert r.status_code == 200, r.text
     assert main.db.build_list(f"a{pid}") == []
     assert not (main.DATA_DIR / "builds" / bid).exists()
+
+
+# ---- sharing a built spot by link (B5)
+
+def ready_build(key):
+    bid = post(key, *PARK).json()["id"]
+    return wait_ready(key, bid)
+
+
+def test_share_link_flow():
+    key, pid = account("sharer")
+    other, _ = account()
+    main.build_worker.stop()
+    queued = post(key, PARK[0] + 0.02, PARK[1]).json()["id"]
+    assert c.post(f"/api/builds/{queued}/share", headers=auth(key)).status_code == 409  # ready builds only
+    c.delete(f"/api/builds/{queued}", headers=auth(key))
+    main.build_worker.start()
+    b = ready_build(key)
+    assert c.post(f"/api/builds/{b['id']}/share", headers=auth(other)).status_code == 404
+    r = c.post(f"/api/builds/{b['id']}/share", headers=auth(key))
+    assert r.status_code == 200
+    tok = r.json()["token"]
+    assert len(tok) >= 12 and r.json() == {"token": tok, "url": f"/s/b/{tok}"}
+    assert c.post(f"/api/builds/{b['id']}/share", headers=auth(key)).json()["token"] == tok  # same link again
+    assert c.get(f"/api/builds/{b['id']}", headers=auth(key)).json()["share"] == tok
+
+    s = c.get(f"/api/shared/{tok}")  # no key needed
+    assert s.status_code == 200
+    j = s.json()
+    assert j["shared"] is True and j["by"] == "sharer" and j["status"] == "ready" and j["id"] == b["id"]
+    assert "owner" not in j and "credits" not in j and "?t=" not in s.text
+    assert j["spots"]["freestyle5"]["model"]["preview"]["file"] == f"api/shared/{tok}/preview.png"
+    assert c.get(f"/api/shared/{tok}/preview.png").content == b"\x89PNG fake"
+
+    page = c.get(f"/s/b/{tok}", follow_redirects=False)
+    assert page.status_code == 200
+    assert 'content="Leazes Park: built on Spotter"' in page.text
+    assert f"/s/og/b/{tok}.png" in page.text and f"/?b={tok}" in page.text
+    img = c.get(f"/s/og/b/{tok}.png", follow_redirects=False)
+    assert img.status_code == 200 and img.headers["content-type"] == "image/png" and img.content[:4] == b"\x89PNG"
+
+    # stop sharing: the link dies
+    assert c.delete(f"/api/builds/{b['id']}/share", headers=auth(other)).status_code == 404
+    assert c.delete(f"/api/builds/{b['id']}/share", headers=auth(key)).status_code == 204
+    assert c.get(f"/api/shared/{tok}").status_code == 404
+    assert c.get(f"/api/shared/{tok}/preview.png").status_code == 404
+    assert c.get(f"/s/b/{tok}", follow_redirects=False).headers["location"] == "/"
+    assert c.get(f"/s/og/b/{tok}.png", follow_redirects=False).headers["location"] == "/og-image.png"
+    # sharing again makes a new link, not the old one
+    assert c.post(f"/api/builds/{b['id']}/share", headers=auth(key)).json()["token"] != tok
+
+
+def test_shared_by_is_null_without_a_confirmed_account(monkeypatch):
+    monkeypatch.setenv("SPOTTER_BUILDS_OPEN", "1")
+    key = c.post("/api/profile").json()["key"]
+    b = ready_build(key)
+    tok = c.post(f"/api/builds/{b['id']}/share", headers=auth(key)).json()["token"]
+    assert c.get(f"/api/shared/{tok}").json()["by"] is None
+
+
+def test_deleting_the_build_or_account_kills_the_link():
+    key, pid = account()
+    b = ready_build(key)
+    tok = c.post(f"/api/builds/{b['id']}/share", headers=auth(key)).json()["token"]
+    c.delete(f"/api/builds/{b['id']}", headers=auth(key))
+    assert c.get(f"/api/shared/{tok}").status_code == 404
+
+    main.db.write(lambda cn: cn.execute("UPDATE accounts SET pw = ? WHERE profile_id = ?",
+                                        (hash_pw("correct horse battery"), pid)))
+    b = ready_build(key)
+    tok = c.post(f"/api/builds/{b['id']}/share", headers=auth(key)).json()["token"]
+    c.post("/api/account/delete", headers=auth(key), json={"password": "correct horse battery"})
+    assert c.get(f"/api/shared/{tok}").status_code == 404
+
+
+def test_unknown_tokens():
+    assert c.get("/api/shared/nope-not-a-token").status_code == 404
+    assert c.get("/api/shared/x").status_code == 404
+    assert c.get("/s/b/%3Cscript%3E", follow_redirects=False).headers["location"] == "/"

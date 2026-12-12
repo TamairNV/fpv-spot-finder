@@ -127,6 +127,7 @@ class BuildWorker:
         self.thread: threading.Thread | None = None
 
     def start(self) -> "BuildWorker":
+        self.stopping = False
         n = self.db.build_requeue_running()
         if n:
             log.info("%d half-done builds back in the queue", n)

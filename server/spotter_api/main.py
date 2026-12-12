@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import shutil
+import threading
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -560,6 +561,78 @@ def spot_detail(region: str, drone: str, spot: str):
                     headers={"Cache-Control": "public, max-age=300, stale-while-revalidate=86400"})
 
 
+# Shared built spots (/s/b/<token>): registered before /s/<region>/<profile>/<id>, which would match them too.
+@app.get("/s/og/b/{token}.png")
+def shared_share_image(token: str):
+    b = _shared(token)
+    card = _shared_card(b) if b else None
+    if not card:
+        return RedirectResponse("/og-image.png")
+    key = ("b", token, str(b["done"]))
+    png = _OG_CACHE.get(key)
+    if png is None:
+        from spotfinder import scoring
+
+        drone, p, details = card
+        prof = scoring.PROFILES.get(drone)
+        try:
+            png = ogcard.render(p, drone, prof.label if prof else drone, None, details,
+                                (prof.radius_cells + 0.5) * 50 if prof else None)
+        except Exception:
+            log.exception("og card failed for a shared build")
+            return RedirectResponse("/og-image.png")
+        if len(_OG_CACHE) >= 256:
+            _OG_CACHE.pop(next(iter(_OG_CACHE)))
+        _OG_CACHE[key] = png
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/s/b/{token}", response_class=HTMLResponse)
+def shared_share_card(token: str):
+    b = _shared(token)
+    card = _shared_card(b) if b else None
+    if not card:
+        return RedirectResponse("/")
+    drone, p, _ = card
+    name = b["name"] or p.get("title") or "A spot"
+    score = int(p.get("score") or 0)
+    s = p.get("stats") or {}
+    og_title = f"{name}: built on Spotter"
+    og_desc = (f"Scores {score}/100 for {drone}. {int(s.get('gaps') or 0)} gaps, {int(s.get('lone_trees') or 0)} lone "
+               "trees. Built from 1 m EA LiDAR on Spotter, with a 3D model and a flight line.")
+    pub = mail.PUBLIC_URL
+    target = f"/?b={token}"
+    og_img = f"{pub}/s/og/b/{token}.png"
+    e = html_lib.escape
+    return HTMLResponse(f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{e(og_title)}</title>
+  <meta name="description" content="{e(og_desc)}" />
+  <meta name="robots" content="noindex" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="FPV Spot Finder" />
+  <meta property="og:title" content="{e(og_title)}" />
+  <meta property="og:description" content="{e(og_desc)}" />
+  <meta property="og:url" content="{e(f'{pub}/s/b/{token}')}" />
+  <meta property="og:image" content="{e(og_img)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{e(og_title)}" />
+  <meta name="twitter:description" content="{e(og_desc)}" />
+  <meta name="twitter:image" content="{e(og_img)}" />
+  <meta http-equiv="refresh" content="0;url={e(target)}" />
+</head>
+<body style="background:#090c10;color:#f0f4f8;font-family:system-ui,sans-serif;padding:40px;text-align:center;">
+  <p>Opening <strong>{e(name)}</strong> in 3D…</p>
+  <p><a href="{e(target)}" style="color:#c6ff33;">Continue to spot →</a></p>
+  <script>location.replace({json.dumps(target)});</script>
+</body>
+</html>""")
+
+
 @app.get("/s/og/{region}/{profile_key}/{spot_id}.png")
 def spot_share_image(region: str, profile_key: str, spot_id: str):
     """Per-spot 1200x630 share image (see ogcard.py); falls back to the generic og-image.png."""
@@ -907,7 +980,7 @@ MAX_BUILDS = 50          # kept per owner until they delete some
 NEAR_OWN_M = 50          # a tap this close to your own build opens it, free
 BUILD_POSTS_PER_HOUR = 20
 _build_posts: dict[str, list[float]] = defaultdict(list)
-_build_lock = __import__("threading").Lock()  # one owner's checks, charge and queueing happen together
+_build_lock = threading.Lock()  # one owner's checks, charge and queueing happen together
 BUILD_ID_RE = re.compile(r"^b(\d{1,9})$")
 
 
@@ -1058,6 +1131,72 @@ def build_preview(bid: str, t: str = "", authorization: str = Header(default="")
     if not ok or not path.exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=604800"})
+
+
+# ---- sharing a built spot: an unguessable token (build ids are sequential), until the owner stops it
+
+SHARE_RE = re.compile(r"^[A-Za-z0-9_-]{12,64}$")
+
+
+@app.post("/api/builds/{bid}/share")
+def share_build(bid: str, owner: str = Depends(build_owner)):
+    b = _own_build(bid, owner)
+    if b["status"] != "ready":
+        return JSONResponse({"error": "Only a finished build can be shared."}, 409)
+    tok = b["share"]
+    if not tok:
+        tok = secrets.token_urlsafe(12)  # 16 characters
+        db.build_set(b["id"], share=tok)
+    return {"token": tok, "url": f"/s/b/{tok}"}
+
+
+@app.delete("/api/builds/{bid}/share", status_code=204)
+def unshare_build(bid: str, owner: str = Depends(build_owner)):
+    b = _own_build(bid, owner)
+    db.build_set(b["id"], share=None)
+    return Response(status_code=204)
+
+
+def _shared(token: str) -> dict | None:
+    if not SHARE_RE.match(token or ""):
+        return None
+    b = db.build_by_share(token)
+    return b if b and b["status"] == "ready" else None
+
+
+def _shared_json(b: dict) -> dict:
+    out = _build_json(b, preview_url=f"api/shared/{b['share']}/preview.png")
+    by = None
+    if b["owner"].startswith("a"):
+        acct = db.account(int(b["owner"][1:]))
+        by = acct["username"] if acct and acct["verified"] else None
+    return {**out, "shared": True, "by": by}
+
+
+@app.get("/api/shared/{token}")
+def get_shared(token: str):
+    b = _shared(token)
+    if not b:
+        raise HTTPException(404, "this link isn't shared any more")
+    return _shared_json(b)
+
+
+@app.get("/api/shared/{token}/preview.png")
+def shared_preview(token: str):
+    b = _shared(token)
+    path = DATA_DIR / "builds" / f"b{b['id']}" / "preview.png" if b else None
+    if not path or not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+
+
+def _shared_card(b: dict) -> tuple[str, dict, dict] | None:
+    """The drone a shared build scores best for: (drone, its card's properties, its details)."""
+    j = _build_json(b, preview_url=f"api/shared/{b['share']}/preview.png")
+    if not j["spots"]:
+        return None
+    drone, spot = max(j["spots"].items(), key=lambda kv: (kv[1]["feature"]["properties"].get("score") or 0))
+    return drone, spot["feature"]["properties"], spot.get("detail") or {}
 
 
 # ---------------------------------------------------------------- push
