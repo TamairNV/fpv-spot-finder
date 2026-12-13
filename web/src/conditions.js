@@ -1,4 +1,5 @@
-// Sun times (computed locally) and wind/rain from Open-Meteo (free, no key).
+// Sun times (computed locally) and wind/rain: from our API (/api/weather: Apple WeatherKit, or Open-Meteo
+// when WeatherKit isn't set up), else straight from Open-Meteo when the API can't be reached.
 import SunCalc from 'suncalc';
 import { el, SANDBOXED } from './util.js';
 
@@ -94,14 +95,20 @@ export async function weather(lon, lat) {
     cache.set(key, p);
     return p;
   }
-  const url = 'https://api.open-meteo.com/v1/forecast'
+  const direct = 'https://api.open-meteo.com/v1/forecast'
     + `?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}`
     + '&hourly=wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation_probability,precipitation'
     + '&wind_speed_unit=mph&timezone=Europe%2FLondon&forecast_days=3';
-  const p = fetch(url).then((r) => {
+  const get = (url) => fetch(url).then((r) => {
     if (!r.ok) throw new Error(`weather ${r.status}`);
     return r.json();
   }).then((data) => {
+    if (!data?.hourly?.time?.length) throw new Error('weather: empty');
+    return data;
+  });
+  const ours = SANDBOXED ? Promise.reject(new Error('no API'))
+    : get(`/api/weather?lon=${lon.toFixed(4)}&lat=${lat.toFixed(4)}`);
+  const p = ours.catch(() => get(direct).then((d) => ({ ...d, source: 'open-meteo' }))).then((data) => {
     if (!SANDBOXED) writeWxStorage(key, data);
     return data;
   });
@@ -112,7 +119,8 @@ export async function weather(lon, lat) {
 
 // Flyability for the next hour at one point, for the topbar pill and spot verdict strip.
 export async function nowConditions(lon, lat, profile) {
-  const h = (await weather(lon, lat)).hourly;
+  const w = await weather(lon, lat);
+  const h = w.hourly;
   const now = Date.now();
   let i = h.time.findIndex((t) => new Date(t).getTime() > now - 1800e3);
   if (i < 0) i = 0;
@@ -120,7 +128,7 @@ export async function nowConditions(lon, lat, profile) {
   const gust = h.wind_gusts_10m[i], wind = h.wind_speed_10m[i], rain = h.precipitation_probability[i] ?? 0;
   const dir = h.wind_direction_10m?.[i] ?? 0;
   const cls = gust > lim.gust * 1.3 || rain > 60 ? 'no' : gust > lim.gust || wind > lim.wind || rain > 30 ? 'meh' : 'go';
-  return { wind, gust, rain, dir, cls };
+  return { wind, gust, rain, dir, cls, source: w.source };
 }
 
 function noForecast(box, lon, lat) {
@@ -129,6 +137,20 @@ function noForecast(box, lon, lat) {
     el('div', { class: 'muted small' }, 'Could not load the forecast here. ',
       el('a', { href: `https://www.windy.com/?${lat.toFixed(3)},${lon.toFixed(3)},13`, target: '_blank', rel: 'noopener' }, 'Open on Windy'),
       '.'));
+}
+
+// Apple requires its Weather mark and a link to its data sources wherever WeatherKit data is shown.
+const APPLE_WX = 'https://weatherkit.apple.com/assets/branding/en/Apple_Weather_';
+export function weatherCredit(source) {
+  if (source === 'weatherkit') {
+    return el('a', {
+      class: 'wx-credit', href: 'https://developer.apple.com/weatherkit/data-source-attribution/',
+      target: '_blank', rel: 'noopener', title: 'Weather data: Apple Weather (data sources)',
+    },
+    el('img', { class: 'wx-credit-dark', src: `${APPLE_WX}wht_en_2X_090122.png`, alt: 'Apple Weather', height: '12' }),
+    el('img', { class: 'wx-credit-light', src: `${APPLE_WX}blk_en_2X_090122.png`, alt: 'Apple Weather', height: '12' }));
+  }
+  return el('a', { class: 'wx-credit muted small', href: 'https://open-meteo.com/', target: '_blank', rel: 'noopener' }, 'Weather: Open-Meteo');
 }
 
 export function weatherBox(lon, lat, profile) {
@@ -199,7 +221,8 @@ export function weatherBox(lon, lat, profile) {
       plot,
       rainRow,
       timeRow,
-      el('div', { class: 'muted small' }, summary));
+      el('div', { class: 'muted small' }, summary),
+      weatherCredit(w.source));
   }).catch(() => noForecast(box, lon, lat));
   return box;
 }

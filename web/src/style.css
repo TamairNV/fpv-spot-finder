@@ -1998,3 +1998,20 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 .my-page h3.ms-region:first-child { margin-top: 4px; }
 .my-page h3.ms-region { font: 700 12px/1 var(--font-mono, monospace); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); margin: 16px 0 8px; }
 .my-page h3.ms-region:first-child { margin-top: 4px; }
+
+/* Weather credit (Apple requires its Weather mark + data-source link where WeatherKit data shows) */
+.wx-credit { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 11px; color: var(--ink-muted, inherit); opacity: .85; }
+.wx-credit img { height: 12px; width: auto; display: block; }
+.wx-credit-light { display: none !important; }
+:root:not([data-theme="dark"]) .wx-credit-light { display: block !important; }
+:root:not([data-theme="dark"]) .wx-credit-dark { display: none !important; }
+
+/* Apple Look Around viewer */
+.links button.btn { font-family: inherit; cursor: pointer; }
+.la-btn[hidden] { display: none !important; }
+.la-overlay { position: fixed; inset: 0; z-index: 1300; display: flex; flex-direction: column; background: #000; color: #fff; }
+.la-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); background: rgba(20, 18, 16, .92); }
+.la-title { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.la-stage { flex: 1; position: relative; min-height: 0; }
+.la-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 320px; text-align: center; font-size: 14px; display: grid; gap: 10px; justify-items: center; }
+.la-note[hidden] { display: none; }

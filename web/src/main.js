@@ -41,7 +41,7 @@ import { Ratings, learnTaste, likeThis, savedList } from './ratings.js';
 import { decodeLine } from './lineedit.js';
 import { fitLine, forgetSharedLink } from './mylines.js';
 import { renderSpot, renderBando, bandoId, nice, BANDO_STATE, starsText, savedIcon } from './detail.js';
-import { nowConditions, sunTimes } from './conditions.js';
+import { nowConditions, sunTimes, weatherCredit } from './conditions.js';
 import { holdThumbs, watchThumbs } from './thumbs.js';
 import { guardRenderQueue } from './mapguard.js';
 import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal, hasFeature, toast } from './server.js';
@@ -542,7 +542,8 @@ async function renderNow() {
     }
     box.replaceChildren(
       el('span', { class: w.cls }, el('b', {}, 'Now: '), `wind ${Math.round(w.wind)} mph, gusts ${Math.round(w.gust)} mph, rain ${w.rain}% · `, el('b', { class: 'v' }, verdict)),
-      el('span', {}, lightFull));
+      el('span', {}, lightFull),
+      weatherCredit(w.source));
   } catch {
     /* no forecast: light still shows */
   }

@@ -10,6 +10,7 @@ import { svgIcon, svgMarkup } from './icons.js';
 import { legalStatusOf, legalShapeSvg, batteryCellsEl } from './shapes.js';
 import { lineSummary, trickName } from './movecards.js';
 import { ownerNote } from './ownernote.js';
+import { lookAroundButton } from './lookaround.js';
 
 const NICE = {
   gaps: 'Gaps', lone: 'Lone trees', edges: 'Tree lines / edges', space: 'Open space', mix: 'Obstacle mix',
@@ -425,7 +426,8 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
       el('a', { href: p.links.geograph, target: '_blank', rel: 'noopener' }, 'Geograph photos'),
       el('a', { href: p.links.streetview, target: '_blank', rel: 'noopener' }, 'Street View'),
       el('a', { href: p.links.satellite, target: '_blank', rel: 'noopener' }, 'Satellite'),
-      el('a', { href: p.links.osmaps, target: '_blank', rel: 'noopener' }, 'OS map'))) : null;
+      el('a', { href: p.links.osmaps, target: '_blank', rel: 'noopener' }, 'OS map'),
+      lookAroundButton(lon, lat, p.title || 'this spot', 'btn la-btn'))) : null;
   const src = p.stats?.lidar_pct >= 50 ? 'EA LiDAR (1 m)' : 'a 1 m tree-height model and building heights (no LiDAR here yet)';
   const foot = el('div', { class: 'd-foot' },
     'Check the rules and any land-owner permission before you fly. ',
@@ -673,6 +675,7 @@ export function renderBando({ head, body, bando, profile, ratings, base, near, o
   kids.push(el('div', { class: 'ms-rate' },
     link(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`, 'go', 'Directions', true),
     link(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat},${lon}`, 'street', 'Street View'),
+    lookAroundButton(lon, lat, title, 'sp-btn sp-btn-sm la-btn'),
     p.osm ? link(p.osm, 'osm', 'OSM') : null));
 
   kids.push(el('p', {}, BANDO_LONG[p.s](p.h)));

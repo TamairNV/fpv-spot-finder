@@ -26,7 +26,7 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import forecast, ogcard, photos
+from . import apple, forecast, ogcard, photos
 from sitestats import Stats
 
 from . import builder, credits, mail, turnstile
@@ -883,6 +883,49 @@ def watched_spots(pid: int, region: str, drone: str) -> list[dict]:
             out.setdefault(f["spot"], {"id": f["spot"], "title": f.get("title") or f["spot"], "lon": ll[0], "lat": ll[1],
                                        "drone": f.get("drone")})
     return list(out.values())
+
+
+_wx_hits: dict[str, list[float]] = {}
+_wx_lock = threading.Lock()
+WX_PER_HOUR = 300
+
+
+@app.get("/api/weather")
+def get_weather(lon: float, lat: float, req: Request):
+    """Wind and rain for one point (the app's wind strip and top-bar pill), Open-Meteo's shape, 3 days.
+    WeatherKit when configured, else Open-Meteo. UK only; ~2 km points cached an hour."""
+    if not (-9 < lon < 2.2 and 49.5 < lat < 61.2):
+        raise HTTPException(400, "UK only")
+    ip, now = client_ip(req), time.time()
+    with _wx_lock:
+        hits = [t for t in _wx_hits.get(ip, []) if now - t < 3600]
+        if len(hits) >= WX_PER_HOUR:
+            raise HTTPException(429, "too many weather lookups, wait a while")
+        hits.append(now)
+        _wx_hits[ip] = hits
+        if len(_wx_hits) > 5000:
+            for k in [k for k, v in _wx_hits.items() if not v or now - v[-1] > 3600]:
+                del _wx_hits[k]
+    try:
+        return forecast.point(lon, lat)
+    except Exception as e:
+        raise HTTPException(502, f"weather unavailable ({e.__class__.__name__})")
+
+
+@app.get("/api/mapkit-token")
+def get_mapkit_token(req: Request):
+    """Token for Apple's MapKit JS (Look Around). 404 when not set up: the app then hides the button."""
+    if not apple.mapkit_ready():
+        raise HTTPException(404, "Look Around is not set up")
+    origin = req.headers.get("origin") or ""
+    if not origin:
+        ref = req.headers.get("referer") or ""
+        m = re.match(r"https?://[^/]+", ref)
+        origin = m.group(0) if m else ""
+    try:
+        return {"token": apple.mapkit_token(origin)}
+    except Exception as e:
+        raise HTTPException(503, f"Look Around token failed ({e.__class__.__name__})")
 
 
 @app.get("/api/forecast")
