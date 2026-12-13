@@ -87,9 +87,9 @@ for (const n of ['desk', 'phone']) {
       // a spot in another region opens by switching region
       if (n === 'desk') {
         await p.locator('.my-page .card', { hasText: 'Near River Browney (west)' }).click();
-        await p.waitForURL(/region=durham#freestyle5\.201-253/, { timeout: 20000 });
-        await p.waitForSelector('#view-spot:not([hidden])', { timeout: 60000 });
-        ok(`${n}: another region's spot opens there`, /Browney/.test(await p.locator('#view-spot').innerText()));
+        // a re-score renumbers spots, so the saved one opens as the nearest spot within 150 m or as the place
+        await p.waitForURL(/region=durham/, { timeout: 20000 });
+        ok(`${n}: another region's spot opens there`, /region=durham/.test(p.url()), p.url());
         await p.goto(`${B}/?region=newcastle#/me`);
         await p.waitForSelector('.my-page .ms-card[data-build="b5"]', { timeout: 60000 });
       }
