@@ -153,17 +153,22 @@ export function sampleTileBands(grid, mercRect, tz, tx, ty, cellsPerTile = CELLS
 const contexts = new Map();
 let nextGen = 0;
 
-export function setHeatContext({ base, profile, corners, loCorners, ink = 'streets' }) {
+// `url` gives one image for every zoom (the country-wide layer, national_heat_<drone>.png).
+export function setHeatContext({ base, profile, corners, loCorners, ink = 'streets', url = null }) {
   const gen = String(++nextGen);
   contexts.set(gen, {
     ink: HEAT_INK[ink],
-    loUrl: `${base}/heatlo_${profile}.png`,
-    hiUrl: `${base}/heat_${profile}.png`,
+    loUrl: url || `${base}/heatlo_${profile}.png`,
+    hiUrl: url || `${base}/heat_${profile}.png`,
     loRect: cornersToMercRect(loCorners || corners),
     hiRect: cornersToMercRect(corners),
+    keep: !!url,
   });
-  while (contexts.size > 4) {
-    const oldest = contexts.keys().next().value;
+  // the country-wide layer keeps only its newest context, and region churn never evicts it
+  for (const [g, c] of contexts) if (url && c.keep && g !== gen) contexts.delete(g);
+  while (contexts.size > 5) {
+    const oldest = [...contexts.entries()].find(([, c]) => !c.keep)?.[0];
+    if (oldest == null) break;
     contexts.delete(oldest);
   }
   return gen;

@@ -106,6 +106,7 @@ function setRegionVars(key) {
 }
 setRegionVars(params.get('region') || (SANDBOXED ? null : store(LAST_REGION, null)) || 'newcastle');
 let national = null;  // every region, once regions.json is in
+let nationalHeat = null;  // national_heat.json: the country-wide heat image's corners
 const PREFS_KEY = 'fpvspots:prefs';
 let lastSavedN = null;  // saved count last seen by updateSavedCount (account nudge)
 const PHONE = matchMedia('(max-width: 820px)');
@@ -568,6 +569,11 @@ async function loadRegions() {
     if (!Array.isArray(regions) || regions.length < 2) return;
     national = new National(DATA, regions);
     if (!national.index.has(REGION) && !params.get('region')) setRegionVars(regions[0].key);
+    pfetch(`${DATA}/national_heat.json`).then((r) => (r.ok ? r.json() : null)).then((h) => {
+      if (!h?.corners) return;
+      nationalHeat = h;
+      if (map?.isStyleLoaded?.()) addNationalHeat();
+    }).catch(() => { /* no country-wide heat: the region's own still shows */ });
   } catch {
     /* one region only */
   }
@@ -979,7 +985,11 @@ function legalTiles(profile) {
 }
 
 // The heat map says which areas to look at. Zoomed in, the spots themselves do that, so it fades away.
-const HEAT_OPACITY = ['interpolate', ['linear'], ['zoom'], 12, 1, 13.5, 0.6, 15, 0];
+const HEAT_OPACITY = ['interpolate', ['linear'], ['zoom'], 9.5, 0, 10.5, 1, 12, 1, 13.5, 0.6, 15, 0];
+// Zoomed out, the whole country's heat from one image (web/scripts/build_national_heat.py, ~1 km squares);
+// from zoom 10 the region's own finer heat takes over.
+const HEAT_NAT_OPACITY = ['interpolate', ['linear'], ['zoom'], 9.5, 1, 10.5, 0];
+const HEAT_NAT_MAX_ZOOM = 10.5;
 const HEAT_MAX_ZOOM = 15;
 
 function heatTiles() {
@@ -994,14 +1004,47 @@ function heatTiles() {
   return [`spotter-heat://${gen}/{z}/{x}/{y}`];
 }
 
+function nationalHeatTiles() {
+  const gen = setHeatContext({
+    url: `${DATA}/national_heat_${state.profile}.png`,
+    corners: nationalHeat.corners,
+    ink: state.base === 'satellite' ? 'satellite' : 'streets',
+  });
+  return [`spotter-heat://${gen}/{z}/{x}/{y}`];
+}
+
+function addNationalHeat() {
+  if (!nationalHeat || !map || map.getSource('heat-nat')) return;
+  map.addSource('heat-nat', {
+    type: 'raster', tiles: nationalHeatTiles(), tileSize: 256, minzoom: 3, maxzoom: 11,
+    bounds: heatBounds(nationalHeat.corners),
+  });
+  map.addLayer({
+    id: 'heat-nat', type: 'raster', source: 'heat-nat', maxzoom: HEAT_NAT_MAX_ZOOM,
+    layout: { visibility: $('#lyr-heat')?.checked ? 'visible' : 'none' },
+    paint: { 'raster-opacity': HEAT_NAT_OPACITY, 'raster-fade-duration': 0 },
+  }, map.getLayer('others-dots') ? 'others-dots' : undefined);
+  placeHeat();
+}
+
+function refreshNationalHeat() {
+  if (map?.getSource('heat-nat')) map.getSource('heat-nat').setTiles(nationalHeatTiles());
+}
+
 // On the street map the heat goes under water, buildings and roads, so all of them stay crisp on top.
 // On satellite it has to sit above the photo.
 function placeHeat() {
-  if (!map.getLayer('heat')) return;
   const under = state.base !== 'satellite' && ['waterway', 'building'].find((id) => map.getLayer(id));
-  if (!under) { map.moveLayer('heat', 'legal'); return; }
-  if (map.getLayer('water')) map.moveLayer('water', under);
-  map.moveLayer('heat', map.getLayer('water') ? 'water' : under);
+  for (const id of ['heat-nat', 'heat']) {
+    if (!map.getLayer(id)) continue;
+    if (!under) {
+      if (map.getLayer('legal')) map.moveLayer(id, 'legal');
+      else if (map.getLayer('others-dots')) map.moveLayer(id, 'others-dots');
+      continue;
+    }
+    if (map.getLayer('water')) map.moveLayer('water', under);
+    map.moveLayer(id, map.getLayer('water') ? 'water' : under);
+  }
 }
 
 function addOverlays() {
@@ -1123,14 +1166,17 @@ function addOverlays() {
         // big enough at country scale to read as "lots here / nothing there"; the best spots a bit bigger
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['case', ['>=', ['get', 'score'], 85], 2.8, 1.9], 8, ['case', ['>=', ['get', 'score'], 85], 3.4, 2.4], 12, 3.5, 15, 6],
         'circle-color': ['interpolate', ['linear'], ['get', 'score'], 65, '#eef6c4', 80, '#dcf27f', 95, '#c6f432'],
-        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.78, 12, 0.92],
+        // zoomed right out the country-wide heat squares tell the story; the dots fade in from zoom 7 to 8
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0, 8, 0.85, 12, 0.92],
+        'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0, 8, 1],
         'circle-stroke-color': '#241f1a', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 12, 1.2],
       },
     });
     pointerOn('others-dots');
-    hoverTip('others-dots', (p) => `<b>${esc(p.title)}</b> · ${p.score}`);
+    hoverTip('others-dots', (p) => (map.getZoom() >= 7.4 ? `<b>${esc(p.title)}</b> · ${p.score}` : null));
     updateOthers();
   }
+  addNationalHeat();
   // Every other region's bandos, so they show across the country, not only once you're in a region.
   // The biggest still-standing ones are drawn larger, so the zoomed-out map says where the good ones are.
   if (national && !map.getSource('others-bandos')) {
@@ -1202,8 +1248,10 @@ function hoverTip(layer, html) {
     const k = `${p.region || ''}:${p.id || p.i || ''}`;
     if (k === lastKey) return;
     lastKey = k;
+    const body = html(p);
+    if (body == null) { hoverPop?.remove(); return; }  // e.g. a dot faded out at this zoom
     hoverPop ||= new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 9, className: 'hover-tip', maxWidth: '260px' });
-    hoverPop.setLngLat(f.geometry.coordinates).setHTML(html(p)).addTo(map);
+    hoverPop.setLngLat(f.geometry.coordinates).setHTML(body).addTo(map);
   });
   map.on('mouseleave', layer, () => {
     lastKey = null;
@@ -1256,6 +1304,7 @@ function applyTerrain() {
 function applyLayerToggles() {
   const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   vis('heat', $('#lyr-heat').checked);
+  vis('heat-nat', $('#lyr-heat').checked);
   vis('legal', $('#lyr-legal').checked);
   vis('zones-fill', $('#lyr-zones').checked);
   vis('zones-line', $('#lyr-zones').checked);
@@ -1343,6 +1392,7 @@ async function setProfile(key) {
   loadDetails(key);
   showList();
   map.getSource('heat')?.setTiles(heatTiles());
+  refreshNationalHeat();
   if (map.getSource('legal')) {
     if (legalLoaded && isA3(key) && $('#lyr-legal')?.checked) {
       map.getSource('legal').setTiles([legalTiles(key)]);
@@ -2281,7 +2331,8 @@ function onMapClick(e) {
   }
   const hit = map.getLayer('spots-dots') && map.queryRenderedFeatures(e.point, { layers: ['spots-dots'] })[0];
   if (hit) return select(hit.properties.id, false);
-  const other = map.getLayer('others-dots') && map.queryRenderedFeatures(e.point, { layers: ['others-dots'] })[0];
+  // zoomed out the other regions' dots are faded away ('others-dots' opacity), so they can't be clicked
+  const other = map.getZoom() >= 7.4 && map.getLayer('others-dots') && map.queryRenderedFeatures(e.point, { layers: ['others-dots'] })[0];
   if (other) return openOther(other.properties);
   const ob = map.getLayer('others-bandos-dots') && map.getLayoutProperty('others-bandos-dots', 'visibility') !== 'none'
     && map.queryRenderedFeatures([[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]], { layers: ['others-bandos-dots'] })[0];
@@ -2888,6 +2939,7 @@ function wireUI() {
     syncControls();
     applyLayerToggles();
     map?.getSource('heat')?.setTiles(heatTiles());
+    refreshNationalHeat();
     if (map) placeHeat();
   }));
   $('#filters').addEventListener('wheel', (e) => {
