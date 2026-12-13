@@ -914,9 +914,9 @@ def get_weather(lon: float, lat: float, req: Request):
 
 @app.get("/api/mapkit-token")
 def get_mapkit_token(req: Request):
-    """Token for Apple's MapKit JS (Look Around). 404 when not set up: the app then hides the button."""
+    """Token for Apple's MapKit JS (Look Around). {"token": null} when not set up: the app then hides the button."""
     if not apple.mapkit_ready():
-        raise HTTPException(404, "Look Around is not set up")
+        return {"token": None}
     origin = req.headers.get("origin") or ""
     if not origin:
         ref = req.headers.get("referer") or ""

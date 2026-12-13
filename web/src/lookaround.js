@@ -1,5 +1,5 @@
 // Apple Look Around (street-level imagery) for a spot, through MapKit JS (loaded only on tap).
-// The API hands out the MapKit token (/api/mapkit-token); without one the button stays hidden.
+// The API hands out the MapKit token (/api/mapkit-token, {token: null} when not set up: button stays hidden).
 import { el, SANDBOXED } from './util.js';
 
 const SRC = 'https://cdn.apple-mapkit.com/mk/5.x.x/mapkit.core.js';
@@ -9,7 +9,7 @@ let mapkitP = null;
 
 export function lookAroundAvailable() {
   if (SANDBOXED) return Promise.resolve(false);
-  if (!available) available = fetch(TOKEN).then((r) => r.ok).catch(() => false);
+  if (!available) available = fetch(TOKEN).then((r) => (r.ok ? r.json() : null)).then((j) => !!j?.token).catch(() => false);
   return available;
 }
 
