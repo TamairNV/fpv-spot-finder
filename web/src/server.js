@@ -647,8 +647,11 @@ class Server {
       const res = await call('account/oauth/complete', { method: 'POST', body: { code } });
       this.signedIn(res);
       await this.sync();
-      this.closeView();
-      this.toast(res.created ? `Welcome, ${res.username}. Your saved spots are in your account now.` : `Signed in as ${res.username}.`);
+      if (res.created) this.openCallsign(res.username, true);
+      else {
+        this.closeView();
+        this.toast(`Signed in as ${res.username}.`);
+      }
     } catch (e) {
       this.toast(e.message || 'That sign-in expired. Try again.');
     }
@@ -739,8 +742,11 @@ class Server {
         const res = await call('account/magic/complete', { method: 'POST', body: { email: addr, code: codeIn.value } });
         this.signedIn(res);
         await this.sync();
-        this.closeView();
-        this.toast(res.created ? `Welcome! Signed in as ${res.username} (change callsign anytime).` : `Signed in as ${res.username}.`);
+        if (res.created) this.openCallsign(res.username, true);
+        else {
+          this.closeView();
+          this.toast(`Signed in as ${res.username}.`);
+        }
       } catch (ex) {
         err.textContent = ex.message;
       }
@@ -896,6 +902,46 @@ class Server {
     if (!gone) this.toast(wipe ? 'Signed out, and this device is cleared.' : 'Signed out. Your stuff is still on this device.');
   }
 
+  callsignForm(user, done) {
+    const csIn = el('input', { class: 'srv-input plain', value: user, minlength: 3, maxlength: 24, required: true, 'aria-label': 'Callsign', autocapitalize: 'none', spellcheck: 'false' });
+    const csErr = el('p', { class: 'srv-err', role: 'alert' });
+    const csGo = el('button', { class: 'btn', type: 'submit' }, 'Save callsign');
+    const form = el('form', { class: 'srv-acct' }, csIn, csErr, csGo);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const want = csIn.value.trim();
+      if (want === user) { done(user, false); return; }
+      csGo.disabled = true;
+      csErr.textContent = '';
+      try {
+        const res = await call('account/username', { method: 'POST', body: { username: want } });
+        save(USER, res.username);
+        this.renderAccountBtn();
+        done(res.username, true);
+      } catch (ex) {
+        csErr.textContent = ex.message;
+      }
+      csGo.disabled = false;
+    });
+    return { form, input: csIn };
+  }
+
+  // Straight after a new account: pick the name other pilots see on your reviews
+  openCallsign(user, welcome = false) {
+    const finish = (name, changed) => {
+      this.closeView();
+      this.toast(changed ? `You're ${name}. Your saved spots are in your account now.` : `Welcome, ${name}. Your saved spots are in your account now.`);
+    };
+    const { form, input } = this.callsignForm(user, finish);
+    this.showDialog('account', [
+      el('h2', {}, welcome ? 'Welcome to Spotter' : 'Your callsign'),
+      el('p', {}, 'Pick a callsign: it shows on your reviews instead of your name or email. You can change it later.'),
+      form,
+      el('button', { class: 'linklike', type: 'button', onclick: () => finish(user, false) }, `Keep ${user}`),
+    ]);
+    setTimeout(() => { input.focus(); input.select(); }, 50);
+  }
+
   openSignedIn(user) {
     const body = [el('h2', {}, user)];
     const stats = el('p', { class: 'muted small' }, '…');
@@ -921,9 +967,10 @@ class Server {
       e.preventDefault();
       go.disabled = true;
       try {
+        const first = old.hidden;
         await call('account/password', { method: 'POST', body: { old: old.value, new: neu.value } });
         err.textContent = '';
-        this.toast('Password changed. Other devices need to sign in again.');
+        this.toast(first ? 'Password set. Other devices need to sign in again.' : 'Password changed. Other devices need to sign in again.');
         this.closeView();
       } catch (ex) {
         err.textContent = ex.message;
@@ -933,27 +980,15 @@ class Server {
     const statsBtn = el('button', { class: 'btn', hidden: true, html: `${svgMarkup('chart')}<span>Site stats</span>`, onclick: () => this.openStats() });
     body.push(statsBtn);
 
-    const csIn = el('input', { class: 'srv-input plain', value: user, minlength: 3, maxlength: 24, required: true, 'aria-label': 'Callsign' });
-    const csErr = el('p', { class: 'srv-err', role: 'alert' });
-    const csGo = el('button', { class: 'btn', type: 'submit' }, 'Save callsign');
-    const csForm = el('form', { class: 'srv-acct' }, csIn, csErr, csGo);
-    csForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      csGo.disabled = true;
-      csErr.textContent = '';
-      try {
-        const res = await call('account/username', { method: 'POST', body: { username: csIn.value.trim() } });
-        save(USER, res.username);
-        this.renderAccountBtn();
-        this.openSignedIn(res.username);
-        this.toast(`Callsign updated to ${res.username}.`);
-      } catch (ex) {
-        csErr.textContent = ex.message;
-      }
-      csGo.disabled = false;
+    const { form: csForm } = this.callsignForm(user, (name, changed) => {
+      this.openSignedIn(name);
+      if (changed) this.toast(`Callsign updated to ${name}.`);
     });
     body.push(el('details', { class: 'box' }, el('summary', {}, 'Change callsign'), csForm));
-    body.push(el('details', { class: 'box' }, el('summary', {}, 'Change password'), pwForm));
+    const pwSum = el('summary', {}, 'Change password');
+    const pwNote = el('p', { class: 'muted small', hidden: true }, 'You sign in with Apple, Google or an email code, so you don\u2019t need one. Add a password if you also want to sign in with your callsign or email and a password.');
+    pwForm.prepend(pwNote);
+    body.push(el('details', { class: 'box' }, pwSum, pwForm));
     body.push(el('details', { class: 'box' }, el('summary', {}, 'Link a device with a code'), ...this.linkBits()));
     const delPw = el('input', { class: 'srv-input plain', type: 'password', autocomplete: 'current-password', placeholder: 'Your password', required: true });
     const delErr = el('p', { class: 'srv-err', role: 'alert' });
@@ -979,6 +1014,16 @@ class Server {
     call('me').then((m) => {
       if (m.username) save(USER, m.username);
       statsBtn.hidden = !m.admin;
+      if (m.has_password === false) {
+        pwSum.textContent = 'Set a password (optional)';
+        pwNote.hidden = false;
+        old.hidden = true;
+        old.required = false;
+        go.textContent = 'Set password';
+        delPw.type = 'text';
+        delPw.autocomplete = 'off';
+        delPw.placeholder = 'Type DELETE to confirm';
+      }
       stats.textContent = `${n(m.devices, 'device')} signed in.`;
     }).catch((e) => { stats.textContent = e.status === 401 ? 'Signed out on the server: sign in again.' : 'Offline: changes sync when there’s signal.'; });
   }

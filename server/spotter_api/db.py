@@ -204,6 +204,9 @@ class DB:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.executescript(SCHEMA)
+        # pw_set: 0 = never chose a password (email-code / Apple / Google sign-up), 1 = chose one, NULL = older account
+        if "pw_set" not in {r[1] for r in self.conn.execute("PRAGMA table_info(accounts)")}:
+            self.conn.execute("ALTER TABLE accounts ADD COLUMN pw_set INTEGER")
         # One shared connection across FastAPI's threadpool: reads must hold the lock too, or two at once
         # raise sqlite3.InterfaceError ("bad parameter or other API misuse"). RLock so write(fn) can read.
         self.lock = threading.RLock()
@@ -275,7 +278,7 @@ class DB:
             if p is None:
                 p = c.execute("INSERT INTO profiles (created) VALUES (?)", (time.time(),)).lastrowid
                 key = self._add_key(c, p)
-            c.execute("INSERT INTO accounts (profile_id, username, email, pw, verified, created) VALUES (?, ?, ?, ?, 0, ?)",
+            c.execute("INSERT INTO accounts (profile_id, username, email, pw, verified, created, pw_set) VALUES (?, ?, ?, ?, 0, ?, 1)",
                       (p, username, email, pw_hash, time.time()))
             return p, key
         return self.write(go)
@@ -337,20 +340,25 @@ class DB:
             return None
 
         def go(c):
-            c.execute("UPDATE accounts SET pw = ?, verified = 1 WHERE profile_id = ?", (pw_hash, pid))
+            c.execute("UPDATE accounts SET pw = ?, verified = 1, pw_set = 1 WHERE profile_id = ?", (pw_hash, pid))
             c.execute("DELETE FROM keys WHERE profile_id = ?", (pid,))
             c.execute("DELETE FROM tokens WHERE profile_id = ? AND kind = 'reset'", (pid,))
             return self._add_key(c, pid)
         return self.write(go)
 
+    def has_password(self, pid: int) -> bool:
+        row = self.one("SELECT pw_set FROM accounts WHERE profile_id = ?", pid)
+        return bool(row) and row["pw_set"] != 0
+
     def set_password(self, pid: int, old: str, new: str, keep_key: str) -> bool:
-        row = self.one("SELECT pw FROM accounts WHERE profile_id = ?", pid)
-        if not row or not check_pw(old, row["pw"]):
+        """Change it (old must match), or set a first one when the account never had one."""
+        row = self.one("SELECT pw, pw_set FROM accounts WHERE profile_id = ?", pid)
+        if not row or (row["pw_set"] != 0 and not check_pw(old, row["pw"])):
             return False
         pw_hash = hash_pw(new)
 
         def go(c):
-            c.execute("UPDATE accounts SET pw = ? WHERE profile_id = ?", (pw_hash, pid))
+            c.execute("UPDATE accounts SET pw = ?, pw_set = 1 WHERE profile_id = ?", (pw_hash, pid))
             # every other device has to sign in again with the new one
             c.execute("DELETE FROM keys WHERE profile_id = ? AND key_hash != ?", (pid, hash_key(keep_key)))
         self.write(go)
@@ -557,7 +565,7 @@ class DB:
             if p is None:
                 p = c.execute("INSERT INTO profiles (created) VALUES (?)", (time.time(),)).lastrowid
             c.execute(
-                "INSERT INTO accounts (profile_id, username, email, pw, verified, created) VALUES (?, ?, ?, ?, 1, ?)",
+                "INSERT INTO accounts (profile_id, username, email, pw, verified, created, pw_set) VALUES (?, ?, ?, ?, 1, ?, 0)",
                 (p, candidate, em, pw_hash, time.time()),
             )
             return self._add_key(c, p), candidate, True

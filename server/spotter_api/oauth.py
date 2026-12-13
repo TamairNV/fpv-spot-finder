@@ -150,7 +150,11 @@ def finish(rec: dict, code: str, apple_user: str | None = None) -> str:
     except httpx.HTTPError:
         raise Failed(f"couldn't reach {p.title()}, try again")
     if r.status_code != 200:
-        raise Failed(f"{p.title()} turned the sign-in down ({r.status_code})")
+        try:
+            why = r.json().get("error") or ""
+        except Exception:
+            why = ""
+        raise Failed(f"{p.title()} turned the sign-in down ({r.status_code} {why})".strip())
     c = _claims(r.json().get("id_token", ""))
     now = time.time()
     if c.get("iss") not in cfg["iss"]:

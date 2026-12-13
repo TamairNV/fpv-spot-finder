@@ -158,7 +158,8 @@ def new_profile(req: Request):
 def me(pid: int = Depends(profile)):
     acct = db.account(pid)
     return {"devices": db.devices(pid), "counts": db.counts(pid),
-            "username": acct["username"] if acct and acct["verified"] else None, "admin": is_admin_pid(pid)}
+            "username": acct["username"] if acct and acct["verified"] else None, "admin": is_admin_pid(pid),
+            "has_password": db.has_password(pid) if acct else False}
 
 
 # ---------------------------------------------------------------- accounts
@@ -335,7 +336,7 @@ def logout(authorization: str = Header(default=""), pid: int = Depends(profile))
 
 
 class NewPassword(BaseModel):
-    old: str = Field(max_length=200)
+    old: str = Field(default="", max_length=200)
     new: str = Field(max_length=200)
 
 
@@ -344,7 +345,7 @@ def password(body: NewPassword, req: Request, authorization: str = Header(defaul
     tries(_logins, client_ip(req), 20)
     acct = db.account(pid) or {}
     good_password(body.new, acct.get("username", ""), acct.get("email", ""))
-    if not db.set_password(pid, body.old, body.new, authorization.removeprefix("Bearer ").strip()):
+    if not db.set_password(pid, body.old or "", body.new, authorization.removeprefix("Bearer ").strip()):
         raise HTTPException(403, "that's not your current password")
     return {"ok": True}
 
@@ -356,8 +357,13 @@ class Delete(BaseModel):
 @app.post("/api/account/delete")
 def delete_account(body: Delete, req: Request, pid: int = Depends(profile)):
     tries(_logins, client_ip(req), 20)
-    row = db.one("SELECT pw FROM accounts WHERE profile_id = ?", pid)
-    if not row or not check_pw(body.password, row["pw"]):
+    row = db.one("SELECT pw, pw_set FROM accounts WHERE profile_id = ?", pid)
+    if not row:
+        raise HTTPException(403, "there's no account here")
+    if row["pw_set"] == 0:  # never set a password (Apple / Google / email code): typing DELETE confirms
+        if body.password.strip().upper() != "DELETE":
+            raise HTTPException(403, "type DELETE to confirm")
+    elif not check_pw(body.password, row["pw"]):
         raise HTTPException(403, "that's not your password")
     ids = [r["id"] for r in db.q("SELECT id FROM photos WHERE profile_id = ?", pid)]
     db.delete_account(pid)

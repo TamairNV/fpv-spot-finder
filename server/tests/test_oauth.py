@@ -134,3 +134,27 @@ def test_off_without_settings(monkeypatch):
     r = c.get("/api/account/google/start", follow_redirects=False)
     assert r.status_code == 303 and "oautherr=google-off" in r.headers["location"]
     assert "google" not in c.get("/api/health").json()["features"]
+
+
+def test_passwordless_account_sets_password_and_can_delete(monkeypatch):
+    from spotter_api import main as M
+    M._logins.clear()  # every test shares one client address and its sign-in limit
+    _google(monkeypatch)
+    c = _client()
+    claims = {"iss": "https://accounts.google.com", "aud": "gid.apps.googleusercontent.com", "sub": "g-pw",
+              "email": "nopw@example.com", "email_verified": True, "given_name": "Goose"}
+    loc = _go(c, monkeypatch, "google", claims)
+    key = c.post("/api/account/oauth/complete", json={"code": loc.split("=", 1)[1]}).json()["key"]
+    h = {"Authorization": f"Bearer {key}"}
+    assert c.get("/api/me", headers=h).json()["has_password"] is False
+    # first password: no old one asked for
+    assert c.post("/api/account/password", headers=h, json={"new": "a-long-new-password-9"}).status_code == 200
+    assert c.get("/api/me", headers=h).json()["has_password"] is True
+    # now the old one is needed
+    assert c.post("/api/account/password", headers=h, json={"old": "wrong", "new": "another-long-pass-9"}).status_code == 403
+    # a second password-less account deletes itself by typing DELETE
+    loc = _go(c, monkeypatch, "google", {**claims, "sub": "g-del", "email": "del@example.com"})
+    key2 = c.post("/api/account/oauth/complete", json={"code": loc.split("=", 1)[1]}).json()["key"]
+    h2 = {"Authorization": f"Bearer {key2}"}
+    assert c.post("/api/account/delete", headers=h2, json={"password": "nope"}).status_code == 403
+    assert c.post("/api/account/delete", headers=h2, json={"password": "delete"}).status_code == 200
