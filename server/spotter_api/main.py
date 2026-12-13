@@ -12,6 +12,9 @@ import json
 import logging
 import os
 import re
+import secrets
+import shutil
+import threading
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -20,15 +23,16 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from . import forecast, ogcard, photos
 from sitestats import Stats
 
-from . import mail, turnstile
+from . import builder, credits, mail, turnstile
 from .db import DATA_DIR, DB, NotVerified, Taken, check_pw, hash_key
 from .models import Models, NotHere
+from .buildworker import BuildWorker
 from .rerank import Busy, Reranker
 
 log = logging.getLogger("spotter")
@@ -37,6 +41,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s
 db = DB()
 reranker = Reranker(db, DATA_DIR)
 models = Models(DATA_DIR)
+build_worker = BuildWorker(db, DATA_DIR)  # "Build a spot": started with the app (lifespan)
 PHOTO_DIR = DATA_DIR / "photos"
 REGION_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 KINDS = {"rating", "note", "flight", "saved", "place", "review"}
@@ -57,7 +62,9 @@ except Exception as e:  # pragma: no cover - the rest works without push
 @asynccontextmanager
 async def lifespan(app):
     task = asyncio.create_task(notify_loop()) if push else None
+    build_worker.start()
     yield
+    build_worker.stop()
     if task:
         task.cancel()
 
@@ -130,7 +137,7 @@ def client_ip(req: Request) -> str:
 def health():
     accts = ["accounts", "magic"] if mail.configured() else []
     return {"ok": True, "features": ["sync", "flights", "photos", "forecast", "rerank", "reviews", "flags", "feedback"]
-            + accts + (["push"] if push else []),
+            + accts + (["push"] if push else []) + (["builds"] if _builds_ready() else []),
             "turnstile": turnstile.SITE_KEY or None}
 
 
@@ -354,6 +361,7 @@ def delete_account(body: Delete, req: Request, pid: int = Depends(profile)):
         raise HTTPException(403, "that's not your password")
     ids = [r["id"] for r in db.q("SELECT id FROM photos WHERE profile_id = ?", pid)]
     db.delete_account(pid)
+    drop_builds(pid)
     stats.event("account_deleted", req)
     for i in ids:
         photos.delete(i, PHOTO_DIR)
@@ -551,6 +559,78 @@ def spot_detail(region: str, drone: str, spot: str):
         raise HTTPException(404, "no such spot")
     return Response(json.dumps(v, separators=(",", ":")), media_type="application/json",
                     headers={"Cache-Control": "public, max-age=300, stale-while-revalidate=86400"})
+
+
+# Shared built spots (/s/b/<token>): registered before /s/<region>/<profile>/<id>, which would match them too.
+@app.get("/s/og/b/{token}.png")
+def shared_share_image(token: str):
+    b = _shared(token)
+    card = _shared_card(b) if b else None
+    if not card:
+        return RedirectResponse("/og-image.png")
+    key = ("b", token, str(b["done"]))
+    png = _OG_CACHE.get(key)
+    if png is None:
+        from spotfinder import scoring
+
+        drone, p, details = card
+        prof = scoring.PROFILES.get(drone)
+        try:
+            png = ogcard.render(p, drone, prof.label if prof else drone, None, details,
+                                (prof.radius_cells + 0.5) * 50 if prof else None)
+        except Exception:
+            log.exception("og card failed for a shared build")
+            return RedirectResponse("/og-image.png")
+        if len(_OG_CACHE) >= 256:
+            _OG_CACHE.pop(next(iter(_OG_CACHE)))
+        _OG_CACHE[key] = png
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/s/b/{token}", response_class=HTMLResponse)
+def shared_share_card(token: str):
+    b = _shared(token)
+    card = _shared_card(b) if b else None
+    if not card:
+        return RedirectResponse("/")
+    drone, p, _ = card
+    name = b["name"] or p.get("title") or "A spot"
+    score = int(p.get("score") or 0)
+    s = p.get("stats") or {}
+    og_title = f"{name}: built on Spotter"
+    og_desc = (f"Scores {score}/100 for {drone}. {int(s.get('gaps') or 0)} gaps, {int(s.get('lone_trees') or 0)} lone "
+               "trees. Built from 1 m EA LiDAR on Spotter, with a 3D model and a flight line.")
+    pub = mail.PUBLIC_URL
+    target = f"/?b={token}"
+    og_img = f"{pub}/s/og/b/{token}.png"
+    e = html_lib.escape
+    return HTMLResponse(f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{e(og_title)}</title>
+  <meta name="description" content="{e(og_desc)}" />
+  <meta name="robots" content="noindex" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="FPV Spot Finder" />
+  <meta property="og:title" content="{e(og_title)}" />
+  <meta property="og:description" content="{e(og_desc)}" />
+  <meta property="og:url" content="{e(f'{pub}/s/b/{token}')}" />
+  <meta property="og:image" content="{e(og_img)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{e(og_title)}" />
+  <meta name="twitter:description" content="{e(og_desc)}" />
+  <meta name="twitter:image" content="{e(og_img)}" />
+  <meta http-equiv="refresh" content="0;url={e(target)}" />
+</head>
+<body style="background:#090c10;color:#f0f4f8;font-family:system-ui,sans-serif;padding:40px;text-align:center;">
+  <p>Opening <strong>{e(name)}</strong> in 3D…</p>
+  <p><a href="{e(target)}" style="color:#c6ff33;">Continue to spot →</a></p>
+  <script>location.replace({json.dumps(target)});</script>
+</body>
+</html>""")
 
 
 @app.get("/s/og/{region}/{profile_key}/{spot_id}.png")
@@ -888,6 +968,240 @@ def get_model_png(region: str, name: str):
     if not path or not path.exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
+
+
+# ---------------------------------------------------------------- build a spot (Pro preview)
+#
+# Tap a place inside a processed region and the server builds it into a full spot for all three drones
+# (builder.py, run one at a time by buildworker.py). Accounts only, unless SPOTTER_BUILDS_OPEN=1 (staging,
+# which has no accounts): then any device key builds. Built spots are private to their owner.
+
+MAX_BUILDS = 50          # kept per owner until they delete some
+NEAR_OWN_M = 50          # a tap this close to your own build opens it, free
+BUILD_POSTS_PER_HOUR = 20
+_build_posts: dict[str, list[float]] = defaultdict(list)
+_build_lock = threading.Lock()  # one owner's checks, charge and queueing happen together
+BUILD_ID_RE = re.compile(r"^b(\d{1,9})$")
+
+
+def _builds_ready() -> bool:
+    try:
+        return bool(builder.ready_regions())
+    except Exception:
+        log.exception("checking build regions")
+        return False
+
+
+def builds_open() -> bool:
+    return os.environ.get("SPOTTER_BUILDS_OPEN") == "1"
+
+
+def build_owner(pid: int = Depends(profile)) -> str:
+    if builds_open():
+        return f"p{pid}"
+    acct = db.account(pid)
+    if not acct or not acct["verified"]:
+        raise HTTPException(401, "sign in to build spots")
+    return f"a{pid}"
+
+
+def _ms(t):
+    return int(t * 1000) if t else None
+
+
+def _with_preview_url(spots: dict, url: str) -> dict:
+    for s in spots.values():
+        for prev in ((s.get("feature") or {}).get("properties", {}).get("preview"), (s.get("model") or {}).get("preview")):
+            if isinstance(prev, dict):
+                prev["file"] = url
+    return spots
+
+
+def _build_json(b: dict, preview_url: str | None = None) -> dict:
+    bid = f"b{b['id']}"
+    spots = None
+    if b["status"] == "ready":
+        try:
+            spots = json.loads((DATA_DIR / "builds" / bid / "spot.json").read_text())["spots"]
+        except (OSError, ValueError, KeyError):
+            log.warning("build %s is ready but its files are missing", bid)
+        if spots is not None:
+            _with_preview_url(spots, preview_url or f"api/builds/{bid}/preview.png?t={b['secret']}")
+    return {"id": bid, "status": b["status"], "step": b["step"], "steps": builder.STEPS,
+            "ahead": db.builds_queued_before(b["id"]) if b["status"] == "queued" else 0,
+            "lat": b["lat"], "lon": b["lon"], "region": b["region"], "name": b["name"],
+            "created": _ms(b["created"]), "done": _ms(b["done"]), "error": b["error"], "spots": spots,
+            "share": b["share"]}
+
+
+def _own_build(bid: str, owner: str) -> dict:
+    m = BUILD_ID_RE.match(bid)
+    b = db.build_get(int(m[1])) if m else None
+    if not b or b["owner"] != owner:
+        raise HTTPException(404, "no such build")
+    return b
+
+
+def drop_builds(pid: int) -> None:
+    """An account (and so its profile) was deleted: its builds, their files and share links go too."""
+    for owner in (f"a{pid}", f"p{pid}"):
+        for i in db.build_delete_owner(owner):
+            shutil.rmtree(DATA_DIR / "builds" / f"b{i}", ignore_errors=True)
+        credits.forget(db, owner)
+
+
+class BuildReq(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    drone: str | None = Field(default=None, max_length=40)  # the drone the app shows: its listed spots count
+
+
+@app.get("/api/builds")
+def list_builds(owner: str = Depends(build_owner)):
+    return {"credits": credits.state(db, owner), "regions": builder.ready_regions(),
+            "builds": [_build_json(b) for b in db.build_list(owner)]}
+
+
+@app.post("/api/builds")
+def create_build(body: BuildReq, req: Request, owner: str = Depends(build_owner)):
+    ip, now = client_ip(req), time.time()
+    with _build_lock:
+        if len(_build_posts) > 500:  # forget addresses with nothing in the last hour
+            for k in [k for k, v in _build_posts.items() if not v or now - v[-1] >= 3600]:
+                del _build_posts[k]
+        recent = _build_posts[ip] = [t for t in _build_posts[ip] if now - t < 3600]
+        if len(recent) >= BUILD_POSTS_PER_HOUR:
+            return JSONResponse({"error": "That's a lot of builds from here: try again in an hour.", "build": None}, 429)
+        recent.append(now)
+    region = builder.region_for(body.lat, body.lon)
+    if region is None:
+        return JSONResponse({"error": "outside", "regions": builder.ready_regions()}, 422)
+    with _build_lock:
+        mine = db.build_list(owner)
+        for b in mine:  # your own build right here: open it, no charge
+            if b["status"] != "failed" and b["region"] == region and builder._metres(body.lat, body.lon, b["lat"], b["lon"]) <= NEAR_OWN_M:
+                return JSONResponse(_build_json(b), 200)
+        drones = [body.drone] if body.drone in builder_drones() else builder_drones()
+        near = [x for d in drones if (x := builder.near_listed(region, d, body.lat, body.lon))]
+        if near:
+            return JSONResponse({"existing": near[0]}, 409)
+        busy = [b for b in mine if b["status"] in ("queued", "building")]
+        if busy:
+            return JSONResponse({"error": "You have a build on the way: wait for it to finish.", "build": _build_json(busy[0])}, 429)
+        if len(mine) >= MAX_BUILDS:
+            return JSONResponse({"error": "full", "message": f"You have {MAX_BUILDS} built spots: delete some to build more."}, 409)
+        rc = builder.cell_for(region, body.lat, body.lon) or (0, 0)
+        if not credits.spend(db, owner, now):
+            left = credits.state(db, owner, now)
+            return JSONResponse({"error": "No builds left today.", "next_in_s": left["next_in_s"]}, 402)
+        try:
+            bid = db.build_create(owner, region, body.lat, body.lon, int(rc[0]), int(rc[1]))
+        except BaseException:
+            credits.refund(db, owner, now)  # charged but not queued: give it back
+            raise
+    stats.event("build_created", req)
+    build_worker.kick()
+    return JSONResponse(_build_json(db.build_get(bid)), 201)
+
+
+def builder_drones() -> list[str]:
+    from spotfinder import scoring
+    return list(scoring.PROFILES)
+
+
+@app.get("/api/builds/{bid}")
+def get_build(bid: str, owner: str = Depends(build_owner)):
+    return _build_json(_own_build(bid, owner))
+
+
+@app.delete("/api/builds/{bid}", status_code=204)
+def delete_build(bid: str, owner: str = Depends(build_owner)):
+    b = _own_build(bid, owner)
+    db.build_delete(b["id"])
+    shutil.rmtree(DATA_DIR / "builds" / f"b{b['id']}", ignore_errors=True)
+    return Response(status_code=204)
+
+
+@app.get("/api/builds/{bid}/preview.png")
+def build_preview(bid: str, t: str = "", authorization: str = Header(default="")):
+    """The owner's built spot's 3D picture: with the owner's key, or the secret in its address (so <img>
+    tags and the 3D loader can fetch it)."""
+    m = BUILD_ID_RE.match(bid)
+    b = db.build_get(int(m[1])) if m else None
+    ok = False
+    if b and t:
+        ok = secrets.compare_digest(t.encode(), b["secret"].encode())  # (bytes: odd characters can't raise)
+    elif b and authorization:
+        key = authorization.removeprefix("Bearer ").strip()
+        pid = db.profile_for(key) if key else None
+        ok = pid is not None and b["owner"] in (f"a{pid}", f"p{pid}")
+    path = DATA_DIR / "builds" / f"b{b['id']}" / "preview.png" if b else None
+    if not ok or not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=604800"})
+
+
+# ---- sharing a built spot: an unguessable token (build ids are sequential), until the owner stops it
+
+SHARE_RE = re.compile(r"^[A-Za-z0-9_-]{12,64}$")
+
+
+@app.post("/api/builds/{bid}/share")
+def share_build(bid: str, owner: str = Depends(build_owner)):
+    b = _own_build(bid, owner)
+    if b["status"] != "ready":
+        return JSONResponse({"error": "Only a finished build can be shared."}, 409)
+    tok = b["share"] or db.build_share_set(b["id"], secrets.token_urlsafe(12))  # 16 characters
+    return {"token": tok, "url": f"/s/b/{tok}"}
+
+
+@app.delete("/api/builds/{bid}/share", status_code=204)
+def unshare_build(bid: str, owner: str = Depends(build_owner)):
+    b = _own_build(bid, owner)
+    db.build_set(b["id"], share=None)
+    return Response(status_code=204)
+
+
+def _shared(token: str) -> dict | None:
+    if not SHARE_RE.match(token or ""):
+        return None
+    b = db.build_by_share(token)
+    return b if b and b["status"] == "ready" else None
+
+
+def _shared_json(b: dict) -> dict:
+    out = _build_json(b, preview_url=f"api/shared/{b['share']}/preview.png")
+    by = None
+    if b["owner"].startswith("a"):
+        acct = db.account(int(b["owner"][1:]))
+        by = acct["username"] if acct and acct["verified"] else None
+    return {**out, "shared": True, "by": by}
+
+
+@app.get("/api/shared/{token}")
+def get_shared(token: str):
+    b = _shared(token)
+    if not b:
+        raise HTTPException(404, "this link isn't shared any more")
+    return _shared_json(b)
+
+
+@app.get("/api/shared/{token}/preview.png")
+def shared_preview(token: str):
+    b = _shared(token)
+    path = DATA_DIR / "builds" / f"b{b['id']}" / "preview.png" if b else None
+    if not path or not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+
+
+def _shared_card(b: dict) -> tuple[str, dict, dict] | None:
+    """The drone a shared build scores best for: (drone, its card's properties, its details)."""
+    j = _build_json(b, preview_url=f"api/shared/{b['share']}/preview.png")
+    if not j["spots"]:
+        return None
+    drone, spot = max(j["spots"].items(), key=lambda kv: (kv[1]["feature"]["properties"].get("score") or 0))
+    return drone, spot["feature"]["properties"], spot.get("detail") or {}
 
 
 # ---------------------------------------------------------------- push
