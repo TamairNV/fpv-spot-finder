@@ -2015,3 +2015,22 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 .la-stage { flex: 1; position: relative; min-height: 0; }
 .la-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 320px; text-align: center; font-size: 14px; display: grid; gap: 10px; justify-items: center; }
 .la-note[hidden] { display: none; }
+
+/* Look Around card near the top of the spot sheet: collapsed while we ask Apple, opens when there is imagery */
+.la-probe { position: fixed; left: -10000px; top: 0; width: 400px; height: 150px; pointer-events: none; }
+.la-card-pic { width: 100%; height: 100%; }
+.la-card { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .35s ease, opacity .35s ease, margin .35s ease; }
+.la-card.wait { grid-template-rows: 0fr; opacity: 0; margin-top: 0; margin-bottom: 0; }
+.la-card-in { position: relative; min-height: 0; overflow: hidden; border-radius: var(--radius-md); border: 1.5px solid var(--line); background: var(--surface-sunken); }
+.la-card-shot { height: 150px; margin-bottom: 52px; pointer-events: none; }
+.la-card-shot > * { pointer-events: none !important; }
+.la-card-open { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; width: 100%;
+  padding: 0; border: 0; border-radius: 0; background: none; color: var(--ink); cursor: pointer; text-align: left; font: inherit; }
+.la-card-open > .la-card-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: var(--surface-raised); border-top: 1.5px solid var(--line); }
+.la-card-open:focus-visible { outline: 3px solid var(--heat-3, #c6f432); outline-offset: -3px; }
+.la-card-label { display: grid; gap: 1px; font-size: 13px; line-height: 1.25; }
+.la-card-label b { font-size: 15px; }
+.la-card-label span { color: var(--ink-muted); }
+.la-card-go { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--heat-3, #c6f432); color: #1a1a1a; font-size: 18px; flex: none; }
+.la-card-open:hover .la-card-go { filter: brightness(1.08); }
+@media (prefers-reduced-motion: reduce) { .la-card { transition: none; } }

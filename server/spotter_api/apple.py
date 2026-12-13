@@ -87,10 +87,34 @@ def mapkit_ready() -> bool:
     return bool(_env("MAPKIT_JS_TOKEN") or (_env("APPLE_TEAM_ID") and _env("MAPKIT_KEY_ID") and _env("MAPKIT_PRIVATE_KEY")))
 
 
+def _host(origin: str | None) -> str:
+    """'https://a.b:8099/x' or 'a.b' -> 'a.b' (lower case, no port)."""
+    o = (origin or "").strip().lower()
+    o = o.split("://", 1)[-1]
+    return o.split("/", 1)[0].split(":", 1)[0]
+
+
+def _token_origin(token: str) -> str:
+    """The site a MapKit console token is locked to (its `origin` claim), or '' if none or unreadable."""
+    try:
+        p = token.split(".")[1]
+        p += "=" * (-len(p) % 4)
+        return _host(str(json.loads(base64.urlsafe_b64decode(p)).get("origin") or ""))
+    except Exception:
+        return ""
+
+
 def mapkit_token(origin: str | None) -> str:
-    """A token for mapkit.init. A signed one is pinned to the page's origin when it is one of ours."""
+    """A token for mapkit.init, or '' when the page's site can't use it.
+
+    A console token locked to one site is only handed to pages on that site: anywhere else MapKit refuses it
+    (and logs errors), so the app hides Look Around there instead. With no known origin we hand it out.
+    A signed one is pinned to the page's origin when it is one of ours."""
     static = _env("MAPKIT_JS_TOKEN")
     if static:
+        locked = _token_origin(static)
+        if locked and origin and _host(origin) != locked:
+            return ""
         return static
     team, kid = _env("APPLE_TEAM_ID"), _env("MAPKIT_KEY_ID")
     allowed = tuple(o.strip().rstrip("/") for o in (_env("MAPKIT_ORIGINS") or ",".join(ORIGINS)).split(",") if o.strip())

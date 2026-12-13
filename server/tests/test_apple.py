@@ -103,3 +103,17 @@ def test_fetch_falls_back_to_open_meteo(monkeypatch):
     out = forecast.fetch([(-1.6, 54.97)])
     assert next(iter(out.values()))["source"] == "open-meteo"
     forecast._cache.clear()
+
+
+def test_locked_console_token_only_for_its_site(monkeypatch):
+    import base64, json
+    body = base64.urlsafe_b64encode(json.dumps({"iss": "T", "iat": 1, "origin": "spotter.example.org"}).encode()).decode().rstrip("=")
+    tok = f"eyJhbGciOiJFUzI1NiJ9.{body}.sig"
+    monkeypatch.setenv("MAPKIT_JS_TOKEN", tok)
+    assert apple.mapkit_token("https://spotter.example.org") == tok
+    assert apple.mapkit_token("https://Spotter.Example.org:443") == tok
+    assert apple.mapkit_token("http://127.0.0.1:8099") == ""        # MapKit would refuse it there
+    assert apple.mapkit_token("https://evil.example.org") == ""
+    assert apple.mapkit_token("") == tok                           # can't tell: hand it out
+    monkeypatch.setenv("MAPKIT_JS_TOKEN", "not-a-jwt")             # no readable lock: hand it out
+    assert apple.mapkit_token("http://127.0.0.1:8099") == "not-a-jwt"

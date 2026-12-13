@@ -10,7 +10,7 @@ import { svgIcon, svgMarkup } from './icons.js';
 import { legalStatusOf, legalShapeSvg, batteryCellsEl } from './shapes.js';
 import { lineSummary, trickName } from './movecards.js';
 import { ownerNote } from './ownernote.js';
-import { lookAroundButton } from './lookaround.js';
+import { lookAroundButton, lookAroundCard } from './lookaround.js';
 
 const NICE = {
   gaps: 'Gaps', lone: 'Lone trees', edges: 'Tree lines / edges', space: 'Open space', mix: 'Obstacle mix',
@@ -341,6 +341,9 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
       el('button', { class: 'sp-btn sp-btn-sm sp-btn-primary', onclick: () => dispatchEvent(new CustomEvent('fpvspots:build-own')) }, 'Build your own spot')));
   }
   if (p.legal) topKids.push(verdictStrip(p, a3, lon, lat, profile));
+  // Apple's street picture of the spot, only where Apple has imagery (the card stays out otherwise)
+  const laCard = SANDBOXED ? null : lookAroundCard(lon, lat, p.title || 'this spot');
+  topKids.push(laCard);
   if (!phone) topKids.push(p3dHost);
 
   if (!isSeed) {
@@ -493,7 +496,8 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
     ].filter(Boolean));
   }
 
-  return load3D();
+  const d3 = load3D();
+  return { dispose: () => { laCard?.destroy(); d3?.dispose?.(); } };
 
   function load3D() {
     let preview = null;

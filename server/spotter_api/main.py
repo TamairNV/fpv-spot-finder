@@ -994,7 +994,7 @@ def get_mapkit_token(req: Request):
         m = re.match(r"https?://[^/]+", ref)
         origin = m.group(0) if m else ""
     try:
-        return {"token": apple.mapkit_token(origin)}
+        return {"token": apple.mapkit_token(origin) or None}
     except Exception as e:
         raise HTTPException(503, f"Look Around token failed ({e.__class__.__name__})")
 
