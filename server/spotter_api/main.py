@@ -26,7 +26,7 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import apple, forecast, ogcard, photos
+from . import apple, forecast, oauth, ogcard, photos
 from sitestats import Stats
 
 from . import builder, credits, mail, turnstile
@@ -135,7 +135,7 @@ def client_ip(req: Request) -> str:
 
 @app.get("/api/health")
 def health():
-    accts = ["accounts", "magic"] if mail.configured() else []
+    accts = (["accounts", "magic"] if mail.configured() else []) + oauth.enabled()
     return {"ok": True, "features": ["sync", "flights", "photos", "forecast", "rerank", "reviews", "flags", "feedback"]
             + accts + (["push"] if push else []) + (["builds"] if _builds_ready() else []),
             "turnstile": turnstile.SITE_KEY or None}
@@ -415,6 +415,71 @@ def magic_complete(body: MagicComplete, req: Request, authorization: str = Heade
     new_key, username, created = db.login_or_create_by_email(verified_email, current_pid)
     stats.event("login", req, username)
     return {"key": new_key, "username": username, "created": created}
+
+
+# ---------------------------------------------------------------- Sign in with Apple / Google (oauth.py)
+
+OAUTH_COOKIE = "sp_oauth"
+
+
+def _oauth_back(then: str, frag: str) -> RedirectResponse:
+    r = RedirectResponse(f"{oauth.safe_then(then)}#{frag}", status_code=303)
+    r.delete_cookie(OAUTH_COOKIE, path="/api/account/", secure=True, httponly=True, samesite="none")
+    return r
+
+
+@app.get("/api/account/{provider}/start")
+def oauth_start(provider: str, req: Request, then: str = "/"):
+    if provider not in oauth.PROVIDERS:
+        raise HTTPException(404, "unknown sign-in")
+    tries(_logins, client_ip(req), 30, 600)
+    try:
+        url, state = oauth.start(provider, req.headers.get("host"), then)
+    except oauth.Failed as e:
+        return _oauth_back(then, f"oautherr={provider}-off")
+    r = RedirectResponse(url, status_code=302)
+    # ties the answer to this browser; SameSite=None because Apple's answer is a cross-site POST
+    r.set_cookie(OAUTH_COOKIE, state, max_age=oauth.STATE_S, path="/api/account/", secure=True, httponly=True, samesite="none")
+    stats.event("oauth_start", req, detail=provider)
+    return r
+
+
+@app.api_route("/api/account/{provider}/callback", methods=["GET", "POST"])
+async def oauth_callback(provider: str, req: Request):
+    if provider not in oauth.PROVIDERS:
+        raise HTTPException(404, "unknown sign-in")
+    f = dict(await req.form()) if req.method == "POST" else dict(req.query_params)
+    state = str(f.get("state") or "")
+    rec = oauth.take_state(state) if state and state == req.cookies.get(OAUTH_COOKIE) else None
+    if not rec or rec["p"] != provider:
+        return _oauth_back("/", "oautherr=expired")
+    if f.get("error") or not f.get("code"):
+        return _oauth_back(rec["then"], "oautherr=cancelled")
+    try:
+        code = await asyncio.to_thread(oauth.finish, rec, str(f["code"]), f.get("user"))
+    except oauth.Failed as e:
+        log.warning("oauth %s failed: %s", provider, e)
+        return _oauth_back(rec["then"], "oautherr=failed")
+    return _oauth_back(rec["then"], f"oauth={code}")
+
+
+class OAuthComplete(BaseModel):
+    code: str = Field(max_length=80)
+
+
+@app.post("/api/account/oauth/complete")
+def oauth_complete(body: OAuthComplete, req: Request, authorization: str = Header(default="")):
+    tries(_logins, client_ip(req), 20)
+    who = oauth.take_code(body.code.strip())
+    if not who:
+        raise HTTPException(401, "that sign-in has expired, try again")
+    if not who["email"]:
+        raise HTTPException(400, "your account didn't share a verified email, so we can't make a Spotter account from it")
+    key_in = authorization.removeprefix("Bearer ").strip()
+    current_pid = db.profile_for(key_in) if key_in else None
+    key, username, created = db.login_by_oauth(who["p"], who["sub"], who["email"], who["name"], current_pid)
+    stats.event("login", req, username)
+    return {"key": key, "username": username, "created": created, "via": who["p"]}
 
 
 class UsernameBody(BaseModel):

@@ -151,6 +151,16 @@ CREATE TABLE IF NOT EXISTS build_credits (
   left_n INTEGER NOT NULL,
   day INTEGER NOT NULL
 );
+-- Sign in with Apple / Google: which provider account is which Spotter account
+CREATE TABLE IF NOT EXISTS oauth_ids (
+  provider TEXT NOT NULL,
+  sub TEXT NOT NULL,
+  profile_id INTEGER NOT NULL,
+  email TEXT,
+  created REAL NOT NULL,
+  PRIMARY KEY (provider, sub)
+);
+CREATE INDEX IF NOT EXISTS oauth_ids_profile ON oauth_ids (profile_id);
 """
 
 BUILD_FIELDS = {"status", "step", "name", "error", "started", "done", "region", "r", "c", "share"}
@@ -349,7 +359,7 @@ class DB:
     def delete_account(self, pid: int) -> None:
         """The account and everything on its profile (photos' files are the caller's job)."""
         def go(c):
-            for t in ("accounts", "keys", "links", "items", "photos", "push_subs", "tokens"):
+            for t in ("accounts", "keys", "links", "items", "photos", "push_subs", "tokens", "oauth_ids"):
                 c.execute(f"DELETE FROM {t} WHERE profile_id = ?", (pid,))
             c.execute("DELETE FROM profiles WHERE id = ?", (pid,))
         self.write(go)
@@ -502,7 +512,22 @@ class DB:
 
         return self.write(go)
 
-    def login_or_create_by_email(self, email: str, current_pid: int | None) -> tuple[str, str, bool]:
+    def login_by_oauth(self, provider: str, sub: str, email: str, name: str, current_pid: int | None) -> tuple[str, str, bool]:
+        """Apple/Google sign-in: the account linked to this provider id, else the one with this
+        (provider-verified) email, else a new one. Links the provider id for next time."""
+        row = self.one("SELECT o.profile_id, a.username FROM oauth_ids o JOIN accounts a ON a.profile_id = o.profile_id "
+                       "WHERE o.provider = ? AND o.sub = ?", provider, sub)
+        if row:
+            return self.write(lambda c: self._add_key(c, row["profile_id"])), row["username"], False
+        if not email:
+            raise ValueError("no verified email from the provider")
+        key, username, created = self.login_or_create_by_email(email, current_pid, name_hint=name)
+        pid = self.one("SELECT profile_id FROM accounts WHERE email = ?", email.strip().lower())["profile_id"]
+        self.write(lambda c: c.execute("INSERT OR REPLACE INTO oauth_ids (provider, sub, profile_id, email, created) VALUES (?, ?, ?, ?, ?)",
+                                       (provider, sub, pid, email.strip().lower(), time.time())))
+        return key, username, created
+
+    def login_or_create_by_email(self, email: str, current_pid: int | None, name_hint: str = "") -> tuple[str, str, bool]:
         em = email.strip().lower()
         existing = self.one("SELECT profile_id, username FROM accounts WHERE email = ?", em)
         if existing:
@@ -511,7 +536,8 @@ class DB:
                 return self._add_key(c, existing["profile_id"])
             return self.write(go_existing), existing["username"], False
 
-        base = re.sub(r"[^A-Za-z0-9_.-]+", "", em.split("@")[0])[:18]
+        # a name from Apple/Google beats an email's first half (Apple's hidden addresses are random letters)
+        base = re.sub(r"[^A-Za-z0-9_.-]+", "", name_hint or "")[:18] or re.sub(r"[^A-Za-z0-9_.-]+", "", em.split("@")[0])[:18]
         while len(base) < 3:
             base = (base + "_fpv")[:6] if base else "pilot"
         pw_hash = hash_pw(secrets.token_urlsafe(32))

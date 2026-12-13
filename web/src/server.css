@@ -153,3 +153,13 @@ dialog.srv-dialog.wide { max-width: 860px; }
 .srv-pro b { font-family: var(--font-display, inherit); font-size: 16px; }
 .srv-pro span { font-size: 13px; color: var(--ink-muted); }
 .srv-pro:hover { background: color-mix(in srgb, var(--signal) 18%, transparent); }
+
+/* Sign in with Apple / Google */
+.oauth-row { display: grid; gap: 8px; margin: 10px 0 14px; }
+.oauth-btn { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; border-radius: 10px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid transparent; }
+.oauth-btn:hover { text-decoration: none; filter: brightness(1.08); }
+.oauth-apple { background: #000; color: #fff; }
+[data-theme="dark"] .oauth-apple { background: #fff; color: #000; }
+.oauth-google { background: #fff; color: #1f1f1f; border-color: #747775; }
+.oauth-logo { display: inline-flex; }
+.oauth-or { text-align: center; margin-top: 2px; }
