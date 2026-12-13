@@ -412,8 +412,8 @@ class Ground:
         a = a[a.geom_type.isin(["Polygon", "MultiPolygon"])]
         t = a["tags"]
         a = a.assign(kind=np.select(
-            [t.map(lambda d: d.get("natural") in context.BEACH_NATURAL) & (a.geometry.area >= context.BEACH_MIN_M2),
-             t.map(lambda d: context.is_public(d) and not osm.is_institution(d)), t.map(context.is_farm).astype(bool)],
+            [t.map(lambda d: d.get("natural") in context.BEACH_NATURAL).astype(bool) & (a.geometry.area >= context.BEACH_MIN_M2),
+             t.map(lambda d: context.is_public(d) and not osm.is_institution(d)).astype(bool), t.map(context.is_farm).astype(bool)],
             ["beach", "public", "farm"], ""))
         self.areas = a[a["kind"] != ""].reset_index(drop=True)
         self.tree = STRtree(self.areas.geometry.values)
