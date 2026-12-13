@@ -66,125 +66,124 @@
 
 ## Areas
 - [Newcastle upon Tyne](https://spotter.tamairnv.co.uk/spots/newcastle/): 325 spots, 25 mostly clear for a 5-inch quad
-- [Durham and Sunderland](https://spotter.tamairnv.co.uk/spots/durham/): 298 spots, 78 mostly clear for a 5-inch quad
-- [Morpeth, Ashington and Amble](https://spotter.tamairnv.co.uk/spots/northumberland/): 258 spots, 108 mostly clear for a 5-inch quad
-- [Hexham and the Tyne Valley](https://spotter.tamairnv.co.uk/spots/hexham/): 251 spots, 103 mostly clear for a 5-inch quad
-- [Teesside](https://spotter.tamairnv.co.uk/spots/teesside/): 276 spots, 95 mostly clear for a 5-inch quad
-- [Leeds and Bradford](https://spotter.tamairnv.co.uk/spots/leeds/): 342 spots, 25 mostly clear for a 5-inch quad
-- [Manchester](https://spotter.tamairnv.co.uk/spots/manchester/): 373 spots, 6 mostly clear for a 5-inch quad
-- [Sheffield](https://spotter.tamairnv.co.uk/spots/sheffield/): 336 spots, 16 mostly clear for a 5-inch quad
-- [Middleton-in-Teesdale and Appleby-in-Westmorland](https://spotter.tamairnv.co.uk/spots/middleton-in-teesdale-and-appleby-in-westmorland/): 250 spots, 152 mostly clear for a 5-inch quad
-- [Otterburn and Coquetdale, Northumberland](https://spotter.tamairnv.co.uk/spots/otterburn-and-coquetdale/): 250 spots, 177 mostly clear for a 5-inch quad
-- [Carlisle and Longtown](https://spotter.tamairnv.co.uk/spots/carlisle/): 251 spots, 124 mostly clear for a 5-inch quad
-- [Bedale and Masham](https://spotter.tamairnv.co.uk/spots/bedale-and-masham/): 253 spots, 110 mostly clear for a 5-inch quad
-- [Bamburgh and Holy Island, Northumberland](https://spotter.tamairnv.co.uk/spots/bamburgh-and-holy-island/): 250 spots, 110 mostly clear for a 5-inch quad
-- [Penrith and Keswick](https://spotter.tamairnv.co.uk/spots/penrith-and-keswick/): 254 spots, 159 mostly clear for a 5-inch quad
-- [Kielder and the Scottish border](https://spotter.tamairnv.co.uk/spots/kielder-and-the-scottish-border/): 250 spots, 139 mostly clear for a 5-inch quad
-- [Hawes and Sedbergh](https://spotter.tamairnv.co.uk/spots/hawes-and-sedbergh/): 250 spots, 121 mostly clear for a 5-inch quad
-- [Berwick-upon-Tweed and Wooler](https://spotter.tamairnv.co.uk/spots/berwick-upon-tweed-and-wooler/): 251 spots, 121 mostly clear for a 5-inch quad
-- [Helmsley and Kirkbymoorside](https://spotter.tamairnv.co.uk/spots/helmsley-and-kirkbymoorside/): 252 spots, 113 mostly clear for a 5-inch quad
-- [Whitby](https://spotter.tamairnv.co.uk/spots/whitby/): 250 spots, 115 mostly clear for a 5-inch quad
-- [Milnthorpe and Grange-over-Sands](https://spotter.tamairnv.co.uk/spots/milnthorpe-and-grange-over-sands/): 256 spots, 97 mostly clear for a 5-inch quad
-- [Scarborough and Filey](https://spotter.tamairnv.co.uk/spots/scarborough-and-filey/): 253 spots, 89 mostly clear for a 5-inch quad
-- [Silloth](https://spotter.tamairnv.co.uk/spots/silloth/): 250 spots, 113 mostly clear for a 5-inch quad
-- [Workington and Cockermouth](https://spotter.tamairnv.co.uk/spots/workington-and-cockermouth/): 251 spots, 119 mostly clear for a 5-inch quad
-- [Barnoldswick and Earby](https://spotter.tamairnv.co.uk/spots/barnoldswick-and-earby/): 272 spots, 69 mostly clear for a 5-inch quad
-- [York and Selby](https://spotter.tamairnv.co.uk/spots/york/): 270 spots, 153 mostly clear for a 5-inch quad
-- [Millom and Broughton in Furness](https://spotter.tamairnv.co.uk/spots/millom-and-broughton-in-furness/): 251 spots, 116 mostly clear for a 5-inch quad
-- [Preston and Blackpool](https://spotter.tamairnv.co.uk/spots/preston/): 274 spots, 77 mostly clear for a 5-inch quad
-- [Hull and Beverley](https://spotter.tamairnv.co.uk/spots/hull/): 263 spots, 61 mostly clear for a 5-inch quad
+- [Durham and Sunderland](https://spotter.tamairnv.co.uk/spots/durham/): 299 spots, 82 mostly clear for a 5-inch quad
+- [Morpeth, Ashington and Amble](https://spotter.tamairnv.co.uk/spots/northumberland/): 253 spots, 62 mostly clear for a 5-inch quad
+- [Hexham and the Tyne Valley](https://spotter.tamairnv.co.uk/spots/hexham/): 250 spots, 175 mostly clear for a 5-inch quad
+- [Teesside](https://spotter.tamairnv.co.uk/spots/teesside/): 279 spots, 95 mostly clear for a 5-inch quad
+- [Leeds and Bradford](https://spotter.tamairnv.co.uk/spots/leeds/): 356 spots, 29 mostly clear for a 5-inch quad
+- [Manchester](https://spotter.tamairnv.co.uk/spots/manchester/): 402 spots, 12 mostly clear for a 5-inch quad
+- [Sheffield](https://spotter.tamairnv.co.uk/spots/sheffield/): 330 spots, 25 mostly clear for a 5-inch quad
+- [Middleton-in-Teesdale and Appleby-in-Westmorland](https://spotter.tamairnv.co.uk/spots/middleton-in-teesdale-and-appleby-in-westmorland/): 250 spots, 192 mostly clear for a 5-inch quad
+- [Otterburn and Coquetdale, Northumberland](https://spotter.tamairnv.co.uk/spots/otterburn-and-coquetdale/): 250 spots, 219 mostly clear for a 5-inch quad
+- [Carlisle and Longtown](https://spotter.tamairnv.co.uk/spots/carlisle/): 252 spots, 165 mostly clear for a 5-inch quad
+- [Bedale and Masham](https://spotter.tamairnv.co.uk/spots/bedale-and-masham/): 252 spots, 129 mostly clear for a 5-inch quad
+- [Bamburgh and Holy Island, Northumberland](https://spotter.tamairnv.co.uk/spots/bamburgh-and-holy-island/): 250 spots, 107 mostly clear for a 5-inch quad
+- [Penrith and Keswick](https://spotter.tamairnv.co.uk/spots/penrith-and-keswick/): 255 spots, 192 mostly clear for a 5-inch quad
+- [Kielder and the Scottish border](https://spotter.tamairnv.co.uk/spots/kielder-and-the-scottish-border/): 250 spots, 226 mostly clear for a 5-inch quad
+- [Hawes and Sedbergh](https://spotter.tamairnv.co.uk/spots/hawes-and-sedbergh/): 250 spots, 186 mostly clear for a 5-inch quad
+- [Berwick-upon-Tweed and Wooler](https://spotter.tamairnv.co.uk/spots/berwick-upon-tweed-and-wooler/): 251 spots, 177 mostly clear for a 5-inch quad
+- [Helmsley and Kirkbymoorside](https://spotter.tamairnv.co.uk/spots/helmsley-and-kirkbymoorside/): 251 spots, 183 mostly clear for a 5-inch quad
+- [Whitby](https://spotter.tamairnv.co.uk/spots/whitby/): 72 spots, 26 mostly clear for a 5-inch quad
+- [Milnthorpe and Grange-over-Sands](https://spotter.tamairnv.co.uk/spots/milnthorpe-and-grange-over-sands/): 252 spots, 147 mostly clear for a 5-inch quad
+- [Scarborough and Filey](https://spotter.tamairnv.co.uk/spots/scarborough-and-filey/): 252 spots, 130 mostly clear for a 5-inch quad
+- [Silloth](https://spotter.tamairnv.co.uk/spots/silloth/): 250 spots, 213 mostly clear for a 5-inch quad
+- [Workington and Cockermouth](https://spotter.tamairnv.co.uk/spots/workington-and-cockermouth/): 252 spots, 191 mostly clear for a 5-inch quad
+- [Barnoldswick and Earby](https://spotter.tamairnv.co.uk/spots/barnoldswick-and-earby/): 263 spots, 97 mostly clear for a 5-inch quad
+- [York and Selby](https://spotter.tamairnv.co.uk/spots/york/): 261 spots, 120 mostly clear for a 5-inch quad
+- [Millom and Broughton in Furness](https://spotter.tamairnv.co.uk/spots/millom-and-broughton-in-furness/): 251 spots, 143 mostly clear for a 5-inch quad
+- [Preston and Blackpool](https://spotter.tamairnv.co.uk/spots/preston/): 270 spots, 99 mostly clear for a 5-inch quad
+- [Hull and Beverley](https://spotter.tamairnv.co.uk/spots/hull/): 263 spots, 59 mostly clear for a 5-inch quad
 - [Flamborough Head, East Yorkshire](https://spotter.tamairnv.co.uk/spots/flamborough-head/): 5 spots, 0 mostly clear for a 5-inch quad
-- [Huddersfield and Penistone](https://spotter.tamairnv.co.uk/spots/huddersfield/): 351 spots, 51 mostly clear for a 5-inch quad
-- [the Cumbrian coast (north)](https://spotter.tamairnv.co.uk/spots/cumbrian-coast-north/): 187 spots, 155 mostly clear for a 5-inch quad
-- [Doncaster and Hatfield](https://spotter.tamairnv.co.uk/spots/doncaster/): 286 spots, 50 mostly clear for a 5-inch quad
-- [Walney Island, Cumbria](https://spotter.tamairnv.co.uk/spots/walney-island/): 29 spots, 8 mostly clear for a 5-inch quad
-- [Withernsea](https://spotter.tamairnv.co.uk/spots/withernsea/): 250 spots, 106 mostly clear for a 5-inch quad
-- [Liverpool and Skelmersdale](https://spotter.tamairnv.co.uk/spots/liverpool/): 334 spots, 4 mostly clear for a 5-inch quad
-- [Brigg and Caistor](https://spotter.tamairnv.co.uk/spots/brigg-and-caistor/): 259 spots, 120 mostly clear for a 5-inch quad
-- [Hoylake and West Kirby](https://spotter.tamairnv.co.uk/spots/hoylake-and-west-kirby/): 250 spots, 99 mostly clear for a 5-inch quad
-- [Darley Dale and Bakewell](https://spotter.tamairnv.co.uk/spots/darley-dale-and-bakewell/): 281 spots, 59 mostly clear for a 5-inch quad
-- [Cleethorpes and Grimsby](https://spotter.tamairnv.co.uk/spots/cleethorpes-and-grimsby/): 253 spots, 64 mostly clear for a 5-inch quad
-- [Stoke-on-Trent and Congleton](https://spotter.tamairnv.co.uk/spots/stoke-on-trent/): 285 spots, 52 mostly clear for a 5-inch quad
-- [Ollerton and Market Warsop](https://spotter.tamairnv.co.uk/spots/ollerton-and-market-warsop/): 291 spots, 40 mostly clear for a 5-inch quad
-- [Chester and Ellesmere Port](https://spotter.tamairnv.co.uk/spots/chester-and-ellesmere-port/): 265 spots, 45 mostly clear for a 5-inch quad
-- [Bracebridge and Lincoln](https://spotter.tamairnv.co.uk/spots/lincoln/): 250 spots, 120 mostly clear for a 5-inch quad
-- [Spilsby and Burgh Le Marsh](https://spotter.tamairnv.co.uk/spots/spilsby-and-burgh-le-marsh/): 255 spots, 84 mostly clear for a 5-inch quad
-- [Derby and Burton upon Trent](https://spotter.tamairnv.co.uk/spots/derby/): 285 spots, 68 mostly clear for a 5-inch quad
-- [Eccleshall and Stafford](https://spotter.tamairnv.co.uk/spots/eccleshall-and-stafford/): 272 spots, 51 mostly clear for a 5-inch quad
-- [Nottingham and Cotgrave](https://spotter.tamairnv.co.uk/spots/nottingham/): 311 spots, 55 mostly clear for a 5-inch quad
-- [Shrewsbury and Wem](https://spotter.tamairnv.co.uk/spots/shrewsbury/): 261 spots, 61 mostly clear for a 5-inch quad
-- [Bourne and Market Deeping](https://spotter.tamairnv.co.uk/spots/bourne-and-market-deeping/): 256 spots, 98 mostly clear for a 5-inch quad
-- [Wells and Blakeney, Norfolk](https://spotter.tamairnv.co.uk/spots/wells-and-blakeney/): 227 spots, 51 mostly clear for a 5-inch quad
-- [Long Sutton and Holbeach](https://spotter.tamairnv.co.uk/spots/long-sutton-and-holbeach/): 260 spots, 40 mostly clear for a 5-inch quad
-- [Birmingham and Coventry](https://spotter.tamairnv.co.uk/spots/birmingham/): 340 spots, 10 mostly clear for a 5-inch quad
-- [Wolverhampton and Stourbridge](https://spotter.tamairnv.co.uk/spots/wolverhampton/): 376 spots, 36 mostly clear for a 5-inch quad
-- [Leicester and Market Harborough](https://spotter.tamairnv.co.uk/spots/leicester/): 284 spots, 84 mostly clear for a 5-inch quad
-- [Cley Marshes, Norfolk](https://spotter.tamairnv.co.uk/spots/cley-marshes/): 2 spots, 0 mostly clear for a 5-inch quad
-- [Fakenham and Swaffham](https://spotter.tamairnv.co.uk/spots/fakenham-and-swaffham/): 256 spots, 105 mostly clear for a 5-inch quad
-- [Craven Arms and Church Stretton](https://spotter.tamairnv.co.uk/spots/craven-arms-and-church-stretton/): 259 spots, 106 mostly clear for a 5-inch quad
-- [Peterborough and Oundle](https://spotter.tamairnv.co.uk/spots/peterborough/): 296 spots, 120 mostly clear for a 5-inch quad
-- [Clun and Anchor, Shropshire](https://spotter.tamairnv.co.uk/spots/clun-and-anchor/): 250 spots, 124 mostly clear for a 5-inch quad
-- [Chatteris and Ely](https://spotter.tamairnv.co.uk/spots/chatteris-and-ely/): 265 spots, 90 mostly clear for a 5-inch quad
-- [Norwich and Aylsham](https://spotter.tamairnv.co.uk/spots/norwich/): 267 spots, 62 mostly clear for a 5-inch quad
-- [Shipston-on-Stour and Wellesbourne](https://spotter.tamairnv.co.uk/spots/shipston-on-stour-and-wellesbourne/): 255 spots, 80 mostly clear for a 5-inch quad
-- [Worcester and Upton-upon-Severn](https://spotter.tamairnv.co.uk/spots/worcester/): 269 spots, 58 mostly clear for a 5-inch quad
-- [Northampton and Towcester](https://spotter.tamairnv.co.uk/spots/northampton/): 299 spots, 68 mostly clear for a 5-inch quad
-- [Thetford and Brandon](https://spotter.tamairnv.co.uk/spots/thetford-and-brandon/): 257 spots, 129 mostly clear for a 5-inch quad
-- [Hereford and Leominster](https://spotter.tamairnv.co.uk/spots/hereford/): 257 spots, 130 mostly clear for a 5-inch quad
-- [Milton Keynes and Kempston](https://spotter.tamairnv.co.uk/spots/milton-keynes/): 319 spots, 84 mostly clear for a 5-inch quad
-- [Caister on Sea and Great Yarmouth](https://spotter.tamairnv.co.uk/spots/caister-on-sea-and-great-yarmouth/): 250 spots, 88 mostly clear for a 5-inch quad
-- [Cambridge and Royston](https://spotter.tamairnv.co.uk/spots/cambridge/): 272 spots, 101 mostly clear for a 5-inch quad
-- [Harleston and Long Stratton](https://spotter.tamairnv.co.uk/spots/harleston-and-long-stratton/): 259 spots, 67 mostly clear for a 5-inch quad
-- [Colchester and Sudbury](https://spotter.tamairnv.co.uk/spots/colchester/): 264 spots, 72 mostly clear for a 5-inch quad
-- [Carterton and Lechlade](https://spotter.tamairnv.co.uk/spots/carterton-and-lechlade/): 272 spots, 69 mostly clear for a 5-inch quad
-- [Gloucester and Cheltenham](https://spotter.tamairnv.co.uk/spots/gloucester/): 270 spots, 72 mostly clear for a 5-inch quad
-- [Oxford and Thame](https://spotter.tamairnv.co.uk/spots/oxford/): 296 spots, 78 mostly clear for a 5-inch quad
-- [Coleford and Lydney](https://spotter.tamairnv.co.uk/spots/coleford-and-lydney/): 254 spots, 66 mostly clear for a 5-inch quad
-- [Luton and Hemel Hempstead](https://spotter.tamairnv.co.uk/spots/luton/): 358 spots, 8 mostly clear for a 5-inch quad
-- [Lowestoft and Southwold](https://spotter.tamairnv.co.uk/spots/lowestoft-and-southwold/): 253 spots, 124 mostly clear for a 5-inch quad
-- [Ipswich and Kesgrave](https://spotter.tamairnv.co.uk/spots/ipswich/): 271 spots, 61 mostly clear for a 5-inch quad
-- [Epping and Harlow](https://spotter.tamairnv.co.uk/spots/epping-and-harlow/): 371 spots, 10 mostly clear for a 5-inch quad
-- [Southend-on-Sea and Maldon](https://spotter.tamairnv.co.uk/spots/southend-on-sea/): 312 spots, 51 mostly clear for a 5-inch quad
-- [Swindon and Marlborough](https://spotter.tamairnv.co.uk/spots/swindon/): 266 spots, 87 mostly clear for a 5-inch quad
-- [Bradford on Avon and Melksham](https://spotter.tamairnv.co.uk/spots/bradford-on-avon-and-melksham/): 287 spots, 60 mostly clear for a 5-inch quad
-- [Tadley and Reading](https://spotter.tamairnv.co.uk/spots/reading/): 326 spots, 46 mostly clear for a 5-inch quad
-- [Bristol and Nailsea](https://spotter.tamairnv.co.uk/spots/bristol/): 324 spots, 29 mostly clear for a 5-inch quad
-- [Addlestone and Chertsey](https://spotter.tamairnv.co.uk/spots/addlestone-and-chertsey/): 491 spots, 36 mostly clear for a 5-inch quad
-- [Clacton-on-Sea and Frinton-on-Sea](https://spotter.tamairnv.co.uk/spots/clacton-on-sea-and-frinton-on-sea/): 254 spots, 81 mostly clear for a 5-inch quad
-- [Minehead](https://spotter.tamairnv.co.uk/spots/minehead/): 250 spots, 54 mostly clear for a 5-inch quad
-- [London and Orpington](https://spotter.tamairnv.co.uk/spots/london/): 432 spots, 2 mostly clear for a 5-inch quad
-- [Lynton and Ilfracombe](https://spotter.tamairnv.co.uk/spots/lynton-and-ilfracombe/): 250 spots, 127 mostly clear for a 5-inch quad
-- [Rainham and Sittingbourne](https://spotter.tamairnv.co.uk/spots/rainham-and-sittingbourne/): 296 spots, 41 mostly clear for a 5-inch quad
-- [Southampton and Romsey](https://spotter.tamairnv.co.uk/spots/southampton/): 272 spots, 85 mostly clear for a 5-inch quad
-- [Shaftesbury and Gillingham](https://spotter.tamairnv.co.uk/spots/shaftesbury-and-gillingham/): 257 spots, 68 mostly clear for a 5-inch quad
-- [Petersfield and New Alresford](https://spotter.tamairnv.co.uk/spots/petersfield-and-new-alresford/): 283 spots, 51 mostly clear for a 5-inch quad
-- [Lundy, Devon](https://spotter.tamairnv.co.uk/spots/lundy/): 19 spots, 18 mostly clear for a 5-inch quad
-- [Langport and Somerton](https://spotter.tamairnv.co.uk/spots/langport-and-somerton/): 260 spots, 75 mostly clear for a 5-inch quad
-- [Billingshurst and Petworth](https://spotter.tamairnv.co.uk/spots/billingshurst-and-petworth/): 270 spots, 58 mostly clear for a 5-inch quad
-- [Canterbury and Birchington](https://spotter.tamairnv.co.uk/spots/canterbury/): 264 spots, 44 mostly clear for a 5-inch quad
-- [Taunton and Wiveliscombe](https://spotter.tamairnv.co.uk/spots/taunton/): 272 spots, 61 mostly clear for a 5-inch quad
-- [Uckfield and Crowborough](https://spotter.tamairnv.co.uk/spots/uckfield-and-crowborough/): 308 spots, 43 mostly clear for a 5-inch quad
-- [South Molton and Chulmleigh](https://spotter.tamairnv.co.uk/spots/south-molton-and-chulmleigh/): 256 spots, 106 mostly clear for a 5-inch quad
-- [Rye and Tenterden](https://spotter.tamairnv.co.uk/spots/rye-and-tenterden/): 273 spots, 44 mostly clear for a 5-inch quad
-- [Bournemouth and Highcliffe-on-Sea](https://spotter.tamairnv.co.uk/spots/bournemouth/): 269 spots, 57 mostly clear for a 5-inch quad
-- [Wareham and Dorchester](https://spotter.tamairnv.co.uk/spots/wareham-and-dorchester/): 270 spots, 75 mostly clear for a 5-inch quad
-- [Portsmouth and Brading](https://spotter.tamairnv.co.uk/spots/portsmouth/): 262 spots, 38 mostly clear for a 5-inch quad
-- [Stratton and Bude](https://spotter.tamairnv.co.uk/spots/stratton-and-bude/): 250 spots, 102 mostly clear for a 5-inch quad
-- [Folkestone and Hythe](https://spotter.tamairnv.co.uk/spots/folkestone-and-hythe/): 258 spots, 62 mostly clear for a 5-inch quad
-- [Bridport and Lyme Regis](https://spotter.tamairnv.co.uk/spots/bridport-and-lyme-regis/): 252 spots, 84 mostly clear for a 5-inch quad
-- [Littlehampton and Felpham](https://spotter.tamairnv.co.uk/spots/littlehampton-and-felpham/): 254 spots, 41 mostly clear for a 5-inch quad
-- [Exeter and Budleigh Salterton](https://spotter.tamairnv.co.uk/spots/exeter/): 268 spots, 42 mostly clear for a 5-inch quad
-- [Brighton and Seaford](https://spotter.tamairnv.co.uk/spots/brighton/): 262 spots, 82 mostly clear for a 5-inch quad
-- [Chagford and Moretonhampstead](https://spotter.tamairnv.co.uk/spots/chagford-and-moretonhampstead/): 253 spots, 81 mostly clear for a 5-inch quad
-- [Pevensey Bay, East Sussex](https://spotter.tamairnv.co.uk/spots/pevensey-bay/): 16 spots, 1 mostly clear for a 5-inch quad
-- [Launceston and Camelford](https://spotter.tamairnv.co.uk/spots/launceston-and-camelford/): 250 spots, 79 mostly clear for a 5-inch quad
-- [Brixham and Dartmouth](https://spotter.tamairnv.co.uk/spots/brixham-and-dartmouth/): 253 spots, 57 mostly clear for a 5-inch quad
-- [Padstow and Wadebridge](https://spotter.tamairnv.co.uk/spots/padstow-and-wadebridge/): 250 spots, 82 mostly clear for a 5-inch quad
-- [Plymouth and Kingsbridge](https://spotter.tamairnv.co.uk/spots/plymouth/): 259 spots, 60 mostly clear for a 5-inch quad
-- [Looe and Fowey](https://spotter.tamairnv.co.uk/spots/looe-and-fowey/): 253 spots, 89 mostly clear for a 5-inch quad
-- [Truro and Penryn](https://spotter.tamairnv.co.uk/spots/truro-and-penryn/): 256 spots, 34 mostly clear for a 5-inch quad
-- [St Ives and Hayle](https://spotter.tamairnv.co.uk/spots/st-ives-and-hayle/): 251 spots, 44 mostly clear for a 5-inch quad
-- [the Lizard, Cornwall](https://spotter.tamairnv.co.uk/spots/lizard/): 250 spots, 109 mostly clear for a 5-inch quad
-- [Land's End and Lamorna, Cornwall](https://spotter.tamairnv.co.uk/spots/lands-end-and-lamorna/): 124 spots, 62 mostly clear for a 5-inch quad
-- [Hugh Town](https://spotter.tamairnv.co.uk/spots/hugh-town/): 47 spots, 29 mostly clear for a 5-inch quad
-- [the Isles of Scilly](https://spotter.tamairnv.co.uk/spots/isles-of-scilly/): 5 spots, 5 mostly clear for a 5-inch quad
+- [Huddersfield and Penistone](https://spotter.tamairnv.co.uk/spots/huddersfield/): 255 spots, 96 mostly clear for a 5-inch quad
+- [the Cumbrian coast (north)](https://spotter.tamairnv.co.uk/spots/cumbrian-coast-north/): 41 spots, 37 mostly clear for a 5-inch quad
+- [Doncaster and Hatfield](https://spotter.tamairnv.co.uk/spots/doncaster/): 259 spots, 78 mostly clear for a 5-inch quad
+- [Walney Island, Cumbria](https://spotter.tamairnv.co.uk/spots/walney-island/): 16 spots, 0 mostly clear for a 5-inch quad
+- [Withernsea](https://spotter.tamairnv.co.uk/spots/withernsea/): 42 spots, 0 mostly clear for a 5-inch quad
+- [Liverpool and Skelmersdale](https://spotter.tamairnv.co.uk/spots/liverpool/): 346 spots, 20 mostly clear for a 5-inch quad
+- [Brigg and Caistor](https://spotter.tamairnv.co.uk/spots/brigg-and-caistor/): 255 spots, 108 mostly clear for a 5-inch quad
+- [Hoylake and West Kirby](https://spotter.tamairnv.co.uk/spots/hoylake-and-west-kirby/): 171 spots, 75 mostly clear for a 5-inch quad
+- [Darley Dale and Bakewell](https://spotter.tamairnv.co.uk/spots/darley-dale-and-bakewell/): 264 spots, 94 mostly clear for a 5-inch quad
+- [Cleethorpes and Grimsby](https://spotter.tamairnv.co.uk/spots/cleethorpes-and-grimsby/): 220 spots, 8 mostly clear for a 5-inch quad
+- [Stoke-on-Trent and Congleton](https://spotter.tamairnv.co.uk/spots/stoke-on-trent/): 279 spots, 58 mostly clear for a 5-inch quad
+- [Ollerton and Market Warsop](https://spotter.tamairnv.co.uk/spots/ollerton-and-market-warsop/): 268 spots, 39 mostly clear for a 5-inch quad
+- [Chester and Ellesmere Port](https://spotter.tamairnv.co.uk/spots/chester-and-ellesmere-port/): 263 spots, 63 mostly clear for a 5-inch quad
+- [Bracebridge and Lincoln](https://spotter.tamairnv.co.uk/spots/lincoln/): 246 spots, 132 mostly clear for a 5-inch quad
+- [Spilsby and Burgh Le Marsh](https://spotter.tamairnv.co.uk/spots/spilsby-and-burgh-le-marsh/): 247 spots, 86 mostly clear for a 5-inch quad
+- [Derby and Burton upon Trent](https://spotter.tamairnv.co.uk/spots/derby/): 275 spots, 47 mostly clear for a 5-inch quad
+- [Eccleshall and Stafford](https://spotter.tamairnv.co.uk/spots/eccleshall-and-stafford/): 271 spots, 45 mostly clear for a 5-inch quad
+- [Nottingham and Cotgrave](https://spotter.tamairnv.co.uk/spots/nottingham/): 298 spots, 40 mostly clear for a 5-inch quad
+- [Shrewsbury and Wem](https://spotter.tamairnv.co.uk/spots/shrewsbury/): 258 spots, 104 mostly clear for a 5-inch quad
+- [Bourne and Market Deeping](https://spotter.tamairnv.co.uk/spots/bourne-and-market-deeping/): 255 spots, 110 mostly clear for a 5-inch quad
+- [Wells and Blakeney, Norfolk](https://spotter.tamairnv.co.uk/spots/wells-and-blakeney/): 162 spots, 3 mostly clear for a 5-inch quad
+- [Long Sutton and Holbeach](https://spotter.tamairnv.co.uk/spots/long-sutton-and-holbeach/): 151 spots, 12 mostly clear for a 5-inch quad
+- [Birmingham and Coventry](https://spotter.tamairnv.co.uk/spots/birmingham/): 347 spots, 7 mostly clear for a 5-inch quad
+- [Wolverhampton and Stourbridge](https://spotter.tamairnv.co.uk/spots/wolverhampton/): 361 spots, 34 mostly clear for a 5-inch quad
+- [Leicester and Market Harborough](https://spotter.tamairnv.co.uk/spots/leicester/): 272 spots, 66 mostly clear for a 5-inch quad
+- [Cley Marshes, Norfolk](https://spotter.tamairnv.co.uk/spots/cley-marshes/): 3 spots, 0 mostly clear for a 5-inch quad
+- [Fakenham and Swaffham](https://spotter.tamairnv.co.uk/spots/fakenham-and-swaffham/): 253 spots, 68 mostly clear for a 5-inch quad
+- [Craven Arms and Church Stretton](https://spotter.tamairnv.co.uk/spots/craven-arms-and-church-stretton/): 253 spots, 124 mostly clear for a 5-inch quad
+- [Peterborough and Oundle](https://spotter.tamairnv.co.uk/spots/peterborough/): 281 spots, 70 mostly clear for a 5-inch quad
+- [Clun and Anchor, Shropshire](https://spotter.tamairnv.co.uk/spots/clun-and-anchor/): 250 spots, 191 mostly clear for a 5-inch quad
+- [Chatteris and Ely](https://spotter.tamairnv.co.uk/spots/chatteris-and-ely/): 258 spots, 94 mostly clear for a 5-inch quad
+- [Norwich and Aylsham](https://spotter.tamairnv.co.uk/spots/norwich/): 259 spots, 42 mostly clear for a 5-inch quad
+- [Shipston-on-Stour and Wellesbourne](https://spotter.tamairnv.co.uk/spots/shipston-on-stour-and-wellesbourne/): 256 spots, 90 mostly clear for a 5-inch quad
+- [Worcester and Upton-upon-Severn](https://spotter.tamairnv.co.uk/spots/worcester/): 266 spots, 68 mostly clear for a 5-inch quad
+- [Northampton and Towcester](https://spotter.tamairnv.co.uk/spots/northampton/): 289 spots, 40 mostly clear for a 5-inch quad
+- [Thetford and Brandon](https://spotter.tamairnv.co.uk/spots/thetford-and-brandon/): 253 spots, 143 mostly clear for a 5-inch quad
+- [Hereford and Leominster](https://spotter.tamairnv.co.uk/spots/hereford/): 253 spots, 139 mostly clear for a 5-inch quad
+- [Milton Keynes and Kempston](https://spotter.tamairnv.co.uk/spots/milton-keynes/): 301 spots, 45 mostly clear for a 5-inch quad
+- [Caister on Sea and Great Yarmouth](https://spotter.tamairnv.co.uk/spots/caister-on-sea-and-great-yarmouth/): 98 spots, 18 mostly clear for a 5-inch quad
+- [Cambridge and Royston](https://spotter.tamairnv.co.uk/spots/cambridge/): 260 spots, 56 mostly clear for a 5-inch quad
+- [Harleston and Long Stratton](https://spotter.tamairnv.co.uk/spots/harleston-and-long-stratton/): 255 spots, 66 mostly clear for a 5-inch quad
+- [Colchester and Sudbury](https://spotter.tamairnv.co.uk/spots/colchester/): 256 spots, 57 mostly clear for a 5-inch quad
+- [Carterton and Lechlade](https://spotter.tamairnv.co.uk/spots/carterton-and-lechlade/): 262 spots, 57 mostly clear for a 5-inch quad
+- [Gloucester and Cheltenham](https://spotter.tamairnv.co.uk/spots/gloucester/): 278 spots, 104 mostly clear for a 5-inch quad
+- [Oxford and Thame](https://spotter.tamairnv.co.uk/spots/oxford/): 283 spots, 83 mostly clear for a 5-inch quad
+- [Coleford and Lydney](https://spotter.tamairnv.co.uk/spots/coleford-and-lydney/): 253 spots, 98 mostly clear for a 5-inch quad
+- [Luton and Hemel Hempstead](https://spotter.tamairnv.co.uk/spots/luton/): 387 spots, 19 mostly clear for a 5-inch quad
+- [Lowestoft and Southwold](https://spotter.tamairnv.co.uk/spots/lowestoft-and-southwold/): 252 spots, 132 mostly clear for a 5-inch quad
+- [Ipswich and Kesgrave](https://spotter.tamairnv.co.uk/spots/ipswich/): 269 spots, 49 mostly clear for a 5-inch quad
+- [Epping and Harlow](https://spotter.tamairnv.co.uk/spots/epping-and-harlow/): 389 spots, 11 mostly clear for a 5-inch quad
+- [Southend-on-Sea and Maldon](https://spotter.tamairnv.co.uk/spots/southend-on-sea/): 271 spots, 35 mostly clear for a 5-inch quad
+- [Swindon and Marlborough](https://spotter.tamairnv.co.uk/spots/swindon/): 263 spots, 120 mostly clear for a 5-inch quad
+- [Bradford on Avon and Melksham](https://spotter.tamairnv.co.uk/spots/bradford-on-avon-and-melksham/): 293 spots, 68 mostly clear for a 5-inch quad
+- [Tadley and Reading](https://spotter.tamairnv.co.uk/spots/reading/): 306 spots, 43 mostly clear for a 5-inch quad
+- [Bristol and Nailsea](https://spotter.tamairnv.co.uk/spots/bristol/): 314 spots, 35 mostly clear for a 5-inch quad
+- [Addlestone and Chertsey](https://spotter.tamairnv.co.uk/spots/addlestone-and-chertsey/): 476 spots, 19 mostly clear for a 5-inch quad
+- [Clacton-on-Sea and Frinton-on-Sea](https://spotter.tamairnv.co.uk/spots/clacton-on-sea-and-frinton-on-sea/): 138 spots, 28 mostly clear for a 5-inch quad
+- [Minehead](https://spotter.tamairnv.co.uk/spots/minehead/): 250 spots, 87 mostly clear for a 5-inch quad
+- [London and Orpington](https://spotter.tamairnv.co.uk/spots/london/): 449 spots, 10 mostly clear for a 5-inch quad
+- [Lynton and Ilfracombe](https://spotter.tamairnv.co.uk/spots/lynton-and-ilfracombe/): 250 spots, 169 mostly clear for a 5-inch quad
+- [Rainham and Sittingbourne](https://spotter.tamairnv.co.uk/spots/rainham-and-sittingbourne/): 283 spots, 23 mostly clear for a 5-inch quad
+- [Southampton and Romsey](https://spotter.tamairnv.co.uk/spots/southampton/): 270 spots, 64 mostly clear for a 5-inch quad
+- [Shaftesbury and Gillingham](https://spotter.tamairnv.co.uk/spots/shaftesbury-and-gillingham/): 253 spots, 79 mostly clear for a 5-inch quad
+- [Petersfield and New Alresford](https://spotter.tamairnv.co.uk/spots/petersfield-and-new-alresford/): 274 spots, 58 mostly clear for a 5-inch quad
+- [Lundy, Devon](https://spotter.tamairnv.co.uk/spots/lundy/): 13 spots, 12 mostly clear for a 5-inch quad
+- [Langport and Somerton](https://spotter.tamairnv.co.uk/spots/langport-and-somerton/): 257 spots, 94 mostly clear for a 5-inch quad
+- [Billingshurst and Petworth](https://spotter.tamairnv.co.uk/spots/billingshurst-and-petworth/): 264 spots, 66 mostly clear for a 5-inch quad
+- [Canterbury and Birchington](https://spotter.tamairnv.co.uk/spots/canterbury/): 265 spots, 39 mostly clear for a 5-inch quad
+- [Taunton and Wiveliscombe](https://spotter.tamairnv.co.uk/spots/taunton/): 266 spots, 103 mostly clear for a 5-inch quad
+- [Uckfield and Crowborough](https://spotter.tamairnv.co.uk/spots/uckfield-and-crowborough/): 296 spots, 50 mostly clear for a 5-inch quad
+- [South Molton and Chulmleigh](https://spotter.tamairnv.co.uk/spots/south-molton-and-chulmleigh/): 255 spots, 123 mostly clear for a 5-inch quad
+- [Rye and Tenterden](https://spotter.tamairnv.co.uk/spots/rye-and-tenterden/): 265 spots, 53 mostly clear for a 5-inch quad
+- [Bournemouth and Highcliffe-on-Sea](https://spotter.tamairnv.co.uk/spots/bournemouth/): 261 spots, 46 mostly clear for a 5-inch quad
+- [Wareham and Dorchester](https://spotter.tamairnv.co.uk/spots/wareham-and-dorchester/): 263 spots, 51 mostly clear for a 5-inch quad
+- [Portsmouth and Brading](https://spotter.tamairnv.co.uk/spots/portsmouth/): 269 spots, 39 mostly clear for a 5-inch quad
+- [Stratton and Bude](https://spotter.tamairnv.co.uk/spots/stratton-and-bude/): 250 spots, 106 mostly clear for a 5-inch quad
+- [Folkestone and Hythe](https://spotter.tamairnv.co.uk/spots/folkestone-and-hythe/): 255 spots, 55 mostly clear for a 5-inch quad
+- [Bridport and Lyme Regis](https://spotter.tamairnv.co.uk/spots/bridport-and-lyme-regis/): 251 spots, 98 mostly clear for a 5-inch quad
+- [Littlehampton and Felpham](https://spotter.tamairnv.co.uk/spots/littlehampton-and-felpham/): 210 spots, 23 mostly clear for a 5-inch quad
+- [Exeter and Budleigh Salterton](https://spotter.tamairnv.co.uk/spots/exeter/): 264 spots, 47 mostly clear for a 5-inch quad
+- [Brighton and Seaford](https://spotter.tamairnv.co.uk/spots/brighton/): 254 spots, 69 mostly clear for a 5-inch quad
+- [Chagford and Moretonhampstead](https://spotter.tamairnv.co.uk/spots/chagford-and-moretonhampstead/): 250 spots, 89 mostly clear for a 5-inch quad
+- [Pevensey Bay, East Sussex](https://spotter.tamairnv.co.uk/spots/pevensey-bay/): 11 spots, 0 mostly clear for a 5-inch quad
+- [Launceston and Camelford](https://spotter.tamairnv.co.uk/spots/launceston-and-camelford/): 250 spots, 99 mostly clear for a 5-inch quad
+- [Brixham and Dartmouth](https://spotter.tamairnv.co.uk/spots/brixham-and-dartmouth/): 254 spots, 56 mostly clear for a 5-inch quad
+- [Padstow and Wadebridge](https://spotter.tamairnv.co.uk/spots/padstow-and-wadebridge/): 250 spots, 71 mostly clear for a 5-inch quad
+- [Plymouth and Kingsbridge](https://spotter.tamairnv.co.uk/spots/plymouth/): 256 spots, 63 mostly clear for a 5-inch quad
+- [Looe and Fowey](https://spotter.tamairnv.co.uk/spots/looe-and-fowey/): 250 spots, 74 mostly clear for a 5-inch quad
+- [Truro and Penryn](https://spotter.tamairnv.co.uk/spots/truro-and-penryn/): 256 spots, 37 mostly clear for a 5-inch quad
+- [St Ives and Hayle](https://spotter.tamairnv.co.uk/spots/st-ives-and-hayle/): 250 spots, 46 mostly clear for a 5-inch quad
+- [the Lizard, Cornwall](https://spotter.tamairnv.co.uk/spots/lizard/): 100 spots, 33 mostly clear for a 5-inch quad
+- [Land's End and Lamorna, Cornwall](https://spotter.tamairnv.co.uk/spots/lands-end-and-lamorna/): 40 spots, 19 mostly clear for a 5-inch quad
+- [Hugh Town](https://spotter.tamairnv.co.uk/spots/hugh-town/): 14 spots, 3 mostly clear for a 5-inch quad
