@@ -38,6 +38,7 @@ export const builds = {
   // { credits, regions, builds } or null (signed out, API down); cached for a few seconds
   async list({ fresh = false } = {}) {
     if (!fresh && listCache && Date.now() - listCache.t < 8000) return listCache.v;
+    if (!key()) return null;  // no profile key yet (first visit, before /api/sync): the API would only say 401
     const r = await req('builds').catch(() => ({ status: 0 }));
     const v = r.status === 200 ? r.data : null;
     listCache = v ? { t: Date.now(), v } : null;
