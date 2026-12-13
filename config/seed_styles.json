@@ -42,5 +42,27 @@
    0.40446,
    0.41271
   ]
+ },
+ "cine5/Victoria Viaduct, Fatfield": {
+  "features": [
+   "water",
+   "relief",
+   "bridge",
+   "landmark",
+   "sunset",
+   "space",
+   "edges",
+   "bando"
+  ],
+  "values": [
+   0.84829,
+   0.57967,
+   0.96421,
+   0.97673,
+   0.75551,
+   0.00833,
+   0.10895,
+   0.0
+  ]
  }
 }

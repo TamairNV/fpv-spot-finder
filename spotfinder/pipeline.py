@@ -209,7 +209,10 @@ def _home_style(seed, profile_key: str) -> np.ndarray | None:
             saved = json.loads(SEED_STYLES.read_text()) if SEED_STYLES.exists() else {}
             saved[f"{profile_key}/{seed.name}"] = {"features": list(scoring.PROFILES[profile_key].style_features),
                                                    "values": [round(float(v), 5) for v in vec]}
-            SEED_STYLES.write_text(json.dumps(saved, indent=1))
+            try:
+                SEED_STYLES.write_text(json.dumps(saved, indent=1))
+            except OSError:  # read-only config (the API's builder): the vector is still right, just not kept
+                pass
             return vec
     # Not scored here (e.g. a fresh clone working through other regions): use the copy kept in config.
     saved = json.loads(SEED_STYLES.read_text()).get(f"{profile_key}/{seed.name}") if SEED_STYLES.exists() else None
