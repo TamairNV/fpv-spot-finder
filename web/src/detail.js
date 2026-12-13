@@ -419,15 +419,21 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
     why);
   const statTiles = p.stats ? factGrid(p.stats, a3) : null;
   const nearB = bandoBox(nearBandos, onBando, meta.profiles[profile].radius_m || 0);
-  const seeLinks = p.links ? el('div', { class: 'box' },
+  // the links come with the spot's details, which can land after the sheet opens: build them from the pin if not
+  const L = p.links || {
+    streetview: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat},${lon}`,
+    satellite: `https://www.google.com/maps/@${lat},${lon},250m/data=!3m1!1e3`,
+    osmaps: `https://explore.osmaps.com/pin?lat=${lat}&lon=${lon}&zoom=16`,
+  };
+  const seeLinks = el('div', { class: 'box' },
     el('h4', {}, 'See it for real'),
-    el('p', { class: 'muted small' }, 'Geograph has ground-level photos of this 1 km square: often the quickest way to judge a spot.'),
+    L.geograph ? el('p', { class: 'muted small' }, 'Geograph has ground-level photos of this 1 km square: often the quickest way to judge a spot.') : null,
     el('div', { class: 'links' },
-      el('a', { href: p.links.geograph, target: '_blank', rel: 'noopener' }, 'Geograph photos'),
-      el('a', { href: p.links.streetview, target: '_blank', rel: 'noopener' }, 'Street View'),
-      el('a', { href: p.links.satellite, target: '_blank', rel: 'noopener' }, 'Satellite'),
-      el('a', { href: p.links.osmaps, target: '_blank', rel: 'noopener' }, 'OS map'),
-      lookAroundButton(lon, lat, p.title || 'this spot', 'btn la-btn'))) : null;
+      L.geograph ? el('a', { href: L.geograph, target: '_blank', rel: 'noopener' }, 'Geograph photos') : null,
+      lookAroundButton(lon, lat, p.title || 'this spot', 'btn la-btn'),
+      el('a', { href: L.streetview, target: '_blank', rel: 'noopener' }, 'Street View'),
+      el('a', { href: L.satellite, target: '_blank', rel: 'noopener' }, 'Satellite'),
+      el('a', { href: L.osmaps, target: '_blank', rel: 'noopener' }, 'OS map')));
   const src = p.stats?.lidar_pct >= 50 ? 'EA LiDAR (1 m)' : 'a 1 m tree-height model and building heights (no LiDAR here yet)';
   const foot = el('div', { class: 'd-foot' },
     'Check the rules and any land-owner permission before you fly. ',

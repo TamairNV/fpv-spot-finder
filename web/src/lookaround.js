@@ -6,6 +6,8 @@ const SRC = 'https://cdn.apple-mapkit.com/mk/5.x.x/mapkit.core.js';
 const TOKEN = '/api/mapkit-token';
 let available = null;
 let mapkitP = null;
+let mkError = null;
+const listeners = new Set();
 
 export function lookAroundAvailable() {
   if (SANDBOXED) return Promise.resolve(false);
@@ -29,6 +31,8 @@ function loadMapKit() {
     document.head.append(s);
     setTimeout(() => reject(new Error('MapKit JS timed out')), 20000);
   }).then((mk) => {
+    // MapKit reports a bad or expired token here, not on the Look Around view
+    mk.addEventListener?.('error', (e) => { mkError = e?.status || 'error'; listeners.forEach((f) => f(mkError)); });
     mk.init({
       language: 'en-GB',
       authorizationCallback: (done) => {
@@ -50,10 +54,13 @@ export function openLookAround(lon, lat, title = 'This spot') {
   const close = () => {
     try { view?.destroy(); } catch { /* already gone */ }
     document.removeEventListener('keydown', onKey);
+    wrap.dispatchEvent(new Event('la-closed'));
     wrap.remove();
   };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   const fail = (msg) => {
+    try { view?.destroy(); } catch { /* fine */ }
+    view = null;
     stage.replaceChildren();
     note.hidden = false;
     note.replaceChildren(
@@ -69,13 +76,19 @@ export function openLookAround(lon, lat, title = 'This spot') {
   document.addEventListener('keydown', onKey);
   wrap.querySelector('.la-close').focus();
 
+  let loaded = false;
+  const onMkError = () => { if (!loaded) fail('Street imagery isn’t available right now.'); };
+  listeners.add(onMkError);
+  const timer = setTimeout(() => { if (!loaded && wrap.isConnected) fail('Street imagery is taking too long to load.'); }, 15000);
+  wrap.addEventListener('la-closed', () => { listeners.delete(onMkError); clearTimeout(timer); });
   loadMapKit().then((mk) => {
     if (!wrap.isConnected) return;
+    if (mkError) { onMkError(); return; }
     if (!mk.LookAround) throw new Error('no Look Around in this MapKit');
     view = new mk.LookAround(stage, new mk.Coordinate(lat, lon), {
       showsCloseControl: false, showsDialogControl: false, showsRoadLabels: true, showsPointsOfInterest: false,
     });
-    view.addEventListener('load', () => { note.hidden = true; });
+    view.addEventListener('load', () => { loaded = true; note.hidden = true; });
     view.addEventListener('error', (e) => {
       const type = e?.detail?.type || e?.type;
       fail(type === 'browser-error'
