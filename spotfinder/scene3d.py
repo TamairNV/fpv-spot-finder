@@ -14,9 +14,11 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
+import shapely
 
 from . import hazards3d, treekind
 from .config import WEB_DATA_DIR, Region, load_region, lonlat_to_bng
+from .laserfill import LaserFill
 from .laz_points import PointCloud, iter_spot_points
 from .roofs import fit_scene_buildings
 from .scene_frame import Frame
@@ -172,7 +174,16 @@ def build_scene_with_stats(
     if include_hazards and region is not None:
         # real returns only: the 1 m grid's pseudo-points can't show a wire
         pts = {"x": points.x, "y": points.y, "z": points.z, "cls": points.cls} if points.src == "laz" and len(points) else None
-        scene.update(hazards3d.build(region, frame, pts))
+        fill = None
+        if pts:
+            near = footprints.iloc[footprints.sindex.query(shapely.box(*frame.bounds).buffer(5), predicate="intersects")]
+            fill = LaserFill(pts, frame, near.geometry.values)
+        if fill and fill.ok:
+            more = fill.buildings()
+            b_stats["unmapped"] = len(fill.found)
+            buildings.extend(more)
+            scene["blk"] = fill.lumps()
+        scene.update(hazards3d.build(region, frame, pts, fill.canopy() if fill and fill.ok else None))
         t = np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
         if len(t):
             x, y = frame.to_bng(t[:, 0], t[:, 1])

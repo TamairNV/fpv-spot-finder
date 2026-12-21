@@ -38,6 +38,7 @@ import {
   sceneUrlFor,
   parseScene,
   buildFootprintMask,
+  WALL_ECHO_M,
   selectTrees,
   worldToTerrainUv,
 } from './scene3d.js';
@@ -856,6 +857,8 @@ export class Preview3D {
     const footprintMask = (scData?.hasBuildings || scData?.hasBarriers)
       ? buildFootprintMask(scData, n, res, half, 2.0)
       : null;
+    // map outlines sit up to ~2 m off the LiDAR, so tall cells hugging a wall are that wall again
+    const wallMask = scData?.hasBuildings ? buildFootprintMask({ b: scData.b }, n, res, half, WALL_ECHO_M) : null;
 
     const rawBoxCells = [];
     const peakTrees = [];
@@ -886,11 +889,17 @@ export class Preview3D {
         } else {
           if (dropGridBld && cls === 5) continue;
           if (footprintMask && footprintMask[k] && cls !== DECK) continue;
+          if ((wallMask?.[k] || scData?.blk) && h >= 2.5 && cls !== DECK) continue;
           rawBoxCells.push(k);
         }
       }
     }
 
+    const lumpH = new Map();   // the laser's own solid lumps instead (see scene3d-contract.md, "blk")
+    for (let q = 0; scData?.blk && q < scData.blk.length; q += 3) {
+      const k = this.idx(scData.blk[q], scData.blk[q + 1]);
+      if (k >= 0 && this.cls[k] !== DECK) lumpH.set(k, Math.max(lumpH.get(k) || 0, scData.blk[q + 2]));
+    }
     let boxCells = rawBoxCells;
     if (rawBoxCells.length > 2800) {
       boxCells = rawBoxCells.filter((k) => {
@@ -912,6 +921,7 @@ export class Preview3D {
     const isClutter = (k) => (this.cls[k] === 0 || this.cls[k] === 3);
     const bushCells = boxCells.filter((k) => isClutter(k) && this.h[k] < 5);
     boxCells = boxCells.filter((k) => !(isClutter(k) && this.h[k] < 5));
+    boxCells = boxCells.filter((k) => !lumpH.has(k)).concat([...lumpH.keys()]);
     if (bushCells.length) {
       const MAX_BUSH = COARSE.matches ? 900 : 1800;
       const stride = Math.max(1, Math.ceil(bushCells.length / MAX_BUSH));
@@ -956,10 +966,11 @@ export class Preview3D {
       const inst = new THREE.InstancedMesh(geo, mat, boxCells.length);
       const m = new THREE.Matrix4(), c = new THREE.Color();
       boxCells.forEach((k, idx) => {
-        const i = Math.floor(k / n), j = k % n, h = this.h[k];
+        const i = Math.floor(k / n), j = k % n, h = lumpH.get(k) ?? this.h[k];
         const slab = this.cls[k] === DECK ? Math.min(h, DECK_T) : h;
         // unclassified clutter: not a full 2 m block; a VOM-known hard thing (wall, van, shed) a bit fuller
-        const slim = isClutter(k) ? 0.45 : this.cls[k] === HARD ? 0.7 : 1;
+        // (with a scene, tall ones are structures nobody mapped: whole blocks, not a clump of pillars)
+        const slim = scData?.hasBuildings && h >= 2.5 ? 1 : isClutter(k) ? 0.45 : this.cls[k] === HARD ? 0.7 : 1;
         m.makeScale(res * slim, slab, res * slim);
         m.setPosition((j + 0.5) * res - half, this.g[k] + h - slab, (i + 0.5) * res - half);
         inst.setMatrixAt(idx, m);

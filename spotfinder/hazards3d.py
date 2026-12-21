@@ -1685,7 +1685,7 @@ def _marker_watershed(sm: np.ndarray, markers: np.ndarray, mask: np.ndarray) -> 
     return out
 
 
-def _build_trees(rc: _RegionCache, frame: Frame) -> list[int] | None:
+def _build_trees(rc: _RegionCache, frame: Frame, extra: np.ndarray | None = None) -> list[int] | None:
     x0, y0, x1, y1 = frame.bounds
     size_i = int(round(frame.size_m))
     H = W = size_i
@@ -1711,6 +1711,9 @@ def _build_trees(rc: _RegionCache, frame: Frame) -> list[int] | None:
         up = np.repeat(np.repeat(prev_h, rep, axis=0), rep, axis=1)[:H, :W]
         fill = ~valid
         canopy[fill] = up[fill]
+
+    if extra is not None:   # trees the laser saw and the vegetation model doesn't have (laserfill.py)
+        canopy = np.where(canopy >= TREE_MIN_H, canopy, np.maximum(canopy, extra))
 
     mask = canopy >= TREE_MIN_H
     if not mask.any():
@@ -2054,7 +2057,7 @@ def _build_poles(rc: _RegionCache, frame: Frame, points: dict | None) -> list[di
 # ---------------------------------------------------------------- entry point
 
 
-def build(region: Region, frame: Frame, points: dict | None = None) -> dict:
+def build(region: Region, frame: Frame, points: dict | None = None, canopy: np.ndarray | None = None) -> dict:
     """Build 3D scene hazards for one spot square.
 
     Returns a dict with any non-empty subset of keys: "power", "bar", "trees", "poles".
@@ -2071,7 +2074,7 @@ def build(region: Region, frame: Frame, points: dict | None = None) -> dict:
     if bar:
         out["bar"] = bar
 
-    trees = _build_trees(rc, frame)
+    trees = _build_trees(rc, frame, canopy)
     if trees:
         out["trees"] = trees
 

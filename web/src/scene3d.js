@@ -224,6 +224,12 @@ export function parseScene(raw) {
     }
   }
 
+  // Solid lumps
+  if (raw.blk !== undefined) {
+    if (!checkNumArray(raw.blk, 3, 0)) return { ok: false, error: 'blk must be flat triples' };
+    scene.blk = Float32Array.from(raw.blk, (v) => v * CM);
+  }
+
   // Poles
   if (raw.poles !== undefined) {
     if (!Array.isArray(raw.poles)) return { ok: false, error: 'poles is not an array' };
@@ -352,6 +358,8 @@ export function pointInWallRings(px, pz, rings) {
   }
   return inside;
 }
+
+export const WALL_ECHO_M = 4;   // tall grid cells this close to a drawn wall are the same wall, out of register
 
 export function buildFootprintMask(scene, n, res, half, marginM = 2.0) {
   const mask = new Uint8Array(n * n);

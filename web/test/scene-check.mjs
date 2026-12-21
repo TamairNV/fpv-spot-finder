@@ -19,6 +19,7 @@ const argVal = (flag, def) => {
 };
 const DIST_DIR = argVal('--dist', '/home/tnv/apps/fpv-spotter-wt/r3d/scratch/C/dist');
 const SHOTS_DIR = argVal('--shots', '/home/tnv/apps/fpv-spotter-wt/r3d/scratch/C');
+const SCENES_DIR = argVal('--scenes', '');
 fs.mkdirSync(SHOTS_DIR, { recursive: true });
 
 const require = createRequire('/home/tnv/apps/fpv-spotter/web/test/');
@@ -54,6 +55,8 @@ function startStaticServer() {
         ? [path.join(PUBLIC_DIR, rel)]
         : [path.join(DIST_DIR, rel), path.join(PUBLIC_DIR, rel)];
       let hit = null;
+      // the made-up test scenes (pylons, every roof type), when given
+      if (SCENES_DIR && rel.includes('/scene/')) candidates.splice(0, 9, path.join(SCENES_DIR, path.basename(rel)));
       for (const c of candidates) {
         if (fs.existsSync(c) && fs.statSync(c).isFile()) { hit = c; break; }
       }
