@@ -1,0 +1,342 @@
+"""Build per-spot 3D scene JSON files (docs/scene3d-contract.md) from LiDAR point clouds and Overture footprints.
+
+    python -m spotfinder.scene3d newcastle --web web/public/data/newcastle --out /tmp/scene [--spots id,id] [--report report.json]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import geopandas as gpd
+import numpy as np
+
+from . import hazards3d, treekind
+from .config import WEB_DATA_DIR, Region, load_region, lonlat_to_bng
+from .laz_points import PointCloud, iter_spot_points
+from .roofs import fit_scene_buildings
+from .scene_frame import Frame
+from .sources import overture
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class PreviewSpec:
+    spot_id: str
+    png: Path
+    preview: dict
+    cx: float
+    cy: float
+    kind: str  # "spot" | "bando" | "seed"
+
+
+def load_bando_points(web_dir: Path) -> list[tuple[float, float, dict]]:
+    """Load `(bng_x, bng_y, properties)` for every bando in `bandos.geojson`."""
+    path = web_dir / "bandos.geojson"
+    if not path.exists():
+        return []
+    feats = json.loads(path.read_text()).get("features", [])
+    out: list[tuple[float, float, dict]] = []
+    for f in feats:
+        coords = f.get("geometry", {}).get("coordinates")
+        if not coords or len(coords) < 2:
+            continue
+        bx, by = lonlat_to_bng(float(coords[0]), float(coords[1]))
+        out.append((float(bx), float(by), f.get("properties", {})))
+    return out
+
+
+def discover_previews(web_dir: Path) -> dict[str, PreviewSpec]:
+    """Discover every deduplicated preview across `spots_*.geojson`, `bandos.geojson`, and `meta.json` seeds."""
+    specs: dict[str, PreviewSpec] = {}
+
+    # 1. All drone spot lists
+    for fn in sorted(web_dir.glob("spots_*.geojson")):
+        data = json.loads(fn.read_text())
+        for feat in data.get("features", []):
+            props = feat.get("properties", {})
+            prev = props.get("preview")
+            if not prev or not prev.get("file"):
+                continue
+            stem = Path(prev["file"]).stem
+            if stem in specs:
+                continue
+            png = web_dir / prev["file"]
+            if not png.exists():
+                continue
+            if "bng" in prev and prev["bng"] is not None:
+                cx, cy = float(prev["bng"][0]), float(prev["bng"][1])
+            elif "center" in prev and prev["center"] is not None:
+                cx, cy = lonlat_to_bng(float(prev["center"][0]), float(prev["center"][1]))
+            else:
+                lon, lat = feat["geometry"]["coordinates"][:2]
+                cx, cy = lonlat_to_bng(float(lon), float(lat))
+            specs[stem] = PreviewSpec(stem, png, prev, float(cx), float(cy), "spot")
+
+    # 2. Bandos
+    bandos_path = web_dir / "bandos.geojson"
+    if bandos_path.exists():
+        for feat in json.loads(bandos_path.read_text()).get("features", []):
+            props = feat.get("properties", {})
+            prev = props.get("p")
+            if not prev or not prev.get("file"):
+                continue
+            stem = Path(prev["file"]).stem
+            if stem in specs:
+                continue
+            png = web_dir / prev["file"]
+            if not png.exists():
+                continue
+            lon, lat = feat["geometry"]["coordinates"][:2]
+            cx, cy = lonlat_to_bng(float(lon), float(lat))
+            specs[stem] = PreviewSpec(stem, png, prev, float(cx), float(cy), "bando")
+
+    # 3. Seeds in meta.json (if any have previews not already listed)
+    meta_path = web_dir / "meta.json"
+    if meta_path.exists():
+        for seed in json.loads(meta_path.read_text()).get("seeds", []):
+            prev = seed.get("preview")
+            if not prev or not prev.get("file"):
+                continue
+            stem = Path(prev["file"]).stem
+            if stem in specs:
+                continue
+            png = web_dir / prev["file"]
+            if not png.exists():
+                continue
+            if "bng" in prev and prev["bng"] is not None:
+                cx, cy = float(prev["bng"][0]), float(prev["bng"][1])
+            elif "center" in prev and prev["center"] is not None:
+                cx, cy = lonlat_to_bng(float(prev["center"][0]), float(prev["center"][1]))
+            else:
+                cx, cy = lonlat_to_bng(float(seed["lon"]), float(seed["lat"]))
+            specs[stem] = PreviewSpec(stem, png, prev, float(cx), float(cy), "seed")
+
+    return specs
+
+
+def _ground_offset_stats(points: PointCloud, frame: Frame) -> tuple[float | None, float | None, int]:
+    """Median and std of `(z_class2 - (frame.ground_at + frame.ground_min))` inside `frame.bounds`."""
+    if len(points) == 0:
+        return None, None, 0
+    x0, y0, x1, y1 = frame.bounds
+    m = (
+        (points.cls == 2)
+        & (points.x >= x0) & (points.x < x1)
+        & (points.y >= y0) & (points.y < y1)
+    )
+    n = int(m.sum())
+    if n == 0:
+        return None, None, 0
+    lx, lz = frame.to_local(points.x[m], points.y[m])
+    g_frame = frame.ground_at(lx, lz).astype(np.float64) + float(frame.ground_min)
+    diff = points.z[m].astype(np.float64) - g_frame
+    return round(float(np.median(diff)), 3), round(float(np.std(diff)), 3), n
+
+
+def build_scene_with_stats(
+    region: Region | None,
+    frame: Frame,
+    points: PointCloud,
+    footprints: gpd.GeoDataFrame,
+    *,
+    bando_points: list[tuple[float, float, dict]] | None = None,
+    include_hazards: bool = True,
+    seed: int = 0,
+    holdout_frac: float = 0.0,
+    use_registration: bool = True,
+) -> tuple[dict, dict]:
+    """Build one spot's scene dict per `docs/scene3d-contract.md` alongside diagnostics."""
+    t0 = time.perf_counter()
+    buildings, b_stats = fit_scene_buildings(
+        footprints, points, frame,
+        bando_points=bando_points,
+        seed=seed,
+        holdout_frac=holdout_frac,
+        use_registration=use_registration,
+    )
+
+    scene: dict = {
+        "v": 1,
+        "size": int(round(frame.size_m * 100.0)),
+        "src": points.src,
+        "year": points.year,
+        "b": buildings,
+    }
+
+    if include_hazards and region is not None:
+        # real returns only: the 1 m grid's pseudo-points can't show a wire
+        pts = {"x": points.x, "y": points.y, "z": points.z, "cls": points.cls} if points.src == "laz" and len(points) else None
+        scene.update(hazards3d.build(region, frame, pts))
+        t = np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
+        if len(t):
+            x, y = frame.to_bng(t[:, 0], t[:, 1])
+            tk = treekind.kinds(region, x, y, (t[:, 2] - t[:, 4]) / np.maximum(0.5, 2 * t[:, 3]))
+            if any(tk):
+                scene["tk"] = tk
+
+    g_med, g_std, g_n = _ground_offset_stats(points, frame)
+    elapsed = time.perf_counter() - t0
+    stats = {
+        **b_stats,
+        "src": points.src,
+        "year": points.year,
+        "points_total": len(points),
+        "ground_offset_median_m": g_med,
+        "ground_offset_std_m": g_std,
+        "ground_pts": g_n,
+        "seconds": round(elapsed, 3),
+    }
+    return scene, stats
+
+
+def build_scene(
+    region: Region | None,
+    frame: Frame,
+    points: PointCloud,
+    footprints: gpd.GeoDataFrame,
+    *,
+    bando_points: list[tuple[float, float, dict]] | None = None,
+    include_hazards: bool = True,
+    seed: int = 0,
+) -> dict:
+    """Build one spot's scene dict matching `docs/scene3d-contract.md`."""
+    scene, _ = build_scene_with_stats(
+        region, frame, points, footprints,
+        bando_points=bando_points,
+        include_hazards=include_hazards,
+        seed=seed,
+    )
+    return scene
+
+
+def run_region(
+    region_key: str,
+    *,
+    web_dir: Path | None = None,
+    out_dir: Path | None = None,
+    spot_ids: list[str] | None = None,
+    report_path: Path | None = None,
+    force: bool = False,
+    laz_root: Path | None = None,
+    include_hazards: bool = True,
+) -> dict:
+    """Build scene JSON files for a region (or subset `--spots`), reading each LAZ tile once."""
+    region = load_region(region_key)
+    wdir = Path(web_dir) if web_dir is not None else (WEB_DATA_DIR / region.key)
+    odir = Path(out_dir) if out_dir is not None else (wdir / "scene")
+    odir.mkdir(parents=True, exist_ok=True)
+
+    all_specs = discover_previews(wdir)
+    if spot_ids:
+        missing = [s for s in spot_ids if s not in all_specs]
+        if missing:
+            raise SystemExit(f"Unknown spot preview ID(s) in {wdir}: {', '.join(missing)}")
+        selected = {s: all_specs[s] for s in spot_ids}
+    else:
+        selected = all_specs
+
+    # Resumable: skip already-written scene files unless --force
+    todo: dict[str, PreviewSpec] = {}
+    skipped = 0
+    for sid, spec in selected.items():
+        dst = odir / f"{sid}.json"
+        if dst.exists() and not force:
+            skipped += 1
+            continue
+        todo[sid] = spec
+
+    log.info("scene3d %s: %d selected, %d skipped (existing), %d to build",
+             region.key, len(selected), skipped, len(todo))
+
+    if not todo:
+        rep = {"region": region.key, "selected": len(selected), "skipped": skipped, "built": 0, "spots": {}}
+        if report_path is not None:
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_path.write_text(json.dumps(rep, indent=2))
+        return rep
+
+    t_start = time.perf_counter()
+    # Load Overture footprints once and prime spatial index
+    log.info("Loading Overture buildings for %s...", region.key)
+    b_gdf = overture.load_layer(region, "buildings")
+    b_gdf = b_gdf[b_gdf.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].reset_index(drop=True)
+    _ = b_gdf.sindex
+    bando_pts = load_bando_points(wdir)
+
+    frames = {
+        sid: Frame.from_preview(spec.png, spec.preview, spec.cx, spec.cy)
+        for sid, spec in todo.items()
+    }
+
+    spot_reports: dict[str, dict] = {}
+    for sid, points in iter_spot_points(region, frames, laz_root=laz_root):
+        frame = frames[sid]
+        scene, stats = build_scene_with_stats(
+            region, frame, points, b_gdf,
+            bando_points=bando_pts,
+            include_hazards=include_hazards,
+        )
+        raw = json.dumps(scene, separators=(",", ":"))
+        dst = odir / f"{sid}.json"
+        tmp = odir / f".{sid}.json.tmp"
+        tmp.write_text(raw)
+        tmp.replace(dst)
+        stats["file_bytes"] = len(raw.encode("utf-8"))
+        spot_reports[sid] = stats
+        log.info(
+            "  %-15s blds=%3d meas=%5.1f%% err_med=%s p90=%s types=%s size=%5.1fKB %.2fs",
+            sid, stats["buildings"], stats["measured_pct"],
+            f"{stats['median_err_cm']}cm" if stats["median_err_cm"] is not None else "-",
+            f"{stats['p90_err_cm']}cm" if stats["p90_err_cm"] is not None else "-",
+            stats["types"], stats["file_bytes"] / 1024.0, stats["seconds"],
+        )
+
+    total_s = round(time.perf_counter() - t_start, 2)
+    report = {
+        "region": region.key,
+        "selected": len(selected),
+        "skipped": skipped,
+        "built": len(spot_reports),
+        "total_seconds": total_s,
+        "spots": spot_reports,
+    }
+    if report_path is not None:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(report, indent=2))
+    return report
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Generate per-spot 3D scene JSON files from LiDAR.")
+    ap.add_argument("region", help="Region key (e.g. newcastle)")
+    ap.add_argument("--web", type=Path, default=None, help="Region web data directory")
+    ap.add_argument("--out", type=Path, default=None, help="Output directory for <id>.json files")
+    ap.add_argument("--spots", type=str, default=None, help="Comma-separated spot/preview IDs")
+    ap.add_argument("--report", type=Path, default=None, help="Write per-spot JSON report here")
+    ap.add_argument("--laz-dir", type=Path, default=None, help="Override raw LAZ directory")
+    ap.add_argument("--force", action="store_true", help="Rebuild existing scene JSON files")
+    ap.add_argument("--no-hazards", action="store_true", help="Do not merge hazards3d output")
+    args = ap.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    spot_ids = [s.strip() for s in args.spots.split(",") if s.strip()] if args.spots else None
+    run_region(
+        args.region,
+        web_dir=args.web,
+        out_dir=args.out,
+        spot_ids=spot_ids,
+        report_path=args.report,
+        force=args.force,
+        laz_root=args.laz_dir,
+        include_hazards=not args.no_hazards,
+    )
+
+
+if __name__ == "__main__":
+    main()
