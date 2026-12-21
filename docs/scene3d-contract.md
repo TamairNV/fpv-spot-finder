@@ -1,0 +1,40 @@
+# Scene file: `web/public/data/<region>/scene/<preview name>.json`
+
+One per 3D preview (`previews/500-262.png` -> `scene/500-262.json`). It says what really stands in the
+square: measured roofs, power lines, barriers, single trees. The preview PNG stays as it is (ground, land
+classes, the grid lines are planned on); the scene only changes what is drawn and what blocks the signal.
+A missing file, or any missing key, means "draw it the old way".
+
+**All coordinates are whole CENTIMETRES (integers).** Local axes: x east, z SOUTH, y up from `ground_min`
+of the preview. Minified JSON, target under 400 KB raw for a dense housing square.
+
+```jsonc
+{
+  "v": 1,
+  "size": 32000,                 // side of the square
+  "src": "laz",                  // roofs from: "laz" point cloud | "ndsm" 1 m grid | "none"
+  "year": 2021,                  // survey year, or null
+  "b": [{                        // buildings
+    "t": "gable",                // flat | shed | gable | hip | complex
+    "k": "house",                // Overture class, or ""
+    "m": "brick",                // brick | stone | render | concrete | metal | glass | ruin
+    "base": 1200, "eave": 1710, "ridge": 1985,   // y of the lowest ground at the walls, the eave, the top
+    "err": 21,                   // RMSE roof vs points, cm; absent when est
+    "est": 1,                    // present when there was no usable LiDAR: height is an estimate
+    "v": [x,y,z, x,y,z, ...],    // roof vertices
+    "f": [a,b,c, ...],           // roof triangles, counter-clockwise seen from ABOVE (normal points up)
+    "w": [[x,z,y, x,z,y, ...]]   // wall rings: outline of the roof, NOT repeating the first point; y = wall top there.
+                                 // Outer ring first then courtyards. Outer rings run counter-clockwise seen from
+                                 // above (x east, north up), courtyards clockwise, so outside is on the right.
+                                 // A gable end has the ridge end as a ring point, so walls fill the triangle.
+                                 // The browser drops walls to the ground itself (below "base").
+  }],
+  "power": {
+    "towers": [{"k": "tower", "x":, "z":, "y":, "h":, "a": 0.52}],  // k: tower|pole; y ground, h height (cm); a = line direction, radians, atan2(dz, dx)
+    "cables": [{"k": "line", "p": [x,y,z, ...], "est": 1}]    // k: line|minor_line; sagging polyline, already clipped to the square; est = heights not measured
+  },
+  "bar": [{"k": "wall", "h": 180, "p": [x,z, x,z, ...]}],     // wall | fence | hedge; stands on the drawn ground
+  "trees": [x,z,h,r,c, ...],     // flat, five numbers a tree: height, crown radius, height of the crown's underside
+  "poles": [{"k": "lamp", "x":, "z":, "h":}]                  // lamp | mast | floodlight | chimney
+}
+```
