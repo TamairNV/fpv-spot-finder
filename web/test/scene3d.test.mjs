@@ -86,7 +86,7 @@ test('parseScene decodes valid cm data to metres and flags present keys', () => 
   assert.equal(res.scene.power.towers[0].a, 0.52);
   assert.equal(res.scene.power.towers[0].h, 30);
   assert.equal(res.scene.power.cables[0].est, true);
-  assert.deepEqual(res.scene.trees[0], { x: 15, z: -10, h: 12, r: 3.5, c: 4 });
+  assert.deepEqual(res.scene.trees[0], { x: 15, z: -10, kind: 0, h: 12, r: 3.5, c: 4 });
   assert.equal(res.scene.poles[0].h, 8);
 });
 

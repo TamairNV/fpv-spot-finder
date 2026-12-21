@@ -2594,8 +2594,9 @@ def fit_scene_buildings(
     sq_box = box(*frame.bounds)
     if len(footprints_gdf) == 0:
         return [], {
-            "footprints": 0, "buildings": 0, "measured": 0, "with_points": 0,
-            "reg_shift_m": [0.0, 0.0], "types": {},
+            "footprints": 0, "buildings": 0, "measured": 0, "measured_footprints": 0, "with_points": 0,
+            "measured_pct": 0.0, "measured_of_with_pts_pct": 100.0, "types": {},
+            "median_err_cm": None, "p90_err_cm": None, "reg_shift_m": [0.0, 0.0],
         }
 
     if hasattr(footprints_gdf, "sindex") and footprints_gdf.sindex is not None:
@@ -2606,8 +2607,9 @@ def fit_scene_buildings(
 
     if len(sub) == 0:
         return [], {
-            "footprints": 0, "buildings": 0, "measured": 0, "with_points": 0,
-            "reg_shift_m": [0.0, 0.0], "types": {},
+            "footprints": 0, "buildings": 0, "measured": 0, "measured_footprints": 0, "with_points": 0,
+            "measured_pct": 0.0, "measured_of_with_pts_pct": 100.0, "types": {},
+            "median_err_cm": None, "p90_err_cm": None, "reg_shift_m": [0.0, 0.0],
         }
 
     # Optional deterministic holdout split for independent RMSE evaluation
@@ -2734,6 +2736,8 @@ def fit_scene_buildings(
 DETAIL_ERR_CM = 45      # a simple roof this far off the points gets a second opinion from pointmesh.py...
 DETAIL_GAIN = 0.85      # ...which must be clearly closer to win: more surfaces always fit a little better
 DETAIL_AREA_M2 = 40.0
+HOUSE_M2 = 220.0        # a house: a clean roof reads better than many small pieces, so it takes a bad misfit...
+HOUSE_ERR_CM, HOUSE_GAIN = 75, 0.65
 
 
 def _detail_if_better(bs, geom, points, frame, shift, is_ruin, seed):
@@ -2741,7 +2745,9 @@ def _detail_if_better(bs, geom, points, frame, shift, is_ruin, seed):
     ruins, industry, churches, anything the standard shapes don't fit."""
     if points.src != "laz" or "est" in bs[0] or geom.area < DETAIL_AREA_M2:
         return bs
-    if not (is_ruin or any(b["t"] == "complex" or b.get("err", 0) > DETAIL_ERR_CM for b in bs)):
+    small = geom.area < HOUSE_M2 and not is_ruin
+    worst = max(b.get("err", 0) for b in bs)
+    if not (is_ruin or worst > (HOUSE_ERR_CM if small else DETAIL_ERR_CM) or (not small and any(b["t"] == "complex" for b in bs))):
         return bs
     from . import pointmesh
 
@@ -2766,7 +2772,7 @@ def _detail_if_better(bs, geom, points, frame, shift, is_ruin, seed):
         # a roof point with no roof under it is a miss too, not a free pass
         return float(np.sqrt(np.mean(np.where(np.isfinite(top), np.clip(top - y_true, -3, 3), 2.0) ** 2)))
 
-    return alt if off(alt) < DETAIL_GAIN * off(bs) else bs
+    return alt if off(alt) < (HOUSE_GAIN if small else DETAIL_GAIN) * off(bs) else bs
 
 
 def evaluate_building_roof_y(b: dict, lx_m: np.ndarray, lz_m: np.ndarray) -> np.ndarray:

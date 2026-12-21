@@ -40,8 +40,8 @@ import {
   buildFootprintMask,
   selectTrees,
   worldToTerrainUv,
-  hash2,
 } from './scene3d.js';
+import { buildTrees, leafLight } from './trees3d.js';
 import { buildSceneMeshes } from './scenemesh.js';
 import { buildSignalGrid } from './signalgrid.js';
 
@@ -53,8 +53,6 @@ const CLASS_COLOUR = {
   4: new THREE.Color('#4f7a3f'),
   5: new THREE.Color('#8a8a86'),
 };
-const TREE = new THREE.Color('#3b7a36');
-const TREE_TALL = new THREE.Color('#214f24');
 const BUILDING = new THREE.Color('#ded9ce');
 const DECK_COL = new THREE.Color('#b3a99b');
 const OTHER = new THREE.Color('#8f8678');
@@ -261,9 +259,6 @@ export class Preview3D {
     this.occluders = [];
     this.occMeshes = [];
     this.losMeshes = [];
-    this.crownGroupIdx = -1;
-    this.lobeGroupIdx = -1;
-    this.lobeToCrown = null;
     this._occRay = new THREE.Raycaster();
     this._occDir = new THREE.Vector3();
     this._occHits = [];
@@ -514,21 +509,17 @@ export class Preview3D {
     this.terrainMat.vertexColors = !on;
     this.terrainMat.needsUpdate = true;
     this.sceneMeshes?.setSatMode(this.sat, on);
-    if (this.crownInst && this.treeData?.length) {
+    if (this.crownInsts?.length && this.treeData?.length) {
       const c = new THREE.Color(), satC = new THREE.Color();
-      this.treeData.forEach((td, idx) => {
+      for (const { u, v, ref } of this.treeData) {
+        c.copy(ref.col);
         if (on) {
-          const [r, g, b] = this.sat.sampleRGB(td.u, td.v);
-          satC.setRGB(r, g, b);
-          c.copy(td.baseCol).lerp(satC, 0.52);
-        } else {
-          c.copy(td.baseCol);
+          const [r, g, b] = this.sat.sampleRGB(u, v);
+          c.lerp(satC.setRGB(r, g, b), 0.4);
         }
-        this.crownInst.setColorAt(idx, c);
-        if (td.lobe >= 0 && this.lobeInst) this.lobeInst.setColorAt(td.lobe, c.offsetHSL(0, 0.02, 0.035));
-      });
-      if (this.crownInst.instanceColor) this.crownInst.instanceColor.needsUpdate = true;
-      if (this.lobeInst?.instanceColor) this.lobeInst.instanceColor.needsUpdate = true;
+        ref.mesh.setColorAt(ref.i, c);
+      }
+      for (const m of this.crownInsts) m.instanceColor.needsUpdate = true;
     }
     this.satBtn?.classList.toggle('on', on);
     if (this.satBtn) this.satBtn.innerHTML = `${svgMarkup('sat')}<span>${on ? 'Sat 3D' : 'LiDAR'}</span>`;
@@ -994,13 +985,9 @@ export class Preview3D {
         const h = Math.max(1.2, tr.h);
         const rad = Math.max(0.6, Math.min(18, tr.r));
         const c = Math.max(0, Math.min(h - 0.5, tr.c));
-        const crownH = Math.max(1.0, h - c);
         const g = this.drawnGroundAt(tr.x, tr.z);
-        const cy = g + c + crownH * 0.47;
         const [u, v] = worldToTerrainUv(tr.x, tr.z, n, res, half);
-        const colRnd = hash2(tr.x, tr.z);
-        const yaw = hash2(tr.z + 7.1, tr.x - 3.3) * 6.28;
-        treeSpecs.push({ x: tr.x, z: tr.z, g, h, rad, crownH, cy, u, v, yaw, colRnd, big: h >= 7 || rad >= 2.6 });
+        treeSpecs.push({ x: tr.x, z: tr.z, g, h, r: rad, c, kind: tr.kind, u, v });
       }
     } else {
       let treeCells = peakTrees.slice(0, MAX_TREES);
@@ -1014,91 +1001,24 @@ export class Preview3D {
         const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half, g = this.g[k];
         const rnd = ((k * 2654435761) % 1000) / 1000;
         const rad = Math.max(1.8, Math.min(5.2, 1.3 + h * 0.22)) * (0.9 + rnd * 0.2);
-        const crownH = Math.max(1.8, h * 0.58);
-        const cy = g + h - crownH * 0.45;
-        const yaw = (k * 1.618) % 6.28;
-        const colRnd = ((k * 40503) % 100) / 100;
         treeSpecs.push({
-          x, z, g, h, rad, crownH, cy,
+          x, z, g, h, r: rad, c: Math.min(h * 0.42, h - 1),
           u: j / Math.max(1, n - 1), v: 1 - i / Math.max(1, n - 1),
-          yaw, colRnd, big: h >= 7,
         });
       }
     }
 
     if (treeSpecs.length) {
-      const trunkGeo = new THREE.CylinderGeometry(0.16, 0.34, 1, 5);
-      trunkGeo.translate(0, 0.5, 0);
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.95 });
-      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeSpecs.length);
-
-      // Low-poly crown. The geometry is non-indexed (each face has its own copy of a corner), so the lumps
-      // are keyed by position, not vertex index: every copy moves the same way and the crown stays closed.
-      const crownGeo = new THREE.IcosahedronGeometry(1, 1);
-      const pAttr = crownGeo.attributes.position;
-      for (let vi = 0; vi < pAttr.count; vi++) {
-        const vx = pAttr.getX(vi), vy = pAttr.getY(vi), vz = pAttr.getZ(vi);
-        const lump = 1 + 0.13 * Math.sin(vx * 5.1 + vz * 3.7) * Math.cos(vy * 4.3 + vx * 1.7);
-        pAttr.setXYZ(vi, vx * lump, vy * (vy > 0 ? 1.05 : 0.82) * lump, vz * lump);
-      }
-      crownGeo.computeVertexNormals();
-      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.0, flatShading: true });
-      const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeSpecs.length);
-      // a second, smaller lobe on bigger trees so canopies read as foliage, not single balls
-      const bigTrees = treeSpecs.filter((t) => t.big).length;
-      const lobes = bigTrees ? new THREE.InstancedMesh(crownGeo.clone(), crownMat, bigTrees) : null;
-      this.lobeToCrown = bigTrees ? new Int32Array(bigTrees) : null;
-      let lobeIdx = 0;
-
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
-      const eul = new THREE.Euler();
-      this.treeData = [];
-      treeSpecs.forEach((tr, idx) => {
-        const { x, z, g, h, rad, crownH, cy, u, v, yaw, colRnd, big } = tr;
-        // the trunk runs from just under the ground (slopes) up into the middle of the crown, so it always joins
-        const base = g - 0.6;
-        const trunkW = Math.max(0.55, Math.min(2.2, 0.85 + h * 0.012));
-        m.makeScale(trunkW, Math.max(0.6, cy - base), trunkW);
-        m.setPosition(x, base, z);
-        trunks.setMatrixAt(idx, m);
-
-        eul.set(0, yaw, 0);
-        q.setFromEuler(eul);
-        sc.set(rad, crownH * 0.55, rad);
-        pos.set(x, cy, z);
-        m.compose(pos, q, sc);
-        crowns.setMatrixAt(idx, m);
-
-        const baseCol = TREE.clone().lerp(TREE_TALL, Math.min(h / 25, 1)).offsetHSL(0, 0, colRnd * 0.06 - 0.03);
-        crowns.setColorAt(idx, baseCol);
-        let lobe = -1;
-        if (lobes && big) {
-          lobe = lobeIdx++;
-          this.lobeToCrown[lobe] = idx;
-          const a = yaw * 2.3, off = rad * 0.48;
-          eul.set(0, yaw + 1.1, 0);
-          q.setFromEuler(eul);
-          sc.set(rad * 0.62, crownH * 0.36, rad * 0.62);
-          pos.set(x + Math.cos(a) * off, cy + crownH * 0.12, z + Math.sin(a) * off);
-          m.compose(pos, q, sc);
-          lobes.setMatrixAt(lobe, m);
-          lobes.setColorAt(lobe, baseCol.clone().offsetHSL(0, 0.02, 0.035));
-        }
-        this.treeData.push({ u, v, baseCol, lobe });
-      });
-      trunks.castShadow = trunks.receiveShadow = false;
-      trunks.geometry.computeBoundingSphere();
-      trunks.computeBoundingSphere();
-      crowns.castShadow = crowns.receiveShadow = true;
-      this.scene.add(trunks, crowns);
-      this.trunkInst = trunks;
-      this.crownInst = crowns;
-      this.crownGroupIdx = this.setupOccluder(crowns);
-      if (lobes) {
-        lobes.castShadow = lobes.receiveShadow = true;
-        this.scene.add(lobes);
-        this.lobeInst = lobes;
-        this.lobeGroupIdx = this.setupOccluder(lobes);
+      // leafy crowns at the measured size, one mesh per crown shape (trees3d.js)
+      const built = buildTrees(treeSpecs, { coarse: COARSE.matches });
+      this.scene.add(built.trunks, ...built.crowns);
+      this.trunkInst = built.trunks;
+      this.crownInsts = built.crowns;
+      this.treeData = treeSpecs.map((t, i) => ({ u: t.u, v: t.v, ref: built.ref[i] }));
+      for (const crown of built.crowns) {
+        const grp = this.occluders[this.setupOccluder(crown)];
+        leafLight(crown.material);     // after setupOccluder: it keeps the see-through code that added
+        leafLight(grp.ghost.material);
       }
     }
     this.losMeshes = [this.terrainMesh, this.trunkInst, ...this.occMeshes].filter(Boolean);
@@ -1204,13 +1124,6 @@ export class Preview3D {
         const gIdx = this._occGroupByMesh.get(hit.object);
         if (gIdx !== undefined && hit.instanceId !== undefined) {
           this._markOccluderHit(gIdx, hit.instanceId);
-          if (hit.object === this.crownInst && this.lobeGroupIdx >= 0) {
-            const lobe = this.treeData?.[hit.instanceId]?.lobe ?? -1;
-            if (lobe >= 0) this._markOccluderHit(this.lobeGroupIdx, lobe);
-          } else if (hit.object === this.lobeInst && this.crownGroupIdx >= 0) {
-            const crown = this.lobeToCrown?.[hit.instanceId] ?? -1;
-            if (crown >= 0) this._markOccluderHit(this.crownGroupIdx, crown);
-          }
         }
       }
     }

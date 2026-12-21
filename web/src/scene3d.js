@@ -216,6 +216,7 @@ export function parseScene(raw) {
       scene.trees.push({
         x: raw.trees[i] * CM,
         z: raw.trees[i + 1] * CM,
+        kind: Array.isArray(raw.tk) && raw.tk[i / 5] === 1 ? 1 : 0,   // 1 = conifer
         h,
         r,
         c: Math.min(c, Math.max(0, h - 0.3)),

@@ -260,12 +260,14 @@ const BARK = new THREE.Color('#5a4a3c'), PALE = new THREE.Color('#8d8576'), PINE
 const GREENS = ['#7fae4e', '#6da047', '#8fb557', '#9ab85e'].map((c) => new THREE.Color(c));
 const DEEP = new THREE.Color('#4f8340'), FIR = new THREE.Color('#4b8055');
 
+let sharedAtlas = null;   // drawn once per visit; a disposed texture goes back to the GPU when it's next used
+
 /**
  * trees: [{ x, z, g (ground y), h, r, c (crown underside above ground), kind?, id? }], metres.
- * Returns { crowns: [InstancedMesh], trunks, ref: [{ mesh, i, col }] (one per tree, in order), atlas }.
+ * Returns { crowns: [InstancedMesh], trunks, ref: [{ mesh, i, col }] (one per tree, in order) }.
  */
 export function buildTrees(trees, { coarse = false } = {}) {
-  const atlas = leafAtlas(coarse ? 256 : 512);
+  const atlas = sharedAtlas ||= leafAtlas(coarse ? 256 : 512);
   const spec = trees.map((t, i) => {
     const R = rng(Math.round(t.x * 10) * 73856093 ^ Math.round(t.z * 10) * 19349663 ^ i * 0);
     return { ...t, R, shape: shapeOf(t, t.kind, R()) };
@@ -307,5 +309,5 @@ export function buildTrees(trees, { coarse = false } = {}) {
   trunks.castShadow = !coarse;
   trunks.receiveShadow = true;
   trunks.computeBoundingSphere();
-  return { crowns, trunks, ref, atlas };
+  return { crowns, trunks, ref };
 }
