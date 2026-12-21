@@ -35,6 +35,7 @@ of the preview. Minified JSON, target under 400 KB raw for a dense housing squar
   },
   "bar": [{"k": "wall", "h": 180, "p": [x,z, x,z, ...]}],     // wall | fence | hedge; stands on the drawn ground
   "trees": [x,z,h,r,c, ...],     // flat, five numbers a tree: height, crown radius, height of the crown's underside
+  "tk": [0, 1, ...],            // optional, one per tree: 1 = conifer (OSM leaf_type), 0 = broadleaf or unknown
   "poles": [{"k": "lamp", "x":, "z":, "h":}]                  // lamp | mast | floodlight | chimney
 }
 ```
