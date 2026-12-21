@@ -1,0 +1,417 @@
+"""Detailed building models straight from the LiDAR point cloud (level 2: bandos, industry, odd roofs).
+
+A roof that isn't one of the standard shapes is cut into the flat surfaces it's really made of:
+
+1. grow planes over the roof points (sawtooth bays, lean-tos, towers and stair heads each get their own);
+2. give every half-metre cell of the footprint to the surface its nearest points belong to. Cells where
+   the laser reached the floor are HOLES (a collapsed roof, a yard); cells with no returns at all are
+   filled from next door, because wet or dark roofs swallow the pulse and that isn't a hole;
+3. turn the cells into polygons that share simplified edges, pull ridges onto the line where the two
+   planes really cross, and weld corners that nearly meet;
+4. each surface becomes one building part of the scene file (docs/scene3d-contract.md): roof + walls to
+   the ground, so a step in the roof is a wall.
+
+LiDAR looks down: no overhangs, no interiors, and only the openings that show from the sky."""
+
+from __future__ import annotations
+
+import numpy as np
+import shapely
+import shapely.affinity
+from rasterio.features import rasterize, shapes
+from rasterio.transform import from_origin
+from scipy import ndimage
+from scipy.spatial import cKDTree
+from shapely.geometry import Polygon
+from shapely.geometry.polygon import orient
+
+from .scene_frame import Frame, cm
+
+CELL = 0.5
+PAD = 1.0            # labels run past the outline, then get cut on it, so the walls are the mapped ones
+NEAR = 0.18          # a point this close to a plane is on it...
+ANGLE = np.cos(np.radians(18))   # ...if its own surface leans the same way
+MIN_PLANE = 4.0      # m2; smaller surfaces are rubble or plant
+MIN_PART = 2.0       # m2
+WELD = 0.45          # corners closer than this in height are one corner
+MIN_ABOVE = 1.2      # lower than this over the ground is floor, not roof
+ROUGH = 3.0          # m; rubble is faceted in blocks this big
+HOLE, NONE = -1, -2
+
+
+def _plane(p: np.ndarray) -> np.ndarray:
+    """Least-squares z = a x + b y + c, refitted once without the worst points."""
+    A = np.c_[p[:, :2], np.ones(len(p))]
+    k = np.ones(len(p), bool)
+    for _ in range(2):
+        w, *_ = np.linalg.lstsq(A[k], p[k, 2], rcond=None)
+        r = np.abs(A @ w - p[:, 2])
+        k = r <= max(0.1, 2.5 * np.median(r))
+        if k.sum() < 4:
+            break
+    return w
+
+
+def _z(w, x, y):
+    return w[0] * np.asarray(x) + w[1] * np.asarray(y) + w[2]
+
+
+def grow_planes(p: np.ndarray, density: float) -> tuple[np.ndarray, list[np.ndarray]]:
+    """Label each roof point with the plane it lies on (-1 = none), and the planes. Deterministic."""
+    n = len(p)
+    lab = np.full(n, -1)
+    if n < 6:
+        return lab, []
+    k = min(10, n)
+    tree = cKDTree(p[:, :2])
+    dist, nb = tree.query(p[:, :2], k=k)
+    q = p[nb] - p[nb].mean(axis=1, keepdims=True)
+    val, vec = np.linalg.eigh(np.einsum("nki,nkj->nij", q, q))
+    nrm = vec[:, :, 0] * np.where(vec[:, 2:3, 0] < 0, -1, 1)
+    rough = np.sqrt(np.maximum(val[:, 0], 0) / k)
+    reach = 3.0 / np.sqrt(max(density, 0.5))
+    need = max(6, int(MIN_PLANE * density * 0.6))
+    planes = []
+    for s in np.lexsort((np.arange(n), rough)):
+        if lab[s] >= 0 or rough[s] > 0.15 or nrm[s, 2] < 0.35:
+            continue
+        member = np.zeros(n, bool)
+        member[nb[s][(lab[nb[s]] < 0) & (np.abs((p[nb[s]] - p[s]) @ nrm[s]) < NEAR)]] = True
+        w = None
+        for _ in range(60):
+            if member.sum() < 4:
+                break
+            w = _plane(p[member])
+            up = np.array([-w[0], -w[1], 1.0])
+            up /= np.linalg.norm(up)
+            ok = (lab < 0) & (np.abs(_z(w, p[:, 0], p[:, 1]) - p[:, 2]) * up[2] < NEAR)
+            ok &= (nrm @ up > ANGLE) | (rough > 0.12)   # near a ridge the local normal is no guide
+            edge = nb[member][dist[member] < reach]
+            new = member.copy()
+            new[edge[ok[edge]]] = True
+            new &= ok
+            if (new == member).all():
+                break
+            member = new
+        if w is None or member.sum() < need:
+            continue
+        lab[member] = len(planes)
+        planes.append(_plane(p[member]))
+    return _merge(p, lab, planes, tree, reach)
+
+
+def _merge(p, lab, planes, tree, reach):
+    """Join touching planes that are one surface (split by a gutter, a chimney or a scan-line gap)."""
+    pairs = tree.query_pairs(reach, output_type="ndarray")
+    changed = True
+    while changed and len(planes) > 1:
+        changed = False
+        a, b = lab[pairs[:, 0]], lab[pairs[:, 1]]
+        t = (a != b) & (a >= 0) & (b >= 0)
+        for i, j in np.unique(np.sort(np.c_[a[t], b[t]], axis=1), axis=0):
+            both = p[(lab == i) | (lab == j)]
+            w = _plane(both)
+            if np.sqrt(np.mean((_z(w, both[:, 0], both[:, 1]) - both[:, 2]) ** 2)) < 0.12:
+                lab[lab == j] = i
+                planes[i] = w
+                planes[j] = None
+                changed = True
+                break
+        keep = [q for q in range(len(planes)) if planes[q] is not None]
+        remap = np.full(len(planes) + 1, -1)
+        remap[keep] = np.arange(len(keep))
+        lab = remap[lab]
+        planes = [planes[q] for q in keep]
+    return lab, planes
+
+
+def _vote(lab: np.ndarray, mask: np.ndarray, rounds: int = 2) -> np.ndarray:
+    """3 x 3 majority, inside the mask: straightens the edges between surfaces."""
+    for _ in range(rounds):
+        ids = np.unique(lab[mask])
+        best, score = lab.copy(), np.zeros(lab.shape)
+        for v in ids:
+            s = ndimage.uniform_filter(((lab == v) & mask).astype("float32"), 3, mode="constant") * 9
+            s += (lab == v) * 0.5   # a tie stays as it was
+            take = s > score + 1e-3
+            best[take], score[take] = v, s[take]
+        lab = np.where(mask, best, NONE)
+    return lab
+
+
+def _absorb(lab: np.ndarray, min_cells: int) -> np.ndarray:
+    """Crumbs under min_cells join whatever is next to them."""
+    crumbs = np.zeros(lab.shape, bool)
+    for v in np.unique(lab[lab != NONE]):
+        c, n = ndimage.label(lab == v)
+        if n:
+            size = np.bincount(c.ravel())
+            size[0] = min_cells
+            crumbs |= size[c] < min_cells
+    src = (lab != NONE) & ~crumbs
+    if not crumbs.any() or not src.any():
+        return lab
+    i = ndimage.distance_transform_edt(~src, return_distances=False, return_indices=True)
+    return np.where(crumbs, lab[tuple(i)], lab)
+
+
+def register(p: np.ndarray, fp, reach: float = 2.0) -> tuple[float, float]:
+    """How far to move the points so the roof fills the mapped outline: maps and LiDAR are often 1-2 m apart."""
+    if len(p) < 20:
+        return 0.0, 0.0
+    q = p[:, :2]
+    if len(q) > 3000:
+        q = q[:: len(q) // 3000 + 1]
+    shapely.prepare(fp)
+    best, at = -1.0, (0.0, 0.0)
+    steps = np.arange(-reach, reach + 0.01, 0.5)
+    for dx in steps:
+        for dy in steps:
+            s = shapely.contains_xy(fp, q[:, 0] + dx, q[:, 1] + dy).mean() - 0.004 * np.hypot(dx, dy)
+            if s > best + 1e-9:
+                best, at = s, (float(dx), float(dy))
+    return at
+
+
+def surfaces(p: np.ndarray, low: np.ndarray, fp, density: float):
+    """Points on the roof `p`, points on the floor `low` (x, y, z), outline -> [(polygon, plane)], shared edges."""
+    lab, planes = grow_planes(p, density)
+    x0, y0, x1, y1 = fp.buffer(PAD + CELL).bounds
+    x0, y1 = np.floor(x0), np.ceil(y1)
+    w, h = int(np.ceil((x1 - x0) / CELL)), int(np.ceil((y1 - y0) / CELL))
+    tr = from_origin(x0, y1, CELL, CELL)
+    mask = rasterize([(fp.buffer(PAD), 1)], (h, w), transform=tr, dtype="uint8", all_touched=True).astype(bool)
+    ii, jj = np.nonzero(mask)
+    cx, cy = x0 + (jj + 0.5) * CELL, y1 - (ii + 0.5) * CELL
+    gap = 1.4 / np.sqrt(max(density, 0.5))
+    droof, nroof = cKDTree(p[:, :2]).query(np.c_[cx, cy], k=min(5, len(p)))
+    droof, nroof = droof.reshape(len(cx), -1), nroof.reshape(len(cx), -1)
+    # the nearest few points vote, near ones more
+    votes = np.zeros((len(cx), len(planes) + 1), "float32")
+    for q in range(nroof.shape[1]):
+        np.add.at(votes, (np.arange(len(cx)), lab[nroof[:, q]] + 1), 1 / (0.3 + droof[:, q]))
+    cell = votes.argmax(axis=1) - 1
+    # rubble: facets of ROUGH metres, each with its own plane
+    loose = cell == -1
+    if loose.any():
+        key = np.floor(cx / ROUGH).astype(int) * 100_000 + np.floor(cy / ROUGH).astype(int)
+        for v in np.unique(key[loose]):
+            m = loose & (key == v)
+            near = np.unique(nroof[m].ravel())
+            near = near[lab[near] < 0]
+            if not len(near):
+                continue
+            pts = p[near]
+            pl = _plane(pts) if len(pts) >= 6 else np.array([0, 0, np.median(pts[:, 2])])
+            if np.hypot(pl[0], pl[1]) > 1.2:
+                pl = np.array([0, 0, np.median(pts[:, 2])])
+            cell[m] = len(planes)
+            planes.append(pl)
+    if len(low):
+        dlow, _ = cKDTree(low[:, :2]).query(np.c_[cx, cy])
+        open_ = np.zeros((h, w), bool)
+        open_[ii, jj] = (dlow < gap) & (dlow < 0.8 * droof[:, 0])
+        # ground seen along the foot of the wall isn't a hole: one needs floor returns well inside
+        deep = low[shapely.contains_xy(fp.buffer(-1.0), low[:, 0], low[:, 1])]
+        comp, n = ndimage.label(open_)
+        hits = np.bincount(comp[((y1 - deep[:, 1]) / CELL).astype(int), ((deep[:, 0] - x0) / CELL).astype(int)], minlength=n + 1)
+        cell[((hits >= 3) & (np.arange(n + 1) > 0))[comp[ii, jj]]] = HOLE
+    grid = np.full((h, w), NONE)
+    grid[ii, jj] = cell
+    grid = _absorb(_vote(grid, mask), int(MIN_PART / CELL ** 2))
+    polys, ids = [], []
+    for g, v in shapes(grid.astype("int32"), mask=mask, transform=tr):
+        polys.append(shapely.geometry.shape(g))
+        ids.append(int(v))
+    simple = shapely.coverage_simplify(np.array(polys, dtype=object), 0.9)
+    out = []
+    for g, v in zip(simple, ids):
+        if v < 0:
+            continue
+        g = shapely.set_precision(shapely.make_valid(g).intersection(fp), 0.01)   # shared corners stay identical
+        for part in shapely.get_parts(g):
+            if part.geom_type == "Polygon" and part.area >= MIN_PART / 2:
+                out.append((part, planes[v]))
+    return out
+
+
+def _corners(parts, fp):
+    """Where surfaces meet: move a shared corner onto the planes' crossing line, then weld its heights.
+    Returns {(x, y) before: (x, y) after} and a height function."""
+    at: dict[tuple, list[int]] = {}
+    for i, (g, _) in enumerate(parts):
+        for r in (g.exterior, *g.interiors):
+            for c in r.coords[:-1]:
+                at.setdefault((round(c[0], 2), round(c[1], 2)), []).append(i)
+    moved = {}
+    rings = [np.asarray(r.coords) for r in (fp.exterior, *fp.interiors)]
+    fixed = shapely.STRtree(shapely.points(np.concatenate(rings)))
+    walls = shapely.STRtree([shapely.LineString(e) for r in rings for e in zip(r[:-1], r[1:])])
+    for c, who in at.items():
+        who = sorted(set(who))
+        moved[c] = c
+        if len(who) != 2:
+            continue
+        a, b = parts[who[0]][1], parts[who[1]][1]
+        d = a - b
+        s = np.hypot(d[0], d[1])
+        if s < 0.12:
+            continue
+        off = (d[0] * c[0] + d[1] * c[1] + d[2]) / s   # metres from the line where a = b
+        n = np.array([d[0], d[1]]) / s
+        pt = shapely.Point(c)
+        on = walls.query(pt, predicate="dwithin", distance=0.03)
+        if len(on):          # on the outside wall: slide along it, and leave the building's own corners alone
+            if len(fixed.query(pt, predicate="dwithin", distance=0.03)):
+                continue
+            wall = walls.geometries[on[0]]
+            e = np.asarray(wall.coords)
+            t = (e[1] - e[0]) / np.hypot(*(e[1] - e[0]))
+            if abs(t @ n) < 0.3:
+                continue
+            step = -off / (t @ n) * t
+            if wall.distance(shapely.Point(c[0] + step[0], c[1] + step[1])) > 0.02:
+                continue
+        else:
+            step = -off * n
+        if np.hypot(*step) < 1.6:
+            moved[c] = (c[0] + step[0], c[1] + step[1])
+    heights: dict[tuple, list[list[float]]] = {}
+    for c, who in at.items():
+        m = moved[c]
+        zs = sorted(float(_z(parts[i][1], *m)) for i in set(who))
+        groups = [[zs[0]]]
+        for z in zs[1:]:
+            if z - groups[-1][-1] < WELD:
+                groups[-1].append(z)
+            else:
+                groups.append([z])
+        heights[c] = [float(np.mean(g)) for g in groups]
+    return moved, heights
+
+
+def _rebuild(parts, fp):
+    moved, heights = _corners(parts, fp)
+    out = []
+    for g, w in parts:
+        def ring(r):
+            pts = []
+            for c in r.coords[:-1]:
+                k = (round(c[0], 2), round(c[1], 2))
+                m = moved[k]
+                z = min(heights[k], key=lambda v: abs(v - float(_z(w, *m))))
+                pts.append((m[0], m[1], z))
+            return pts
+        shell, holes = ring(g.exterior), [ring(r) for r in g.interiors]
+        new = Polygon(shell, holes)
+        if not new.is_valid:   # a moved corner crossed something: keep this one as it was, heights included
+            z = {(round(c[0], 2), round(c[1], 2)): float(_z(w, c[0], c[1])) for r in (g.exterior, *g.interiors) for c in r.coords}
+            new = Polygon([(x, y, z[(round(x, 2), round(y, 2))]) for x, y in g.exterior.coords],
+                          [[(x, y, z[(round(x, 2), round(y, 2))]) for x, y in r.coords] for r in g.interiors])
+        out.append((orient(new, 1.0), w))
+    return out
+
+
+def _triangles(g: Polygon) -> tuple[np.ndarray, np.ndarray]:
+    """Corners (x, y, z) and counter-clockwise triangles of a polygon with heights."""
+    pts = np.array([c for r in (g.exterior, *g.interiors) for c in r.coords[:-1]])
+    idx = {(round(x, 4), round(y, 4)): i for i, (x, y, _) in enumerate(pts)}
+    f = []
+    for t in shapely.get_parts(shapely.constrained_delaunay_triangles(shapely.force_2d(g))):
+        c = orient(t, 1.0).exterior.coords[:-1]
+        k = [idx.get((round(x, 4), round(y, 4))) for x, y in c]
+        if None not in k and len(set(k)) == 3:
+            f.append(k)
+    return pts, np.array(f, dtype=int).reshape(-1, 3)
+
+
+def _clip_heights(parts, p):
+    """No corner may leave the range the laser saw near its surface (a steep plane run out to a far corner)."""
+    lo, hi = p[:, 2].min() - 0.5, p[:, 2].max() + 0.5
+    return [(shapely.transform(g, lambda c: np.c_[c[:, :2], np.clip(c[:, 2], lo, hi)], include_z=True), w) for g, w in parts]
+
+
+def mesh_building(pts: dict, fp, frame: Frame, kind: str = "", material: str = "ruin", shift=None) -> list[dict]:
+    """One footprint (BNG) -> building parts for the scene file; [] when the laser saw too little of it.
+
+    pts: x, y, z (BNG, metres above sea level) and cls (ASPRS), covering the outline and 3 m round it."""
+    fp = shapely.make_valid(fp)
+    if frame is not None:
+        fp = fp.intersection(shapely.box(*frame.bounds))
+    out = []
+    for poly in shapely.get_parts(fp):
+        if poly.geom_type == "Polygon" and poly.area >= 6:
+            out += _mesh_polygon(pts, poly.simplify(0.3), frame, kind, material, shift)
+    return out
+
+
+def _mesh_polygon(pts, fp, frame, kind, material, shift):
+    ox, oy = fp.centroid.x, fp.centroid.y        # work near zero: BNG squared loses digits
+    fp = shapely.affinity.translate(fp, -ox, -oy)
+    x, y, z, c = (np.asarray(pts[k], dtype="float64") for k in ("x", "y", "z", "cls"))
+    x0, y0, x1, y1 = fp.buffer(4).bounds
+    near = (x - ox > x0) & (x - ox < x1) & (y - oy > y0) & (y - oy < y1)
+    a, c = np.c_[x[near] - ox, y[near] - oy, z[near]], c[near].astype(int)
+    if len(a) < 8:
+        return []
+    ground = a[(c == 2)]
+    floor = np.percentile(ground[:, 2], 20) if len(ground) >= 5 else a[:, 2].min()
+    g_at = (lambda q: ground[cKDTree(ground[:, :2]).query(q[:, :2], k=min(5, len(ground)))[1], 2].reshape(len(q), -1).mean(axis=1)) \
+        if len(ground) >= 5 else (lambda q: np.full(len(q), floor))
+    solid = np.isin(c, (1, 6))
+    high = a[solid]
+    high = high[high[:, 2] - g_at(high) > MIN_ABOVE] if len(high) else high
+    if shift is None:
+        shift = register(a[c == 6], fp)
+    move = np.array([shift[0], shift[1], 0.0])
+    high, low = high + move, np.concatenate([ground, a[solid & (c == 1)]]) + move
+    low = low[low[:, 2] - g_at(low - move) <= MIN_ABOVE]
+    inside = shapely.contains_xy(fp.buffer(PAD), high[:, 0], high[:, 1])
+    p = high[inside]
+    core = shapely.contains_xy(fp, p[:, 0], p[:, 1])
+    if core.sum() < 8:
+        return []
+    # lone returns (birds, wires, an aerial) aren't roof
+    d, i = cKDTree(p[:, :2]).query(p[:, :2], k=min(8, len(p)))
+    p = p[np.abs(p[:, 2] - np.median(p[i, 2], axis=1)) < 4.0]
+    density = float(np.clip(core.sum() / fp.area, 0.5, 12))
+    parts = surfaces(p, low, fp, density)
+    if not parts:
+        return []
+    parts = _clip_heights(_rebuild(parts, fp), p)
+    out = []
+    for g, w in parts:
+        v, f = _triangles(g)
+        if not len(f):
+            continue
+        near = p[shapely.contains_xy(g, p[:, 0], p[:, 1])]
+        err = float(np.sqrt(np.nanmean(np.clip(surface_z(v, f, near) - near[:, 2], -5, 5) ** 2))) if len(near) else 0.0
+        rings = [np.array(r.coords[:-1]) for r in (g.exterior, *g.interiors)]
+        lx, lz = frame.to_local(v[:, 0] + ox, v[:, 1] + oy)
+        vy = v[:, 2] - frame.ground_min
+        walls = []
+        base = np.inf
+        for r in rings:
+            rx, rz = frame.to_local(r[:, 0] + ox, r[:, 1] + oy)
+            base = min(base, float(np.min(frame.ground_at(rx, rz))))
+            walls.append(cm(np.c_[rx, rz, r[:, 2] - frame.ground_min].ravel()))
+        slope = np.degrees(np.arctan(np.hypot(w[0], w[1])))
+        out.append({"t": "flat" if slope < 4 else "complex", "k": kind, "m": material, "base": cm(base),
+                    "eave": cm(vy.min()), "ridge": cm(vy.max()), "err": cm(err),
+                    "v": cm(np.c_[lx, vy, lz].ravel()), "f": f.ravel().tolist(), "w": walls})
+    return out
+
+
+def surface_z(v: np.ndarray, f: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """Height of a triangle mesh (x, y, z corners) under/over each query x, y; NaN outside it."""
+    out = np.full(len(q), np.nan)
+    for a, b, c in v[f]:
+        d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+        if abs(d) < 1e-9:
+            continue
+        s = ((q[:, 0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (q[:, 1] - a[1])) / d
+        t = ((b[0] - a[0]) * (q[:, 1] - a[1]) - (q[:, 0] - a[0]) * (b[1] - a[1])) / d
+        m = (s >= -1e-6) & (t >= -1e-6) & (s + t <= 1 + 1e-6)
+        z = a[2] + s * (b[2] - a[2]) + t * (c[2] - a[2])
+        out[m] = np.fmax(out[m], z[m])
+    return out

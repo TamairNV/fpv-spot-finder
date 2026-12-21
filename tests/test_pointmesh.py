@@ -1,0 +1,125 @@
+import numpy as np
+import pytest
+import shapely
+from shapely.geometry import Polygon, box
+
+from spotfinder import pointmesh as pm
+from spotfinder.scene_frame import Frame
+
+CX, CY, GM = 425000.0, 564000.0, 20.0
+
+
+def frame():
+    n = 160
+    z = np.zeros((n, n), "float32")
+    return Frame(CX, CY, 320, 2, GM, z, z, z.astype("uint8"))
+
+
+def cloud(roof, fp, density=3.0, noise=0.04, hole=None, shift=(0, 0), seed=1):
+    """Laser returns over a building: roof(x, y) metres above ground inside fp (local, y north), ground elsewhere."""
+    rng = np.random.default_rng(seed)
+    x0, y0, x1, y1 = fp.buffer(5).bounds
+    n = int((x1 - x0) * (y1 - y0) * density)
+    x, y = rng.uniform(x0, x1, n), rng.uniform(y0, y1, n)
+    on = shapely.contains_xy(fp, x, y)
+    if hole is not None:
+        on &= ~shapely.contains_xy(hole, x, y)
+    z = np.where(on, roof(x, y), 0) + rng.normal(0, noise, n) + GM
+    return {"x": x + CX - shift[0], "y": y + CY - shift[1], "z": z, "cls": np.where(on, 6, 2)}
+
+
+def world(fp):
+    return shapely.affinity.translate(fp, CX, CY)
+
+
+def surface(parts, x, y):
+    q = np.c_[np.atleast_1d(x), -np.atleast_1d(y)].astype(float)
+    z = np.full(len(q), np.nan)
+    for b in parts:
+        v = np.array(b["v"]).reshape(-1, 3) / 100
+        z = np.fmax(z, pm.surface_z(v[:, [0, 2, 1]], np.array(b["f"]).reshape(-1, 3), q))
+    return z
+
+
+def area(parts):
+    t = 0
+    for b in parts:
+        v = np.array(b["v"]).reshape(-1, 3)[:, [0, 2]] / 100
+        a, c, d = (v[np.array(b["f"]).reshape(-1, 3)[:, i]] for i in range(3))
+        t += np.abs((c[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (d[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1])).sum() / 2
+    return t
+
+
+def test_sawtooth_factory_keeps_its_bays():
+    fp = box(-20, -15, 20, 15)
+    roof = lambda x, y: 6 + ((x + 20) % 10) * 0.35
+    parts = pm.mesh_building(cloud(roof, fp), world(fp), frame())
+    assert 4 <= len(parts) <= 6
+    x, y = np.meshgrid(np.arange(-19, 19.5, 0.7), np.arange(-14, 14, 2.0))
+    far = np.abs((x + 20) % 10 - 5) < 4.2   # not on the step itself
+    d = surface(parts, x[far], y[far]) - roof(x, y)[far]
+    assert np.sqrt(np.nanmean(d ** 2)) < 0.12 and np.isfinite(d).mean() > 0.99
+
+
+def test_gable_ridge_is_welded_and_straight():
+    fp = box(-10, -5, 10, 5)
+    parts = pm.mesh_building(cloud(lambda x, y: 8 - np.abs(y) * 0.7, fp), world(fp), frame())
+    assert len(parts) == 2
+    assert max(b["ridge"] for b in parts) / 100 == pytest.approx(8.0, abs=0.15)
+    tops = [{tuple(p) for p in np.array(b["v"]).reshape(-1, 3).tolist()} for b in parts]
+    ridge = tops[0] & tops[1]
+    assert len(ridge) >= 2 and all(abs(p[2]) < 25 for p in ridge)   # shared corners, on y = 0
+
+
+def test_a_hole_is_a_hole_but_silence_is_not():
+    fp = box(-15, -10, 15, 10)
+    hole = box(-5, -4, 3, 4)
+    pts = cloud(lambda x, y: 7 + 0 * x, fp, hole=hole)
+    parts = pm.mesh_building(pts, world(fp), frame())
+    assert np.isnan(surface(parts, -1, 0)).all()
+    assert area(parts) == pytest.approx(fp.area - hole.area, rel=0.05)
+    dark = shapely.contains_xy(hole, pts["x"] - CX, pts["y"] - CY)    # a wet roof: no returns at all
+    parts = pm.mesh_building({k: v[~dark] for k, v in pts.items()}, world(fp), frame())
+    assert surface(parts, -1, 0)[0] == pytest.approx(7, abs=0.1)
+
+
+def test_tower_on_a_podium_and_wall_tops_meet_the_roof():
+    fp = box(-15, -15, 15, 15)
+    parts = pm.mesh_building(cloud(lambda x, y: np.where((abs(x) < 5) & (abs(y) < 5), 18.0, 6.0), fp), world(fp), frame())
+    assert surface(parts, 0, 0)[0] == pytest.approx(18, abs=0.1)
+    assert surface(parts, 11, 0)[0] == pytest.approx(6, abs=0.1)
+    for b in parts:
+        top = {tuple(p) for p in np.array(b["v"]).reshape(-1, 3).tolist()}
+        assert all((x, y, z) in top for r in b["w"] for x, z, y in np.array(r).reshape(-1, 3).tolist())
+
+
+def test_winding():
+    fp = Polygon([(-15, -10), (15, -10), (15, 10), (-15, 10)], [[(-5, -4), (5, -4), (5, 4), (-5, 4)]])
+    b, = pm.mesh_building(cloud(lambda x, y: 6 + 0 * x, fp), world(fp), frame())
+    v, f = np.array(b["v"]).reshape(-1, 3) / 100, np.array(b["f"]).reshape(-1, 3)
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    assert (n[:, 1] > 0).all()
+    turn = [Polygon(np.c_[np.array(r)[0::3], -np.array(r)[1::3]]).exterior.is_ccw for r in b["w"]]
+    assert turn == [True, False]
+
+
+def test_outline_and_laser_out_of_register():
+    fp = box(-12, -8, 12, 8)
+    pts = cloud(lambda x, y: 7 + 0 * x, fp, shift=(1.5, -1.0))
+    assert pm.register(np.c_[pts["x"] - CX, pts["y"] - CY, pts["z"]][pts["cls"] == 6], fp) == pytest.approx((1.5, -1.0), abs=0.51)
+    assert area(pm.mesh_building(pts, world(fp), frame())) == pytest.approx(fp.area, rel=0.03)
+
+
+def test_cut_at_the_square_and_nothing_seen():
+    fp = box(150, -8, 175, 8)
+    v = np.concatenate([np.array(b["v"]).reshape(-1, 3) for b in pm.mesh_building(cloud(lambda x, y: 6 + 0 * x, fp), world(fp), frame())])
+    assert v[:, 0].max() <= 16000
+    pts = cloud(lambda x, y: 0 * x, fp)
+    pts["cls"][:] = 2
+    assert pm.mesh_building(pts, world(fp), frame()) == []
+
+
+def test_same_answer_twice():
+    fp = box(-20, -15, 20, 15)
+    pts = cloud(lambda x, y: 6 + ((x + 20) % 10) * 0.35, fp)
+    assert pm.mesh_building(pts, world(fp), frame()) == pm.mesh_building(pts, world(fp), frame())
