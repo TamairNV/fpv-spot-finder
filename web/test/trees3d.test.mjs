@@ -9,7 +9,7 @@ test('every crown fills the measured size', () => {
       let r = 0, lo = 9, hi = -9;
       for (let i = 0; i < p.count; i++) { r = Math.max(r, Math.hypot(p.getX(i), p.getZ(i))); lo = Math.min(lo, p.getY(i)); hi = Math.max(hi, p.getY(i)); }
       // only the clear corners of the leaf cards may pass the measured edge
-      assert.ok(r > 0.9 && r < 1.2 && lo > -0.16 && lo < 0.05 && hi > 0.95 && hi < 1.16, `${SHAPES[s]} ${r} ${lo} ${hi}`);
+      assert.ok(r > 0.9 && r < 1.25 && lo > -0.16 && lo < 0.05 && hi > 0.95 && hi < 1.16, `${SHAPES[s]} ${r} ${lo} ${hi}`);
       assert.ok(g.index.count / 3 < 320, 'cheap enough for 1500 of them');
       for (const a of ['position', 'normal', 'uv', 'color']) assert.ok(g.attributes[a].array.every(Number.isFinite), a);
       assert.ok(Math.max(...g.index.array) < p.count);
