@@ -123,3 +123,11 @@ def test_same_answer_twice():
     fp = box(-20, -15, 20, 15)
     pts = cloud(lambda x, y: 6 + ((x + 20) % 10) * 0.35, fp)
     assert pm.mesh_building(pts, world(fp), frame()) == pm.mesh_building(pts, world(fp), frame())
+
+
+def test_a_building_over_the_edge_is_lined_up_by_its_whole_outline():
+    fp = box(140, -8, 175, 8)
+    pts = cloud(lambda x, y: 6 + (x > 158) * 3.0, fp)   # points right where the map says: no shift to find
+    parts = pm.mesh_building(pts, world(fp), frame())
+    assert surface(parts, 156.5, 0)[0] == pytest.approx(6, abs=0.1)
+    assert surface(parts, 159.3, 0)[0] == pytest.approx(9, abs=0.1)

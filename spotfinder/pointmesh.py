@@ -336,8 +336,12 @@ def mesh_building(pts: dict, fp, frame: Frame, kind: str = "", material: str = "
 
     pts: x, y, z (BNG, metres above sea level) and cls (ASPRS), covering the outline and 3 m round it."""
     fp = shapely.make_valid(fp)
-    if frame is not None:
-        fp = fp.intersection(shapely.box(*frame.bounds))
+    if shift is None:   # from the WHOLE outline: a building cut by the square's edge would look shifted
+        x, y, c = (np.asarray(pts[k]) for k in ("x", "y", "cls"))
+        x0, y0, x1, y1 = fp.buffer(3).bounds
+        m = (c == 6) & (x > x0) & (x < x1) & (y > y0) & (y < y1)
+        shift = register(np.c_[x[m], y[m]], fp) if m.any() else (0.0, 0.0)
+    fp = fp.intersection(shapely.box(*frame.bounds))
     out = []
     for poly in shapely.get_parts(fp):
         if poly.geom_type == "Polygon" and poly.area >= 6:
@@ -345,7 +349,7 @@ def mesh_building(pts: dict, fp, frame: Frame, kind: str = "", material: str = "
     return out
 
 
-def _mesh_polygon(pts, fp, frame, kind, material, shift):
+def _mesh_polygon(pts, fp, frame, kind, material, shift: tuple[float, float]):
     ox, oy = fp.centroid.x, fp.centroid.y        # work near zero: BNG squared loses digits
     fp = shapely.affinity.translate(fp, -ox, -oy)
     x, y, z, c = (np.asarray(pts[k], dtype="float64") for k in ("x", "y", "z", "cls"))
@@ -361,8 +365,6 @@ def _mesh_polygon(pts, fp, frame, kind, material, shift):
     solid = np.isin(c, (1, 6))
     high = a[solid]
     high = high[high[:, 2] - g_at(high) > MIN_ABOVE] if len(high) else high
-    if shift is None:
-        shift = register(a[c == 6], fp)
     move = np.array([shift[0], shift[1], 0.0])
     high, low = high + move, np.concatenate([ground, a[solid & (c == 1)]]) + move
     low = low[low[:, 2] - g_at(low - move) <= MIN_ABOVE]
