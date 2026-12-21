@@ -51,3 +51,18 @@ def test_lumps_are_solid_things_only():
     p = np.array(f.lumps()).reshape(-1, 3) / 100
     assert len(p) and (np.hypot(p[:, 0] - 60, p[:, 1] + 40) < 4).all()   # the tank: no wire, wood, shed or echo
     assert p[:, 2] == pytest.approx(7, abs=0.2)
+
+
+def test_unclassified_leaves_are_trees_not_pillars():
+    f = scene()
+    rng = np.random.default_rng(4)
+    p = f.points
+    n = 1500                      # a wood 20 m across, its middle left unclassified
+    x, y = rng.uniform(-60, -40, n), rng.uniform(-60, -40, n)
+    c = np.where(np.hypot(x + 50, y + 50) < 6, 1, 5)
+    q = {k: np.r_[p[k], v] for k, v in {"x": x + CX, "y": y + CY, "z": rng.uniform(3, 12, n), "cls": c}.items()}
+    g = LaserFill(q, f.frame, f.shapes)
+    g.buildings()
+    L = np.array(g.lumps()).reshape(-1, 3) / 100
+    assert len(L) and (np.hypot(L[:, 0] - 60, L[:, 1] + 40) < 4).all()     # still only the tank
+    assert (g.canopy()[126:134, 26:34] > 3).mean() > 0.9

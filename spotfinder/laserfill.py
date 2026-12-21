@@ -20,6 +20,14 @@ ROOF_M = 2.2
 MIN_ROOF_M2 = 14.0
 ECHO_M = 4.0       # this close to a mapped building it's that building, out of register
 LUMP_M = 2.5
+SCATTER_M = 0.18   # hits this far off any local surface: leaves (roofs, walls and wires are flat or straight)
+
+
+def scatter(P: np.ndarray, at: np.ndarray, k: int = 12) -> np.ndarray:
+    """How far the k hits nearest each place lie off their own best plane, metres."""
+    q = P[cKDTree(P).query(at, k=min(k, len(P)))[1]]
+    q = q - q.mean(1, keepdims=True)
+    return np.sqrt(np.maximum(np.linalg.eigvalsh(np.einsum("nki,nkj->nij", q, q) / q.shape[1])[:, 0], 0))
 
 
 class LaserFill:
@@ -41,6 +49,26 @@ class LaserFill:
         self.hag = z - z[g][near].mean(axis=1)
         self.i = np.clip((y1 - y).astype(int), 0, self.n - 1)
         self.j = np.clip((x - x0).astype(int), 0, self.n - 1)
+        self._leaves_left_unclassified()
+
+    def _leaves_left_unclassified(self):
+        """The survey leaves whole patches of some woods unclassified. Where such hits are scattered like
+        leaves, among vegetation and no taller than it, they are vegetation."""
+        up = np.flatnonzero(self.hag >= 1.5)
+        one = up[self.c[up] == 1]
+        known = up[np.isin(self.c[up], (3, 4, 5, 6))]
+        if len(one) < 5 or len(known) < 30:
+            return
+        P = np.c_[self.x[up] - self.x0, self.y[up] - self.y1, self.hag[up]]
+        self.scatter = scatter(P, P[self.c[up] == 1])
+        d, k = cKDTree(P[np.isin(self.c[up], (3, 4, 5, 6))][:, :2]).query(P[self.c[up] == 1][:, :2], k=20, distance_upper_bound=15)
+        there = np.isfinite(d)
+        k = known[np.where(there, k, 0)]
+        n = np.maximum(there.sum(1), 1)
+        leafy = (np.isin(self.c[k], (3, 4, 5)) & there).sum(1) / n
+        top = np.where(there, self.hag[k], 0).max(1)
+        self.c = self.c.copy()
+        self.c[one[(there.sum(1) >= 8) & (leafy > 0.7) & (self.scatter > SCATTER_M) & (self.hag[one] < top + 3)]] = 5
 
     def _count(self, m):
         return np.bincount(self.i[m] * self.n + self.j[m], minlength=self.n ** 2).reshape(self.n, self.n)
