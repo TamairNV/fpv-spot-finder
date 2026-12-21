@@ -1,0 +1,1145 @@
+// Pure scene3d validator, cm->m decoder, geometry array builders, tree selector, footprint mask,
+// and building raycaster (no THREE.js import, unit-testable in Node).
+// Contract: docs/scene3d-contract.md. Coordinates in metres after decode: x east, z south, y up.
+
+const CM = 0.01;
+
+export const ROOF_KIND = { NORMAL: 0, METAL: 1, RUIN: 2 };
+export const WIN_MODE = { NORMAL: 0, METAL: 1, GLASS: 2, RUIN: 3, NONE: 4 };
+
+// Convert a preview PNG URL to its matching scene JSON URL, only for `previews/` paths when enabled.
+export function sceneUrlFor(previewUrl, enabled) {
+  if (!enabled || typeof previewUrl !== 'string') return null;
+  if (!previewUrl.includes('previews/')) return null;
+  if (!/\.png($|\?)/i.test(previewUrl)) return null;
+  return previewUrl.replace('previews/', 'scene/').replace(/\.png(?=$|\?)/i, '.json');
+}
+
+// Convert sRGB [0..1] to linear [0..1] (Three.js r152+ interprets vertex color attributes as linear).
+export function srgbToLinear(c) {
+  const x = Math.max(0, Math.min(1, c));
+  return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+}
+
+export function hexToSrgb(hex) {
+  return [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+}
+
+export function srgbTripletToLinear(rgb) {
+  return [srgbToLinear(rgb[0]), srgbToLinear(rgb[1]), srgbToLinear(rgb[2])];
+}
+
+// Deterministic [0, 1) hash from two numbers.
+export function hash2(a, b) {
+  let h = (Math.imul(Math.round(a * 10) | 0, 374761393) + Math.imul(Math.round(b * 10) | 0, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+// Exact match to buildTerrain() UVs in preview3d.js:
+// terrain vertex (i, j) sits at x = (j + 0.5) * res - half, z = (i + 0.5) * res - half
+// with u = j / max(1, n - 1), v = 1 - i / max(1, n - 1).
+export function worldToTerrainUv(x, z, n, res, half) {
+  const denom = Math.max(1, n - 1);
+  const u = ((x + half) / res - 0.5) / denom;
+  const v = 1 - ((z + half) / res - 0.5) / denom;
+  return [Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v))];
+}
+
+// ---------- validation & decoding
+
+function isFin(x) {
+  return typeof x === 'number' && Number.isFinite(x);
+}
+
+function checkNumArray(arr, multiple, minLen = 0) {
+  if (!Array.isArray(arr)) return false;
+  if (arr.length < minLen || arr.length % multiple !== 0) return false;
+  for (let i = 0; i < arr.length; i++) if (!isFin(arr[i])) return false;
+  return true;
+}
+
+export function parseScene(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'root is not an object' };
+  }
+  if (raw.v !== 1) {
+    return { ok: false, error: `unsupported version v=${String(raw.v)}` };
+  }
+  if (!isFin(raw.size) || raw.size <= 0 || raw.size > 200000) {
+    return { ok: false, error: `invalid size=${String(raw.size)}` };
+  }
+  if (raw.year !== undefined && raw.year !== null && !isFin(raw.year)) {
+    return { ok: false, error: 'invalid year' };
+  }
+
+  const scene = {
+    v: 1,
+    sizeM: raw.size * CM,
+    src: typeof raw.src === 'string' ? raw.src : 'none',
+    year: raw.year ?? null,
+    hasBuildings: false,
+    hasPower: false,
+    hasBarriers: false,
+    hasTrees: false,
+    hasPoles: false,
+    b: [],
+    power: { towers: [], cables: [] },
+    bar: [],
+    trees: [],
+    poles: [],
+  };
+
+  // Buildings
+  if (raw.b !== undefined) {
+    if (!Array.isArray(raw.b)) return { ok: false, error: 'b is not an array' };
+    scene.hasBuildings = true;
+    for (let bi = 0; bi < raw.b.length; bi++) {
+      const rb = raw.b[bi];
+      if (!rb || typeof rb !== 'object') return { ok: false, error: `b[${bi}] not object` };
+      if (!isFin(rb.base) || !isFin(rb.eave) || !isFin(rb.ridge)) {
+        return { ok: false, error: `b[${bi}] invalid base/eave/ridge` };
+      }
+      if (rb.err !== undefined && rb.err !== null && !isFin(rb.err)) {
+        return { ok: false, error: `b[${bi}] invalid err` };
+      }
+      if (!checkNumArray(rb.v, 3, 0)) return { ok: false, error: `b[${bi}].v invalid` };
+      if (!Array.isArray(rb.f) || rb.f.length % 3 !== 0) return { ok: false, error: `b[${bi}].f invalid` };
+      const vCount = rb.v.length / 3;
+      for (let fi = 0; fi < rb.f.length; fi++) {
+        const idx = rb.f[fi];
+        if (!Number.isInteger(idx) || idx < 0 || idx >= vCount) {
+          return { ok: false, error: `b[${bi}].f[${fi}] index out of range (${idx}/${vCount})` };
+        }
+      }
+      if (!Array.isArray(rb.w)) return { ok: false, error: `b[${bi}].w not array` };
+      const rings = [];
+      for (let ri = 0; ri < rb.w.length; ri++) {
+        const ring = rb.w[ri];
+        if (!checkNumArray(ring, 3, 0)) return { ok: false, error: `b[${bi}].w[${ri}] invalid` };
+        if (ring.length > 0 && ring.length < 9) return { ok: false, error: `b[${bi}].w[${ri}] fewer than 3 points` };
+        if (ring.length >= 9) {
+          const out = new Float32Array(ring.length);
+          for (let q = 0; q < ring.length; q++) out[q] = ring[q] * CM;
+          rings.push(out);
+        }
+      }
+      const verts = new Float32Array(rb.v.length);
+      for (let q = 0; q < rb.v.length; q++) verts[q] = rb.v[q] * CM;
+      const faces = new Uint32Array(rb.f.length);
+      for (let q = 0; q < rb.f.length; q++) faces[q] = rb.f[q];
+      scene.b.push({
+        id: bi,
+        t: typeof rb.t === 'string' ? rb.t : 'flat',
+        k: typeof rb.k === 'string' ? rb.k : '',
+        m: typeof rb.m === 'string' ? rb.m : 'brick',
+        base: rb.base * CM,
+        eave: rb.eave * CM,
+        ridge: rb.ridge * CM,
+        err: rb.err != null ? rb.err * CM : null,
+        est: Boolean(rb.est),
+        v: verts,
+        f: faces,
+        w: rings,
+      });
+    }
+  }
+
+  // Power
+  if (raw.power !== undefined) {
+    if (!raw.power || typeof raw.power !== 'object' || Array.isArray(raw.power)) {
+      return { ok: false, error: 'power is not an object' };
+    }
+    const rt = raw.power.towers ?? [];
+    const rc = raw.power.cables ?? [];
+    if (!Array.isArray(rt) || !Array.isArray(rc)) {
+      return { ok: false, error: 'power.towers/cables must be arrays' };
+    }
+    for (let i = 0; i < rt.length; i++) {
+      const t = rt[i];
+      if (!t || typeof t !== 'object') return { ok: false, error: `power.towers[${i}] not object` };
+      if (!isFin(t.x) || !isFin(t.z) || !isFin(t.y) || !isFin(t.h) || !isFin(t.a) || t.h <= 0) {
+        return { ok: false, error: `power.towers[${i}] invalid numbers` };
+      }
+      scene.power.towers.push({
+        k: t.k === 'pole' ? 'pole' : 'tower',
+        x: t.x * CM,
+        z: t.z * CM,
+        y: t.y * CM,
+        h: t.h * CM,
+        a: t.a,
+      });
+    }
+    for (let i = 0; i < rc.length; i++) {
+      const c = rc[i];
+      if (!c || typeof c !== 'object' || !checkNumArray(c.p, 3, 6)) {
+        return { ok: false, error: `power.cables[${i}] invalid` };
+      }
+      const p = new Float32Array(c.p.length);
+      for (let q = 0; q < c.p.length; q++) p[q] = c.p[q] * CM;
+      scene.power.cables.push({
+        k: c.k === 'minor_line' ? 'minor_line' : 'line',
+        p,
+        est: Boolean(c.est),
+      });
+    }
+    scene.hasPower = scene.power.towers.length > 0 || scene.power.cables.length > 0;
+  }
+
+  // Barriers
+  if (raw.bar !== undefined) {
+    if (!Array.isArray(raw.bar)) return { ok: false, error: 'bar is not an array' };
+    scene.hasBarriers = true;
+    for (let i = 0; i < raw.bar.length; i++) {
+      const br = raw.bar[i];
+      if (!br || typeof br !== 'object' || !isFin(br.h) || br.h <= 0 || !checkNumArray(br.p, 2, 4)) {
+        return { ok: false, error: `bar[${i}] invalid` };
+      }
+      const p = new Float32Array(br.p.length);
+      for (let q = 0; q < br.p.length; q++) p[q] = br.p[q] * CM;
+      const k = br.k === 'fence' || br.k === 'hedge' ? br.k : 'wall';
+      scene.bar.push({ k, h: br.h * CM, p });
+    }
+  }
+
+  // Trees
+  if (raw.trees !== undefined) {
+    if (!checkNumArray(raw.trees, 5, 0)) return { ok: false, error: 'trees must be flat 5-tuples' };
+    scene.hasTrees = true;
+    for (let i = 0; i < raw.trees.length; i += 5) {
+      const h = raw.trees[i + 2] * CM;
+      const r = raw.trees[i + 3] * CM;
+      const c = raw.trees[i + 4] * CM;
+      if (!(h > 0) || !(r > 0) || c < 0) {
+        return { ok: false, error: `trees[${i / 5}] invalid h/r/c` };
+      }
+      scene.trees.push({
+        x: raw.trees[i] * CM,
+        z: raw.trees[i + 1] * CM,
+        h,
+        r,
+        c: Math.min(c, Math.max(0, h - 0.3)),
+      });
+    }
+  }
+
+  // Poles
+  if (raw.poles !== undefined) {
+    if (!Array.isArray(raw.poles)) return { ok: false, error: 'poles is not an array' };
+    scene.hasPoles = true;
+    for (let i = 0; i < raw.poles.length; i++) {
+      const pl = raw.poles[i];
+      if (!pl || typeof pl !== 'object' || !isFin(pl.x) || !isFin(pl.z) || !isFin(pl.h) || pl.h <= 0) {
+        return { ok: false, error: `poles[${i}] invalid` };
+      }
+      scene.poles.push({
+        k: typeof pl.k === 'string' ? pl.k : 'lamp',
+        x: pl.x * CM,
+        z: pl.z * CM,
+        h: pl.h * CM,
+      });
+    }
+  }
+
+  return { ok: true, scene };
+}
+
+// ---------- colours (sRGB -> linear)
+
+function shiftSrgb(rgb, dl, dr = 0, db = 0) {
+  return [
+    Math.max(0, Math.min(1, rgb[0] + dl + dr)),
+    Math.max(0, Math.min(1, rgb[1] + dl)),
+    Math.max(0, Math.min(1, rgb[2] + dl + db)),
+  ];
+}
+
+function lerpRgb(a, b, t) {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+const EST_PALE = hexToSrgb(0xe2dfd8);
+
+const SLATE_TONES = [0x4a525e, 0x565e6b, 0x454c57, 0x5e6570, 0x4d545c].map(hexToSrgb);
+const TILE_TONES = [0x8b503b, 0x995a42, 0x7d4939, 0x8f5944, 0x72463a].map(hexToSrgb);
+const FLAT_TONES = [0x6e7378, 0x797d82, 0x676b70, 0x808488].map(hexToSrgb);
+const METAL_ROOF_TONES = [0xa8b1b8, 0xb5bec5, 0x9ea8b0, 0xbbc3c9].map(hexToSrgb);
+const RUIN_ROOF_TONES = [0x767164, 0x827b6d, 0x6b675c].map(hexToSrgb);
+
+const WALL_PALETTE = {
+  brick: [0x9e624b, 0xaa6c52, 0x8f5844, 0xb0755b].map(hexToSrgb),
+  stone: [0xb9ac95, 0xc4b79f, 0xab9e87, 0xbfb39d].map(hexToSrgb),
+  render: [0xddd6c9, 0xe6e0d4, 0xd4ccbe, 0xe2dbd0].map(hexToSrgb),
+  concrete: [0xadaaa2, 0xb8b5ad, 0x9f9d96].map(hexToSrgb),
+  metal: [0xb2bac1, 0xc0c8ce, 0xa5aeb6].map(hexToSrgb),
+  glass: [0x587185, 0x627c90, 0x4e6679].map(hexToSrgb),
+  ruin: [0x7d7568, 0x8b8173, 0x70695e].map(hexToSrgb),
+};
+
+export function buildingCentroid(b) {
+  if (b.w.length && b.w[0].length >= 9) {
+    const r = b.w[0];
+    let sx = 0, sz = 0;
+    const m = r.length / 3;
+    for (let i = 0; i < r.length; i += 3) { sx += r[i]; sz += r[i + 1]; }
+    return [sx / m, sz / m];
+  }
+  if (b.v.length >= 3) {
+    let sx = 0, sz = 0;
+    const m = b.v.length / 3;
+    for (let i = 0; i < b.v.length; i += 3) { sx += b.v[i]; sz += b.v[i + 2]; }
+    return [sx / m, sz / m];
+  }
+  return [0, 0];
+}
+
+export function roofColorSrgb(b, h0, h1) {
+  let c;
+  if (b.m === 'ruin') {
+    c = RUIN_ROOF_TONES[Math.floor(h0 * RUIN_ROOF_TONES.length)];
+  } else if (b.m === 'metal') {
+    c = METAL_ROOF_TONES[Math.floor(h0 * METAL_ROOF_TONES.length)];
+  } else if (b.t === 'flat') {
+    c = FLAT_TONES[Math.floor(h0 * FLAT_TONES.length)];
+  } else if (b.m === 'glass') {
+    c = hexToSrgb(0x7c97aa);
+  } else if (b.m === 'concrete') {
+    c = hexToSrgb(0x8a8780);
+  } else {
+    // Stable UK mix: stone prefers slate, brick/render splits slate & clay tiles
+    const tileProb = b.m === 'stone' ? 0.15 : 0.45;
+    const list = h1 < tileProb ? TILE_TONES : SLATE_TONES;
+    c = list[Math.floor(h0 * list.length)];
+  }
+  c = shiftSrgb(c, (h1 - 0.5) * 0.05);
+  if (b.est) c = lerpRgb(c, EST_PALE, 0.24);
+  return c;
+}
+
+export function wallColorSrgb(b, h0, h1) {
+  const list = WALL_PALETTE[b.m] || WALL_PALETTE.brick;
+  let c = list[Math.floor(h0 * list.length)];
+  c = shiftSrgb(c, (h1 - 0.5) * 0.05);
+  if (b.est) c = lerpRgb(c, EST_PALE, 0.24);
+  return c;
+}
+
+// ---------- footprint mask (drop grid class 5 and clutter/bushes within 2 m of buildings or barriers)
+
+function pointSegDistSq2D(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const l2 = dx * dx + dz * dz;
+  if (l2 <= 1e-10) return (px - ax) ** 2 + (pz - az) ** 2;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2));
+  const qx = ax + t * dx, qz = az + t * dz;
+  return (px - qx) ** 2 + (pz - qz) ** 2;
+}
+
+// Even-odd point-in-polygon across outer ring + courtyard holes (ring layout: [x, z, y, ...]).
+export function pointInWallRings(px, pz, rings) {
+  let inside = false;
+  for (let ri = 0; ri < rings.length; ri++) {
+    const r = rings[ri];
+    const m = r.length / 3;
+    for (let i = 0, j = m - 1; i < m; j = i++) {
+      const xi = r[i * 3], zi = r[i * 3 + 1];
+      const xj = r[j * 3], zj = r[j * 3 + 1];
+      if ((zi > pz) !== (zj > pz) && px < ((xj - xi) * (pz - zi)) / (zj - zi) + xi) {
+        inside = !inside;
+      }
+    }
+  }
+  return inside;
+}
+
+export function buildFootprintMask(scene, n, res, half, marginM = 2.0) {
+  const mask = new Uint8Array(n * n);
+  const m2 = marginM * marginM;
+
+  const markSeg = (ax, az, bx, bz) => {
+    const minX = Math.min(ax, bx) - marginM, maxX = Math.max(ax, bx) + marginM;
+    const minZ = Math.min(az, bz) - marginM, maxZ = Math.max(az, bz) + marginM;
+    const j0 = Math.max(0, Math.floor((minX + half) / res));
+    const j1 = Math.min(n - 1, Math.floor((maxX + half) / res));
+    const i0 = Math.max(0, Math.floor((minZ + half) / res));
+    const i1 = Math.min(n - 1, Math.floor((maxZ + half) / res));
+    for (let i = i0; i <= i1; i++) {
+      const cz = (i + 0.5) * res - half;
+      for (let j = j0; j <= j1; j++) {
+        const k = i * n + j;
+        if (mask[k]) continue;
+        const cx = (j + 0.5) * res - half;
+        if (pointSegDistSq2D(cx, cz, ax, az, bx, bz) <= m2) mask[k] = 1;
+      }
+    }
+  };
+
+  if (scene?.b?.length) {
+    for (const b of scene.b) {
+      if (b.w.length) {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (const r of b.w) {
+          const m = r.length / 3;
+          for (let q = 0; q < m; q++) {
+            const x0 = r[q * 3], z0 = r[q * 3 + 1];
+            const nq = (q + 1) % m;
+            const x1 = r[nq * 3], z1 = r[nq * 3 + 1];
+            if (x0 < minX) minX = x0;
+            if (x0 > maxX) maxX = x0;
+            if (z0 < minZ) minZ = z0;
+            if (z0 > maxZ) maxZ = z0;
+            markSeg(x0, z0, x1, z1);
+          }
+        }
+        const j0 = Math.max(0, Math.floor((minX + half) / res));
+        const j1 = Math.min(n - 1, Math.floor((maxX + half) / res));
+        const i0 = Math.max(0, Math.floor((minZ + half) / res));
+        const i1 = Math.min(n - 1, Math.floor((maxZ + half) / res));
+        for (let i = i0; i <= i1; i++) {
+          const cz = (i + 0.5) * res - half;
+          for (let j = j0; j <= j1; j++) {
+            const k = i * n + j;
+            if (mask[k]) continue;
+            const cx = (j + 0.5) * res - half;
+            if (pointInWallRings(cx, cz, b.w)) mask[k] = 1;
+          }
+        }
+      } else if (b.v.length >= 9 && b.f.length >= 3) {
+        for (let fi = 0; fi < b.f.length; fi += 3) {
+          const i0 = b.f[fi] * 3, i1 = b.f[fi + 1] * 3, i2 = b.f[fi + 2] * 3;
+          markSeg(b.v[i0], b.v[i0 + 2], b.v[i1], b.v[i1 + 2]);
+          markSeg(b.v[i1], b.v[i1 + 2], b.v[i2], b.v[i2 + 2]);
+          markSeg(b.v[i2], b.v[i2 + 2], b.v[i0], b.v[i0 + 2]);
+        }
+      }
+    }
+  }
+
+  if (scene?.bar?.length) {
+    for (const br of scene.bar) {
+      const p = br.p;
+      for (let q = 0; q + 3 < p.length; q += 2) {
+        markSeg(p[q], p[q + 1], p[q + 2], p[q + 3]);
+      }
+    }
+  }
+  return mask;
+}
+
+// ---------- roof geometry arrays (merged, non-indexed for crisp roof facets)
+
+export function buildRoofArrays(buildings, { n, res, half }) {
+  let totalTris = 0;
+  for (const b of buildings) totalTris += b.f.length / 3;
+  const maxVerts = totalTris * 3;
+
+  const pos = new Float32Array(maxVerts * 3);
+  const norm = new Float32Array(maxVerts * 3);
+  const col = new Float32Array(maxVerts * 3);
+  const uv = new Float32Array(maxVerts * 2);
+  const bldId = new Float32Array(maxVerts);
+  const roofKind = new Float32Array(maxVerts);
+  const ribCoord = new Float32Array(maxVerts);
+  const bBoxes = new Array(buildings.length);
+  const triRanges = new Int32Array(buildings.length * 2);
+
+  let vc = 0;
+  for (let bi = 0; bi < buildings.length; bi++) {
+    const b = buildings[bi];
+    const [cx, cz] = buildingCentroid(b);
+    const h0 = hash2(cx, cz);
+    const h1 = hash2(cz + 17.3, cx - 9.1);
+    const lin = srgbTripletToLinear(roofColorSrgb(b, h0, h1));
+    const kind = b.m === 'metal' ? ROOF_KIND.METAL : b.m === 'ruin' ? ROOF_KIND.RUIN : ROOF_KIND.NORMAL;
+
+    // Pick a stable horizontal axis perpendicular to roof slope (or longest edge) for metal ribs
+    let ribDx = 1, ribDz = 0;
+    if (kind === ROOF_KIND.METAL && b.w.length && b.w[0].length >= 6) {
+      const r = b.w[0];
+      const m = r.length / 3;
+      let bestL = 0;
+      for (let q = 0; q < m; q++) {
+        const nq = (q + 1) % m;
+        const dx = r[nq * 3] - r[q * 3], dz = r[nq * 3 + 1] - r[q * 3 + 1];
+        const l = Math.hypot(dx, dz);
+        if (l > bestL) { bestL = l; ribDx = dx / l; ribDz = dz / l; }
+      }
+    }
+
+    const startTri = vc / 3;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+
+    const v = b.v, f = b.f;
+    for (let fi = 0; fi < f.length; fi += 3) {
+      const ia = f[fi] * 3, ib = f[fi + 1] * 3, ic = f[fi + 2] * 3;
+      const ax = v[ia], ay = v[ia + 1], az = v[ia + 2];
+      const bx = v[ib], by = v[ib + 1], bz = v[ib + 2];
+      const cxp = v[ic], cyp = v[ic + 1], czp = v[ic + 2];
+
+      const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+      const e2x = cxp - ax, e2y = cyp - ay, e2z = czp - az;
+      let nx = e1y * e2z - e1z * e2y;
+      let ny = e1z * e2x - e1x * e2z;
+      let nz = e1x * e2y - e1y * e2x;
+      const nl = Math.hypot(nx, ny, nz);
+      if (nl < 1e-7) continue;
+      nx /= nl; ny /= nl; nz /= nl;
+
+      const pts = [[ax, ay, az], [bx, by, bz], [cxp, cyp, czp]];
+      for (let p = 0; p < 3; p++) {
+        const [px, py, pz] = pts[p];
+        if (px < minX) minX = px;
+        if (py < minY) minY = py;
+        if (pz < minZ) minZ = pz;
+        if (px > maxX) maxX = px;
+        if (py > maxY) maxY = py;
+        if (pz > maxZ) maxZ = pz;
+
+        pos[vc * 3] = px; pos[vc * 3 + 1] = py; pos[vc * 3 + 2] = pz;
+        norm[vc * 3] = nx; norm[vc * 3 + 1] = ny; norm[vc * 3 + 2] = nz;
+        col[vc * 3] = lin[0]; col[vc * 3 + 1] = lin[1]; col[vc * 3 + 2] = lin[2];
+        const [uu, vv] = worldToTerrainUv(px, pz, n, res, half);
+        uv[vc * 2] = uu; uv[vc * 2 + 1] = vv;
+        bldId[vc] = bi;
+        roofKind[vc] = kind;
+        ribCoord[vc] = px * ribDx + pz * ribDz;
+        vc++;
+      }
+    }
+    triRanges[bi * 2] = startTri;
+    triRanges[bi * 2 + 1] = vc / 3;
+    bBoxes[bi] = minX <= maxX ? [minX, minY, minZ, maxX, maxY, maxZ] : null;
+  }
+
+  return {
+    vertexCount: vc,
+    position: pos.subarray(0, vc * 3),
+    normal: norm.subarray(0, vc * 3),
+    color: col.subarray(0, vc * 3),
+    uv: uv.subarray(0, vc * 2),
+    aBldId: bldId.subarray(0, vc),
+    aRoofKind: roofKind.subarray(0, vc),
+    aRibCoord: ribCoord.subarray(0, vc),
+    bBoxes,
+    triRanges,
+  };
+}
+
+// ---------- wall geometry arrays (merged, colinear facade spans, drop below slope, flat parapet)
+
+// Safe miter-inset of a wall ring (x, z, y tuples) for flat-roof parapets.
+// Outward normal of edge (dx, dz) is (-dz, dx)/L, so inward normal is (dz, -dx)/L.
+// Returns inset [x, z, ...] or null if ring is too small or inset would flip any edge.
+function computeParapetInset(ring, widthM = 0.28) {
+  const m = ring.length / 3;
+  if (m < 3) return null;
+  const ex = new Float64Array(m), ez = new Float64Array(m), elen = new Float64Array(m);
+  for (let i = 0; i < m; i++) {
+    const j = (i + 1) % m;
+    const dx = ring[j * 3] - ring[i * 3];
+    const dz = ring[j * 3 + 1] - ring[i * 3 + 1];
+    const l = Math.hypot(dx, dz);
+    if (l < 0.75) return null;
+    ex[i] = dx / l; ez[i] = dz / l; elen[i] = l;
+  }
+  const out = new Float64Array(m * 2);
+  for (let i = 0; i < m; i++) {
+    const prev = (i + m - 1) % m;
+    // inward normals
+    const n1x = ez[prev], n1z = -ex[prev];
+    const n2x = ez[i], n2z = -ex[i];
+    const bx = n1x + n2x, bz = n1z + n2z;
+    const bl = Math.hypot(bx, bz);
+    let ox, oz;
+    if (bl < 1e-4) {
+      ox = n2x * widthM; oz = n2z * widthM;
+    } else {
+      const ux = bx / bl, uz = bz / bl;
+      const cosHalf = ux * n2x + uz * n2z;
+      const scale = Math.min(1.6, widthM / Math.max(0.35, cosHalf));
+      ox = ux * scale; oz = uz * scale;
+    }
+    out[i * 2] = ring[i * 3] + ox;
+    out[i * 2 + 1] = ring[i * 3 + 1] + oz;
+  }
+  // Reject if any inset edge reversed or shrank below 0.2 m
+  for (let i = 0; i < m; i++) {
+    const j = (i + 1) % m;
+    const dx = out[j * 2] - out[i * 2];
+    const dz = out[j * 2 + 1] - out[i * 2 + 1];
+    if (dx * ex[i] + dz * ez[i] < 0.2) return null;
+  }
+  return out;
+}
+
+// Group consecutive colinear horizontal edges in a closed wall ring into continuous facade spans
+// so a gable end split at its ridge point keeps its full wallWidth and continuous horizontal u.
+export function buildRingFacadeSpans(ring) {
+  const m = ring.length / 3;
+  const edges = [];
+  for (let i = 0; i < m; i++) {
+    const j = (i + 1) % m;
+    const x0 = ring[i * 3], z0 = ring[i * 3 + 1], y0 = ring[i * 3 + 2];
+    const x1 = ring[j * 3], z1 = ring[j * 3 + 1], y1 = ring[j * 3 + 2];
+    const dx = x1 - x0, dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.05) continue;
+    edges.push({ i, j, x0, z0, y0, x1, z1, y1, dx: dx / len, dz: dz / len, len, u0: 0, spanWidth: len });
+  }
+  if (!edges.length) return edges;
+
+  // Assign group IDs to consecutive edges with nearly identical horizontal direction
+  const E = edges.length;
+  const colinear = (a, b) => a.dx * b.dx + a.dz * b.dz > 0.995;
+
+  // Find a non-colinear boundary to start from (so wrap-around at index 0 stays in one span)
+  let start = 0;
+  for (let k = 0; k < E; k++) {
+    if (!colinear(edges[(k + E - 1) % E], edges[k])) { start = k; break; }
+  }
+
+  let k = 0;
+  while (k < E) {
+    let end = k + 1;
+    while (end < E && colinear(edges[(start + end - 1) % E], edges[(start + end) % E])) end++;
+    let total = 0;
+    for (let q = k; q < end; q++) total += edges[(start + q) % E].len;
+    let acc = 0;
+    for (let q = k; q < end; q++) {
+      const e = edges[(start + q) % E];
+      e.u0 = acc;
+      e.spanWidth = total;
+      acc += e.len;
+    }
+    k = end;
+  }
+  return edges;
+}
+
+export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
+  const pos = [];
+  const norm = [];
+  const col = [];
+  const wallUV = [];    // (u, wallWidth, y - base, eave - base)
+  const wallStyle = []; // (winMode, spacing, seed, bldId)
+  const bldId = [];
+  const bBoxes = new Array(buildings.length);
+  const triRanges = new Int32Array(buildings.length * 2);
+  const wallMeta = [];
+
+  const pushVert = (px, py, pz, nx, ny, nz, lr, lg, lb, u, wW, hBase, eaveH, wMode, spacing, seed, bi) => {
+    pos.push(px, py, pz);
+    norm.push(nx, ny, nz);
+    col.push(lr, lg, lb);
+    wallUV.push(u, wW, hBase, eaveH);
+    wallStyle.push(wMode, spacing, seed, bi);
+    bldId.push(bi);
+  };
+
+  const pushQuad = (b0, b1, t1, t0, nx, ny, nz, lr, lg, lb, u0, u1, wW, base, eaveH, wMode, spacing, seed, bi) => {
+    // CCW from outside: (b0, b1, t1) and (b0, t1, t0)
+    pushVert(b0[0], b0[1], b0[2], nx, ny, nz, lr, lg, lb, u0, wW, b0[1] - base, eaveH, wMode, spacing, seed, bi);
+    pushVert(b1[0], b1[1], b1[2], nx, ny, nz, lr, lg, lb, u1, wW, b1[1] - base, eaveH, wMode, spacing, seed, bi);
+    pushVert(t1[0], t1[1], t1[2], nx, ny, nz, lr, lg, lb, u1, wW, t1[1] - base, eaveH, wMode, spacing, seed, bi);
+
+    pushVert(b0[0], b0[1], b0[2], nx, ny, nz, lr, lg, lb, u0, wW, b0[1] - base, eaveH, wMode, spacing, seed, bi);
+    pushVert(t1[0], t1[1], t1[2], nx, ny, nz, lr, lg, lb, u1, wW, t1[1] - base, eaveH, wMode, spacing, seed, bi);
+    pushVert(t0[0], t0[1], t0[2], nx, ny, nz, lr, lg, lb, u0, wW, t0[1] - base, eaveH, wMode, spacing, seed, bi);
+  };
+
+  const PARAPET_H = 0.32;
+  const PARAPET_W = 0.28;
+
+  for (let bi = 0; bi < buildings.length; bi++) {
+    const b = buildings[bi];
+    const startVert = pos.length / 3;
+    const startTri = startVert / 3;
+    const [cx, cz] = buildingCentroid(b);
+    const h0 = hash2(cx + 3.7, cz - 5.1);
+    const h1 = hash2(cz - 11.2, cx + 8.4);
+    const baseSrgb = wallColorSrgb(b, h0, h1);
+    const [lr, lg, lb] = srgbTripletToLinear(baseSrgb);
+    // Slightly darker coping colour for flat roof parapet top
+    const [cr, cg, cb] = srgbTripletToLinear(shiftSrgb(baseSrgb, -0.09));
+
+    const eaveH = Math.max(0, b.eave - b.base);
+    let wMode = WIN_MODE.NORMAL;
+    if (b.m === 'metal') wMode = WIN_MODE.METAL;
+    else if (b.m === 'glass') wMode = WIN_MODE.GLASS;
+    else if (b.m === 'ruin') wMode = WIN_MODE.RUIN;
+    else if (eaveH < 2.2) wMode = WIN_MODE.NONE;
+
+    const spacing = wMode === WIN_MODE.METAL ? 5.5 : wMode === WIN_MODE.GLASS ? 2.8 : 2.5 + h0 * 1.0;
+    const seed = Math.floor(h1 * 97) + 1;
+
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    const growBox = (x, y, z) => {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    };
+
+    for (let ri = 0; ri < b.w.length; ri++) {
+      const ring = b.w[ri];
+      const edges = buildRingFacadeSpans(ring);
+      if (!edges.length) continue;
+
+      const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && eaveH >= 2.2;
+      const inset = wantParapet ? computeParapetInset(ring, PARAPET_W) : null;
+      const topLift = inset ? PARAPET_H : 0;
+
+      for (const e of edges) {
+        const gLow = groundMinAt(e.x0, e.z0, e.x1, e.z1);
+        const yTop0 = e.y0 + topLift;
+        const yTop1 = e.y1 + topLift;
+        const yBot = Math.min(gLow - 0.5, yTop0 - 0.1, yTop1 - 0.1);
+
+        // Outward normal: right of travel (dx, dz) is (-dz, 0, dx)
+        const nx = -e.dz, nz = e.dx;
+        growBox(e.x0, yBot, e.z0); growBox(e.x0, yTop0, e.z0);
+        growBox(e.x1, yBot, e.z1); growBox(e.x1, yTop1, e.z1);
+
+        pushQuad(
+          [e.x0, yBot, e.z0],
+          [e.x1, yBot, e.z1],
+          [e.x1, yTop1, e.z1],
+          [e.x0, yTop0, e.z0],
+          nx, 0, nz,
+          lr, lg, lb,
+          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, wMode, spacing, seed, bi,
+        );
+
+        if (inset) {
+          const ix0 = inset[e.i * 2], iz0 = inset[e.i * 2 + 1];
+          const ix1 = inset[e.j * 2], iz1 = inset[e.j * 2 + 1];
+          // Coping top face (upward normal +Y): outer edge (t0 -> t1) to inner edge (it1 -> it0)
+          pushQuad(
+            [e.x0, yTop0, e.z0],
+            [e.x1, yTop1, e.z1],
+            [ix1, yTop1, iz1],
+            [ix0, yTop0, iz0],
+            0, 1, 0,
+            cr, cg, cb,
+            0, 0, 0, b.base, eaveH, WIN_MODE.NONE, spacing, seed, bi,
+          );
+          // Inner parapet face (inward normal -nx, -nz): from inner roof down to inner top
+          pushQuad(
+            [ix1, e.y1, iz1],
+            [ix0, e.y0, iz0],
+            [ix0, yTop0, iz0],
+            [ix1, yTop1, iz1],
+            -nx, 0, -nz,
+            cr, cg, cb,
+            0, 0, 0, b.base, eaveH, WIN_MODE.NONE, spacing, seed, bi,
+          );
+        }
+      }
+    }
+
+    const endVert = pos.length / 3;
+    triRanges[bi * 2] = startTri;
+    triRanges[bi * 2 + 1] = endVert / 3;
+    bBoxes[bi] = minX <= maxX ? [minX, minY, minZ, maxX, maxY, maxZ] : null;
+    if (endVert > startVert) {
+      const [u, v] = worldToTerrainUv(cx, cz, n, res, half);
+      wallMeta.push({
+        bldId: bi,
+        startVert,
+        endVert,
+        u,
+        v,
+        baseSrgb,
+      });
+    }
+  }
+
+  return {
+    vertexCount: pos.length / 3,
+    position: new Float32Array(pos),
+    normal: new Float32Array(norm),
+    color: new Float32Array(col),
+    aWallUV: new Float32Array(wallUV),
+    aWallStyle: new Float32Array(wallStyle),
+    aBldId: new Float32Array(bldId),
+    bBoxes,
+    triRanges,
+    wallMeta,
+  };
+}
+
+// ---------- tree capping (keep the tallest and the loneliest)
+
+export function selectTrees(trees, maxCount) {
+  if (!trees?.length || trees.length <= maxCount) return trees ? trees.slice() : [];
+  const N = trees.length;
+
+  // Spatial hash grid (cell 12 m) to measure nearest-neighbour distance in O(N)
+  const cell = 12;
+  const buckets = new Map();
+  const keyOf = (ix, iz) => ((ix + 32768) << 16) | ((iz + 32768) & 0xffff);
+  for (let i = 0; i < N; i++) {
+    const ix = Math.floor(trees[i].x / cell), iz = Math.floor(trees[i].z / cell);
+    const k = keyOf(ix, iz);
+    let b = buckets.get(k);
+    if (!b) buckets.set(k, (b = []));
+    b.push(i);
+  }
+
+  const nnDist = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const tx = trees[i].x, tz = trees[i].z;
+    const ix = Math.floor(tx / cell), iz = Math.floor(tz / cell);
+    let best2 = Infinity;
+    for (let rad = 1; rad <= 2 && best2 === Infinity; rad++) {
+      for (let dz = -rad; dz <= rad; dz++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          if (rad === 2 && Math.abs(dx) < 2 && Math.abs(dz) < 2) continue;
+          const list = buckets.get(keyOf(ix + dx, iz + dz));
+          if (!list) continue;
+          for (let q = 0; q < list.length; q++) {
+            const j = list[q];
+            if (j === i) continue;
+            const d2 = (trees[j].x - tx) ** 2 + (trees[j].z - tz) ** 2;
+            if (d2 < best2) best2 = d2;
+          }
+        }
+      }
+    }
+    nnDist[i] = best2 === Infinity ? 40 : Math.sqrt(best2);
+  }
+
+  const byLonely = Array.from({ length: N }, (_, i) => i)
+    .sort((a, b) => nnDist[b] - nnDist[a] || trees[b].h - trees[a].h);
+  const byTall = Array.from({ length: N }, (_, i) => i)
+    .sort((a, b) => trees[b].h - trees[a].h || nnDist[b] - nnDist[a]);
+
+  const kept = new Uint8Array(N);
+  const out = [];
+  const lonelyQuota = Math.floor(maxCount * 0.35);
+
+  for (let i = 0; i < N && out.length < lonelyQuota; i++) {
+    const idx = byLonely[i];
+    if (nnDist[idx] < 5.0 && out.length >= Math.floor(maxCount * 0.15)) break;
+    kept[idx] = 1;
+    out.push(trees[idx]);
+  }
+  for (let i = 0; i < N && out.length < maxCount; i++) {
+    const idx = byTall[i];
+    if (kept[idx]) continue;
+    kept[idx] = 1;
+    out.push(trees[idx]);
+  }
+  return out;
+}
+
+// ---------- barriers (walls = stone, fences = posts+rails, hedges = lumpy green strip; ~2 m ground sampling)
+
+export function samplePolyline2D(p, stepM = 2.0) {
+  const pts = [];
+  for (let q = 0; q + 3 < p.length; q += 2) {
+    const ax = p[q], az = p[q + 1], bx = p[q + 2], bz = p[q + 3];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 0.05) continue;
+    const segs = Math.max(1, Math.ceil(len / stepM));
+    for (let s = 0; s < segs; s++) {
+      if (pts.length && s === 0) continue;
+      const t = s / segs;
+      pts.push([ax + (bx - ax) * t, az + (bz - az) * t]);
+    }
+    pts.push([bx, bz]);
+  }
+  return pts;
+}
+
+function pushTri(pos, norm, col, a, b, c, lin) {
+  const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
+  const e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
+  let nx = e1y * e2z - e1z * e2y;
+  let ny = e1z * e2x - e1x * e2z;
+  let nz = e1x * e2y - e1y * e2x;
+  const nl = Math.hypot(nx, ny, nz);
+  if (nl < 1e-7) return;
+  nx /= nl; ny /= nl; nz /= nl;
+  pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+  col.push(lin[0], lin[1], lin[2], lin[0], lin[1], lin[2], lin[0], lin[1], lin[2]);
+}
+
+function pushBoxPrism(pos, norm, col, a, b, c, d, lin) {
+  pushTri(pos, norm, col, a, b, c, lin);
+  pushTri(pos, norm, col, a, c, d, lin);
+}
+
+// Compute unit right-hand normals at each vertex of a sampled polyline.
+function polylineNormals(pts) {
+  const M = pts.length;
+  const nx = new Float64Array(M), nz = new Float64Array(M);
+  for (let i = 0; i < M; i++) {
+    let sx = 0, sz = 0;
+    if (i > 0) {
+      const dx = pts[i][0] - pts[i - 1][0], dz = pts[i][1] - pts[i - 1][1];
+      const l = Math.hypot(dx, dz) || 1;
+      sx += -dz / l; sz += dx / l;
+    }
+    if (i + 1 < M) {
+      const dx = pts[i + 1][0] - pts[i][0], dz = pts[i + 1][1] - pts[i][1];
+      const l = Math.hypot(dx, dz) || 1;
+      sx += -dz / l; sz += dx / l;
+    }
+    const l = Math.hypot(sx, sz) || 1;
+    nx[i] = sx / l; nz[i] = sz / l;
+  }
+  return { nx, nz };
+}
+
+function addPostBox(pos, norm, col, cx, yBot, yTop, cz, halfW, lin) {
+  const x0 = cx - halfW, x1 = cx + halfW, z0 = cz - halfW, z1 = cz + halfW;
+  const p00 = [x0, yBot, z0], p10 = [x1, yBot, z0], p11 = [x1, yBot, z1], p01 = [x0, yBot, z1];
+  const t00 = [x0, yTop, z0], t10 = [x1, yTop, z0], t11 = [x1, yTop, z1], t01 = [x0, yTop, z1];
+  pushBoxPrism(pos, norm, col, p01, p11, t11, t01, lin);
+  pushBoxPrism(pos, norm, col, p10, p00, t00, t10, lin);
+  pushBoxPrism(pos, norm, col, p11, p10, t10, t11, lin);
+  pushBoxPrism(pos, norm, col, p00, p01, t01, t00, lin);
+  pushBoxPrism(pos, norm, col, t01, t11, t10, t00, lin);
+}
+
+export function buildBarrierArrays(barriers, groundAt) {
+  const stone = { pos: [], norm: [], col: [] };
+  const fence = { pos: [], norm: [], col: [] };
+  const hedge = { pos: [], norm: [], col: [] };
+
+  const STONE_BASE = hexToSrgb(0x9b9487);
+  const FENCE_WOOD = hexToSrgb(0x7c6a55);
+  const FENCE_METAL = hexToSrgb(0x6c757d);
+  const HEDGE_BASE = hexToSrgb(0x3f6f32);
+
+  for (let bi = 0; bi < (barriers?.length || 0); bi++) {
+    const br = barriers[bi];
+    const pts = samplePolyline2D(br.p, 2.0);
+    if (pts.length < 2) continue;
+    const M = pts.length;
+    const gs = new Float64Array(M);
+    for (let i = 0; i < M; i++) gs[i] = groundAt(pts[i][0], pts[i][1]);
+    const { nx, nz } = polylineNormals(pts);
+    const h = Math.max(0.4, br.h);
+
+    if (br.k === 'wall') {
+      const hw = 0.2;
+      const hVar = hash2(pts[0][0], pts[0][1]);
+      for (let i = 0; i < M - 1; i++) {
+        const shade = (hash2(pts[i][0] * 0.7, pts[i][1] * 0.7) - 0.5) * 0.06 + (hVar - 0.5) * 0.04;
+        const lin = srgbTripletToLinear(shiftSrgb(STONE_BASE, shade));
+        const x0 = pts[i][0], z0 = pts[i][1], g0 = gs[i];
+        const x1 = pts[i + 1][0], z1 = pts[i + 1][1], g1 = gs[i + 1];
+        const r0x = nx[i] * hw, r0z = nz[i] * hw, r1x = nx[i + 1] * hw, r1z = nz[i + 1] * hw;
+
+        const br0 = [x0 + r0x, g0 - 0.35, z0 + r0z];
+        const br1 = [x1 + r1x, g1 - 0.35, z1 + r1z];
+        const tr1 = [x1 + r1x, g1 + h, z1 + r1z];
+        const tr0 = [x0 + r0x, g0 + h, z0 + r0z];
+        const bl0 = [x0 - r0x, g0 - 0.35, z0 - r0z];
+        const bl1 = [x1 - r1x, g1 - 0.35, z1 - r1z];
+        const tl1 = [x1 - r1x, g1 + h, z1 - r1z];
+        const tl0 = [x0 - r0x, g0 + h, z0 - r0z];
+
+        // Right face, left face, top face
+        pushBoxPrism(stone.pos, stone.norm, stone.col, br0, br1, tr1, tr0, lin);
+        pushBoxPrism(stone.pos, stone.norm, stone.col, bl1, bl0, tl0, tl1, lin);
+        pushBoxPrism(stone.pos, stone.norm, stone.col, tr0, tr1, tl1, tl0, lin);
+        if (i === 0) pushBoxPrism(stone.pos, stone.norm, stone.col, bl0, br0, tr0, tl0, lin);
+        if (i === M - 2) pushBoxPrism(stone.pos, stone.norm, stone.col, br1, bl1, tl1, tr1, lin);
+      }
+    } else if (br.k === 'fence') {
+      const base = h >= 1.8 ? FENCE_METAL : FENCE_WOOD;
+      const linPost = srgbTripletToLinear(shiftSrgb(base, -0.04));
+      const linRail = srgbTripletToLinear(shiftSrgb(base, 0.03));
+      for (let i = 0; i < M; i++) {
+        addPostBox(fence.pos, fence.norm, fence.col, pts[i][0], gs[i] - 0.3, gs[i] + h, pts[i][1], 0.055, linPost);
+      }
+      const railFracs = h >= 1.5 ? [0.28, 0.6, 0.9] : [0.45, 0.88];
+      const rh = 0.045, rw = 0.035;
+      for (let i = 0; i < M - 1; i++) {
+        const x0 = pts[i][0], z0 = pts[i][1], g0 = gs[i];
+        const x1 = pts[i + 1][0], z1 = pts[i + 1][1], g1 = gs[i + 1];
+        const rx = nx[i] * rw, rz = nz[i] * rw;
+        for (const f of railFracs) {
+          const y0 = g0 + h * f, y1 = g1 + h * f;
+          const br0 = [x0 + rx, y0 - rh, z0 + rz], br1 = [x1 + rx, y1 - rh, z1 + rz];
+          const tr1 = [x1 + rx, y1 + rh, z1 + rz], tr0 = [x0 + rx, y0 + rh, z0 + rz];
+          const bl0 = [x0 - rx, y0 - rh, z0 - rz], bl1 = [x1 - rx, y1 - rh, z1 - rz];
+          const tl1 = [x1 - rx, y1 + rh, z1 - rz], tl0 = [x0 - rx, y0 + rh, z0 - rz];
+          pushBoxPrism(fence.pos, fence.norm, fence.col, br0, br1, tr1, tr0, linRail);
+          pushBoxPrism(fence.pos, fence.norm, fence.col, bl1, bl0, tl0, tl1, linRail);
+          pushBoxPrism(fence.pos, fence.norm, fence.col, tr0, tr1, tl1, tl0, linRail);
+        }
+      }
+    } else {
+      // Hedge: lumpy organic flat-shaded 5-point profile strip following ground every ~2 m
+      const hw = Math.max(0.4, Math.min(0.85, h * 0.35));
+      const lump = (px, py, pz) => 1 + 0.14 * Math.sin(px * 1.9 + pz * 1.5) * Math.cos(py * 2.3 + px * 0.8);
+      const prof = new Array(M);
+      for (let i = 0; i < M; i++) {
+        const x = pts[i][0], z = pts[i][1], g = gs[i];
+        const rx = nx[i] * hw, rz = nz[i] * hw;
+        const lpR = lump(x + rx, g + h * 0.7, z + rz);
+        const lpT = lump(x, g + h, z);
+        const lpL = lump(x - rx, g + h * 0.7, z - rz);
+        prof[i] = [
+          [x + rx * 0.9, g - 0.3, z + rz * 0.9],                                   // 0: bottom-right
+          [x + rx * lpR, g + h * 0.74 * (0.92 + 0.08 * lpR), z + rz * lpR],       // 1: shoulder-right
+          [x + rx * 0.12 * (lpT - 1), g + h * lpT, z + rz * 0.12 * (lpT - 1)],    // 2: crown ridge
+          [x - rx * lpL, g + h * 0.74 * (0.92 + 0.08 * lpL), z - rz * lpL],       // 3: shoulder-left
+          [x - rx * 0.9, g - 0.3, z - rz * 0.9],                                   // 4: bottom-left
+        ];
+      }
+      for (let i = 0; i < M - 1; i++) {
+        const shade = (hash2(pts[i][0], pts[i][1]) - 0.5) * 0.08;
+        const lin = srgbTripletToLinear(shiftSrgb(HEDGE_BASE, shade, 0, -0.01));
+        const a = prof[i], b = prof[i + 1];
+        for (let s = 0; s < 4; s++) {
+          pushBoxPrism(hedge.pos, hedge.norm, hedge.col, a[s], b[s], b[s + 1], a[s + 1], lin);
+        }
+        if (i === 0) {
+          pushTri(hedge.pos, hedge.norm, hedge.col, a[4], a[0], a[2], lin);
+          pushTri(hedge.pos, hedge.norm, hedge.col, a[0], a[1], a[2], lin);
+          pushTri(hedge.pos, hedge.norm, hedge.col, a[4], a[2], a[3], lin);
+        }
+        if (i === M - 2) {
+          pushTri(hedge.pos, hedge.norm, hedge.col, b[0], b[4], b[2], lin);
+          pushTri(hedge.pos, hedge.norm, hedge.col, b[1], b[0], b[2], lin);
+          pushTri(hedge.pos, hedge.norm, hedge.col, b[2], b[4], b[3], lin);
+        }
+      }
+    }
+  }
+
+  const pack = (o) => ({
+    vertexCount: o.pos.length / 3,
+    position: new Float32Array(o.pos),
+    normal: new Float32Array(o.norm),
+    color: new Float32Array(o.col),
+  });
+  return { stone: pack(stone), fence: pack(fence), hedge: pack(hedge) };
+}
+
+// ---------- power cables preparation (measured vs est, segment endpoints + cumulative polyline distances)
+
+export function buildCableSegments(cables) {
+  const solidPos = [];
+  const estPos = [];
+  const estDist = [];
+
+  for (const c of cables || []) {
+    const p = c.p;
+    let dist = 0;
+    const dst = c.est ? estPos : solidPos;
+    for (let i = 0; i + 5 < p.length; i += 3) {
+      const ax = p[i], ay = p[i + 1], az = p[i + 2];
+      const bx = p[i + 3], by = p[i + 4], bz = p[i + 5];
+      const segLen = Math.hypot(bx - ax, by - ay, bz - az);
+      if (segLen < 1e-4) continue;
+      dst.push(ax, ay, az, bx, by, bz);
+      if (c.est) {
+        estDist.push(dist, dist + segLen);
+        dist += segLen;
+      }
+    }
+  }
+  return {
+    solidPositions: new Float32Array(solidPos),
+    estPositions: new Float32Array(estPos),
+    estDistances: new Float32Array(estDist),
+  };
+}
+
+// ---------- fast building raycaster (per-building AABB + exact Möller–Trumbore triangle hit)
+
+function rayIntersectsBox(ox, oy, oz, invDx, invDy, invDz, near, far, box) {
+  let t1 = (box[0] - ox) * invDx, t2 = (box[3] - ox) * invDx;
+  let tmin = Math.min(t1, t2), tmax = Math.max(t1, t2);
+  t1 = (box[1] - oy) * invDy; t2 = (box[4] - oy) * invDy;
+  tmin = Math.max(tmin, Math.min(t1, t2));
+  tmax = Math.min(tmax, Math.max(t1, t2));
+  t1 = (box[2] - oz) * invDz; t2 = (box[5] - oz) * invDz;
+  tmin = Math.max(tmin, Math.min(t1, t2));
+  tmax = Math.min(tmax, Math.max(t1, t2));
+  return tmax >= Math.max(near, tmin) && tmin <= far;
+}
+
+function rayHitsTriRange(ox, oy, oz, dx, dy, dz, near, far, pos, triStart, triEnd) {
+  const EPS = 1e-7;
+  for (let t = triStart; t < triEnd; t++) {
+    const i = t * 9;
+    const v0x = pos[i], v0y = pos[i + 1], v0z = pos[i + 2];
+    const e1x = pos[i + 3] - v0x, e1y = pos[i + 4] - v0y, e1z = pos[i + 5] - v0z;
+    const e2x = pos[i + 6] - v0x, e2y = pos[i + 7] - v0y, e2z = pos[i + 8] - v0z;
+    const px = dy * e2z - dz * e2y;
+    const py = dz * e2x - dx * e2z;
+    const pz = dx * e2y - dy * e2x;
+    const det = e1x * px + e1y * py + e1z * pz;
+    if (Math.abs(det) < EPS) continue;
+    const invDet = 1 / det;
+    const tx = ox - v0x, ty = oy - v0y, tz = oz - v0z;
+    const u = (tx * px + ty * py + tz * pz) * invDet;
+    if (u < 0 || u > 1) continue;
+    const qx = ty * e1z - tz * e1y;
+    const qy = tz * e1x - tx * e1z;
+    const qz = tx * e1y - ty * e1x;
+    const v = (dx * qx + dy * qy + dz * qz) * invDet;
+    if (v < 0 || u + v > 1) continue;
+    const dist = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+    if (dist >= near && dist <= far) return true;
+  }
+  return false;
+}
+
+// Returns array of building IDs intersected by ray (origin + t * dir, t in [near, far]).
+export function rayHitsBuildings(origin, dir, near, far, collider) {
+  if (!collider || !collider.count || far <= near) return [];
+  const ox = origin.x, oy = origin.y, oz = origin.z;
+  const dx = dir.x, dy = dir.y, dz = dir.z;
+  const invDx = dx === 0 ? 1e30 : 1 / dx;
+  const invDy = dy === 0 ? 1e30 : 1 / dy;
+  const invDz = dz === 0 ? 1e30 : 1 / dz;
+  const { count, boxes, roofPos, roofRanges, wallPos, wallRanges } = collider;
+  const hits = [];
+  for (let bi = 0; bi < count; bi++) {
+    const box = boxes[bi];
+    if (!box) continue;
+    if (!rayIntersectsBox(ox, oy, oz, invDx, invDy, invDz, near, far, box)) continue;
+    const hitRoof = roofPos && rayHitsTriRange(ox, oy, oz, dx, dy, dz, near, far, roofPos, roofRanges[bi * 2], roofRanges[bi * 2 + 1]);
+    if (hitRoof) { hits.push(bi); continue; }
+    const hitWall = wallPos && rayHitsTriRange(ox, oy, oz, dx, dy, dz, near, far, wallPos, wallRanges[bi * 2], wallRanges[bi * 2 + 1]);
+    if (hitWall) hits.push(bi);
+  }
+  return hits;
+}
+
+export function buildBuildingCollider(roofArrays, wallArrays, count) {
+  const boxes = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const rb = roofArrays?.bBoxes?.[i];
+    const wb = wallArrays?.bBoxes?.[i];
+    if (rb && wb) {
+      boxes[i] = [
+        Math.min(rb[0], wb[0]), Math.min(rb[1], wb[1]), Math.min(rb[2], wb[2]),
+        Math.max(rb[3], wb[3]), Math.max(rb[4], wb[4]), Math.max(rb[5], wb[5]),
+      ];
+    } else {
+      boxes[i] = rb || wb || null;
+    }
+  }
+  return {
+    count,
+    boxes,
+    roofPos: roofArrays?.position || null,
+    roofRanges: roofArrays?.triRanges || null,
+    wallPos: wallArrays?.position || null,
+    wallRanges: wallArrays?.triRanges || null,
+  };
+}

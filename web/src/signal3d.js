@@ -89,7 +89,7 @@ export class SignalPlanner {
   }
 
   samplesTo(tx, tz) {
-    return pathSamples(this.p, this.pilotPos(), tx, tz);
+    return pathSamples(this.p.getSignalGrid ? this.p.getSignalGrid() : this.p, this.pilotPos(), tx, tz);
   }
 
   ensureScene() {

@@ -1,0 +1,326 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  sceneUrlFor,
+  parseScene,
+  srgbToLinear,
+  worldToTerrainUv,
+  buildFootprintMask,
+  buildRoofArrays,
+  buildWallArrays,
+  buildRingFacadeSpans,
+  selectTrees,
+  buildBarrierArrays,
+  buildCableSegments,
+  buildBuildingCollider,
+  rayHitsBuildings,
+  WIN_MODE,
+  ROOF_KIND,
+} from '../src/scene3d.js';
+
+// Helper: simple 10x10m square flat building centred at (cx, cz), base=10m, eave=16m
+function makeFlatBuilding(cx = 0, cz = 0, hw = 5, baseM = 10, hM = 6, opts = {}) {
+  const b = Math.round(baseM * 100);
+  const e = Math.round((baseM + hM) * 100);
+  const x0 = Math.round((cx - hw) * 100), x1 = Math.round((cx + hw) * 100);
+  const z0 = Math.round((cz - hw) * 100), z1 = Math.round((cz + hw) * 100);
+  // Roof CCW from above (+x east, -z north): NW(0), SW(1), SE(2), NE(3)
+  // (v1-v0)x(v2-v0) = (0,0,+2hw)x(+2hw,0,+2hw) -> +Y!
+  const v = [x0, e, z0, x0, e, z1, x1, e, z1, x1, e, z0];
+  const f = [0, 1, 2, 0, 2, 3];
+  // Outer wall ring CCW from above (outside on right): SW -> SE -> NE -> NW
+  const w = [[x0, z1, e, x1, z1, e, x1, z0, e, x0, z0, e]];
+  return { t: 'flat', k: 'house', m: 'brick', base: b, eave: e, ridge: e, v, f, w, ...opts };
+}
+
+// Helper: gable building 5m wide (east-west along x) x 10m long (north-south along z)
+// South & north ends are gable walls split at ridge midpoint (2.5m + 2.5m = 5m total).
+function makeGableBuilding(cx = 0, cz = 0, halfW = 2.5, halfL = 5, baseM = 0, eaveM = 6, ridgeM = 9) {
+  const b = Math.round(baseM * 100), e = Math.round(eaveM * 100), r = Math.round(ridgeM * 100);
+  const x0 = Math.round((cx - halfW) * 100), xm = Math.round(cx * 100), x1 = Math.round((cx + halfW) * 100);
+  const z0 = Math.round((cz - halfL) * 100), z1 = Math.round((cz + halfL) * 100);
+  // Vertices: 0 NW, 1 SW, 2 SE, 3 NE, 4 ridgeN, 5 ridgeS
+  const v = [x0, e, z0, x0, e, z1, x1, e, z1, x1, e, z0, xm, r, z0, xm, r, z1];
+  // West slope: NW(0)->SW(1)->ridgeS(5), NW(0)->ridgeS(5)->ridgeN(4)
+  // East slope: ridgeN(4)->ridgeS(5)->SE(2), ridgeN(4)->SE(2)->NE(3)
+  const f = [0, 1, 5, 0, 5, 4, 4, 5, 2, 4, 2, 3];
+  // Outer wall ring CCW from above, including ridge points on south and north gable walls
+  const w = [[x0, z1, e, xm, z1, r, x1, z1, e, x1, z0, e, xm, z0, r, x0, z0, e]];
+  return { t: 'gable', k: 'house', m: 'brick', base: b, eave: e, ridge: r, v, f, w };
+}
+
+test('sceneUrlFor converts preview urls only when enabled and under previews/', () => {
+  assert.equal(sceneUrlFor('data/newcastle/previews/440-264.png', true), 'data/newcastle/scene/440-264.json');
+  assert.equal(sceneUrlFor('/data/newcastle/previews/b-w1243199594.png?v=1', true), '/data/newcastle/scene/b-w1243199594.json?v=1');
+  assert.equal(sceneUrlFor('data/newcastle/previews/440-264.png', false), null);
+  assert.equal(sceneUrlFor('/api/builds/abc123/preview.png', true), null);
+  assert.equal(sceneUrlFor('data/newcastle/previews/440-264.jpg', true), null);
+  assert.equal(sceneUrlFor(null, true), null);
+});
+
+test('parseScene decodes valid cm data to metres and flags present keys', () => {
+  const raw = {
+    v: 1,
+    size: 32000,
+    src: 'laz',
+    year: 2021,
+    b: [makeFlatBuilding(10, -20, 5, 12, 6)],
+    power: {
+      towers: [{ k: 'tower', x: 5000, z: -4000, y: 1200, h: 3000, a: 0.52 }],
+      cables: [{ k: 'line', p: [5000, 3800, -4000, 10000, 3600, -4000], est: 1 }],
+    },
+    bar: [{ k: 'hedge', h: 200, p: [-1000, 0, 1000, 0] }],
+    trees: [1500, -1000, 1200, 350, 400],
+    poles: [{ k: 'lamp', x: 200, z: 300, h: 800 }],
+  };
+  const res = parseScene(raw);
+  assert.equal(res.ok, true);
+  assert.equal(res.scene.sizeM, 320);
+  assert.equal(res.scene.hasBuildings, true);
+  assert.equal(res.scene.hasPower, true);
+  assert.equal(res.scene.hasBarriers, true);
+  assert.equal(res.scene.hasTrees, true);
+  assert.equal(res.scene.hasPoles, true);
+  assert.equal(res.scene.b[0].base, 12);
+  assert.equal(res.scene.b[0].eave, 18);
+  assert.equal(res.scene.power.towers[0].a, 0.52);
+  assert.equal(res.scene.power.towers[0].h, 30);
+  assert.equal(res.scene.power.cables[0].est, true);
+  assert.deepEqual(res.scene.trees[0], { x: 15, z: -10, h: 12, r: 3.5, c: 4 });
+  assert.equal(res.scene.poles[0].h, 8);
+});
+
+test('parseScene treats missing keys as absent (old way)', () => {
+  const res = parseScene({ v: 1, size: 32000, src: 'none', year: null });
+  assert.equal(res.ok, true);
+  assert.equal(res.scene.hasBuildings, false);
+  assert.equal(res.scene.hasPower, false);
+  assert.equal(res.scene.hasBarriers, false);
+  assert.equal(res.scene.hasTrees, false);
+  assert.equal(res.scene.hasPoles, false);
+});
+
+test('parseScene rejects wrong version, NaN, out-of-range face index, bad tuples', () => {
+  assert.equal(parseScene({ v: 2, size: 32000 }).ok, false);
+  assert.equal(parseScene({ v: 1, size: NaN }).ok, false);
+  assert.equal(parseScene({ v: 1, size: 32000, trees: [1, 2, 3, 4] }).ok, false);
+  assert.equal(parseScene({ v: 1, size: 32000, trees: [1, 2, 1000, NaN, 200] }).ok, false);
+  const badIdx = makeFlatBuilding();
+  badIdx.f = [0, 1, 99];
+  assert.equal(parseScene({ v: 1, size: 32000, b: [badIdx] }).ok, false);
+  const badRing = makeFlatBuilding();
+  badRing.w = [[0, 0, 100, 100, 0, 100]]; // only 2 points
+  assert.equal(parseScene({ v: 1, size: 32000, b: [badRing] }).ok, false);
+  assert.equal(parseScene({ v: 1, size: 32000, power: { towers: [{ k: 'tower', x: 0, z: 0, y: 0, h: -5, a: 0 }] } }).ok, false);
+});
+
+test('worldToTerrainUv matches buildTerrain() exact vertex UVs', () => {
+  const n = 160, res = 2, half = 160;
+  for (const [i, j] of [[0, 0], [0, 159], [159, 0], [159, 159], [80, 80], [37, 112]]) {
+    const x = (j + 0.5) * res - half;
+    const z = (i + 0.5) * res - half;
+    const [u, v] = worldToTerrainUv(x, z, n, res, half);
+    assert.ok(Math.abs(u - j / (n - 1)) < 1e-12);
+    assert.ok(Math.abs(v - (1 - i / (n - 1))) < 1e-12);
+  }
+});
+
+test('roof normals point upward and wall normals point outward (outer + courtyard)', () => {
+  // Flat building 20x20 with an 8x8 courtyard (CW seen from above: NW -> NE -> SE -> SW)
+  const b = makeFlatBuilding(0, 0, 10, 0, 8);
+  b.w.push([-400, -400, 800, 400, -400, 800, 400, 400, 800, -400, 400, 800]);
+  const parsed = parseScene({ v: 1, size: 32000, b: [b] });
+  const roof = buildRoofArrays(parsed.scene.b, { n: 160, res: 2, half: 160 });
+  assert.equal(roof.vertexCount, 6);
+  for (let i = 0; i < roof.vertexCount; i++) {
+    assert.ok(roof.normal[i * 3 + 1] > 0.99, `roof normal y=${roof.normal[i * 3 + 1]}`);
+  }
+
+  // Test walls on a slope (ground drops to -3m on east side)
+  const groundMinAt = (x0, z0, x1, z1) => Math.min(x0 > 0 || x1 > 0 ? -3 : 0, 0);
+  const walls = buildWallArrays(parsed.scene.b, groundMinAt, { n: 160, res: 2, half: 160 });
+
+  // Verify every quad normal points outward (for outer ring away from 0,0; for courtyard toward 0,0)
+  // Check the south outer wall (z = +10): normal must be (0, 0, +1)
+  // Check the north courtyard wall (z = -4): normal must be (0, 0, +1) (into courtyard)
+  let foundOuterSouth = false, foundCourtNorth = false, foundEastDeep = false;
+  for (let i = 0; i < walls.vertexCount; i += 6) {
+    const px = (walls.position[i * 3] + walls.position[(i + 1) * 3]) * 0.5;
+    const pz = (walls.position[i * 3 + 2] + walls.position[(i + 1) * 3 + 2]) * 0.5;
+    const nx = walls.normal[i * 3], ny = walls.normal[i * 3 + 1], nz = walls.normal[i * 3 + 2];
+    const yBot = walls.position[i * 3 + 1];
+    if (Math.abs(ny) > 0.5) continue; // parapet top face
+    if (Math.abs(pz - 10) < 0.05 && Math.abs(px) < 1) {
+      assert.ok(nz > 0.99, `outer south wall normal nz=${nz}`);
+      foundOuterSouth = true;
+    }
+    if (Math.abs(pz + 4) < 0.05 && Math.abs(px) < 1) {
+      assert.ok(nz > 0.99, `courtyard north wall normal nz=${nz}`);
+      foundCourtNorth = true;
+    }
+    if (Math.abs(px - 10) < 0.05 && Math.abs(pz) < 1) {
+      assert.ok(nx > 0.99, `outer east wall normal nx=${nx}`);
+      assert.ok(yBot <= -3.5 + 1e-5, `east wall dropped below slope: yBot=${yBot}`);
+      foundEastDeep = true;
+    }
+  }
+  assert.ok(foundOuterSouth && foundCourtNorth && foundEastDeep);
+});
+
+test('gable colinear split merges into full wallWidth and continuous u', () => {
+  const b = makeGableBuilding(0, 0, 2.5, 5, 0, 6, 9);
+  const parsed = parseScene({ v: 1, size: 32000, b: [b] });
+  const spans = buildRingFacadeSpans(parsed.scene.b[0].w[0]);
+  // South gable has two 2.5m edges along +x -> merged spanWidth must be 5.0m with u0 = 0 and 2.5
+  const southEdges = spans.filter((e) => Math.abs(e.z0 - 5) < 0.01 && Math.abs(e.z1 - 5) < 0.01);
+  assert.equal(southEdges.length, 2);
+  assert.ok(Math.abs(southEdges[0].spanWidth - 5) < 1e-5);
+  assert.ok(Math.abs(southEdges[1].spanWidth - 5) < 1e-5);
+  assert.ok(Math.abs(southEdges[0].u0 - 0) < 1e-5);
+  assert.ok(Math.abs(southEdges[1].u0 - 2.5) < 1e-5);
+});
+
+test('roof and wall colours: est is paler, metal/ruin modes set properly, linearised', () => {
+  const bNorm = makeFlatBuilding(0, 0, 5, 0, 6, { m: 'brick' });
+  const bEst = makeFlatBuilding(0, 0, 5, 0, 6, { m: 'brick', est: 1 });
+  const bMetal = makeFlatBuilding(20, 0, 5, 0, 6, { m: 'metal', t: 'shed' });
+  const bRuin = makeFlatBuilding(-20, 0, 5, 0, 6, { m: 'ruin' });
+  const parsed = parseScene({ v: 1, size: 32000, b: [bNorm, bEst, bMetal, bRuin] });
+  const roof = buildRoofArrays(parsed.scene.b, { n: 160, res: 2, half: 160 });
+  const walls = buildWallArrays(parsed.scene.b, () => 0, { n: 160, res: 2, half: 160 });
+
+  // Est roof is brighter (paler) than measured identical roof
+  const lum = (arr, vIdx) => arr[vIdx * 3] + arr[vIdx * 3 + 1] + arr[vIdx * 3 + 2];
+  assert.ok(lum(roof.color, 6) > lum(roof.color, 0), 'est roof should be paler');
+  assert.equal(roof.aRoofKind[12], ROOF_KIND.METAL);
+  assert.equal(roof.aRoofKind[18], ROOF_KIND.RUIN);
+  assert.ok(srgbToLinear(0.5) < 0.25 && srgbToLinear(0.5) > 0.2);
+
+  const metalVert = walls.wallMeta.find((m) => m.bldId === 2).startVert;
+  const ruinVert = walls.wallMeta.find((m) => m.bldId === 3).startVert;
+  assert.equal(walls.aWallStyle[metalVert * 4], WIN_MODE.METAL);
+  assert.equal(walls.aWallStyle[ruinVert * 4], WIN_MODE.RUIN);
+});
+
+test('buildFootprintMask marks buildings, 2m buffer, barriers, leaves courtyard centre clear', () => {
+  const b = makeFlatBuilding(0, 0, 12, 0, 8);
+  // Large 14x14m courtyard (half=7 -> inner walls at +-7; centre (0,0) is 7m from walls!)
+  b.w.push([-700, -700, 800, 700, -700, 800, 700, 700, 800, -700, 700, 800]);
+  const parsed = parseScene({
+    v: 1,
+    size: 16000,
+    b: [b],
+    bar: [{ k: 'wall', h: 180, p: [3000, -1000, 3000, 1000] }],
+  });
+  const n = 80, res = 2, half = 80;
+  const mask = buildFootprintMask(parsed.scene, n, res, half, 2.0);
+  const at = (x, z) => mask[Math.floor((z + half) / res) * n + Math.floor((x + half) / res)];
+
+  assert.equal(at(9, 0), 1, 'inside solid wing');
+  assert.equal(at(13, 0), 1, '1m outside outer wall (within 2m)');
+  assert.equal(at(17, 0), 0, '5m outside outer wall');
+  assert.equal(at(0, 0), 0, 'courtyard centre > 2m from walls');
+  assert.equal(at(31, 0), 1, '1m from barrier wall');
+  assert.equal(at(35, 0), 0, '5m from barrier wall');
+});
+
+test('selectTrees caps count while keeping tallest and loneliest trees', () => {
+  const trees = [];
+  // 1000 dense forest trees packed at 2.5m spacing, heights 5..15m, plus 10 giant 30m trees
+  for (let i = 0; i < 1000; i++) {
+    const x = -100 + (i % 32) * 2.5;
+    const z = -100 + Math.floor(i / 32) * 2.5;
+    const h = i < 10 ? 30 + i * 0.1 : 5 + (i % 10);
+    trees.push({ x, z, h, r: 2.5, c: 2 });
+  }
+  // 20 truly lone trees far from the forest (20m apart), modest height 6m
+  const loneSet = new Set();
+  for (let i = 0; i < 20; i++) {
+    const t = { x: 40 + (i % 4) * 25, z: -80 + Math.floor(i / 4) * 25, h: 6, r: 3, c: 2 };
+    trees.push(t);
+    loneSet.add(t);
+  }
+  const kept = selectTrees(trees, 200);
+  assert.equal(kept.length, 200);
+  // All 20 lone trees must survive
+  const keptLone = kept.filter((t) => loneSet.has(t)).length;
+  assert.equal(keptLone, 20, `kept ${keptLone}/20 lone trees`);
+  // All 10 giant trees must survive
+  const keptGiant = kept.filter((t) => t.h >= 30).length;
+  assert.equal(keptGiant, 10, `kept ${keptGiant}/10 tallest trees`);
+});
+
+test('buildBarrierArrays follows sloping ground every ~2m for walls, fences, hedges', () => {
+  const parsed = parseScene({
+    v: 1,
+    size: 16000,
+    bar: [
+      { k: 'wall', h: 180, p: [0, 0, 1000, 0] },
+      { k: 'fence', h: 160, p: [0, 500, 1000, 500] },
+      { k: 'hedge', h: 220, p: [0, 1000, 1000, 1000] },
+    ],
+  });
+  const groundAt = (x) => 2 + x * 0.3; // 30% slope
+  const res = buildBarrierArrays(parsed.scene.bar, groundAt);
+  assert.ok(res.stone.vertexCount > 60);
+  assert.ok(res.fence.vertexCount > 100);
+  assert.ok(res.hedge.vertexCount > 80);
+  // Check top of stone wall rises with slope (at x=10, ground=5, top=6.8)
+  let maxY = -Infinity;
+  for (let i = 1; i < res.stone.position.length; i += 3) maxY = Math.max(maxY, res.stone.position[i]);
+  assert.ok(Math.abs(maxY - 6.8) < 0.05, `stone wall maxY=${maxY}`);
+});
+
+test('buildCableSegments splits measured vs est and accumulates polyline distance', () => {
+  const parsed = parseScene({
+    v: 1,
+    size: 32000,
+    power: {
+      towers: [],
+      cables: [
+        { k: 'line', p: [0, 2000, 0, 1000, 1800, 0, 2000, 2000, 0] },
+        { k: 'minor_line', p: [0, 1000, 1000, 1000, 1000, 1000, 2000, 1000, 1000], est: 1 },
+      ],
+    },
+  });
+  const segs = buildCableSegments(parsed.scene.power.cables);
+  assert.equal(segs.solidPositions.length, 12); // 2 segments * 6 floats
+  assert.equal(segs.estPositions.length, 12);
+  assert.deepEqual(Array.from(segs.estDistances), [0, 10, 10, 20]);
+});
+
+test('rayHitsBuildings hits the building between camera and drone and misses beside it', () => {
+  const parsed = parseScene({
+    v: 1,
+    size: 32000,
+    b: [makeFlatBuilding(0, 0, 5, 0, 10), makeFlatBuilding(30, 0, 5, 0, 10)],
+  });
+  const roof = buildRoofArrays(parsed.scene.b, { n: 160, res: 2, half: 160 });
+  const walls = buildWallArrays(parsed.scene.b, () => 0, { n: 160, res: 2, half: 160 });
+  const col = buildBuildingCollider(roof, walls, 2);
+
+  // Ray through building 0 along +x at y=5
+  const hit0 = rayHitsBuildings({ x: -20, y: 5, z: 0 }, { x: 1, y: 0, z: 0 }, 0.1, 40, col);
+  assert.deepEqual(hit0, [0]);
+
+  // Ray passing over the roof of building 0 at y=15
+  const over = rayHitsBuildings({ x: -20, y: 15, z: 0 }, { x: 1, y: 0, z: 0 }, 0.1, 40, col);
+  assert.deepEqual(over, []);
+
+  // Ray passing beside building 0 at z=8
+  const side = rayHitsBuildings({ x: -20, y: 5, z: 8 }, { x: 1, y: 0, z: 0 }, 0.1, 40, col);
+  assert.deepEqual(side, []);
+
+  // Ray stopping BEFORE building 0 (drone is in front of building!)
+  const inFront = rayHitsBuildings({ x: -20, y: 5, z: 0 }, { x: 1, y: 0, z: 0 }, 0.1, 10, col);
+  assert.deepEqual(inFront, []);
+});
+
+test('border walls follow groundMinAt along each wall rather than dropping to tile floor', () => {
+  const b = makeFlatBuilding(0, 155, 5, 41, 6); // south edge at z=+160 (+half), ground at y=41m
+  const parsed = parseScene({ v: 1, size: 32000, b: [b] });
+  const walls = buildWallArrays(parsed.scene.b, () => 41, { n: 160, res: 2, half: 160 });
+  let minY = Infinity;
+  for (let i = 1; i < walls.position.length; i += 3) minY = Math.min(minY, walls.position[i]);
+  assert.ok(Math.abs(minY - 40.5) < 1e-5, `expected yBot=40.5, got ${minY}`);
+});

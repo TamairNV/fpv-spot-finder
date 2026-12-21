@@ -34,6 +34,16 @@ import { videoSupport } from './videoplan.js';
 import { waterLevels, waterGeometry } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
 import { decodeCls, HARD } from './previewcls.js';
+import {
+  sceneUrlFor,
+  parseScene,
+  buildFootprintMask,
+  selectTrees,
+  worldToTerrainUv,
+  hash2,
+} from './scene3d.js';
+import { buildSceneMeshes } from './scenemesh.js';
+import { buildSignalGrid } from './signalgrid.js';
 
 const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
@@ -63,7 +73,9 @@ const OCC_MAX_GHOST = 32;
 const OCC_MAX_FADES = OCC_MAX_GHOST * 4;
 const COARSE = matchMedia('(pointer: coarse)');
 const PIXEL_CACHE_MAX = 6;
+const SCENE_TIMEOUT_MS = 2500;
 const pixelCache = new Map();
+const sceneCache = new Map();
 
 // Pooled WebGLRenderer + canvas so opening many spots never exhausts browser WebGL contexts
 let sharedRenderer = null;
@@ -100,6 +112,7 @@ function acquireRenderer(owner) {
     sharedRenderer.shadowMap.autoUpdate = false;
     sharedRenderer.toneMapping = THREE.ACESFilmicToneMapping;
     sharedRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    sharedCanvas._renderer = sharedRenderer;
   }
   activePreview = owner;
   sharedRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, COARSE.matches ? 1.25 : 1.5));
@@ -143,6 +156,42 @@ async function loadPixels(url) {
   return p;
 }
 
+async function loadScene(url) {
+  if (sceneCache.has(url)) {
+    const cached = sceneCache.get(url);
+    sceneCache.delete(url);
+    sceneCache.set(url, cached);
+    return cached;
+  }
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = setTimeout(() => ac?.abort(), SCENE_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, ac ? { signal: ac.signal } : undefined);
+    if (!res.ok) return null;
+    let raw;
+    try {
+      raw = await res.json();
+    } catch (e) {
+      console.warn('scene3d: ignored invalid JSON', url, e?.message || e);
+      return null;
+    }
+    const parsed = parseScene(raw);
+    if (!parsed.ok) {
+      console.warn('scene3d: ignored invalid scene', url, parsed.error);
+      return null;
+    }
+    sceneCache.set(url, parsed.scene);
+    if (sceneCache.size > PIXEL_CACHE_MAX) {
+      sceneCache.delete(sceneCache.keys().next().value);
+    }
+    return parsed.scene;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const REDUCED_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: true };
 
 // Moving ripples on the water: the normal is tilted by a few travelling sine waves in world space, so the
@@ -176,7 +225,7 @@ function shimmer(mat, uniforms) {
 }
 
 export class Preview3D {
-  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose, sharedLine = null, shareUrl = null, legalSrc = null, rise = false, onRisen = null }) {
+  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose, sharedLine = null, shareUrl = null, legalSrc = null, rise = false, onRisen = null, scene3d = false }) {
     this.host = host;
     this.onClose = onClose;
     this.spot = spot;
@@ -190,6 +239,15 @@ export class Preview3D {
     this.legalSrc = legalSrc;       // { meta, url } of the region's legal lookup, for Where to stand
     this.rise = rise;               // a freshly built spot: the ground grows out of the flat (buildui.js)
     this.onRisen = onRisen;
+    this.scene3d = Boolean(scene3d);
+    this.sceneData = null;
+    this.sceneMeshes = null;
+    this.sigGrid = null;
+    this.sigGridRes = 1;
+    this.hazardsOn = true;
+    this.terrainVertsY = null;
+    this.terrainM = 0;
+    this.terrainStep = 1;
     this.stand = null;              // Where to stand (standui.js), loaded on first use
     this.standPilot = null;         // where Where to stand has the pilot, while it's open
     this.disposed = false;
@@ -269,6 +327,7 @@ export class Preview3D {
 
   build() {
     this.wrap = el('div', { class: 'p3d-wrap' });
+    this.wrap._p3d = this;
     this.canvas = el('div', { class: 'p3d' });
     this.tag = el('div', { class: 'p3d-tag' }, 'Loading 3D…');
     this.tools = el('div', { class: 'p3d-tools' },
@@ -328,7 +387,11 @@ export class Preview3D {
   }
 
   async load(url) {
-    const px = await loadPixels(url);
+    const sceneUrl = sceneUrlFor(url, this.scene3d);
+    const [px, sceneData] = await Promise.all([
+      loadPixels(url),
+      sceneUrl ? loadScene(sceneUrl) : Promise.resolve(null),
+    ]);
     if (this.disposed) return;
     const n = px.w, res = this.preview.res, half = (n * res) / 2;
     this.n = n;
@@ -337,12 +400,19 @@ export class Preview3D {
     this.cls = px.cls;
     this.h = px.h;
     this.g = px.g;
+    this.sceneData = sceneData;
     // In slices, so the page can paint and take taps in between; nothing is drawn until it's all there.
     this.building = true;
     for (const part of [
       () => { this.initThree(); this.buildSky(); this.buildTerrain(); },
-      () => { this.buildWater(); this.startShimmer(); this.buildObjects(); this.buildMarkers(); },
-      () => { this.initLines(); this.buildLine(); },
+      () => { this.buildWater(); this.startShimmer(); this.buildScene(); this.buildObjects(); this.buildMarkers(); },
+      () => {
+        if (this.sceneData) {
+          this.sigGrid = buildSignalGrid({ w: this.n, res: this.res, g: this.g, h: this.h, cls: this.cls }, this.sceneData, { res: this.sigGridRes });
+        }
+        this.initLines();
+        this.buildLine();
+      },
       () => { this.buildUI(); this.setTime(this.defaultTime()); this.markShadowsDirty(); this.updateTag(); },
     ]) {
       part();
@@ -443,6 +513,7 @@ export class Preview3D {
     this.terrainMat.map = on ? this.sat.texture : null;
     this.terrainMat.vertexColors = !on;
     this.terrainMat.needsUpdate = true;
+    this.sceneMeshes?.setSatMode(this.sat, on);
     if (this.crownInst && this.treeData?.length) {
       const c = new THREE.Color(), satC = new THREE.Color();
       this.treeData.forEach((td, idx) => {
@@ -577,6 +648,7 @@ export class Preview3D {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
+    this.sceneMeshes?.setResolution(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     if (this.scrubEl && !this.scrubEl.hidden) {
@@ -597,6 +669,68 @@ export class Preview3D {
     return k < 0 ? 0 : this.g[k];
   }
 
+  // Exact height of the drawn terrain triangle at (x, z) (follows downsampled mesh & lowered banks).
+  drawnGroundAt(x, z) {
+    const ys = this.terrainVertsY;
+    const idxs = this.meshIdxs;
+    if (!ys || !idxs || this.terrainM < 2) return this.groundAt(x, z);
+    const m = this.terrainM, step = this.terrainStep;
+    const fx = Math.max(0, Math.min(this.n - 1, (x + this.half) / this.res - 0.5));
+    const fz = Math.max(0, Math.min(this.n - 1, (z + this.half) / this.res - 0.5));
+    const rj = Math.max(0, Math.min(m - 2, Math.floor(fx / step)));
+    const ri = Math.max(0, Math.min(m - 2, Math.floor(fz / step)));
+    const tx = Math.max(0, Math.min(1, (fx - idxs[rj]) / Math.max(1, idxs[rj + 1] - idxs[rj])));
+    const tz = Math.max(0, Math.min(1, (fz - idxs[ri]) / Math.max(1, idxs[ri + 1] - idxs[ri])));
+    const a = ri * m + rj, b = a + 1, d = a + m, e = d + 1;
+    if (tx + tz <= 1) return ys[a] + tx * (ys[b] - ys[a]) + tz * (ys[d] - ys[a]);
+    return ys[e] + (1 - tx) * (ys[d] - ys[e]) + (1 - tz) * (ys[b] - ys[e]);
+  }
+
+  drawnGroundMinAlongWall(x0, z0, x1, z1) {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const segs = Math.max(2, Math.ceil(len / 0.75));
+    const lim = Math.max(0, this.half - 0.01);
+    let lo = Infinity;
+    for (let s = 0; s <= segs; s++) {
+      const t = s / segs;
+      const x = Math.max(-lim, Math.min(lim, x0 + (x1 - x0) * t));
+      const z = Math.max(-lim, Math.min(lim, z0 + (z1 - z0) * t));
+      const y = Math.min(this.drawnGroundAt(x, z), this.groundAt(x, z));
+      if (y < lo) lo = y;
+    }
+    return lo < Infinity ? lo : 0;
+  }
+
+  getSignalGrid() {
+    return this.sigGrid || this;
+  }
+
+  buildScene() {
+    if (!this.sceneData) return;
+    const w = this.canvas?.clientWidth || 800;
+    const h = this.canvas?.clientHeight || 600;
+    this.sceneMeshes = buildSceneMeshes(this.sceneData, {
+      n: this.n,
+      res: this.res,
+      half: this.half,
+      groundAt: (x, z) => this.drawnGroundAt(x, z),
+      groundMinAlongWall: (x0, z0, x1, z1) => this.drawnGroundMinAlongWall(x0, z0, x1, z1),
+      resolution: { x: w, y: h },
+    });
+    this.hazardsOn = this.sceneMeshes.hasPower;
+    this.sceneMeshes.setHazards(this.hazardsOn);
+    this.scene.add(this.sceneMeshes.group);
+  }
+
+  toggleHazards(want) {
+    if (!this.sceneMeshes?.hasPower) return;
+    this.hazardsOn = want ?? !this.hazardsOn;
+    this.sceneMeshes.setHazards(this.hazardsOn);
+    this.hazBtn?.classList.toggle('on', this.hazardsOn);
+    this.hazBtn?.setAttribute('aria-pressed', String(this.hazardsOn));
+    this.render();
+  }
+
   topAt(x, z, y = Infinity) {
     const k = this.idx(x, z);
     if (k < 0) return -Infinity;
@@ -613,6 +747,9 @@ export class Preview3D {
     idxs.push(n - 1);
     const m = idxs.length;
     this.meshIdxs = idxs;
+    this.terrainM = m;
+    this.terrainStep = step;
+    const vertsY = (this.terrainVertsY = new Float32Array(m * m));
 
     const pos = new Float32Array(m * m * 3);
     const col = new Float32Array(m * m * 3);
@@ -638,6 +775,7 @@ export class Preview3D {
           if (lo < Infinity) y = Math.min(y, lo - 0.45);
         }
         pos[vk * 3 + 1] = y;
+        vertsY[vk] = y;
         pos[vk * 3 + 2] = (i + 0.5) * res - half;
         uv[vk * 2] = j / Math.max(1, n - 1);
         uv[vk * 2 + 1] = 1 - i / Math.max(1, n - 1);
@@ -721,6 +859,13 @@ export class Preview3D {
 
   buildObjects() {
     const { n, res, half } = this;
+    const scData = this.sceneData;
+    const dropGridBld = Boolean(scData?.hasBuildings);
+    const useSceneTrees = Boolean(scData?.hasTrees);
+    const footprintMask = (scData?.hasBuildings || scData?.hasBarriers)
+      ? buildFootprintMask(scData, n, res, half, 2.0)
+      : null;
+
     const rawBoxCells = [];
     const peakTrees = [];
     const strideTrees = [];
@@ -732,7 +877,7 @@ export class Preview3D {
         const h = this.h[k], cls = this.cls[k];
         if (h < 0.75 || cls === 1 || cls === 2) continue;
         if (cls === 4) {
-          if (h < 1.6) continue;
+          if (useSceneTrees || h < 1.6) continue;
           // Local 3x3 peak check preserves lone trees and prominent canopy tops
           let isPeak = true;
           for (let di = -1; di <= 1 && isPeak; di++) {
@@ -748,6 +893,8 @@ export class Preview3D {
           if (isPeak) peakTrees.push(k);
           else if ((i % 2 === 0) && (j % 2 === 0)) strideTrees.push(k);
         } else {
+          if (dropGridBld && cls === 5) continue;
+          if (footprintMask && footprintMask[k] && cls !== DECK) continue;
           rawBoxCells.push(k);
         }
       }
@@ -837,19 +984,53 @@ export class Preview3D {
       this.setupOccluder(inst);
     }
 
-    // Stylized multi-tiered organic trees (peaks first, then stride fill up to MAX_TREES)
-    let treeCells = peakTrees.slice(0, MAX_TREES);
-    if (treeCells.length < MAX_TREES && strideTrees.length) {
-      const need = MAX_TREES - treeCells.length;
-      const step = Math.max(1, Math.floor(strideTrees.length / need));
-      for (let q = 0; q < strideTrees.length && treeCells.length < MAX_TREES; q += step) treeCells.push(strideTrees[q]);
+    // Stylized multi-tiered organic trees: from scene.trees when present (capped at 1500/900),
+    // otherwise peaks + stride fill from the preview PNG grid.
+    const treeSpecs = [];
+    if (useSceneTrees) {
+      const cap = COARSE.matches ? 900 : 1500;
+      const picked = selectTrees(scData.trees, cap);
+      for (const tr of picked) {
+        const h = Math.max(1.2, tr.h);
+        const rad = Math.max(0.6, Math.min(18, tr.r));
+        const c = Math.max(0, Math.min(h - 0.5, tr.c));
+        const crownH = Math.max(1.0, h - c);
+        const g = this.drawnGroundAt(tr.x, tr.z);
+        const cy = g + c + crownH * 0.47;
+        const [u, v] = worldToTerrainUv(tr.x, tr.z, n, res, half);
+        const colRnd = hash2(tr.x, tr.z);
+        const yaw = hash2(tr.z + 7.1, tr.x - 3.3) * 6.28;
+        treeSpecs.push({ x: tr.x, z: tr.z, g, h, rad, crownH, cy, u, v, yaw, colRnd, big: h >= 7 || rad >= 2.6 });
+      }
+    } else {
+      let treeCells = peakTrees.slice(0, MAX_TREES);
+      if (treeCells.length < MAX_TREES && strideTrees.length) {
+        const need = MAX_TREES - treeCells.length;
+        const step = Math.max(1, Math.floor(strideTrees.length / need));
+        for (let q = 0; q < strideTrees.length && treeCells.length < MAX_TREES; q += step) treeCells.push(strideTrees[q]);
+      }
+      for (const k of treeCells) {
+        const i = Math.floor(k / n), j = k % n, h = this.h[k];
+        const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half, g = this.g[k];
+        const rnd = ((k * 2654435761) % 1000) / 1000;
+        const rad = Math.max(1.8, Math.min(5.2, 1.3 + h * 0.22)) * (0.9 + rnd * 0.2);
+        const crownH = Math.max(1.8, h * 0.58);
+        const cy = g + h - crownH * 0.45;
+        const yaw = (k * 1.618) % 6.28;
+        const colRnd = ((k * 40503) % 100) / 100;
+        treeSpecs.push({
+          x, z, g, h, rad, crownH, cy,
+          u: j / Math.max(1, n - 1), v: 1 - i / Math.max(1, n - 1),
+          yaw, colRnd, big: h >= 7,
+        });
+      }
     }
 
-    if (treeCells.length) {
+    if (treeSpecs.length) {
       const trunkGeo = new THREE.CylinderGeometry(0.16, 0.34, 1, 5);
       trunkGeo.translate(0, 0.5, 0);
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.95 });
-      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCells.length);
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeSpecs.length);
 
       // Low-poly crown. The geometry is non-indexed (each face has its own copy of a corner), so the lumps
       // are keyed by position, not vertex index: every copy moves the same way and the crown stays closed.
@@ -862,9 +1043,9 @@ export class Preview3D {
       }
       crownGeo.computeVertexNormals();
       const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.0, flatShading: true });
-      const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCells.length);
+      const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeSpecs.length);
       // a second, smaller lobe on bigger trees so canopies read as foliage, not single balls
-      const bigTrees = treeCells.filter((k) => this.h[k] >= 7).length;
+      const bigTrees = treeSpecs.filter((t) => t.big).length;
       const lobes = bigTrees ? new THREE.InstancedMesh(crownGeo.clone(), crownMat, bigTrees) : null;
       this.lobeToCrown = bigTrees ? new Int32Array(bigTrees) : null;
       let lobeIdx = 0;
@@ -872,20 +1053,15 @@ export class Preview3D {
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
       const eul = new THREE.Euler();
       this.treeData = [];
-      treeCells.forEach((k, idx) => {
-        const i = Math.floor(k / n), j = k % n, h = this.h[k];
-        const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half, g = this.g[k];
-        const rnd = ((k * 2654435761) % 1000) / 1000;           // stable per-tree variety
-        const rad = Math.max(1.8, Math.min(5.2, 1.3 + h * 0.22)) * (0.9 + rnd * 0.2);
-        const crownH = Math.max(1.8, h * 0.58);
-        const cy = g + h - crownH * 0.45;                         // crown centre
+      treeSpecs.forEach((tr, idx) => {
+        const { x, z, g, h, rad, crownH, cy, u, v, yaw, colRnd, big } = tr;
         // the trunk runs from just under the ground (slopes) up into the middle of the crown, so it always joins
         const base = g - 0.6;
-        m.makeScale(0.85 + h * 0.012, cy - base, 0.85 + h * 0.012);
+        const trunkW = Math.max(0.55, Math.min(2.2, 0.85 + h * 0.012));
+        m.makeScale(trunkW, Math.max(0.6, cy - base), trunkW);
         m.setPosition(x, base, z);
         trunks.setMatrixAt(idx, m);
 
-        const yaw = (k * 1.618) % 6.28;
         eul.set(0, yaw, 0);
         q.setFromEuler(eul);
         sc.set(rad, crownH * 0.55, rad);
@@ -893,13 +1069,13 @@ export class Preview3D {
         m.compose(pos, q, sc);
         crowns.setMatrixAt(idx, m);
 
-        const baseCol = TREE.clone().lerp(TREE_TALL, Math.min(h / 25, 1)).offsetHSL(0, 0, ((k * 40503) % 100) / 100 * 0.06 - 0.03);
+        const baseCol = TREE.clone().lerp(TREE_TALL, Math.min(h / 25, 1)).offsetHSL(0, 0, colRnd * 0.06 - 0.03);
         crowns.setColorAt(idx, baseCol);
         let lobe = -1;
-        if (lobes && h >= 7) {
+        if (lobes && big) {
           lobe = lobeIdx++;
           this.lobeToCrown[lobe] = idx;
-          const a = yaw * 2.3, off = rad * 0.5;
+          const a = yaw * 2.3, off = rad * 0.48;
           eul.set(0, yaw + 1.1, 0);
           q.setFromEuler(eul);
           sc.set(rad * 0.62, crownH * 0.36, rad * 0.62);
@@ -908,7 +1084,7 @@ export class Preview3D {
           lobes.setMatrixAt(lobe, m);
           lobes.setColorAt(lobe, baseCol.clone().offsetHSL(0, 0.02, 0.035));
         }
-        this.treeData.push({ u: j / Math.max(1, n - 1), v: 1 - i / Math.max(1, n - 1), baseCol, lobe });
+        this.treeData.push({ u, v, baseCol, lobe });
       });
       trunks.castShadow = trunks.receiveShadow = false;
       trunks.geometry.computeBoundingSphere();
@@ -1014,6 +1190,7 @@ export class Preview3D {
     const targets = checkLos ? this.losMeshes : this.occMeshes;
     const rayNear = this.camera?.near ?? 0.05;
     const rayFar = dist - 0.6;
+    if (this.sceneMeshes?.updateBuildingFades(camPos, quadPos, dt, rayNear)) losBlocked = true;
     if (rayFar > rayNear && targets.length) {
       this._occDir.divideScalar(dist);
       this._occRay.set(camPos, this._occDir);
@@ -1104,6 +1281,7 @@ export class Preview3D {
   }
 
   resetOccluders() {
+    this.sceneMeshes?.resetBuildingFades();
     if (!this.occluders?.length) return;
     for (let k = 0; k < this._fadeCount; k++) {
       const e = this._fadePool[k];
@@ -2101,7 +2279,7 @@ export class Preview3D {
     this.lineSigTask?.cancel();
     this.lineSigPendingKey = key;
     const fp = this.flightPath;
-    const job = marginJob(fp, pilot, settings, this);
+    const job = marginJob(fp, pilot, settings, this.getSignalGrid());
     const task = (this.lineSigTask = runJob(job));
     task.promise.then(() => {
       if (this.disposed || this.lineSigTask !== task) return;
@@ -2401,7 +2579,7 @@ export class Preview3D {
 
         // Single camera -> quad raycast: see-through occluders + Pilot LOS blocked indicator
         if (mode === 'fpv') {
-          if (this._fadeCount > 0) this.resetOccluders();
+          this.resetOccluders();
           if (this.losRing) this.losRing.visible = false;
         } else {
           const checkLos = mode === 'pilot';
@@ -3042,6 +3220,7 @@ export class Preview3D {
     // without antialiasing (phones, sharp screens) draw bigger and let the copy to w x h smooth the edges
     r.setPixelRatio(r.getContext().getContextAttributes()?.antialias ? 1 : 1.5);
     r.setSize(w, h, false);
+    this.sceneMeshes?.setResolution(w, h);
     c.aspect = w / h;
     c.updateProjectionMatrix();
     return v.end;
@@ -3175,6 +3354,20 @@ export class Preview3D {
       this.tools.prepend(this.standBtn);
     }
     this.tools.prepend(this.signalBtn);
+    if (this.sceneMeshes?.hasPower) {
+      this.hazBtn = el('button', {
+        class: `p3d-pill p3d-haz-btn${this.hazardsOn ? ' on' : ''}`,
+        title: 'Highlight power lines and pylons',
+        'aria-pressed': String(this.hazardsOn),
+        html: `${svgMarkup('warn')}<span>Hazards</span>`,
+        onclick: () => this.toggleHazards(),
+      });
+      this.tools.prepend(this.hazBtn);
+      this.hazTag = el('div', { class: 'p3d-haz-tag' },
+        el('span', { class: 'p3d-haz-ico', html: svgMarkup('warn'), 'aria-hidden': 'true' }),
+        el('span', {}, 'Power lines here'));
+      this.stage.append(this.hazTag);
+    }
     this.tools.prepend(this.satBtn);
     if (this.wrap.classList.contains('full')) this.signalTip();
 
@@ -3249,6 +3442,7 @@ export class Preview3D {
       jump('Golden AM', mid(t.sunrise, t.goldenHourEnd)), jump('Midday', t.solarNoon),
       jump('Golden PM', mid(t.goldenHour, t.sunset)), jump('Now', new Date()));
     const keys = [
+      this.sceneMeshes?.hasPower ? el('span', { class: 'p3d-leg-haz' }, el('b', { style: 'color:#f0a830' }, '━'), ' Power lines here') : null,
       this.spot.gaps_list?.length ? el('span', {}, el('b', { style: 'color:#ff3b7f' }, '◯'), ' gaps') : null,
       this.spot.lone_list?.length ? el('span', {}, el('b', { style: 'color:#ffb800' }, '◯'), ' lone trees') : null,
       this.spot.takeoff ? el('span', {}, el('b', { style: 'color:#c6ff33' }, '●'), ' take-off') : null,
@@ -3374,10 +3568,13 @@ export class Preview3D {
       activePreview = null;
     }
     this.renderer = null;
+    this.sceneMeshes = this.sceneData = this.sigGrid = this.terrainVertsY = null;
+    this.hazBtn = this.hazTag = null;
     this.cls = this.h = this.g = this.treeData = this.gates = this.gateHits = this.quad = this.losRing = null;
     this.occluders = this.occMeshes = this.losMeshes = this.lineMoves = null;
     this.flightPath = this.availableLines = this.styleChipEls = this.fullStylesEl = this.lineSumEl = null;
     this.lineCards = this.cardEls = this.lineSigCache = null;
+    if (this.wrap) this.wrap._p3d = null;
     this.wrap.remove();
   }
 }

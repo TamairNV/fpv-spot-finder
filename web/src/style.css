@@ -791,6 +791,19 @@ details.box[open] summary::after { transform: rotate(180deg); }
 .p3d-pill.hero-clip.recording { background: var(--nofly); border-color: var(--nofly); color: #fff; }
 .p3d-pill.hero-clip.recording svg { color: #fff; }
 .p3d-pill.on { background: var(--pop); color: var(--on-signal); border-color: var(--pop); }
+.p3d-pill.p3d-haz-btn svg { color: #f0a830; }
+.p3d-pill.p3d-haz-btn.on { background: #f0a830; border-color: #f0a830; color: #201d1a; }
+.p3d-pill.p3d-haz-btn.on svg { color: currentColor; }
+.p3d-haz-tag {
+  position: absolute; bottom: 8px; right: 8px; display: inline-flex; align-items: center; gap: 5px;
+  background: rgba(32, 29, 26, .86); border: 1px solid rgba(240, 168, 48, .55); border-radius: var(--radius-sm);
+  padding: 3px 8px; font: 600 10.5px/1.3 var(--font-mono); color: #f0a830; pointer-events: none; z-index: 2;
+}
+.p3d-haz-ico { display: inline-flex; }
+.p3d-haz-ico svg { width: 12px; height: 12px; fill: currentColor; }
+.p3d-wrap.full .p3d-haz-tag { bottom: calc(10px + env(safe-area-inset-bottom)); right: 10px; }
+.p3d-wrap.full.playing .p3d-haz-tag { display: none; }
+.p3d-leg-haz { color: var(--partly); font-weight: 700; }
 
 .p3d-tap { position: absolute; inset: 0; width: 100%; background: transparent; border: 0; z-index: 1; }
 .p3d-close { display: none; }
@@ -889,7 +902,7 @@ details.box[open] summary::after { transform: rotate(180deg); }
 .p3d-line-styles-host[hidden], .p3d-full-styles[hidden] { display: none; }
 .p3d-wrap:not(.full) .p3d-edit-btn { display: none; }
 .p3d-wrap.playing .p3d-edit-btn { display: none; }
-.p3d-wrap.full.editing :is(.p3d-tools, .p3d-ui, .p3d-full-styles, .p3d-tip, .p3d-tag) { display: none; }
+.p3d-wrap.full.editing :is(.p3d-tools, .p3d-ui, .p3d-full-styles, .p3d-tip, .p3d-tag, .p3d-haz-tag) { display: none; }
 .p3d-ed-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
 .p3d-ed-goals { position: absolute; inset: 0; }
 .p3d-ed-goals i {
@@ -1564,6 +1577,7 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
     flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start;
   }
   .p3d-wrap.full .p3d-tag { top: auto; bottom: calc(10px + env(safe-area-inset-bottom)); left: 10px; }
+  .p3d-wrap.full .p3d-haz-tag { top: calc(52px + env(safe-area-inset-top)); right: 10px; bottom: auto; left: auto; }
   .p3d-wrap.full.playing .p3d-tag { display: none; }
   .p3d-wrap.full .p3d-ui { display: none; }
   .p3d-wrap.full:not(.playing) .p3d-full-styles {
@@ -1697,7 +1711,7 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 .p3d-pill.p3d-stand-btn svg { color: var(--signal); }
 .p3d-pill.p3d-stand-btn.on { background: var(--signal); border-color: var(--signal); color: var(--on-signal); }
 .p3d-pill.p3d-stand-btn.on svg { color: currentColor; }
-.p3d-wrap.full.standing :is(.p3d-ui, .p3d-full-styles, .p3d-tip, .p3d-tag) { display: none; }
+.p3d-wrap.full.standing :is(.p3d-ui, .p3d-full-styles, .p3d-tip, .p3d-tag, .p3d-haz-tag) { display: none; }
 .p3d-wrap.playing :is(.p3d-st, .p3d-st-layer) { display: none; }
 .p3d-st-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
 .p3d-st-hud {

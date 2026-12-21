@@ -82,12 +82,16 @@ export function pathSamples(grid, from, tx, tz) {
   const dist = Math.hypot(tx - from.x, tz - from.z);
   const steps = Math.min(MAX_STEPS, Math.ceil(dist / grid.res));
   const out = [];
+  const cb = grid.cb;
   for (let s = 1; s < steps; s++) {
     const u = s / steps;
     const k = grid.idx(from.x + (tx - from.x) * u, from.z + (tz - from.z) * u);
     if (k < 0) continue;
     const ground = grid.g[k], h = grid.h[k] >= 0.75 ? grid.h[k] : 0;
-    out.push({ u, ground, top: ground + h, tree: grid.cls[k] === TREE_CLS && h > 0 });
+    const tree = grid.cls[k] === TREE_CLS && h > 0;
+    const sample = { u, ground, top: ground + h, tree };
+    if (tree && cb) sample.base = ground + cb[k];
+    out.push(sample);
   }
   return out;
 }
@@ -112,7 +116,7 @@ export function linkMargin(settings, pilot, target, samples) {
     const edge = p.tree ? p.ground ?? 0 : p.top;
     const v = fresnelV(edge - rayY, p.u * dist, (1 - p.u) * dist);
     if (v > worstV) worstV = v;
-    if (p.tree && p.top > rayY) treeHits++;
+    if (p.tree && p.top > rayY && (p.base == null || rayY >= p.base)) treeHits++;
   }
   const step = dist / (samples.length + 1);
   const margin = 10 * Math.log10(s.powerMw) + QUAD_GAIN + antennaGainDb(s.antenna, off, elev)

@@ -63,7 +63,7 @@ function eyeAt(grid, k) {
 // Link margin from pilot to target, exactly as linkMargin(settings, pilot, target, pathSamples(...)),
 // without building the sample array; also says whether something solid (not a tree) blocks the view.
 export function marginTo(grid, settings, pilot, target) {
-  const { g, h, cls, res } = grid;
+  const { g, h, cls, res, cb } = grid;
   const n = grid.w, half = (n * res) / 2;
   const dx = target.x - pilot.x, dz = target.z - pilot.z, dy = target.y - pilot.y;
   const dist = Math.hypot(Math.hypot(dx, dz), dy);
@@ -81,8 +81,11 @@ export function marginTo(grid, settings, pilot, target) {
     const v = fresnelV((tree ? ground : top) - rayY, u * dist, (1 - u) * dist);
     if (v > worstV) worstV = v;
     if (top > rayY) {
-      if (tree) treeHits++;
-      else blocked = true;
+      if (tree) {
+        if (!cb || rayY >= ground + cb[k]) treeHits++;
+      } else {
+        blocked = true;
+      }
     }
   }
   const free = linkMargin(settings, pilot, target, []).margin;
@@ -258,8 +261,9 @@ export function findStands(grid, stations, settings, { step = 4, maxMs = Infinit
 }
 
 // The worker's job, from plain data (what postMessage can carry).
-export function runStandJob({ grid, stations, settings, legal, step = 4, maxMs = 1400 }, post) {
-  const legalAt = legal ? (x, z) => legal[cellIndex(grid, x, z)] === 1 : null;
+export function runStandJob({ grid, stations, settings, legal, legalW, legalRes, step = 4, maxMs = 1400 }, post) {
+  const lg = legalW && legalRes ? { w: legalW, res: legalRes } : grid;
+  const legalAt = legal ? (x, z) => legal[cellIndex(lg, x, z)] === 1 : null;
   const res = findStands(grid, stations, settings, {
     step, maxMs, legalAt,
     onProgress: (cells, frac) => post({ progress: frac, cells: cells.slice() }),

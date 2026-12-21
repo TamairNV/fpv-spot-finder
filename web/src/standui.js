@@ -220,11 +220,17 @@ export class StandFinder {
 
   async scan() {
     const v = this.v;
+    const sg = v.sigGrid;
+    const grid = sg
+      ? { w: sg.w, res: sg.res, cls: sg.cls, h: sg.h, g: sg.g, cb: sg.cb }
+      : { w: v.n, res: v.res, cls: v.cls, h: v.h, g: v.g };
     const job = {
-      grid: { w: v.n, res: v.res, cls: v.cls, h: v.h, g: v.g },
+      grid,
       stations: stations(v.flightPath, STATION_M).pts,
       settings: v.planner?.settings || savedSignalSettings(),
       legal: await legalMask(v).catch(() => null),
+      legalW: v.n,
+      legalRes: v.res,
       step: STEP,
       maxMs: 1400,
     };

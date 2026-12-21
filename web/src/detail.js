@@ -26,6 +26,22 @@ const BACK_ICON = svgMarkup('back');
 const STEP_ICON = svgMarkup('step');
 
 let activeDrawerTab = 'overview';
+const scene3dByBase = new Map();
+
+function resolveScene3d(base, meta) {
+  if (meta != null) {
+    const on = Boolean(meta?.sources?.scene3d);
+    if (base) scene3dByBase.set(base, on);
+    return Promise.resolve(on);
+  }
+  if (!base) return Promise.resolve(false);
+  if (scene3dByBase.has(base)) return Promise.resolve(scene3dByBase.get(base));
+  return fetch(`${base}/meta.json`).then((r) => (r.ok ? r.json() : null)).then((m) => {
+    const on = Boolean(m?.sources?.scene3d);
+    scene3dByBase.set(base, on);
+    return on;
+  }).catch(() => false);
+}
 
 export function spotArchetype(p, a3) {
   const kinds = p.kinds || [];
@@ -540,12 +556,15 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
           note('No 3D model for this spot yet.');
           return;
         }
+        const hasScene3d = Boolean(meta?.sources?.scene3d);
+        if (base) scene3dByBase.set(base, hasScene3d);
         p3dHost.replaceChildren();
         preview = new Preview3D(p3dHost, {
           spot: p, preview: m.preview, center: m.preview.center, profile,
           radiusM: meta.profiles[profile].radius_m, autoPlay, explore, sharedLine,
           legalSrc: base && meta.region?.legal_corners ? { meta, url: `${base}/legal_lookup.png` } : null,
           rise,
+          scene3d: hasScene3d,
           shareUrl: SANDBOXED || isSeed ? null : (code) => spotShareUrl(profile, p.id, code),
         });
         return preview.load(m.url);
@@ -655,7 +674,7 @@ const BANDO_LONG = {
   '-1': () => 'Not checked: no LiDAR here, so it may or may not still be standing.',
 };
 
-export function renderBando({ head, body, bando, profile, ratings, base, near, onBack, onSpot, onSave, compact = false, onOpen, backLabel = 'Back to the list' }) {
+export function renderBando({ head, body, bando, meta = null, profile, ratings, base, near, onBack, onSpot, onSave, compact = false, onOpen, backLabel = 'Back to the list' }) {
   const p = bando.properties;
   const [lon, lat] = bando.geometry.coordinates;
   const id = bandoId(bando);
@@ -711,11 +730,12 @@ export function renderBando({ head, body, bando, profile, ratings, base, near, o
   let preview = null, gone = false;
   if (p.p) {
     p3dHost.append(el('div', { class: 'p3d-wrap' }, el('div', { class: 'p3d' }), el('div', { class: 'p3d-tag' }, 'Loading 3D…')));
-    import('./preview3d.js').then(({ Preview3D }) => {
+    Promise.all([import('./preview3d.js'), resolveScene3d(base, meta)]).then(([{ Preview3D }, hasScene3d]) => {
       if (gone) return;
       p3dHost.replaceChildren();
       preview = new Preview3D(p3dHost, {
         spot: { title }, preview: { ...p.p, center: [lon, lat] }, center: [lon, lat], profile, radiusM: 0,
+        scene3d: hasScene3d,
       });
       return preview.load(`${base}/${p.p.file}`);
     }).catch((e) => {
