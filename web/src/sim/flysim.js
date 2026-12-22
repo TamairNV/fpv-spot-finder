@@ -517,7 +517,7 @@ export class FlySim {
   // On two tabs: people look for it with the flying, and with the antennas
   powerRow() {
     return el('label', { class: 'sim-row' }, el('span', {}, 'VTX power'),
-      this.select(POWERS_MW.map((m) => [m, `${m} mW${m === 25 ? ' (UK limit without a licence)' : ''}`]), this.set.powerMw, (v) => { this.set.powerMw = Number(v); this.save(); }));
+      this.select(POWERS_MW.map((m) => [m, `${m} mW${m === 25 ? ' (UK limit)' : ''}`]), this.set.powerMw, (v) => { this.set.powerMw = Number(v); this.save(); }));
   }
 
   select(options, value, on) {
