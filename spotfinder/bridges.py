@@ -369,6 +369,7 @@ def _deck_mesh(poly, lev: Level, frame: Frame, others, thick: float, P: np.ndarr
     rim = [(a, b) for a, b in seen if (b, a) not in seen]
     edge = shapely.boundary(square)
     hits = cKDTree(P[:, :2]) if len(P) else None
+    wide = 2 * poly.area / poly.length + 1.0
     for a, b in rim:
         A, B = np.r_[V[a], z[a]], np.r_[V[b], z[b]]
         out = np.array([B[1] - A[1], A[0] - B[0]])
@@ -381,6 +382,10 @@ def _deck_mesh(poly, lev: Level, frame: Frame, others, thick: float, P: np.ndarr
         wall = parapets and min(air[a], air[b]) > 0.8 and _ground(frame, *m) < zm - 1.0
         if wall and edge.distance(shapely.Point((V[a] + V[b]) / 2)) < 1.5:
             wall = False
+        if wall:                                                        # looking along the bridge: its end, where the road goes on
+            mid = (V[a] + V[b]) / 2
+            inside = shapely.intersection(poly, shapely.LineString([mid - out * 0.05, mid - out * 3 * wide]))
+            wall = inside.length < 2.4 * wide
         if wall and any(o.contains(shapely.Point(m)) for o in others):
             wall = False
         h = 0.0

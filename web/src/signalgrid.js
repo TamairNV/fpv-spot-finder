@@ -2,6 +2,7 @@
 // into a 1 m (or 2 m) signal grid with the same interface signal.js, linesignal.js and standfind.js use:
 // { w, n, res, half, idx(x, z), groundAt(x, z), g, h, cls, cb }. Pure, no THREE.js import.
 import { sceneTreeDimensions } from './scene3d.js';
+import { bridgeSpans } from './spans.js';
 import { HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
 
 const GROUND = 0, TREE = 4, BUILDING = 5, DECK = 6;
@@ -221,5 +222,5 @@ export function buildSignalGrid(pngGrid, scene, { res = 1 } = {}) {
     return k < 0 ? 0 : g[k];
   };
 
-  return { w, n: w, res, half, g, h, cls, cb, idx, groundAt };
+  return { w, n: w, res, half, g, h, cls, cb, idx, groundAt, spans: bridgeSpans(scene, w, res, half) };
 }

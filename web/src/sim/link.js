@@ -3,6 +3,7 @@
 // make the strength ripple over a few centimetres of flight, so a moving quad flickers in bands, as real analog does.
 // Above about 10 dB carrier-to-noise FM video is clean but for grain; below it, clicks, slipping sync and lost colour.
 // Pure: analog.js draws what this decides.
+import { topFor } from '../spans.js';
 import { linkMargin, fresnelV, knifeEdgeDb, foliageDb, walkPath, ANTENNAS } from './../signal.js';
 import { HARD } from './../previewcls.js';
 
@@ -25,7 +26,7 @@ export function quadAntennaDb(up, dir) {
   return 10 * Math.log10(Math.max(0.07, 1 - c * c));
 }
 
-const TREE = 4, DECK = 6, DECK_T = 2.5;
+const TREE = 4;
 const SMALL_M2 = 16;                  // a hard thing up to this size is something radio gets round, not a wall
 const small = new WeakMap();
 
@@ -75,9 +76,7 @@ export function wayLoss(grid, from, at) {
   let worst = -Infinity, leaves = 0;
   walkPath(grid, from, at.x, at.z, (k, u, span = grid.res / Math.max(dist, grid.res)) => {
     const y = from.y + dy * u, ground = g[k];
-    let hk = h[k] >= 0.75 ? h[k] : 0;
-    if (cls[k] === DECK && y < ground + hk - DECK_T) hk = 0;       // under a bridge is open air
-    const top = ground + hk;
+    const top = topFor(grid, k, y), hk = top - ground;       // under a bridge is open air
     const leafy = hk > 0 && (cls[k] === TREE || things[k] < 0);
     let v = fresnelV((leafy ? ground : top) - y, u * dist, (1 - u) * dist);
     // round the side of a small thing, if that's the shorter way

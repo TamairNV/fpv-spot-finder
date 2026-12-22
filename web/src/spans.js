@@ -1,0 +1,66 @@
+// What a drawn bridge fills, per preview cell: heights from and to (metres, as the 3D view counts them). Line clearance,
+// the simulator's radio and the signal planner all ask here, so open air under a deck is open to all of them.
+export const DECK = 6, DECK_T = 2.5;       // old scene files: the preview's own deck, this thick
+
+const AT = [-0.31, 0.02, 0.34];            // sample points in a cell (fraction of it), off the edges triangles share
+
+function cross(parts, n, res, half) {
+  const hits = new Map();                  // sample point -> [height, facing up] ...
+  for (const { v, f } of parts) {
+    for (let t = 0; t < f.length; t += 3) {
+      const [a, b, c] = [f[t] * 3, f[t + 1] * 3, f[t + 2] * 3];
+      const ax = v[a], az = v[a + 2], bx = v[b] - ax, bz = v[b + 2] - az, cx = v[c] - ax, cz = v[c + 2] - az;
+      const d = bx * cz - bz * cx;
+      if (Math.abs(d) < 1e-6) continue;    // upright
+      const lo = (p, q, r) => Math.max(0, Math.floor((Math.min(p, q, r) + half) / res)), hi = (p, q, r) => Math.min(n - 1, Math.floor((Math.max(p, q, r) + half) / res));
+      for (let i = lo(az, v[b + 2], v[c + 2]); i <= hi(az, v[b + 2], v[c + 2]); i++) {
+        for (let j = lo(ax, v[b], v[c]); j <= hi(ax, v[b], v[c]); j++) {
+          for (let s = 0; s < 9; s++) {
+            const x = (j + 0.5 + AT[s % 3]) * res - half - ax, z = (i + 0.5 + AT[(s / 3) | 0]) * res - half - az;
+            const p = (x * cz - z * cx) / d, q = (bx * z - bz * x) / d;
+            if (p < 0 || q < 0 || p + q > 1) continue;
+            const key = (i * n + j) * 9 + s, y = v[a + 1] + p * (v[b + 1] - v[a + 1]) + q * (v[c + 1] - v[a + 1]);
+            if (!hits.has(key)) hits.set(key, []);
+            hits.get(key).push([y, d < 0]);
+          }
+        }
+      }
+    }
+  }
+  return hits;
+}
+
+/** Map: cell -> [[from, to, beam?], ...]; beams (arches, hangers) stop a quad, not a radio. Null without a bridge. */
+export function bridgeSpans(scene, n, res, half) {
+  if (!scene?.br?.length) return null;
+  const out = new Map();
+  for (const beam of [false, true]) {
+    for (const [key, h] of cross(scene.br.filter((r) => (r.k === 'steel') === beam), n, res, half)) {
+      h.sort((a, b) => b[0] - a[0]);
+      const k = Math.floor(key / 9);
+      if (!out.has(k)) out.set(k, []);
+      const list = out.get(k);
+      const put = (lo, hi) => {
+        const same = list.find((s) => s[2] === beam && lo <= s[1] + 0.3 && hi >= s[0] - 0.3);
+        if (same) { same[0] = Math.min(same[0], lo); same[1] = Math.max(same[1], hi); } else list.push([lo, hi, beam]);
+      };
+      let deep = 0, top = 0;
+      for (const [y, up] of h) {
+        if (up) { if (!deep++) top = y; } else if (deep && !--deep) put(y, top);
+      }
+      if (deep) put(top - 1, top);
+    }
+  }
+  return out;
+}
+
+/** The top of what stands in cell k for something at height y: under a deck that's the ground. */
+export function topFor(grid, k, y = Infinity, beams = false) {
+  const ground = grid.g[k], own = grid.h[k] >= 0.75 ? ground + grid.h[k] : ground, spans = grid.spans?.get(k);
+  if (!spans) return grid.cls[k] === DECK && y < own - DECK_T ? ground : own;
+  // the preview has the bridge itself as one tall thing: that part is replaced by what was measured
+  const itself = grid.cls[k] === DECK || (grid.cls[k] !== 4 && spans.some((s) => Math.abs(s[1] - own) < 2.5));
+  let top = itself ? ground : own;
+  for (const [lo, hi, beam] of spans) if ((beams || !beam) && lo < y && hi > top) top = hi;
+  return top;
+}

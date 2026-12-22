@@ -1,4 +1,5 @@
-import { bridgeCells, buildFootprintMask, WALL_ECHO_M } from './scene3d.js';
+import { buildFootprintMask, WALL_ECHO_M } from './scene3d.js';
+import { bridgeSpans } from './spans.js';
 
 // Class of a pixel in a 3D preview PNG (spotfinder/export.py write_preview): R = class * 40
 // (0 ground, 1 water, 2 road, 3 path, 4 tree, 5 building, 6 bridge/viaduct deck), or R = 10 for a hard
@@ -15,12 +16,13 @@ export const SCENE_LUMP_WIDTH = 2;
 export function previewObjectFilter(scene, n, res, half) {
   const footprint = scene?.hasBuildings || scene?.hasBarriers ? buildFootprintMask(scene, n, res, half) : null;
   const walls = scene?.hasBuildings ? buildFootprintMask({ b: scene.b }, n, res, half, WALL_ECHO_M) : null;
-  const bridge = scene?.hasBridges ? bridgeCells(scene, n, res, half) : null;
+  // the preview's deck blocks go where a bridge is drawn; its ragged rim, one cell out, too
+  const spans = bridgeSpans(scene, n, res, half), near = [0, 1, -1, n, -n, n + 1, n - 1, 1 - n, -n - 1];
   return (k, cls, h) => {
     if (h < 0.75 || cls === 1 || cls === 2) return false;
     if (cls === 4) return !scene?.hasTrees && h >= 1.6;
     if (cls === 5) return !scene?.hasBuildings;
-    if (cls === 6) return !bridge?.[k];
+    if (cls === 6) return !(spans && near.some((d) => spans.has(k + d)));
     return !footprint?.[k] && !(h >= 2.5 && (walls?.[k] || scene?.blk));
   };
 }

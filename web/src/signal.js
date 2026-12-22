@@ -4,6 +4,8 @@
 // hill/building edge, and Weissberger loss through tree canopy. No reflections or interference.
 // Coordinates: x = east, z = -north, y = up (metres). Heading = degrees clockwise from north.
 
+import { DECK, topFor } from './spans.js';
+
 const FREQ_MHZ = 5800;
 const FREQ_GHZ = FREQ_MHZ / 1000;
 const LAMBDA = 299.792458 / FREQ_MHZ; // metres
@@ -136,8 +138,10 @@ export function pathSamples(grid, from, tx, tz) {
   walkPath(grid, from, tx, tz, (k, u, span) => {
     const ground = g[k], hk = h[k] >= 0.75 ? h[k] : 0;
     const tree = hk > 0 && cls[k] === TREE_CLS;
+    const under = grid.spans?.has(k) || cls[k] === DECK;
     const sample = { u, ground, top: ground + hk, tree };
     if (span !== undefined) sample.span = span;
+    if (under) sample.topFor = (y) => topFor(grid, k, y);       // depends on how high the ray is
     if (tree && cb) sample.base = ground + cb[k];
     out.push(sample);
   });
@@ -153,9 +157,8 @@ export function gridLink(grid, settings, pilot, target) {
   const clearHeight = -0.78 * Math.sqrt(LAMBDA * Math.max(1, dist) / 8);
   let worstV = -0.78, treeHits = 0, treeSpan = 0, legacyHits = 0, count = 0, blocked = false;
   walkPath(grid, pilot, target.x, target.z, (k, u, span) => {
-    const ground = g[k], hk = h[k] >= 0.75 ? h[k] : 0;
-    const top = ground + hk, tree = hk > 0 && cls[k] === TREE_CLS;
-    const rayY = pilot.y + dy * u;
+    const rayY = pilot.y + dy * u, ground = g[k];
+    const top = topFor(grid, k, rayY), tree = top > ground && cls[k] === TREE_CLS;
     const edge = (tree ? ground : top) - rayY;
     if (edge > 0 || (worstV < 0 && edge > clearHeight)) {
       const v = fresnelV(edge, u * dist, (1 - u) * dist);
@@ -190,10 +193,11 @@ export function linkMargin(settings, pilot, target, samples) {
   let worstV = -Infinity, treeHits = 0, treeSpan = 0;
   for (const p of samples) {
     const rayY = pilot.y + dy * p.u;
-    const edge = p.tree ? p.ground ?? 0 : p.top;
+    const top = p.topFor ? p.topFor(rayY) : p.top;
+    const edge = p.tree ? p.ground ?? 0 : top;
     const v = fresnelV(edge - rayY, p.u * dist, (1 - p.u) * dist);
     if (v > worstV) worstV = v;
-    if (p.tree && p.top > rayY && (p.base == null || rayY >= p.base)) {
+    if (p.tree && top > rayY && (p.base == null || rayY >= p.base)) {
       if (p.span === undefined) treeHits++;
       else treeSpan += p.span;
     }

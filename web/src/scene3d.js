@@ -837,20 +837,6 @@ export function buildBridgeArrays(parts, { n, res, half }) {
   return { position, normal, uv, vertexCount: count };
 }
 
-// Preview cells within a cell or two of a drawn bridge deck: their old floating blocks aren't needed
-export function bridgeCells(scene, n, res, half) {
-  const out = new Uint8Array(n * n);
-  for (const { k, v, f } of scene?.br || []) {
-    if (k !== 'deck') continue;
-    for (let t = 0; t < f.length; t += 3) {
-      const [a, b, c] = [f[t] * 3, f[t + 1] * 3, f[t + 2] * 3], pad = 2 * res;
-      const lo = (q) => Math.max(0, Math.floor((Math.min(v[a + q], v[b + q], v[c + q]) - pad + half) / res)), hi = (q) => Math.min(n - 1, Math.floor((Math.max(v[a + q], v[b + q], v[c + q]) + pad + half) / res));
-      for (let i = lo(2); i <= hi(2); i++) for (let j = lo(0); j <= hi(0); j++) out[i * n + j] = 1;
-    }
-  }
-  return out;
-}
-
 export function selectTrees(trees, maxCount) {
   if (!trees?.length || trees.length <= maxCount) return trees ? trees.slice() : [];
   const N = trees.length;

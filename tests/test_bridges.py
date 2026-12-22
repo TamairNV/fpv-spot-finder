@@ -40,6 +40,8 @@ class Bridges(unittest.TestCase):
         out, _ = self.build()
         self.assertEqual(len(out), 1)
         self.assertLess(np.abs(self.part(out[0], "deck")[:, 1] - 12).max(), 0.1)
+        s = self.part(out[0], "side")
+        self.assertGreater(s[s[:, 1] > 12.5][:, 2].__abs__().min(), 4)      # parapets along it, none across its ends
         self.assertGreater(self.part(out[0], "side")[:, 1].min(), 9)      # nothing hangs down to the ground
         self.assertEqual(len(self.part(out[0], "pier")) + len(self.part(out[0], "steel")), 0)
 

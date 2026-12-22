@@ -33,6 +33,7 @@ import { myLine, saveMyLine, forgetSharedLink } from './mylines.js';
 import { videoSupport } from './videoplan.js';
 import { waterLevels, waterGeometry } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
+import { bridgeSpans, DECK, DECK_T, topFor } from './spans.js';
 import { decodeCls, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
 import {
   sceneUrlFor,
@@ -61,8 +62,6 @@ const DECK_COL = new THREE.Color('#b3a99b');
 const OTHER = new THREE.Color('#8f8678');
 const BUSH = new THREE.Color('#4d7a36');
 
-const DECK = 6;
-const DECK_T = 2.5;
 const LINE_SPEED = { freestyle5: 17, cine5: 11, cine85: 6 };
 const CLEAR_RING = [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, 3], [3, -3], [-3, -3]];
 const CAM_KEY = 'fpvspots:linecam';
@@ -373,6 +372,7 @@ export class Preview3D {
     this.h = px.h;
     this.g = px.g;
     this.sceneData = loaded?.scene ?? null;
+    this.spans = bridgeSpans(this.sceneData, this.n, this.res, this.half);        // what the bridges fill
     // In slices, so the page can paint and take taps in between; nothing is drawn until it's all there.
     this.building = true;
     for (const part of [
@@ -754,8 +754,7 @@ export class Preview3D {
   topAt(x, z, y = Infinity) {
     const k = this.idx(x, z);
     if (k < 0) return -Infinity;
-    const h = this.h[k] >= 0.75 ? this.h[k] : 0;
-    return this.cls[k] === DECK && y < this.g[k] + h - DECK_T ? this.g[k] : this.g[k] + h;
+    return topFor(this, k, y, true);
   }
 
   buildTerrain() {
