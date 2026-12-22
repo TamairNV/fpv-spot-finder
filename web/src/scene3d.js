@@ -2,6 +2,8 @@
 // and building raycaster (no THREE.js import, unit-testable in Node).
 // Contract: docs/scene3d-contract.md. Coordinates in metres after decode: x east, z south, y up.
 
+import { calmRoof } from './calmroof.js';
+
 const CM = 0.01;
 
 export const ROOF_KIND = { NORMAL: 0, METAL: 1, RUIN: 2 };
@@ -156,6 +158,7 @@ export function parseScene(raw) {
       for (let q = 0; q < rb.v.length; q++) verts[q] = rb.v[q] * CM;
       const faces = new Uint32Array(rb.f.length);
       for (let q = 0; q < rb.f.length; q++) faces[q] = rb.f[q];
+      const eased = calmRoof({ v: verts, f: faces, w: rings, k: typeof rb.k === 'string' ? rb.k : '', base: rb.base * CM });
       scene.b.push({
         id: bi,
         t: typeof rb.t === 'string' ? rb.t : 'flat',
@@ -166,6 +169,7 @@ export function parseScene(raw) {
         ridge: rb.ridge * CM,
         err: rb.err != null ? rb.err * CM : null,
         est: Boolean(rb.est),
+        eased,
         v: verts,
         f: faces,
         w: rings,

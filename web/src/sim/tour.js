@@ -10,7 +10,9 @@ const REACH = 620, APART = 110, FROM = 90;
 export function marks({ radio, trees, power, bridges, size, groundAt, level = null, n = 0, cars = [] }) {
   const out = [], half = size / 2, cell = size / radio.n;
   let b = -1;
-  for (let k = 0; k < radio.h.length; k++) if (radio.cls[k] === 1 && radio.h[k] < 220 && (b < 0 || radio.h[k] > radio.h[b])) b = k;
+  // as wide as a building, not a mast or a lamp post: most of the cells round it are nearly as tall
+  const wide = (k) => { let c = 0; for (const i of [-radio.n - 1, -radio.n, -radio.n + 1, -1, 1, radio.n - 1, radio.n, radio.n + 1]) if (radio.cls[k + i] === 1 && radio.h[k + i] > radio.h[k] * 0.7) c++; return c >= 4; };
+  for (let k = 0; k < radio.h.length; k++) if (radio.cls[k] === 1 && radio.h[k] < 220 && (b < 0 || radio.h[k] > radio.h[b]) && wide(k)) b = k;
   if (b >= 0 && radio.h[b] > 9) { const x = ((b % radio.n) + 0.5) * cell - half, z = (Math.floor(b / radio.n) + 0.5) * cell - half; out.push({ kind: 'building', x, z, h: radio.h[b], y: groundAt(x, z) + radio.h[b] }); }
   let t = -1;
   for (let q = 0; q < trees.length; q += 7) if (trees[q + 3] < 45 && (t < 0 || trees[q + 3] > trees[t + 3])) t = q;
