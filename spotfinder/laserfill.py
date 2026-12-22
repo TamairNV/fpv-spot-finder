@@ -57,7 +57,7 @@ class LaserFill:
             if len(on):
                 level = b.level(self.x[on], self.y[on])
                 self.c[on[z[on] > level - 3]] = BRIDGE
-                self.c[on[self.c[on] == 6]] = BRIDGE
+                self.c[on[(self.c[on] == 6) & np.isfinite(level)]] = BRIDGE
             edge = np.flatnonzero((self.c == 6) & shapely.contains_xy(b.deck.buffer(5.0), self.x, self.y))      # its ragged sides
             if len(edge):
                 self.c[edge[np.abs(z[edge] - b.level(self.x[edge], self.y[edge])) < 3]] = BRIDGE

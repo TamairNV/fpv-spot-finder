@@ -9,13 +9,14 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
+import shapely.ops
 from scipy import sparse
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import Delaunay, cKDTree
 
 from .config import Region
 from .scene_frame import Frame, cm
-from .sources import osm
+from .sources import osm, overture
 
 AIR_M = 2.5          # a deck this far off the ground is a bridge; less and it's a road on a bank
 AIR_M2 = 25.0        # at least this much of it
@@ -34,6 +35,7 @@ class Site:
     kind: str
     layer: str
     stone: bool
+    rank: int = 0        # which source to believe first: outline, OSM line, Overture line
 
 
 @dataclass
@@ -43,14 +45,14 @@ class Bridge:
     top: object = None                            # callable (x, y) -> height of the deck, metres above sea
 
     def level(self, x, y) -> np.ndarray:
-        """The deck's height near each of many points; -inf where it isn't known."""
+        """The deck's height near each of many points; NaN where it isn't known."""
         c, back = np.unique(np.floor(np.c_[x, y] / 4), axis=0, return_inverse=True)
         z = self.top(c * 4 + 2)
         known = np.isfinite(z)
         if known.any():
             d, k = cKDTree(c[known]).query(c)
-            z = np.where(known, z, np.where(d < 4, z[known][k], -np.inf))
-        return np.where(np.isfinite(z), z, -np.inf)[back.ravel()]
+            z = np.where(known, z, np.where(d < 4, z[known][k], np.nan))
+        return z[back.ravel()]
 
 
 _sites: dict[str, tuple[list[Site], shapely.STRtree]] = {}
@@ -84,7 +86,19 @@ def sites(region: Region) -> tuple[list[Site], shapely.STRtree]:
         groups.setdefault((kind(t), t.get("layer", "1"), bool(osm.is_viaduct(t) and t.get("railway"))), []).append(g)
     for (k, layer, stone), gs in groups.items():
         for g in shapely.get_parts(shapely.line_merge(shapely.multilinestrings([p for x in gs for p in shapely.get_parts(x)]))):
-            out.append(Site(g, False, k, layer, stone))
+            out.append(Site(g, False, k, layer, stone, 1))
+    # the OSM extract keeps only outlines, railways, viaducts and paths: ordinary road bridges are in Overture
+    try:
+        seg = overture.load_layer(region, "segments")
+        seg = seg[seg["is_bridge"].fillna(False).astype(bool)]
+        by = {}
+        for sub, c, g in zip(seg["subtype"], seg["class"], seg.geometry):
+            by.setdefault("rail" if sub == "rail" else "foot" if c in FOOT else "road", []).extend(shapely.get_parts(g))
+        for k, gs in by.items():
+            for g in shapely.get_parts(shapely.line_merge(shapely.multilinestrings(gs))):
+                out.append(Site(g, False, k, "1", False, 2))
+    except (FileNotFoundError, KeyError):
+        pass
     _sites.clear()
     _sites[region.key] = (out, shapely.STRtree([s.geom for s in out]))
     return _sites[region.key]
@@ -199,20 +213,38 @@ class Surface:
         return np.where(good, (np.where(k >= 0, self.z[k], 0) * w).sum(1), np.nan)
 
 
-def _measured_strip(line, P: np.ndarray, start: float):
-    """The deck round a mapped line, as wide as the points say it is: straight sides, never the ragged edge of the hits."""
+def _measured_strips(line, P: np.ndarray, start: float, ground) -> list:
+    """The deck round a mapped line, as wide as the points say it is: straight sides, never the ragged edge of the hits.
+    One strip for each stretch in the air: a 1 km road can be flagged for one culvert."""
     step = 3.0
     s = np.arange(step / 2, line.length, step)
     if not len(s):
-        return None
+        return []
     c = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
     d = shapely.get_coordinates(shapely.line_interpolate_point(line, np.minimum(s + 1, line.length))) - shapely.get_coordinates(
         shapely.line_interpolate_point(line, np.maximum(s - 1, 0)))
     d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
     near = P[np.asarray(shapely.dwithin(line, shapely.points(P[:, :2]), start))]
     if len(near) < 12:
-        return None
+        return []
     z = Level(near).at(c)
+    with np.errstate(invalid="ignore"):
+        up = np.flatnonzero(z - ground(c[:, 0], c[:, 1]) > 1.2)
+    if not len(up):
+        return []
+    out = []
+    for run in np.split(up, np.flatnonzero(np.diff(up) > 4) + 1):
+        if len(run) < 2:
+            continue
+        part = shapely.ops.substring(line, max(0, s[run[0]] - 6), min(line.length, s[run[-1]] + 6))
+        only = np.full(len(z), np.nan)
+        only[run] = z[run]
+        if part.geom_type == "LineString" and part.length > 6:
+            out.append(_strip(part, c, d, only, P, step))
+    return out
+
+
+def _strip(line, c, d, z, P, step):
     tree = cKDTree(P[:, :2])
     sides = []
     for sign in (1, -1):
@@ -251,7 +283,10 @@ HEXA = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1
 
 
 def _hexa(c):
-    return np.asarray(c, float), HEXA
+    """Eight corners, faces outwards whichever way round they came."""
+    c = np.asarray(c, float)
+    a = c[HEXA] - c.mean(0)
+    return c, HEXA if np.linalg.det(a).sum() > 0 else HEXA[:, ::-1]
 
 
 class Mesh:
@@ -273,6 +308,7 @@ class Mesh:
 
 
 def _ground(frame: Frame, x, y):
+    """The drawn ground, metres above sea level."""
     i, j = frame.cell_indices(*frame.to_local(x, y))
     return frame.ground[i, j] + frame.ground_min
 
@@ -332,6 +368,7 @@ def _deck_mesh(poly, lev: Level, frame: Frame, others, thick: float, P: np.ndarr
     seen = {(a, b) for a, b in e.tolist()}
     rim = [(a, b) for a, b in seen if (b, a) not in seen]
     edge = shapely.boundary(square)
+    hits = cKDTree(P[:, :2]) if len(P) else None
     for a, b in rim:
         A, B = np.r_[V[a], z[a]], np.r_[V[b], z[b]]
         out = np.array([B[1] - A[1], A[0] - B[0]])
@@ -348,7 +385,7 @@ def _deck_mesh(poly, lev: Level, frame: Frame, others, thick: float, P: np.ndarr
             wall = False
         h = 0.0
         if wall:
-            q = P[(np.abs(P[:, 0] - (A[0] + B[0]) / 2) < 6) & (np.abs(P[:, 1] - (A[1] + B[1]) / 2) < 6)]
+            q = P[hits.query_ball_point((V[a] + V[b]) / 2, 6)] if hits else P
             across = np.abs((q[:, :2] - V[a]) @ out)
             up = q[(across < 1.3), 2] - zm
             up = up[(up > 0.5) & (up < 2.6)]
@@ -541,7 +578,10 @@ def build(region: Region | None, frame: Frame, points: dict | None) -> list[Brid
     if not here:
         return []
     P = np.c_[points["x"], points["y"], points["z"]].astype(float)
-    here.sort(key=lambda s: (not s.outline, -s.geom.length))
+    leaf = np.isin(points["cls"], (3, 4, 5)) if points.get("cls") is not None else np.zeros(len(P), bool)
+    fine = np.isfinite(P).all(1)
+    P, leaf = P[fine], leaf[fine]
+    here.sort(key=lambda s: (s.rank, -s.geom.length))
     out: list[Bridge] = []
     for site in here:
         g = shapely.intersection(site.geom, square)
@@ -550,43 +590,47 @@ def build(region: Region | None, frame: Frame, points: dict | None) -> list[Brid
                     or piece.geom_type not in ("Polygon", "LineString"):
                 continue
             x0, y0, x1, y1 = piece.bounds
-            near = P[(P[:, 0] > x0 - 16) & (P[:, 0] < x1 + 16) & (P[:, 1] > y0 - 16) & (P[:, 1] < y1 + 16)]
+            box = (P[:, 0] > x0 - 16) & (P[:, 0] < x1 + 16) & (P[:, 1] > y0 - 16) & (P[:, 1] < y1 + 16)
+            near, hard = P[box], P[box & ~leaf]
             if len(near) < 20:
                 continue
-            poly = piece if site.outline else _measured_strip(piece, near, 1.5 if site.kind == "foot" else 3.0)
-            if poly is None:
-                continue
-            poly = shapely.intersection(poly, square)
-            for b in out:                                               # already there, from its outline or the next track
-                if poly.intersection(b.deck).area > 0.5 * poly.area:
-                    both = shapely.point_on_surface(poly.intersection(b.deck))
-                    here_z = Level(near).at([[both.x, both.y]])[0]
-                    if not np.isfinite(here_z) or abs(here_z - np.nan_to_num(b.top([[both.x, both.y]])[0], nan=here_z)) < 1.5:
-                        poly = shapely.difference(poly, b.deck.buffer(0.3))
-            for poly in shapely.get_parts(poly):
-                if poly.geom_type != "Polygon" or poly.area < 25 or 4 * poly.area / poly.length < 1.5:
-                    continue
-                poly = poly.simplify(0.25)
-                on = near[shapely.contains_xy(poly.buffer(-0.4), near[:, 0], near[:, 1])]
-                if len(on) < 20:
-                    continue
-                lev, mats = Surface(on, poly), {k: Mesh() for k in ("deck", "side", "steel", "pier")}
-                if not lev.ok:
-                    continue
-                thick, others = THICK[site.kind], [b.deck for b in out]
-                if not _deck_mesh(poly, lev, frame, others, thick, near, mats):
-                    continue
-                if site.kind != "foot":
-                    _ribs(poly, lev, near, mats, square)
-                _, second = _under(poly, lev, frame, near, thick, mats, others)
-                if second is not None:
-                    low = Surface(second[1], second[0])
-                    if low.ok:
-                        _deck_mesh(second[0], low, frame, others, 0.9, near[:0], mats, parapets=False)
-                b = Bridge(poly, top=lev.at)
-                b.parts = [p for k, mm in mats.items() if (p := mm.part("stone" if site.stone and k in ("side", "pier") else k, frame))]
-                out.append(b)
+            polys = [piece] if site.outline else _measured_strips(piece, hard, 1.5 if site.kind == "foot" else 3.0,
+                                                                  lambda x, y: _ground(frame, x, y))
+            _add(out, site, [shapely.intersection(p, square) for p in polys], near, hard, frame, square)
     return out
+
+
+def _add(out: list[Bridge], site: Site, polys, near, hard, frame: Frame, square) -> None:
+    for poly in polys:
+        for b in out:                                               # already there, from its outline or the next track
+            if poly.intersection(b.deck).area > 0.5 * poly.area:
+                both = shapely.point_on_surface(poly.intersection(b.deck))
+                here_z = Level(near).at([[both.x, both.y]])[0]
+                if not np.isfinite(here_z) or abs(here_z - np.nan_to_num(b.top([[both.x, both.y]])[0], nan=here_z)) < 1.5:
+                    poly = shapely.difference(poly, b.deck.buffer(0.3))
+        for poly in shapely.get_parts(poly):
+            if poly.geom_type != "Polygon" or poly.area < 25 or 4 * poly.area / poly.length < 1.5:
+                continue
+            poly = poly.simplify(0.25)
+            on = hard[shapely.contains_xy(poly.buffer(-0.4), hard[:, 0], hard[:, 1])]
+            if len(on) < 20:
+                continue
+            lev, mats = Surface(on, poly), {k: Mesh() for k in ("deck", "side", "steel", "pier")}
+            if not lev.ok:
+                continue
+            thick, others = THICK[site.kind], [b.deck for b in out]
+            if not _deck_mesh(poly, lev, frame, others, thick, near, mats):
+                continue
+            if site.kind != "foot":
+                _ribs(poly, lev, near, mats, square)
+            _, second = _under(poly, lev, frame, near, thick, mats, others)
+            if second is not None:
+                low = Surface(second[1], second[0])
+                if low.ok:
+                    _deck_mesh(second[0], low, frame, others, 0.9, near[:0], mats, parapets=False)
+            b = Bridge(poly, top=lev.at)
+            b.parts = [p for k, mm in mats.items() if (p := mm.part("stone" if site.stone and k in ("side", "pier") else k, frame))]
+            out.append(b)
 
 
 def clear(scene: dict, bridges: list[Bridge], frame: Frame) -> None:

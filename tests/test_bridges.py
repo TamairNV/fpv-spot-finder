@@ -66,6 +66,18 @@ class Bridges(unittest.TestCase):
         out, _ = self.build(site=Site(shapely.LineString([(940, 1001), (1060, 1001)]), False, "road", "1", False))
         self.assertAlmostEqual(np.ptp(self.part(out[0], "deck")[:, 2]), 10, delta=1.2)
 
+    def test_broken_hits_and_a_long_flagged_road(self):
+        self.floor[:50, 2] = np.nan
+        self.deck = np.concatenate([slab(self.rng, 980, 1020, 995, 1005, 8, 3000), slab(self.rng, 921, 980, 995, 1005, 0.1, 3000)])
+        out, _ = self.build(site=Site(shapely.LineString([(922, 1000), (1078, 1000)]), False, "road", "1", False, 2))
+        x = self.part(out[0], "deck")[:, 0]
+        self.assertTrue(-30 < x.min() and x.max() < 30, (x.min(), x.max()))      # the span, not the whole road
+
+    def test_beams_face_outwards(self):
+        for a, b in (([0, 0, 0], [5, 0, 0]), ([5, 3, 0], [0, 0, 4]), ([0, 0, 9], [0, 0, 0])):
+            v, f = bridges._box(a, b, 1, 1)
+            self.assertGreater(np.linalg.det(v[f] - v.mean(0)).sum(), 0)
+
     def test_a_bridge_is_not_a_building(self):
         out, P = self.build()
         c = np.where(P[:, 2] > 5, 6, 2).astype("uint8")
