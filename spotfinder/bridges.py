@@ -43,6 +43,7 @@ class Site:
 class Bridge:
     deck: object                                  # polygon, BNG
     parts: list[dict] = field(default_factory=list)
+    ribs: list = field(default_factory=list)      # the arches drawn, as lines on the map
     top: object = None                            # callable (x, y) -> height of the deck, metres above sea
 
     def level(self, x, y) -> np.ndarray:
@@ -417,22 +418,22 @@ def _deck_mesh(poly, lev: Level, frame: Frame, others, thick: float, P: np.ndarr
     return flying
 
 
-def _ribs(poly, lev, P: np.ndarray, mats: dict[str, Mesh], square) -> int:
+def _ribs(poly, lev, P: np.ndarray, mats: dict[str, Mesh], square, drawn: list) -> list:
     """Arches and truss tops: hits well above the deck that line up into one long smooth curve."""
-    m = shapely.contains_xy(poly.buffer(2.5), P[:, 0], P[:, 1])
+    m = shapely.contains_xy(poly.buffer(5.5), P[:, 0], P[:, 1])      # wide enough to see what's beside a rib
     q = P[m]
     if len(q) < 30:
-        return 0
+        return []
     c = np.unique(np.floor(q[:, :2] / 4), axis=0) * 4 + 2
     zc = lev.at(c)
     good = np.isfinite(zc)
     if not good.any():
-        return 0
+        return []
     d, k = cKDTree(c[good]).query(q[:, :2])
     up = q[:, 2] - zc[good][k]
     q, up = q[(up > RIB_M) & (up < 80) & (d < 12)], up[(up > RIB_M) & (up < 80) & (d < 12)]
     if len(q) < 30:
-        return 0
+        return []
     r = shapely.get_coordinates(shapely.minimum_rotated_rectangle(poly))
     e = np.diff(r, axis=0)
     ax = e[np.argmax(np.hypot(*e.T))]
@@ -441,11 +442,12 @@ def _ribs(poly, lev, P: np.ndarray, mats: dict[str, Mesh], square) -> int:
     s, t = (q[:, :2] - o) @ ax, (q[:, :2] - o) @ [-ax[1], ax[0]]
     # planes along the bridge: peaks in how many metres of length each half metre of width covers
     tb = np.floor(t / 0.5).astype(int)
+    on = shapely.contains_xy(poly.buffer(2.5), q[:, 0], q[:, 1])
     lanes = {}
-    for b in np.unique(tb):
-        w = np.abs(t - (b + 0.5) * 0.5) < 0.9
+    for b in np.unique(tb[on]):
+        w = on & (np.abs(t - (b + 0.5) * 0.5) < 0.9)
         lanes[b] = len(np.unique(np.floor(s[w] / 2)))
-    made = 0
+    made = []
     taken: list[float] = []
     for b in sorted(lanes, key=lambda b: -lanes[b]):
         if lanes[b] * 2 < 24:
@@ -453,7 +455,7 @@ def _ribs(poly, lev, P: np.ndarray, mats: dict[str, Mesh], square) -> int:
         t0 = (b + 0.5) * 0.5
         if any(abs(t0 - x) < 2.5 for x in taken):
             continue
-        w = np.abs(t - t0) < 0.9
+        w = on & (np.abs(t - t0) < 0.9)
         sb = np.floor(s[w] / 2).astype(int)
         S, Z = [], []
         for v in np.unique(sb):
@@ -477,7 +479,10 @@ def _ribs(poly, lev, P: np.ndarray, mats: dict[str, Mesh], square) -> int:
             if not _is_rib(a, fit, zz, s, t, q[:, 2], t0, lev, o, ax, square):
                 continue
             taken.append(t0)
-            made += 1
+            way = shapely.LineString([o + e * ax + t0 * np.array([-ax[1], ax[0]]) for e in (a[0], a[-1])])
+            if any(way.intersection(d.buffer(2)).length > 0.5 * way.length for d in drawn):
+                continue                                                # the next track's, already up
+            made.append(way)
             grid = np.linspace(a[0], a[-1], max(6, int(np.ptp(a) / 4)))
             line = np.polyval(co, np.clip((grid - a.mean()) / max(np.ptp(a) / 2, 1), -1.02, 1.02))
             xy = o + grid[:, None] * ax + t0 * np.array([-ax[1], ax[0]])
@@ -491,6 +496,8 @@ def _ribs(poly, lev, P: np.ndarray, mats: dict[str, Mesh], square) -> int:
                     far = xy[end] + (xy[end] - xy[nxt]) / max(np.hypot(*(xy[end] - xy[nxt])), 1e-6) * (gap / slope)
                     if shapely.contains_xy(square, *far):
                         mats["steel"].add(*_box([*far, deck[end]], [*xy[end], line[end]], 0.9, 1.2))
+                elif gap > 3 and square.exterior.distance(shapely.Point(xy[end])) > 3:      # a truss ends in a post
+                    mats["steel"].add(*_box([*xy[end], line[end]], [*xy[end], deck[end]], 0.7, 0.7))
             for i in range(1, len(grid) - 1, 2):                        # hangers
                 if line[i] - deck[i] > 2.5:
                     mats["steel"].add(*_box([*xy[i], line[i] - 1.0], [*xy[i], deck[i]], 0.25, 0.25))
@@ -500,8 +507,17 @@ def _ribs(poly, lev, P: np.ndarray, mats: dict[str, Mesh], square) -> int:
 def _is_rib(a, fit, zz, s, t, z, t0, lev, o, ax, square) -> bool:
     """A real arch or truss, not treetops or cables: it bends one way, comes down to its deck (or keeps one height above
     it, or leaves the square), and there's nothing at its height just outside it."""
+    near = (s > a[0] - 1) & (s < a[-1] + 1)
+    level = np.abs(z - np.interp(s, a, fit)) < 1.5
+    off = (t - t0) * (np.sign(t0) or 1.0)
+    b = lambda m: len(np.unique(np.floor(s[m & near & level] / 2)))
+    on, beside = b(np.abs(off) < 0.9), b((off > 1.5) & (off < 2.6))
+    if beside >= 0.35 * on:
+        return False
+    # long, narrow and unbroken: steel whatever its outline (a truss of several spans, an arch cut off high up)
+    sure = np.ptp(a) >= 44 and on >= 0.85 * np.ptp(a) / 2 and beside <= 0.15 * on
     chord = np.interp(a, a[[0, -1]], fit[[0, -1]])
-    if (fit < chord - 0.6).any() or np.abs(np.gradient(fit, a)).max() > 1.3:
+    if (fit < chord - (2.5 if sure else 0.6)).any() or np.abs(np.gradient(fit, a)).max() > (1.3 if np.ptp(a) > 30 else 0.5):
         return False
     xy = o + a[:, None] * ax + t0 * np.array([-ax[1], ax[0]])
     deck = lev.at(xy)
@@ -511,14 +527,9 @@ def _is_rib(a, fit, zz, s, t, z, t0, lev, o, ax, square) -> bool:
     flat = np.ptp(over) < 2.0
     rim = square.exterior
     for e in (0, -1):
-        if not flat and over[e] > max(4.5, 0.4 * over.max()) and rim.distance(shapely.Point(xy[e])) > 8:
+        if not flat and over[e] > max(4.5, (0.8 if sure else 0.4) * over.max()) and rim.distance(shapely.Point(xy[e])) > 8:
             return False
-    near = (s > a[0] - 1) & (s < a[-1] + 1)
-    level = np.abs(z - np.interp(s, a, fit)) < 1.5
-    side = np.sign(t0) or 1.0
-    off = (t - t0) * side
-    b = lambda m: len(np.unique(np.floor(s[m & near & level] / 2)))
-    return b((off > 1.5) & (off < 2.6)) < 0.35 * b(np.abs(off) < 0.9)
+    return True
 
 
 def _under(poly, lev: Level, frame: Frame, P: np.ndarray, thick: float, mats: dict[str, Mesh], others) -> tuple[int, tuple | None]:
@@ -671,14 +682,13 @@ def _add(out: list[Bridge], site: Site, polys, near, hard, frame: Frame, square)
             thick, others = THICK[site.kind], [b.deck for b in out]
             if not _deck_mesh(poly, lev, frame, others, thick, near, mats, along=site.along):
                 continue
-            if site.kind != "foot":
-                _ribs(poly, lev, near, mats, square)
+            ribs = [] if site.kind == "foot" else _ribs(poly, lev, near, mats, square, [r for b in out for r in b.ribs])
             _, second = _under(poly, lev, frame, near, thick, mats, others)
             if second is not None:
                 low = Surface(second[1], second[0])
                 if low.ok:
                     _deck_mesh(second[0], low, frame, others, 0.9, near[:0], mats, parapets=False)
-            b = Bridge(poly, top=lev.at)
+            b = Bridge(poly, ribs=ribs, top=lev.at)
             b.parts = [p for k, mm in mats.items() if (p := mm.part("stone" if site.stone and k in ("side", "pier") else k, frame))]
             out.append(b)
 
