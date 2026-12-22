@@ -42,7 +42,8 @@ import {
   selectTrees,
   worldToTerrainUv,
 } from './scene3d.js';
-import { buildTrees, leafLight } from './trees3d.js';
+import { applyCrownProfile, buildTrees, leafLight } from './trees3d.js';
+import { FrameBudget, treeTriangleBudget } from './detailbudget.js';
 import { buildSceneMeshes } from './scenemesh.js';
 import { buildSignalGrid } from './signalgrid.js';
 
@@ -70,6 +71,7 @@ const LINE_SIG_CACHE_MAX = 12;
 const CARD_HANDS_OFF_MS = 2500; // after a swipe on the move cards, playback leaves the strip alone this long
 const OCC_MAX_GHOST = 32;
 const OCC_MAX_FADES = OCC_MAX_GHOST * 4;
+const OCC_MAX_GROUPS = 8; // five crown groups, vegetation and buildings
 const COARSE = matchMedia('(pointer: coarse)');
 const PIXEL_CACHE_MAX = 6;
 const SCENE_TIMEOUT_MS = 2500;
@@ -268,9 +270,10 @@ export class Preview3D {
     this._occGroupByMesh = new Map();
     this._fadePool = Array.from({ length: OCC_MAX_FADES }, () => ({ gIdx: -1, id: -1, alpha: 1, seen: false }));
     this._fadeCount = 0;
-    this._groupFades = new Int32Array(8);
-    this._ghostSlots = new Int32Array(8);
-    this._alphaDirty = new Uint8Array(8);
+    this._groupFades = new Int32Array(OCC_MAX_GROUPS);
+    this._ghostSlots = new Int32Array(OCC_MAX_GROUPS);
+    this._alphaDirty = new Uint8Array(OCC_MAX_GROUPS);
+    this.frameBudget = new FrameBudget();
     this._pickRay = new THREE.Raycaster();
     this._pickNdc = new THREE.Vector2();
     this._tapDown = null;
@@ -537,12 +540,30 @@ export class Preview3D {
 
   setPlayPixelRatio(flying) {
     if (!this.renderer) return;
+    this.resetFrameSamples();
     const dpr = window.devicePixelRatio || 1;
-    this.renderer.setPixelRatio(Math.min(dpr, flying ? (COARSE.matches ? 1.0 : 1.25) : (COARSE.matches ? 1.25 : 1.5)));
+    this.renderer.setPixelRatio(Math.min(dpr, this.frameBudget.cap,
+      flying ? (COARSE.matches ? 1.0 : 1.25) : (COARSE.matches ? 1.25 : 1.5)));
     this.resize();
   }
 
+  resetFrameSamples() {
+    cancelAnimationFrame(this.frameSampleRaf);
+    this.frameBudget.reset();
+  }
+
+  sampleFrame(now, duration) {
+    if (this.disposed || this.building || this.vid || document.hidden || contextLost || activePreview !== this) {
+      this.frameBudget.reset();
+      return;
+    }
+    if (this.frameBudget.sample(now, duration, this.renderer.getPixelRatio())) {
+      this.renderer.setPixelRatio(this.frameBudget.cap);
+    }
+  }
+
   onContextLost() {
+    this.resetFrameSamples();
     this.vid?.end();
     if (this.play) this.stopLine();
     if (this.tag) this.tag.textContent = '3D paused (GPU reset)';
@@ -852,6 +873,13 @@ export class Preview3D {
   buildObjects() {
     const { n, res, half } = this;
     const scData = this.sceneData;
+    const triangleBudget = treeTriangleBudget({
+      coarse: COARSE.matches,
+      screenWidth: Math.min(window.screen?.width ?? Infinity, window.screen?.height ?? Infinity),
+      deviceMemory: navigator.deviceMemory,
+      hardwareConcurrency: navigator.hardwareConcurrency,
+    });
+    const budgetedTrees = Number.isFinite(triangleBudget);
     const dropGridBld = Boolean(scData?.hasBuildings);
     const useSceneTrees = Boolean(scData?.hasTrees);
     const footprintMask = (scData?.hasBuildings || scData?.hasBarriers)
@@ -986,12 +1014,11 @@ export class Preview3D {
       this.setupOccluder(inst);
     }
 
-    // Stylized multi-tiered organic trees: from scene.trees when present (capped at 1500/900),
-    // otherwise peaks + stride fill from the preview PNG grid.
+    // Measured scene trees when available, otherwise peaks + stride fill from the preview PNG.
+    // The phone budget changes detail, so it can keep the whole measured tree list.
     const treeSpecs = [];
     if (useSceneTrees) {
-      const cap = COARSE.matches ? 900 : 1500;
-      const picked = selectTrees(scData.trees, cap);
+      const picked = budgetedTrees ? scData.trees : selectTrees(scData.trees, 1500);
       for (const tr of picked) {
         const h = Math.max(1.2, tr.h);
         const rad = Math.max(0.6, Math.min(18, tr.r));
@@ -1020,36 +1047,39 @@ export class Preview3D {
     }
 
     if (treeSpecs.length) {
-      // leafy crowns at the measured size, one mesh per crown shape (trees3d.js)
-      const built = buildTrees(treeSpecs, { coarse: COARSE.matches });
-      this.scene.add(built.trunks, ...built.crowns);
-      this.trunkInst = built.trunks;
+      const built = buildTrees(treeSpecs, { coarse: COARSE.matches, triangleBudget, ghostSlots: OCC_MAX_GHOST });
+      this.scene.add(...built.trunks, ...built.crowns);
+      this.trunkInsts = built.trunks;
       this.crownInsts = built.crowns;
       this.treeData = treeSpecs.map((t, i) => ({ u: t.u, v: t.v, ref: built.ref[i] }));
       for (const crown of built.crowns) {
-        const grp = this.occluders[this.setupOccluder(crown)];
+        const grp = this.occluders[this.setupOccluder(crown, budgetedTrees)];
         leafLight(crown.material);     // after setupOccluder: it keeps the see-through code that added
         leafLight(grp.ghost.material);
+        if (grp.crownProfiles) applyCrownProfile(grp.ghost.material);
       }
     }
-    this.losMeshes = [this.terrainMesh, this.trunkInst, ...this.occMeshes].filter(Boolean);
+    this.losMeshes = [this.terrainMesh, ...(this.trunkInsts ?? []), ...this.occMeshes].filter(Boolean);
   }
 
   // Per-instance see-through fading for InstancedMeshes without breaking opaque depth sorting:
   // opaque instances keep normal depthWrite; any instance currently fading (<0.995) discards in the
   // opaque pass and is drawn in a small companion transparent ghost InstancedMesh at its eased alpha.
-  setupOccluder(inst) {
-    inst.geometry.computeBoundingSphere();
+  setupOccluder(inst, singlePass = false) {
+    if (!inst.geometry.boundingSphere) inst.geometry.computeBoundingSphere();
     inst.computeBoundingSphere();
     const ghostGeo = inst.geometry.clone();
+    const crownProfiles = inst.geometry.getAttribute('aCrownProfile');
     const alphas = new Float32Array(inst.count).fill(1);
     const alphaAttr = new THREE.InstancedBufferAttribute(alphas, 1);
     inst.geometry.setAttribute('aAlpha', alphaAttr);
 
     if (!inst.material.userData._occOpaque) {
       inst.material.userData._occOpaque = true;
-      inst.material.customProgramCacheKey = () => 'spotter-occ-opaque';
-      inst.material.onBeforeCompile = (sh) => {
+      const originalCompile = inst.material.onBeforeCompile;
+      inst.material.customProgramCacheKey = () => crownProfiles ? 'spotter-occ-opaque|crown-profile' : 'spotter-occ-opaque';
+      inst.material.onBeforeCompile = (sh, renderer) => {
+        originalCompile.call(inst.material, sh, renderer);
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vOccAlpha;')
           .replace('#include <project_vertex>', '#include <project_vertex>\nvOccAlpha = aAlpha;');
@@ -1062,19 +1092,24 @@ export class Preview3D {
     const ghostAlphas = new Float32Array(OCC_MAX_GHOST).fill(1);
     const ghostAlphaAttr = new THREE.InstancedBufferAttribute(ghostAlphas, 1);
     ghostGeo.setAttribute('aAlpha', ghostAlphaAttr);
+    const ghostProfiles = crownProfiles && new THREE.InstancedBufferAttribute(new Float32Array(OCC_MAX_GHOST * 4), 4);
+    if (ghostProfiles) ghostGeo.setAttribute('aCrownProfile', ghostProfiles);
     const ghostMat = inst.material.clone();
     ghostMat.transparent = true;
+    if (singlePass) ghostMat.forceSinglePass = true;
     ghostMat.depthWrite = false;
     ghostMat.opacity = 1;
     ghostMat.userData = {};
-    ghostMat.customProgramCacheKey = () => 'spotter-occ-ghost';
+    ghostMat.customProgramCacheKey = () => singlePass ? 'spotter-occ-ghost-tree' : 'spotter-occ-ghost';
+    // For budgeted crowns the foliage cutout runs before the instance fade.
+    const fadeChunk = singlePass ? '#include <alphatest_fragment>' : '#include <color_fragment>';
     ghostMat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vOccAlpha;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvOccAlpha = aAlpha;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float vOccAlpha;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vOccAlpha;');
+        .replace(fadeChunk, `${fadeChunk}\ndiffuseColor.a *= vOccAlpha;`);
     };
     const ghost = new THREE.InstancedMesh(ghostGeo, ghostMat, OCC_MAX_GHOST);
     ghost.setMatrixAt(0, this._occMat.identity());
@@ -1086,7 +1121,7 @@ export class Preview3D {
     this.scene.add(ghost);
 
     const gIdx = this.occluders.length;
-    this.occluders.push({ inst, alphas, alphaAttr, ghost, ghostAlphas, ghostAlphaAttr, maxGhost: OCC_MAX_GHOST });
+    this.occluders.push({ inst, alphas, alphaAttr, ghost, ghostAlphas, ghostAlphaAttr, crownProfiles, ghostProfiles, maxGhost: OCC_MAX_GHOST });
     this.occMeshes.push(inst);
     this._occGroupByMesh.set(inst, gIdx);
     return gIdx;
@@ -1179,6 +1214,7 @@ export class Preview3D {
         else this._occCol.setHex(0xffffff);
         grp.ghost.setColorAt(slot, this._occCol);
         grp.ghostAlphas[slot] = e.alpha;
+        grp.ghostProfiles?.copyAt(slot, grp.crownProfiles, e.id);
       } else if (grp.alphas[e.id] < 0.995) {
         grp.alphas[e.id] = 1;
         this._alphaDirty[e.gIdx] = 1;
@@ -1195,6 +1231,7 @@ export class Preview3D {
         grp.ghost.visible = true;
         grp.ghost.instanceMatrix.needsUpdate = true;
         if (grp.ghost.instanceColor) grp.ghost.instanceColor.needsUpdate = true;
+        if (grp.ghostProfiles) grp.ghostProfiles.needsUpdate = true;
         grp.ghostAlphaAttr.needsUpdate = true;
       } else if (grp.ghost.visible) {
         grp.ghost.count = 0;
@@ -2533,6 +2570,7 @@ export class Preview3D {
     // `now` is the frame's own timestamp: steady, where performance.now() wobbles with how busy the page is
     const loop = (now) => {
       if (!this.play || this.disposed || contextLost || activePreview !== this) return;
+      if (last !== null) this.sampleFrame(now, now - last);
       const dt = last == null ? 0 : Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       const advancing = !this.play.paused && !this.play.scrubbing;
@@ -3406,13 +3444,18 @@ export class Preview3D {
     if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
     if (this.play || this.building) return;
     cancelAnimationFrame(this.raf);
-    this.raf = requestAnimationFrame(() => {
-      if (this.disposed || this.building || !this.renderer || contextLost || activePreview !== this) return;
+    this.raf = requestAnimationFrame((now) => {
+      if (this.disposed || this.building || this.play || !this.renderer || contextLost || activePreview !== this) return;
       this.controls.update();
       this.planner?.frame();
       this.renderer.render(this.scene, this.camera);
       this.editor?.frame();
       this.stand?.frame();
+      // Water is deliberately throttled. Time the next browser frame rather than
+      // the interval between two water redraws.
+      if (!document.hidden && this.renderer?.getPixelRatio() > 1) {
+        this.frameSampleRaf = requestAnimationFrame((next) => this.sampleFrame(next, next - now));
+      }
     });
   }
 
@@ -3440,6 +3483,7 @@ export class Preview3D {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.resetFrameSamples();
     this.vidPanel?.close();
     this.lineSigTask?.cancel();
     this.lineSigTask = this.lineSigPendingKey = this.lineSig = null;
@@ -3466,8 +3510,11 @@ export class Preview3D {
 
     const geos = new Set();
     const mats = new Set();
+    const instances = new Set();
     const collect = (root) => root?.traverse((o) => {
       if (o.geometry) geos.add(o.geometry);
+      if (o.isInstancedMesh) instances.add(o);
+      if (o.customDepthMaterial) mats.add(o.customDepthMaterial);
       if (o.material) {
         for (const m of [].concat(o.material)) mats.add(m);
       }
@@ -3482,8 +3529,11 @@ export class Preview3D {
     if (this.gateMats) {
       Object.values(this.gateMats).forEach((m) => mats.add(m));
     }
+    instances.forEach((mesh) => mesh.dispose());
     geos.forEach((g) => g.dispose());
-    mats.forEach((m) => { m.map?.dispose(); m.dispose(); });
+    const maps = new Set();
+    mats.forEach((m) => { if (m.map) maps.add(m.map); m.dispose(); });
+    maps.forEach((map) => map.dispose());
 
     if (activePreview === this) {
       sharedRenderer?.renderLists?.dispose();
@@ -3495,6 +3545,8 @@ export class Preview3D {
     this.sceneMeshes = this.sceneData = this.sigGrid = this.terrainVertsY = null;
     this.hazBtn = this.hazTag = null;
     this.cls = this.h = this.g = this.treeData = this.gates = this.gateHits = this.quad = this.losRing = null;
+    this.trunkInsts = this.crownInsts = null;
+    this._occGroupByMesh.clear();
     this.occluders = this.occMeshes = this.losMeshes = this.lineMoves = null;
     this.flightPath = this.availableLines = this.styleChipEls = this.fullStylesEl = this.lineSumEl = null;
     this.lineCards = this.cardEls = this.lineSigCache = null;
