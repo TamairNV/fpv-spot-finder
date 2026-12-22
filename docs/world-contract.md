@@ -14,4 +14,6 @@ Used by the simulator only, switched on by `sources.world` in the region's `meta
 No satellite picture is ever stored: they are loaded live, as everywhere else on the site.
 In the page: `atlas.js` (where things are), `tile.worker.js` + `tilebuild.js` (building), `country.js` (streaming and
 drawing), `wideworld.js` (hitting things), `wideradio.js` (video link), `cars.js`, `boughs.js`.
+Where water starts exactly on a square's border its two edges can differ by up to half a metre (each square carves only its own water).
+
 After a region's re-score the squares stay valid (they don't depend on spots), except round new spots with no square yet.

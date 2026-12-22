@@ -199,17 +199,20 @@ export class Goggles {
       this.farRT = new THREE.WebGLRenderTarget(rt.width, rt.height, { type: THREE.HalfFloatType, samples: rt.samples, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     }
     const lens = (a, b) => { cam.near = a; cam.far = b; cam.updateProjectionMatrix(); };
-    lens(this.split, 16000);
-    r.setRenderTarget(this.farRT);
-    r.render(scene, cam);
-    lens(near, this.split * 1.2);
-    if (this.sky) this.sky.visible = false;
-    scene.background = this.farRT.texture;
-    r.setRenderTarget(rt);
-    r.render(scene, cam);
-    scene.background = back;
-    if (this.sky) this.sky.visible = true;
-    lens(near, far);
+    try {
+      lens(this.split, 16000);
+      r.setRenderTarget(this.farRT);
+      r.render(scene, cam);
+      lens(near, this.split * 1.2);
+      if (this.sky) this.sky.visible = false;
+      scene.background = this.farRT.texture;
+      r.setRenderTarget(rt);
+      r.render(scene, cam);
+    } finally {
+      scene.background = back;
+      if (this.sky) this.sky.visible = true;
+      lens(near, far);
+    }
   }
 
   /** link: VideoLink after field(), or null for a clean picture. osd: texture or null. */

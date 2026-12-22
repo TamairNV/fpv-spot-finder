@@ -38,12 +38,14 @@ export class Country {
     this.group.name = 'country';
     this.eye = new THREE.Vector3();
     this.dead = false;
+    this.loose = new Set();         // pictures that have come in but aren't on the card yet
   }
 
   // Resolves true once there's a map here, false if this spot has none
   async open() {
-    const index = await fetch(`${this.url}index.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    if (!index || this.dead || !this.p.center) return false;
+    this.stopIndex = new AbortController();
+    const index = await fetch(`${this.url}index.json`, { signal: this.stopIndex.signal }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!index?.tiles?.length || this.dead || !this.p.center || !Number.isFinite(this.p.preview?.ground_min)) return false;
     const { p } = this, a = (this.atlas = new Atlas(index));
     a.setHome(p.center[0], p.center[1], p.n * p.res);
     this.drop = -p.preview.ground_min;
@@ -208,7 +210,9 @@ export class Country {
   texture(im) {
     const t = new THREE.Texture(im);
     t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = this.small ? 2 : 8; t.needsUpdate = true;
-    t.onUpdate = () => { im.close(); t.onUpdate = null; };
+    t.onUpdate = () => { im.close(); t.onUpdate = null; this.loose.delete(t); };
+    t.addEventListener('dispose', () => { if (t.onUpdate) im.close(); this.loose.delete(t); });
+    this.loose.add(t);
     return t;
   }
 
@@ -221,12 +225,21 @@ export class Country {
     // the spot's ground counts u, v from the middle of its first cell to the middle of its last
     t.matrixAutoUpdate = false;
     t.matrix.set(2 * edge * uv[1], -2 * edge * uv[2], uv[0] - edge * uv[1] + edge * uv[2], 2 * edge * uv[4], -2 * edge * uv[5], uv[3] - edge * uv[4] + edge * uv[5], 0, 0, 1);
+    this.landWas ||= [p.terrainMat.map, p.terrainMat.vertexColors];
     p.terrainMat.map = t; p.terrainMat.vertexColors = false; p.terrainMat.needsUpdate = true;
     p.sceneMeshes?.setSatMode({ texture: t, sampleRGB: p.sat?.sampleRGB || (() => [0.45, 0.45, 0.42]) }, true);
     if (this.collar) { this.collar.material.map = this.collarTex(); this.collar.material.color.set(0xffffff); this.collar.material.needsUpdate = true; }
   }
 
   collarTex() { return this.homeTex || null; }
+
+  // The collar needs every square it touches: there, or known not to be coming
+  joinUp() {
+    if (this.collar) return;
+    const m = this.edge + COLLAR, { atlas: a } = this;
+    for (let q = -m; q <= m; q += m / 4) for (const [x, z] of [[q, -m], [q, m], [-m, q], [m, q]]) { const k = a.keyAt(x, z), t = this.tiles.get(k); if (a.tiles.has(k) && !t?.shown && !t?.bad) return; }
+    this.buildCollar();
+  }
 
   // Ten metres round the spot that lead from its ground to the country's. Needs the squares it crosses.
   buildCollar() {
@@ -314,26 +327,27 @@ export class Country {
       this.world.add(t.key, { x: t.x, z: t.z, ...data });
       this.radio.add(t.x, t.z, this.atlas.size, data.radio);
       this.queue.push(() => this.stand(t));
-    } catch { t.state = 'bad'; t.bad = true; }
+    } catch { t.state = 'bad'; t.bad = true; if (this.tiles.get(t.key) === t && !this.dead) this.joinUp(); }
+    t.job = null;             // it would hold on to everything it brought
   }
 
   wantPic(t) {
     const [, z, px] = PICS.find(([d]) => t.d < d), has = Math.max(t.due || 0, ...Object.keys(t.pics));         // due: come in, not on the card yet
-    if (this.small && z === 19) return has >= 18 ? null : { z: 18, px: 1024 };
-    if (z > 17 && !has) return { z: 17, px: 512 };       // something to look at first
-    return z > has && !t.failed?.[z] ? { z, px } : null;
+    const pick = z > 17 && !has && !t.failed?.[17] ? { z: 17, px: 512 }       // something to look at first
+      : this.small && z === 19 ? { z: 18, px: 1024 } : { z, px };
+    return pick.z > has && (t.failed?.[pick.z] || 0) < 2 && performance.now() > (t.again || 0) ? pick : null;
   }
 
   async fetchPic(t, { z, px }) {
     t.fetching = true;
     try {
-      const { im } = await this.ask({ job: 'picture', box: (t.uv ||= this.atlas.picture(t.x, t.z, this.atlas.size)).box, z, px, py: px, small: !t.pixels });
+      const { im } = await (t.pic = this.ask({ job: 'picture', box: (t.uv ||= this.atlas.picture(t.x, t.z, this.atlas.size)).box, z, px, py: px }));
       if (this.tiles.get(t.key) !== t || this.dead) { im.close(); return; }
       const tex = this.texture(im);
       t.due = z;
       this.queue.push(() => { t.due = 0; if (this.tiles.get(t.key) !== t) { tex.dispose(); return; } this.p.renderer.initTexture(tex); t.pics[z]?.dispose(); t.pics[z] = tex; this.wear(t); });
-    } catch { (t.failed ||= {})[z] = true; if (z === 17) t.plain = true; }
-    t.fetching = false;
+    } catch { (t.failed ||= {})[z] = (t.failed[z] || 0) + 1; t.again = performance.now() + 4000; if (z === 17) t.plain = true; }
+    t.fetching = false; t.pic = null;
   }
 
   // The sharpest picture it has; ones much sharper than its distance needs are let go
@@ -417,7 +431,7 @@ export class Country {
     this.cover(t, 1);
     this.detail(t);
     if (t.d < SUN_REACH) this.p.markShadowsDirty();
-    if (!this.collar && ['-1,-1', '1,-1', '-1,1', '1,1'].every((s) => { const [a, b] = s.split(',').map((v) => v * (this.edge + COLLAR)); return this.tiles.get(this.atlas.keyAt(a, b))?.shown || !this.atlas.tiles.has(this.atlas.keyAt(a, b)); })) this.buildCollar();
+    this.joinUp();
     this.onNews();
   }
 
@@ -470,6 +484,7 @@ export class Country {
 
   drop_(t) {
     t.job?.stop?.();
+    t.pic?.stop?.();
     this.world.remove(t.key);
     if (t.shown) this.cover(t, 0);
     for (const x of Object.values(t.pics)) x.dispose();
@@ -479,6 +494,13 @@ export class Country {
     t.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); });
     for (const m of Object.values(t.skin)) m?.dispose();
     t.power?.dispose?.();
+  }
+
+  /** 'here', 'coming' or 'none': can you fly over (x, z)? */
+  footing(x, z) {
+    if (this.world.known(x, z)) return 'here';
+    const k = this.atlas.keyAt(x, z);
+    return this.atlas.tiles.has(k) && !this.tiles.get(k)?.bad ? 'coming' : 'none';
   }
 
   // ---------- every frame
@@ -509,11 +531,15 @@ export class Country {
   }
 
   dispose() {
-    this.dead = true;
+    if (this.gone) return;
+    this.dead = this.gone = true;
+    this.stopIndex?.abort();
     const { p } = this;
     this.workers?.forEach((w) => w.terminate());
     this.tiles.forEach((t) => this.drop_(t));
     this.tiles.clear();
+    this.queue.length = 0;
+    [...this.loose].forEach((x) => x.dispose());
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }
@@ -528,6 +554,9 @@ export class Country {
     this.baseMesh?.forEach((o) => { o.visible = true; });
     p.sun.target.position.set(0, 0, 0); p.sun.target.updateMatrixWorld();
     if (this.sunWas) { this.shadowSize(this.sunWas.size); p.sun.shadow.normalBias = this.sunWas.bias; p.hemi.groundColor.copy(this.sunWas.under); }
-    if (this.homeTex) p.setSatMode?.(p.satMode && !!p.sat);
+    if (!this.homeTex) return;
+    if (p.sat) { p.setSatMode(p.satMode); return; }
+    p.sceneMeshes?.setSatMode(null, false);           // the 3D view never got a picture of its own
+    [p.terrainMat.map, p.terrainMat.vertexColors] = this.landWas; p.terrainMat.needsUpdate = true;
   }
 }

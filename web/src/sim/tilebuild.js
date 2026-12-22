@@ -20,6 +20,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   if (!got.ok) throw new Error(got.error);
   const s = got.scene, size = s.sizeM, half = size / 2, n = Math.round(size / RES), gn = Math.round(Math.sqrt(raw.g.length));
   const g = Float32Array.from(raw.g, (v) => v / 100);
+  if (gn < 2 || gn * gn !== g.length || !g.every(Number.isFinite)) throw new Error('broken ground');      // never into the physics
   const inHole = (x, z, m = 0) => hole && x > hole[0] - m && x < hole[2] + m && z > hole[1] - m && z < hole[3] + m;
   const U = (x, z) => uv[0] + uv[1] * x + uv[2] * z, V = (x, z) => uv[3] + uv[4] * x + uv[5] * z;
 

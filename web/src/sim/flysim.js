@@ -121,6 +121,7 @@ export class FlySim {
     const { p } = this;
     if (!p.worldUrl) return;
     const c = new Country(p, this.world, { url: p.worldUrl, small: (navigator.deviceMemory || 8) < 4 });
+    this.leaving = () => c.dispose();
     if (!(await c.open().catch((e) => { console.warn('country', e); return false; })) || !this.on) { c.dispose(); return; }
     this.country = c;
     this.world = c.world;
@@ -146,6 +147,7 @@ export class FlySim {
 
   // The goggle picture is drawn off screen, which needs its own build of every shader: do it behind the menu
   async warmUp() {
+    if (!this.on) return;
     const r = this.p.renderer;
     try {
       this.goggles.setLens(this.tune.hfov, this.aspect());
@@ -176,7 +178,8 @@ export class FlySim {
     if (this.wentFull && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     this.wake?.release?.().catch(() => {});
     clearInterval(this.poll);
-    if (this.country) { this.country.dispose(); this.country = null; p.skyMesh?.scale.setScalar(1); p.skyMesh?.position.set(0, 0, 0); }
+    this.leaving?.();
+    if (this.country) { this.country = null; p.skyMesh?.scale.setScalar(1); p.skyMesh?.position.set(0, 0, 0); }
     this.sound?.dispose();
     this.sound = null;
     this.model?.dispose();
@@ -946,10 +949,10 @@ export class FlySim {
 
   bounds() {
     if (this.country) {                 // the edge is where the map stops, not where the spot does
-      const [x, , z] = this.quad.p, w = this.world, [vx, , vz] = this.quad.v;
-      this.offMap = w.known(x, z) ? 0 : (this.offMap || 0) + 1;
+      const [x, , z] = this.quad.p, [vx, , vz] = this.quad.v;
+      this.offMap = this.country.footing(x, z) === 'none' ? (this.offMap || 0) + 1 : 0;
       if (this.offMap > 240) { this.offMap = 0; this.respawn(); return; }
-      this.sticky = !w.known(x + vx * 2.5, z + vz * 2.5) && !this.country.atlas.tiles.has(this.country.atlas.keyAt(x + vx * 2.5, z + vz * 2.5));
+      this.sticky = this.country.footing(x + vx * 2.5, z + vz * 2.5) === 'none';
       if (this.sticky && !this.quad.crashed) this.say('Turn back: the map stops here');
       return;
     }
@@ -968,7 +971,7 @@ export class FlySim {
     this.pollPad(dt);
     if (this.p.waterU) this.p.waterU.uTime.value = now / 1000;
     if (this.country) {
-      const at = this.state === 'fly' ? this.quad.p : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
+      const at = this.state === 'fly' || this.state === 'paused' ? this.quad.p : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
       this.country.update(eye);
       if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = now / 1000;
       this.p.skyMesh.position.copy(eye);
@@ -977,6 +980,9 @@ export class FlySim {
     if (this.state !== 'fly') { this.menuFrame(now / 1000); return; }
 
     const q = this.quad;
+    // outrun the map (a slow line): hold the world still until there's something to hit again
+    if (this.country?.footing(q.p[0] + q.v[0] * 0.4, q.p[2] + q.v[2] * 0.4) === 'coming') { this.held = true; this.acc = 0; this.say('Loading the map ahead'); if (this.view === 'goggles') this.goggleFrame(now / 1000, dt); return; }
+    if (this.held) { this.held = false; this.say(''); }
     this.control(dt);
     if (this.state !== 'fly') return;
     this.acc = Math.min(0.1, this.acc + dt);
