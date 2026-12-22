@@ -68,6 +68,7 @@ POLE_H_RANGE = (6.0, 14.0)
 SUPPORT_SNAP_M = 3.0
 WIRE_STEP_M = 8.0
 MAX_TREES = 1500
+SPIKE_MERGE_CM = 1500  # thin "trees" this close together are one mast
 TREE_MIN_H = 2.0
 TREE_MIN_R = 0.8
 TREE_MAX_R = 9.0
@@ -2054,6 +2055,30 @@ def _build_poles(rc: _RegionCache, frame: Frame, points: dict | None) -> list[di
     return out if out else None
 
 
+def _spikes_to_masts(trees: list[int], poles: list[dict] | None, towers: list[dict]) -> tuple[list[int], list[dict]]:
+    """Very tall, very thin "trees" are masts or chimneys the survey labelled vegetation: move them to the poles.
+
+    One mast per clump, at its tallest point, unless a mapped pole or pylon already stands there."""
+    t = np.asarray(trees, dtype="int64").reshape(-1, 5)
+    spike = (t[:, 2] >= 3000) & (t[:, 3] * 25 < t[:, 2])
+    poles = list(poles or [])
+    if not spike.any():
+        return trees, poles
+    known = [p for p in poles if p["k"] != "lamp"]  # a lamp post next to a mast isn't the mast
+    taken = [(p["x"], p["z"]) for p in known + towers]
+    for x, z, h, _, _ in sorted(t[spike].tolist(), key=lambda r: -r[2]):
+        near = [i for i, (a, b) in enumerate(taken) if math.hypot(a - x, b - z) < SPIKE_MERGE_CM]
+        if not near:
+            poles.append({"k": "mast", "x": x, "z": z, "h": h})
+            taken.append((x, z))
+        else:
+            # a mapped mast whose height was only a guess must not end up shorter than what the laser hit
+            for i in near:
+                if i < len(known):
+                    known[i]["h"] = max(known[i]["h"], h)
+    return t[~spike].ravel().tolist(), poles
+
+
 # ---------------------------------------------------------------- entry point
 
 
@@ -2075,10 +2100,11 @@ def build(region: Region, frame: Frame, points: dict | None = None, canopy: np.n
         out["bar"] = bar
 
     trees = _build_trees(rc, frame, canopy)
+    poles = _build_poles(rc, frame, points=pts_idx)
+    if trees:
+        trees, poles = _spikes_to_masts(trees, poles, (power or {}).get("towers", []))
     if trees:
         out["trees"] = trees
-
-    poles = _build_poles(rc, frame, points=pts_idx)
     if poles:
         out["poles"] = poles
 

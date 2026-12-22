@@ -2260,6 +2260,8 @@ def _assemble_building(
         eave_cm = int(min(wall_ys))
         eave_cm = min(eave_cm, ridge_cm)
 
+    if ridge_cm - base_cm < (20 if is_ruin else 100):
+        return None  # the laser saw no building on this outline (gone, or never more than a slab)
     height_m = max(1.0, (ridge_cm - base_cm) / 100.0)
     mat = classify_material(
         cls, name=name, area_m2=poly_clip.area, height_m=height_m,
@@ -2524,7 +2526,7 @@ def fit_building(
                 height=height, num_floors=num_floors, is_ruin=is_ruin, shift=shift, seed=seed,
             )
         )
-    return out
+    return [b for b in out if b is not None]
 
 
 # ------------------------------------------------------------------ scene-level fitting & evaluation
