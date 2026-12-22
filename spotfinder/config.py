@@ -37,6 +37,7 @@ class Region:
     name: str
     bbox: tuple[int, int, int, int]  # BNG metres: xmin, ymin, xmax, ymax
     osm: tuple[str, ...] = ()  # Geofabrik England county extracts covering the box, e.g. "tyne-and-wear"
+    crs: str = BNG  # the metre grid bbox is on; other countries use their UTM zone (see funnel/)
 
     @property
     def width(self) -> int:
@@ -51,7 +52,8 @@ class Region:
         xmin, ymin, xmax, ymax = self.bbox
         xs = [xmin - pad_m, xmax + pad_m]
         ys = [ymin - pad_m, ymax + pad_m]
-        pts = [bng_to_lonlat(x, y) for x in xs for y in ys]
+        to_ll = _to_wgs84 if self.crs == BNG else Transformer.from_crs(self.crs, WGS84, always_xy=True)
+        pts = [to_ll.transform(x, y) for x in xs for y in ys]
         return (
             min(p[0] for p in pts),
             min(p[1] for p in pts),

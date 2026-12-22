@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 
 OSM_DIR = STATIC_DIR / "osm"
 SHARED_OSM_DIRS = [Path("/mnt/project-files/fpv-data/osm")]  # extracts other runs already fetched
+GEOFABRIK_ROOT = "https://download.geofabrik.de/{name}-latest.osm.pbf"  # names with a slash: "north-america/us/colorado"
 GEOFABRIK = "https://download.geofabrik.de/europe/united-kingdom/england/{name}-latest.osm.pbf"
 
 AREA_KEYS = {
@@ -112,14 +113,14 @@ class _Collector(osmium.SimpleHandler):
         self.nodes.append((f"n{n.id}", self.wkb.create_point(n), _keep(tags)))
 
 
-def _frame(rows) -> gpd.GeoDataFrame:
+def _frame(rows, crs: str = BNG) -> gpd.GeoDataFrame:
     if not rows:
-        return gpd.GeoDataFrame({"osm_id": [], "tags": []}, geometry=[], crs=BNG)
+        return gpd.GeoDataFrame({"osm_id": [], "tags": []}, geometry=[], crs=crs)
     ids, geoms, tags = zip(*rows)
     gdf = gpd.GeoDataFrame({"osm_id": ids, "tags": tags}, geometry=shapely.from_wkb(list(geoms), on_invalid="ignore"),
                            crs="EPSG:4326")
     gdf = gdf[gdf.geometry.notna()].drop_duplicates("osm_id")
-    return gdf.to_crs(BNG).reset_index(drop=True)
+    return gdf.to_crs(crs).reset_index(drop=True)
 
 
 def extract(region: Region, refresh: bool = False) -> dict[str, gpd.GeoDataFrame]:
@@ -144,7 +145,7 @@ def extract(region: Region, refresh: bool = False) -> dict[str, gpd.GeoDataFrame
     pad = 1000
     out = {}
     for k, rows in (("areas", col.areas), ("lines", col.lines), ("nodes", col.nodes)):
-        g = _frame(rows)
+        g = _frame(rows, region.crs)
         g = g.cx[xmin - pad: xmax + pad, ymin - pad: ymax + pad].reset_index(drop=True)
         disk = g.copy()
         disk["tags"] = disk["tags"].map(lambda t: repr(sorted(t.items())))
@@ -155,6 +156,7 @@ def extract(region: Region, refresh: bool = False) -> dict[str, gpd.GeoDataFrame
 
 
 def _find(name: str) -> Path | None:
+    name = name.rsplit("/", 1)[-1]
     for d in [OSM_DIR, *SHARED_OSM_DIRS]:
         hits = [h for h in sorted(d.glob(f"{name}-*.osm.pbf"))  # name-latest or name-YYMMDD
                 if re.fullmatch(rf"{re.escape(name)}-(latest|\d{{6}})\.osm\.pbf", h.name)]
@@ -166,7 +168,7 @@ def _find(name: str) -> Path | None:
 def download(name: str) -> Path:
     """Fetch one Geofabrik England extract and check its MD5."""
     OSM_DIR.mkdir(parents=True, exist_ok=True)
-    url = GEOFABRIK.format(name=name)
+    url = (GEOFABRIK_ROOT if "/" in name else GEOFABRIK).format(name=name)
     dest = OSM_DIR / url.rsplit("/", 1)[1]
     s = requests.Session()
     s.headers["User-Agent"] = "fpv-spot-finder (personal hobby project)"
