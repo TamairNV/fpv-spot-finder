@@ -5,6 +5,7 @@ import { RATE_TYPES, BF_DEFAULT } from './rates.js';
 import { validMap } from './radio.js';
 
 export const SIM_KEY = 'fpvspots:sim';
+const SHOW = ['off', 'next', 'all'];
 const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Math.min(hi, Math.max(lo, Number(v))) : d);
 const pick = (v, list, d) => (list.includes(v) ? v : d);
 
@@ -41,6 +42,7 @@ export function cleanSettings(raw = {}, kit = {}) {
     endless: Boolean(s.endless),
     wind: pick(s.wind, ['now', 'none', 'breeze', 'windy'], 'now'),
     fly: pick(s.fly, ['free', 'line'], 'free'),
+    showLine: { free: pick(s.showLine?.free, SHOW, 'off'), line: pick(s.showLine?.line, SHOW, 'next') },
     flip: s.flip !== false,
     ghost: s.ghost !== false,
     grass: s.grass !== false,

@@ -20,6 +20,7 @@ import { StickTrace } from './sticks.js';
 import { Wind, MPH } from './wind.js';
 import { buildCourse, courseId, cleanBests, Run, Tape, lapTime } from './course.js';
 import { leafyBushes, Grass } from './scenery.js';
+import { LineShow } from './lineshow.js';
 import { weather, weatherCredit } from '../conditions.js';
 import { SIM_KEY, cleanSettings } from './settings.js';
 import {
@@ -81,9 +82,7 @@ export class FlySim {
     if (p.detailU) p.detailU.value = 1;
     this.world = worldFrom(p);
     this.hidden = [];
-    const t = p.takeoff || { x: 0, z: 0 };
-    [this.padX, this.padZ] = clearPad(this.world, t.x, t.z);
-    this.padHeading = Math.hypot(this.padX, this.padZ) > 6 ? (Math.atan2(-this.padX, this.padZ) * 180) / Math.PI : 0;
+    this.findPad();
     this.goggles = new Goggles(p.renderer);
     this.osd = new Osd();
     this.link = new VideoLink();
@@ -114,6 +113,12 @@ export class FlySim {
     this.last = performance.now();
     this.raf = requestAnimationFrame((now) => this.loop(now));
     this.warmUp();
+  }
+
+  findPad() {
+    const t = this.p.takeoff || { x: 0, z: 0 };
+    [this.padX, this.padZ] = clearPad(this.world, t.x, t.z);
+    this.padHeading = Math.hypot(this.padX, this.padZ) > 6 ? (Math.atan2(-this.padX, this.padZ) * 180) / Math.PI : 0;
   }
 
   // The goggle picture is drawn off screen, which needs its own build of every shader: do it behind the menu
@@ -156,8 +161,7 @@ export class FlySim {
     this.grass?.dispose();
     if (this.bushes) { this.bushes.geometry.dispose(); this.bushes.material.dispose(); this.bushes.dispose(); this.bushes.removeFromParent(); p.bushInst.visible = true; }
     if (p.skyUniforms) p.skyUniforms.uClouds.value = 0;
-    this.pilotFig?.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
-    this.pilotFig?.removeFromParent();
+    this.dropPilot();
     this.goggles?.dispose();
     this.osd?.dispose();
     this.hidden?.forEach((o) => { o.visible = true; });
@@ -225,6 +229,7 @@ export class FlySim {
     const { p } = this;
     this.course = p.flightPath && p.linePlan ? buildCourse(p.flightPath, p.linePlan.gates) : null;
     this.run = this.course ? new Run(this.course) : null;
+    this.lineShow = p.flightPath ? new LineShow(p.scene, p.flightPath, (x, z) => p.drawnGroundAt(x, z)) : null;
     if (!this.course) return;
     const mat = (c, o) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, fog: false, toneMapped: false, side: THREE.DoubleSide });
     this.ringMats = [mat(0xc6f432, 0.95), mat(0xff5fa2, 0.95), mat(0xffffff, 0.3)];    // next guide ring, next gap, the one after
@@ -240,9 +245,39 @@ export class FlySim {
   }
 
   dropCourse() {
+    this.lineShow?.dispose();
     this.rings?.traverse((o) => o.geometry?.dispose());
     this.ringMats?.forEach((m) => m.dispose());
     this.rings?.removeFromParent();
+  }
+
+  // Another of the spot's lines. One drawn by hand can take off from somewhere else, and then everything moves with it
+  pickLine(idx) {
+    const { p } = this, was = [this.padX, this.padZ];
+    if (idx === p.activeLineIdx) return;
+    p.selectLine(idx);
+    this.dropCourse();
+    this.rings = null;
+    this.makeCourse();
+    this.findPad();
+    if (this.padX !== was[0] || this.padZ !== was[1]) {
+      this.dropPilot();
+      this.makePilot();
+      this.grass.dispose();
+      this.grass = new Grass(p, [this.padX, this.padZ]);
+      p.scene.add(this.grass.mesh);
+    }
+    this.applyGuides();
+    this.state = 'menu';
+    this.respawn();
+    this.drawCard();
+  }
+
+  get showing() { return this.set.showLine[this.racing ? 'line' : 'free']; }
+
+  // Before every picture, with the camera that takes it
+  followLine(cam) {
+    this.lineShow?.update(cam, { show: this.showing, p: this.quad.p, course: this.racing ? this.course : null, next: this.run?.next });
   }
 
   get racing() { return this.set.fly === 'line' && Boolean(this.course); }
@@ -265,6 +300,7 @@ export class FlySim {
 
   startRun() {
     this.run?.reset();
+    this.lineShow?.forget();
     this.tape = new Tape();
     this.toBeat = this.racing ? this.best : null;
     this.makeGhost();
@@ -311,6 +347,11 @@ export class FlySim {
     }
   }
 
+  dropPilot() {
+    this.pilotFig?.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    this.pilotFig?.removeFromParent();
+  }
+
   // Someone your height where the Signal planner or Where to stand has you, else a few steps behind the pad
   makePilot() {
     const { p } = this, away = (this.padHeading * Math.PI) / 180;
@@ -345,7 +386,7 @@ export class FlySim {
   applyGuides() {
     const { p } = this, on = this.set.guides;
     this.hidden.forEach((o) => { o.visible = true; });
-    this.hidden = [p.planner?.group, p.stand?.group, p.quad, p.losRing, on ? null : p.markers].filter((o) => o?.visible);
+    this.hidden = [p.planner?.group, p.stand?.group, p.quad, p.losRing, ...(on ? [p.tube, ...(p.lineSprites || [])] : [p.markers])].filter((o) => o?.visible);
     this.hidden.forEach((o) => { o.visible = false; });
     p.sceneMeshes?.setHazards(on);
   }
@@ -547,6 +588,7 @@ export class FlySim {
     const row = (l, x) => el('label', { class: 'sim-row' }, el('span', {}, l), x);
     const say = (v) => `${Math.round(v.mean)} mph, gusts ${Math.round(v.gust)}, from the ${COMPASS[Math.round((v.from % 360) / 45) % 8]}`;
     const gaps = this.course?.rings.filter((r) => r.gap).length;
+    const lines = this.lineShow ? this.p.orderedLineEntries() : [], mine = this.racing ? 'line' : 'free';
     const name = this.pad && (this.set.radios[this.padKey]?.name || radioName(this.pad.id));
     return [
       el('p', { class: 'sim-note sim-ready' }, !this.pad ? 'No radio plugged in. The keyboard works too: see Controls.' : this.map ? `${name} ready.` : `${name} needs setting up: see Controls.`),
@@ -554,13 +596,15 @@ export class FlySim {
       s.fly === 'line' && this.course ? el('p', {}, `The line from Watch line${this.course.laps ? `, there and back ${['', 'once', 'twice'][this.course.laps] || `${this.course.laps} times`}` : ''}: ${Math.round(this.course.length)} m, ${gaps ? `${gaps} gap${gaps > 1 ? 's' : ''} to thread` : 'no gaps'}. The clock starts when you leave the ground. `,
         best ? el('b', {}, `Your best: ${lapTime(best.t)}`) : 'No time set yet.') : el('p', {}, this.course ? 'No clock, no rings. Go anywhere inside the model.' : 'This spot has no line yet. Draw one in the 3D view and it can be flown against the clock.'),
       s.fly === 'line' && this.course ? this.toggle('Race the ghost of your best run', 'ghost', () => this.makeGhost()) : null,
+      this.lineShow ? row('Show the line', this.select([['off', 'Off'], ['next', 'Next stretch'], ['all', 'Whole line']], s.showLine[mine], (v) => { s.showLine[mine] = v; this.save(); this.drawCard(); })) : null,
+      lines.length > 1 && (this.racing || this.showing !== 'off') ? row('Which line', this.select(lines.map((l) => [l.idx, l.label]), this.p.activeLineIdx, (v) => this.pickLine(Number(v)))) : null,
       row('Wind', this.select([['now', 'Today\u2019s, here'], ['none', 'None'], ['breeze', 'Breezy'], ['windy', 'Windy']], s.wind, (v) => { s.wind = v; this.save(); this.setWind(); this.drawCard(); })),
       el('p', { class: 'sim-note' }, s.wind === 'none' ? 'Still air.' : s.wind === 'now' ? (w ? [say(w), '. Calmer behind buildings and trees. ', weatherCredit(w.source)] : 'No forecast right now, so still air.') : [say(WINDS[s.wind]), '.']),
       s.analog ? this.powerRow() : null,
       row('Light', this.select([['summer', 'Summer afternoon'], ['now', 'As in the 3D view']], s.light, (v) => { s.light = v; this.save(); this.applyLight(); })),
       this.toggle('After a crash, carry on from where it landed', 'flip'),
       this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
-      this.toggle('Show every gap, the line and power lines', 'guides', () => this.applyGuides()),
+      this.toggle('Show every gap and power lines', 'guides', () => this.applyGuides()),
     ];
   }
 
@@ -966,6 +1010,7 @@ export class FlySim {
       warn: q.crashed || !q.armed ? 'DISARMED' : q.p[1] - this.world.groundAt(q.p[0], q.p[2]) > 120 ? 'OVER 120M' : '',
     }, t) : null;
     p.sceneMeshes?.setResolution(1000, 750);
+    this.followLine(cam);
     this.goggles.render(p.scene, { link, osd, exposure: this.exposure, view: this.viewSize() });
   }
 
@@ -993,6 +1038,7 @@ export class FlySim {
     }
     cam.updateProjectionMatrix();
     if (this.grassy && this.view === 'chase') this.grass.update(cam.position);
+    this.followLine(cam);
     p.sceneMeshes?.setResolution(v.w, v.h);
     p.renderer.setRenderTarget(null);
     p.renderer.render(p.scene, cam);
@@ -1014,6 +1060,7 @@ export class FlySim {
     cam.lookAt(g.position);
     this.grass.mesh.visible = this.grassy;
     if (this.grassy) this.grass.update(cam.position);
+    this.followLine(cam);
     // keep the quad in the space the card leaves
     cam.setViewOffset(v.w, v.h, wide ? -v.w * 0.16 : 0, wide ? 0 : v.h * 0.3, v.w, v.h);
     cam.updateProjectionMatrix();
