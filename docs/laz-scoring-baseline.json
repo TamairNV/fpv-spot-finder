@@ -1,0 +1,2613 @@
+{
+ "spots": [
+  {
+   "spot": "Nine Arches (Lockhaugh) Viaduct, Derwent Walk",
+   "profile": "cine5",
+   "kinds": [
+    "viaduct",
+    "river",
+    "trees"
+   ],
+   "source": "tamair",
+   "status": "found",
+   "rank": 39,
+   "n_listed": 244,
+   "score": 73,
+   "pct": 99.8,
+   "eligible": true,
+   "rule": 72,
+   "taste": 75,
+   "lifts": [
+    [
+     "landmark",
+     0.188
+    ],
+    [
+     "bridge",
+     0.131
+    ],
+    [
+     "relief",
+     0.112
+    ],
+    [
+     "water",
+     0.098
+    ]
+   ],
+   "sinks": [
+    [
+     "hazard",
+     -0.021
+    ],
+    [
+     "permission",
+     -0.012
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 103.1,
+    "dist_bridge": 60.4,
+    "dist_water": 25.0,
+    "dist_bando": 2976.7,
+    "dist_landmark": 60.4,
+    "dist_road_busy": 412.3,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Nine Arches (Lockhaugh) Viaduct, Derwent Walk",
+   "profile": "freestyle5",
+   "kinds": [
+    "viaduct",
+    "river",
+    "trees"
+   ],
+   "source": "tamair",
+   "status": "found",
+   "rank": 1,
+   "n_listed": 250,
+   "score": 93,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 93,
+   "taste": 93,
+   "lifts": [
+    [
+     "public",
+     0.137
+    ],
+    [
+     "bridge",
+     0.132
+    ],
+    [
+     "relief",
+     0.096
+    ],
+    [
+     "water",
+     0.053
+    ]
+   ],
+   "sinks": [
+    [
+     "hazard",
+     -0.023
+    ],
+    [
+     "permission",
+     -0.023
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 50.0,
+    "dist_bridge": 5.0,
+    "dist_water": 49.2,
+    "dist_bando": 3025.4,
+    "dist_landmark": 5.0,
+    "dist_road_busy": 476.4,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "River Derwent beach under the Nine Arches",
+   "profile": "cine5",
+   "kinds": [
+    "beach",
+    "river",
+    "viaduct"
+   ],
+   "source": "tamair",
+   "status": "found",
+   "rank": 39,
+   "n_listed": 244,
+   "score": 72,
+   "pct": 99.8,
+   "eligible": true,
+   "rule": 74,
+   "taste": 61,
+   "lifts": [
+    [
+     "landmark",
+     0.188
+    ],
+    [
+     "bridge",
+     0.131
+    ],
+    [
+     "relief",
+     0.121
+    ],
+    [
+     "water",
+     0.102
+    ]
+   ],
+   "sinks": [
+    [
+     "hazard",
+     -0.034
+    ],
+    [
+     "permission",
+     -0.012
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 38.1,
+    "dist_bridge": 44.7,
+    "dist_water": 5.0,
+    "dist_bando": 3031.6,
+    "dist_landmark": 44.7,
+    "dist_road_busy": 336.8,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "River Derwent beach under the Nine Arches",
+   "profile": "freestyle5",
+   "kinds": [
+    "beach",
+    "river",
+    "viaduct"
+   ],
+   "source": "tamair",
+   "status": "found",
+   "rank": 1,
+   "n_listed": 250,
+   "score": 86,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 86,
+   "taste": 88,
+   "lifts": [
+    [
+     "public",
+     0.137
+    ],
+    [
+     "bridge",
+     0.118
+    ],
+    [
+     "relief",
+     0.066
+    ],
+    [
+     "water",
+     0.053
+    ]
+   ],
+   "sinks": [
+    [
+     "hazard",
+     -0.03
+    ],
+    [
+     "permission",
+     -0.009
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 38.1,
+    "dist_bridge": 44.7,
+    "dist_water": 5.0,
+    "dist_bando": 3031.6,
+    "dist_landmark": 44.7,
+    "dist_road_busy": 336.8,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Old Hollinside manor ruins, Derwent Walk",
+   "profile": "freestyle5",
+   "kinds": [
+    "bando",
+    "ruin",
+    "trees"
+   ],
+   "source": "osm+local",
+   "status": "listed",
+   "rank": 70,
+   "n_listed": 250,
+   "score": 70,
+   "pct": 99.8,
+   "eligible": true,
+   "rule": 73,
+   "taste": 54,
+   "lifts": [
+    [
+     "public",
+     0.137
+    ],
+    [
+     "relief",
+     0.096
+    ],
+    [
+     "water",
+     0.042
+    ],
+    [
+     "mix",
+     0.036
+    ]
+   ],
+   "sinks": [
+    [
+     "hazard",
+     -0.029
+    ],
+    [
+     "busy",
+     -0.012
+    ],
+    [
+     "farm",
+     -0.006
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 31.6,
+    "dist_bridge": 370.0,
+    "dist_water": 199.2,
+    "dist_bando": 3089.6,
+    "dist_landmark": 0.0,
+    "dist_road_busy": 746.9,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Hownsgill Viaduct, Consett",
+   "profile": "cine5",
+   "kinds": [
+    "viaduct",
+    "relief"
+   ],
+   "source": "web",
+   "status": "listed",
+   "rank": 82,
+   "n_listed": 244,
+   "score": 63,
+   "pct": 99.3,
+   "eligible": true,
+   "rule": 72,
+   "taste": 10,
+   "lifts": [
+    [
+     "landmark",
+     0.188
+    ],
+    [
+     "bridge",
+     0.131
+    ],
+    [
+     "relief",
+     0.122
+    ],
+    [
+     "sunset",
+     0.061
+    ]
+   ],
+   "sinks": [],
+   "raw": {
+    "dist_hazard": 300.0,
+    "dist_bridge": 47.2,
+    "dist_water": 1877.0,
+    "dist_bando": 5416.0,
+    "dist_landmark": 47.2,
+    "dist_road_busy": 649.0,
+    "a1_frac": 1.0,
+    "a3_frac": 1.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Causey Arch gorge",
+   "profile": "cine5",
+   "kinds": [
+    "bridge",
+    "river",
+    "trees",
+    "relief"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 47,
+   "n_listed": 244,
+   "score": 71,
+   "pct": 99.8,
+   "eligible": true,
+   "rule": 72,
+   "taste": 63,
+   "lifts": [
+    [
+     "landmark",
+     0.188
+    ],
+    [
+     "bridge",
+     0.131
+    ],
+    [
+     "water",
+     0.088
+    ],
+    [
+     "relief",
+     0.085
+    ]
+   ],
+   "sinks": [
+    [
+     "hazard",
+     -0.019
+    ],
+    [
+     "road",
+     -0.016
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 140.0,
+    "dist_bridge": 50.0,
+    "dist_water": 20.0,
+    "dist_bando": 7422.3,
+    "dist_landmark": 50.0,
+    "dist_road_busy": 149.8,
+    "a1_frac": 1.0,
+    "a3_frac": 0.9,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Causey Arch gorge",
+   "profile": "cine85",
+   "kinds": [
+    "bridge",
+    "river",
+    "trees",
+    "relief"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 33,
+   "n_listed": 250,
+   "score": 68,
+   "pct": 99.9,
+   "eligible": true,
+   "rule": 80,
+   "taste": 0,
+   "lifts": [
+    [
+     "water",
+     0.116
+    ],
+    [
+     "bridge",
+     0.099
+    ],
+    [
+     "trees",
+     0.095
+    ],
+    [
+     "landmark",
+     0.083
+    ]
+   ],
+   "sinks": [],
+   "raw": {
+    "dist_hazard": 50.0,
+    "dist_bridge": 55.0,
+    "dist_water": 0.0,
+    "dist_bando": 7277.4,
+    "dist_landmark": 55.0,
+    "dist_road_busy": 214.7,
+    "a1_frac": 1.0,
+    "a3_frac": 1.0,
+    "water_frac": 0.2
+   }
+  },
+  {
+   "spot": "Victoria Viaduct, Fatfield",
+   "profile": "cine5",
+   "kinds": [
+    "viaduct",
+    "river"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 16,
+   "n_listed": 244,
+   "score": 78,
+   "pct": 99.9,
+   "eligible": true,
+   "rule": 75,
+   "taste": 98,
+   "lifts": [
+    [
+     "landmark",
+     0.188
+    ],
+    [
+     "water",
+     0.138
+    ],
+    [
+     "bridge",
+     0.131
+    ],
+    [
+     "relief",
+     0.072
+    ]
+   ],
+   "sinks": [
+    [
+     "hazard",
+     -0.013
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 31.6,
+    "dist_bridge": 49.2,
+    "dist_water": 58.3,
+    "dist_bando": 7663.7,
+    "dist_landmark": 44.7,
+    "dist_road_busy": 749.4,
+    "a1_frac": 1.0,
+    "a3_frac": 1.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Penshaw Monument and hill",
+   "profile": "cine5",
+   "kinds": [
+    "landmark",
+    "hill"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 32,
+   "n_listed": 244,
+   "score": 74,
+   "pct": 99.9,
+   "eligible": true,
+   "rule": 76,
+   "taste": 64,
+   "lifts": [
+    [
+     "landmark",
+     0.183
+    ],
+    [
+     "hero",
+     0.16
+    ],
+    [
+     "relief",
+     0.124
+    ],
+    [
+     "sunset",
+     0.061
+    ]
+   ],
+   "sinks": [
+    [
+     "road",
+     -0.008
+    ],
+    [
+     "busy",
+     -0.005
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 205.0,
+    "dist_bridge": 1168.1,
+    "dist_water": 753.0,
+    "dist_bando": 6800.1,
+    "dist_landmark": 20.0,
+    "dist_road_busy": 194.5,
+    "a1_frac": 1.0,
+    "a3_frac": 0.4,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Penshaw Monument and hill",
+   "profile": "freestyle5",
+   "kinds": [
+    "landmark",
+    "hill"
+   ],
+   "source": "web",
+   "status": "missed",
+   "rank": null,
+   "n_listed": 250,
+   "score": 48,
+   "pct": 96.4,
+   "eligible": true,
+   "rule": 54,
+   "taste": 11,
+   "lifts": [
+    [
+     "relief",
+     0.096
+    ],
+    [
+     "mix",
+     0.067
+    ],
+    [
+     "sunset",
+     0.061
+    ],
+    [
+     "vertical",
+     0.023
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.015
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 352.9,
+    "dist_bridge": 1177.1,
+    "dist_water": 807.7,
+    "dist_bando": 6591.2,
+    "dist_landmark": 114.0,
+    "dist_road_busy": 173.3,
+    "a1_frac": 1.0,
+    "a3_frac": 0.1,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Herrington Country Park",
+   "profile": "freestyle5",
+   "kinds": [
+    "park",
+    "hill",
+    "landmark"
+   ],
+   "source": "web",
+   "status": "listed",
+   "rank": 202,
+   "n_listed": 250,
+   "score": 65,
+   "pct": 99.5,
+   "eligible": true,
+   "rule": 74,
+   "taste": 10,
+   "lifts": [
+    [
+     "public",
+     0.137
+    ],
+    [
+     "mix",
+     0.068
+    ],
+    [
+     "water",
+     0.053
+    ],
+    [
+     "relief",
+     0.045
+    ]
+   ],
+   "sinks": [],
+   "raw": {
+    "dist_hazard": 307.0,
+    "dist_bridge": 1951.7,
+    "dist_water": 120.0,
+    "dist_bando": 7023.6,
+    "dist_landmark": 135.0,
+    "dist_road_busy": 573.2,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Angel of the North",
+   "profile": "cine5",
+   "kinds": [
+    "landmark",
+    "hill"
+   ],
+   "source": "web",
+   "status": "listed",
+   "rank": 69,
+   "n_listed": 244,
+   "score": 66,
+   "pct": 99.5,
+   "eligible": true,
+   "rule": 61,
+   "taste": 97,
+   "lifts": [
+    [
+     "landmark",
+     0.183
+    ],
+    [
+     "hero",
+     0.16
+    ],
+    [
+     "relief",
+     0.085
+    ],
+    [
+     "sunset",
+     0.052
+    ]
+   ],
+   "sinks": [
+    [
+     "road",
+     -0.055
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 228.0,
+    "dist_bridge": 520.0,
+    "dist_water": 812.7,
+    "dist_bando": 5505.9,
+    "dist_landmark": 30.0,
+    "dist_road_busy": 0.0,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Tynemouth Priory and Castle, King Edward's Bay",
+   "profile": "cine5",
+   "kinds": [
+    "ruin",
+    "coast",
+    "beach",
+    "landmark"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 14,
+   "n_listed": 244,
+   "score": 80,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 85,
+   "taste": 50,
+   "lifts": [
+    [
+     "landmark",
+     0.149
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "coast",
+     0.135
+    ],
+    [
+     "hero",
+     0.098
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.027
+    ],
+    [
+     "permission",
+     -0.017
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 228.3,
+    "dist_bridge": 2281.7,
+    "dist_water": 0.0,
+    "dist_bando": 5599.7,
+    "dist_landmark": 106.1,
+    "dist_road_busy": 349.3,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.8
+   }
+  },
+  {
+   "spot": "Longsands, Tynemouth",
+   "profile": "cine5",
+   "kinds": [
+    "beach",
+    "coast"
+   ],
+   "source": "web",
+   "status": "listed",
+   "rank": 60,
+   "n_listed": 244,
+   "score": 67,
+   "pct": 99.6,
+   "eligible": true,
+   "rule": 63,
+   "taste": 91,
+   "lifts": [
+    [
+     "coast",
+     0.167
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "landmark",
+     0.08
+    ],
+    [
+     "relief",
+     0.04
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.015
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 715.0,
+    "dist_bridge": 2677.4,
+    "dist_water": 0.0,
+    "dist_bando": 5174.7,
+    "dist_landmark": 235.8,
+    "dist_road_busy": 641.3,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 1.0
+   }
+  },
+  {
+   "spot": "Longsands, Tynemouth",
+   "profile": "freestyle5",
+   "kinds": [
+    "beach",
+    "coast"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 25,
+   "n_listed": 250,
+   "score": 70,
+   "pct": 99.8,
+   "eligible": true,
+   "rule": 76,
+   "taste": 35,
+   "lifts": [
+    [
+     "public",
+     0.135
+    ],
+    [
+     "beach",
+     0.105
+    ],
+    [
+     "water",
+     0.053
+    ],
+    [
+     "relief",
+     0.049
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.036
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 474.5,
+    "dist_bridge": 2783.9,
+    "dist_water": 15.8,
+    "dist_bando": 4827.4,
+    "dist_landmark": 607.6,
+    "dist_road_busy": 423.0,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Cullercoats Bay",
+   "profile": "cine5",
+   "kinds": [
+    "beach",
+    "coast"
+   ],
+   "source": "web",
+   "status": "listed",
+   "rank": 115,
+   "n_listed": 244,
+   "score": 55,
+   "pct": 98.6,
+   "eligible": true,
+   "rule": 56,
+   "taste": 49,
+   "lifts": [
+    [
+     "coast",
+     0.187
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "relief",
+     0.041
+    ],
+    [
+     "sunset",
+     0.025
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.017
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 887.8,
+    "dist_bridge": 3326.7,
+    "dist_water": 20.6,
+    "dist_bando": 4644.4,
+    "dist_landmark": 1106.8,
+    "dist_road_busy": 598.9,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "St Mary's Lighthouse and island",
+   "profile": "cine5",
+   "kinds": [
+    "landmark",
+    "coast",
+    "beach"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 6,
+   "n_listed": 244,
+   "score": 85,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 83,
+   "taste": 98,
+   "lifts": [
+    [
+     "landmark",
+     0.154
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "hero",
+     0.135
+    ],
+    [
+     "coast",
+     0.128
+    ]
+   ],
+   "sinks": [],
+   "raw": {
+    "dist_hazard": 1231.7,
+    "dist_bridge": 1497.9,
+    "dist_water": 0.0,
+    "dist_bando": 5139.1,
+    "dist_landmark": 15.0,
+    "dist_road_busy": 973.7,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.2
+   }
+  },
+  {
+   "spot": "Marsden Rock and the Leas",
+   "profile": "cine5",
+   "kinds": [
+    "coast",
+    "beach",
+    "landmark",
+    "relief"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 7,
+   "n_listed": 244,
+   "score": 85,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 95,
+   "taste": 27,
+   "lifts": [
+    [
+     "landmark",
+     0.154
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "hero",
+     0.135
+    ],
+    [
+     "coast",
+     0.128
+    ]
+   ],
+   "sinks": [
+    [
+     "road",
+     -0.019
+    ],
+    [
+     "busy",
+     -0.009
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 815.0,
+    "dist_bridge": 4375.0,
+    "dist_water": 0.0,
+    "dist_bando": 5264.0,
+    "dist_landmark": 25.0,
+    "dist_road_busy": 130.4,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 1.0
+   }
+  },
+  {
+   "spot": "Souter Lighthouse",
+   "profile": "cine5",
+   "kinds": [
+    "landmark",
+    "coast"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 12,
+   "n_listed": 244,
+   "score": 83,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 89,
+   "taste": 45,
+   "lifts": [
+    [
+     "landmark",
+     0.156
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "hero",
+     0.128
+    ],
+    [
+     "coast",
+     0.124
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.014
+    ],
+    [
+     "road",
+     -0.013
+    ],
+    [
+     "permission",
+     -0.012
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 748.4,
+    "dist_bridge": 5356.0,
+    "dist_water": 69.5,
+    "dist_bando": 5287.9,
+    "dist_landmark": 54.1,
+    "dist_road_busy": 163.8,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Roker pier and beach",
+   "profile": "cine5",
+   "kinds": [
+    "beach",
+    "coast",
+    "landmark"
+   ],
+   "source": "osm+local",
+   "status": "listed",
+   "rank": 66,
+   "n_listed": 244,
+   "score": 69,
+   "pct": 99.7,
+   "eligible": true,
+   "rule": 64,
+   "taste": 93,
+   "lifts": [
+    [
+     "coast",
+     0.163
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "landmark",
+     0.099
+    ],
+    [
+     "relief",
+     0.044
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.008
+    ],
+    [
+     "road",
+     -0.007
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 977.4,
+    "dist_bridge": 2291.3,
+    "dist_water": 0.0,
+    "dist_bando": 2194.0,
+    "dist_landmark": 329.0,
+    "dist_road_busy": 215.0,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 1.0
+   }
+  },
+  {
+   "spot": "Ouseburn valley viaducts",
+   "profile": "cine5",
+   "kinds": [
+    "viaduct",
+    "bridge",
+    "river",
+    "urban"
+   ],
+   "source": "web",
+   "status": "listed",
+   "rank": 53,
+   "n_listed": 244,
+   "score": 70,
+   "pct": 99.7,
+   "eligible": true,
+   "rule": 70,
+   "taste": 71,
+   "lifts": [
+    [
+     "landmark",
+     0.187
+    ],
+    [
+     "bridge",
+     0.131
+    ],
+    [
+     "water",
+     0.088
+    ],
+    [
+     "relief",
+     0.072
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.026
+    ],
+    [
+     "road",
+     -0.015
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 281.1,
+    "dist_bridge": 40.3,
+    "dist_water": 0.0,
+    "dist_bando": 395.1,
+    "dist_landmark": 40.3,
+    "dist_road_busy": 161.2,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.1
+   }
+  },
+  {
+   "spot": "Ouseburn valley viaducts",
+   "profile": "cine85",
+   "kinds": [
+    "viaduct",
+    "bridge",
+    "river",
+    "urban"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 2,
+   "n_listed": 250,
+   "score": 81,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 95,
+   "taste": 1,
+   "lifts": [
+    [
+     "architecture",
+     0.124
+    ],
+    [
+     "water",
+     0.116
+    ],
+    [
+     "bridge",
+     0.099
+    ],
+    [
+     "landmark",
+     0.083
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.044
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 222.0,
+    "dist_bridge": 20.0,
+    "dist_water": 40.3,
+    "dist_bando": 145.3,
+    "dist_landmark": 10.0,
+    "dist_road_busy": 25.0,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Tyne bridges from the Quayside",
+   "profile": "cine85",
+   "kinds": [
+    "bridge",
+    "river",
+    "landmark",
+    "urban"
+   ],
+   "source": "osm+local",
+   "status": "found",
+   "rank": 6,
+   "n_listed": 250,
+   "score": 79,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 93,
+   "taste": 1,
+   "lifts": [
+    [
+     "architecture",
+     0.144
+    ],
+    [
+     "water",
+     0.116
+    ],
+    [
+     "bridge",
+     0.099
+    ],
+    [
+     "landmark",
+     0.083
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.034
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 185.1,
+    "dist_bridge": 31.6,
+    "dist_water": 33.5,
+    "dist_bando": 919.4,
+    "dist_landmark": 38.1,
+    "dist_road_busy": 38.1,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Tyne bridges from the Quayside",
+   "profile": "cine5",
+   "kinds": [
+    "bridge",
+    "river",
+    "landmark",
+    "urban"
+   ],
+   "source": "osm+local",
+   "status": "found",
+   "rank": 9,
+   "n_listed": 244,
+   "score": 80,
+   "pct": 100.0,
+   "eligible": false,
+   "rule": 80,
+   "taste": 85,
+   "lifts": [
+    [
+     "landmark",
+     0.158
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "hero",
+     0.138
+    ],
+    [
+     "bridge",
+     0.108
+    ]
+   ],
+   "sinks": [
+    [
+     "road",
+     -0.031
+    ],
+    [
+     "busy",
+     -0.03
+    ],
+    [
+     "permission",
+     -0.012
+    ],
+    [
+     "hazard",
+     -0.006
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 45.0,
+    "dist_bridge": 68.0,
+    "dist_water": 36.1,
+    "dist_bando": 764.2,
+    "dist_landmark": 10.0,
+    "dist_road_busy": 75.0,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Dunston Staiths",
+   "profile": "freestyle5",
+   "kinds": [
+    "bando",
+    "ruin",
+    "river",
+    "bridge"
+   ],
+   "source": "web",
+   "status": "listed",
+   "rank": 155,
+   "n_listed": 250,
+   "score": 52,
+   "pct": 97.7,
+   "eligible": true,
+   "rule": 60,
+   "taste": 5,
+   "lifts": [
+    [
+     "bando",
+     0.122
+    ],
+    [
+     "bridge",
+     0.066
+    ],
+    [
+     "water",
+     0.053
+    ],
+    [
+     "mix",
+     0.039
+    ]
+   ],
+   "sinks": [
+    [
+     "permission",
+     -0.027
+    ],
+    [
+     "busy",
+     -0.011
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 230.5,
+    "dist_bridge": 106.9,
+    "dist_water": 0.0,
+    "dist_bando": 82.8,
+    "dist_landmark": 82.8,
+    "dist_road_busy": 178.9,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.3
+   }
+  },
+  {
+   "spot": "Dunston Staiths",
+   "profile": "cine5",
+   "kinds": [
+    "bando",
+    "ruin",
+    "river",
+    "bridge"
+   ],
+   "source": "web",
+   "status": "listed",
+   "rank": 146,
+   "n_listed": 244,
+   "score": 53,
+   "pct": 98.3,
+   "eligible": true,
+   "rule": 61,
+   "taste": 12,
+   "lifts": [
+    [
+     "water",
+     0.147
+    ],
+    [
+     "landmark",
+     0.107
+    ],
+    [
+     "bridge",
+     0.077
+    ],
+    [
+     "bando",
+     0.061
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.013
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 150.0,
+    "dist_bridge": 223.9,
+    "dist_water": 0.0,
+    "dist_bando": 106.1,
+    "dist_landmark": 106.1,
+    "dist_road_busy": 315.0,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.1
+   }
+  },
+  {
+   "spot": "Hagg Bank Bridge, Wylam",
+   "profile": "cine5",
+   "kinds": [
+    "bridge",
+    "river"
+   ],
+   "source": "osm+local",
+   "status": "found",
+   "rank": 3,
+   "n_listed": 244,
+   "score": 88,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 86,
+   "taste": 97,
+   "lifts": [
+    [
+     "landmark",
+     0.188
+    ],
+    [
+     "water",
+     0.142
+    ],
+    [
+     "bridge",
+     0.131
+    ],
+    [
+     "relief",
+     0.099
+    ]
+   ],
+   "sinks": [
+    [
+     "permission",
+     -0.012
+    ],
+    [
+     "hazard",
+     -0.01
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 145.3,
+    "dist_bridge": 15.0,
+    "dist_water": 0.0,
+    "dist_bando": 916.5,
+    "dist_landmark": 15.0,
+    "dist_road_busy": 340.0,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.1
+   }
+  },
+  {
+   "spot": "Plessey Viaduct",
+   "profile": "cine5",
+   "kinds": [
+    "viaduct",
+    "river",
+    "trees"
+   ],
+   "source": "osm+local",
+   "status": "found",
+   "rank": 21,
+   "n_listed": 244,
+   "score": 77,
+   "pct": 99.9,
+   "eligible": true,
+   "rule": 80,
+   "taste": 58,
+   "lifts": [
+    [
+     "landmark",
+     0.188
+    ],
+    [
+     "bridge",
+     0.131
+    ],
+    [
+     "relief",
+     0.12
+    ],
+    [
+     "water",
+     0.089
+    ]
+   ],
+   "sinks": [],
+   "raw": {
+    "dist_hazard": 272.0,
+    "dist_bridge": 40.0,
+    "dist_water": 82.0,
+    "dist_bando": 11734.6,
+    "dist_landmark": 40.0,
+    "dist_road_busy": 1059.4,
+    "a1_frac": 1.0,
+    "a3_frac": 1.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Northumberlandia",
+   "profile": "freestyle5",
+   "kinds": [
+    "landmark",
+    "hill",
+    "park"
+   ],
+   "source": "osm+local",
+   "status": "found",
+   "rank": 14,
+   "n_listed": 250,
+   "score": 81,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 92,
+   "taste": 18,
+   "lifts": [
+    [
+     "public",
+     0.137
+    ],
+    [
+     "relief",
+     0.096
+    ],
+    [
+     "mix",
+     0.073
+    ],
+    [
+     "water",
+     0.053
+    ]
+   ],
+   "sinks": [],
+   "raw": {
+    "dist_hazard": 246.2,
+    "dist_bridge": 2138.2,
+    "dist_water": 0.0,
+    "dist_bando": 9823.4,
+    "dist_landmark": 0.0,
+    "dist_road_busy": 283.6,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.1
+   }
+  },
+  {
+   "spot": "Northumberlandia",
+   "profile": "cine5",
+   "kinds": [
+    "landmark",
+    "hill",
+    "park"
+   ],
+   "source": "osm+local",
+   "status": "found",
+   "rank": 20,
+   "n_listed": 244,
+   "score": 77,
+   "pct": 99.9,
+   "eligible": true,
+   "rule": 89,
+   "taste": 12,
+   "lifts": [
+    [
+     "landmark",
+     0.183
+    ],
+    [
+     "hero",
+     0.16
+    ],
+    [
+     "relief",
+     0.124
+    ],
+    [
+     "water",
+     0.101
+    ]
+   ],
+   "sinks": [],
+   "raw": {
+    "dist_hazard": 254.0,
+    "dist_bridge": 2032.3,
+    "dist_water": 69.6,
+    "dist_bando": 9868.3,
+    "dist_landmark": 0.0,
+    "dist_road_busy": 286.2,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Rising Sun Country Park",
+   "profile": "freestyle5",
+   "kinds": [
+    "park",
+    "hill",
+    "trees"
+   ],
+   "source": "osm+local",
+   "status": "missed",
+   "rank": null,
+   "n_listed": 250,
+   "score": 57,
+   "pct": 98.7,
+   "eligible": true,
+   "rule": 65,
+   "taste": 13,
+   "lifts": [
+    [
+     "public",
+     0.137
+    ],
+    [
+     "water",
+     0.053
+    ],
+    [
+     "mix",
+     0.04
+    ],
+    [
+     "vertical",
+     0.021
+    ]
+   ],
+   "sinks": [],
+   "raw": {
+    "dist_hazard": 175.0,
+    "dist_bridge": 1983.4,
+    "dist_water": 150.0,
+    "dist_bando": 2966.7,
+    "dist_landmark": 473.6,
+    "dist_road_busy": 880.1,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Jesmond Dene",
+   "profile": "cine85",
+   "kinds": [
+    "trees",
+    "river",
+    "bridge",
+    "park"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 30,
+   "n_listed": 250,
+   "score": 71,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 83,
+   "taste": 0,
+   "lifts": [
+    [
+     "water",
+     0.116
+    ],
+    [
+     "trees",
+     0.078
+    ],
+    [
+     "landmark",
+     0.073
+    ],
+    [
+     "architecture",
+     0.068
+    ]
+   ],
+   "sinks": [],
+   "raw": {
+    "dist_hazard": 450.7,
+    "dist_bridge": 503.3,
+    "dist_water": 26.9,
+    "dist_bando": 2560.0,
+    "dist_landmark": 141.5,
+    "dist_road_busy": 491.2,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Prudhoe Castle",
+   "profile": "cine5",
+   "kinds": [
+    "ruin",
+    "landmark"
+   ],
+   "source": "osm+local",
+   "status": "listed",
+   "rank": 75,
+   "n_listed": 244,
+   "score": 65,
+   "pct": 99.4,
+   "eligible": true,
+   "rule": 65,
+   "taste": 70,
+   "lifts": [
+    [
+     "landmark",
+     0.183
+    ],
+    [
+     "hero",
+     0.157
+    ],
+    [
+     "relief",
+     0.1
+    ],
+    [
+     "sunset",
+     0.034
+    ]
+   ],
+   "sinks": [
+    [
+     "road",
+     -0.015
+    ],
+    [
+     "busy",
+     -0.013
+    ],
+    [
+     "permission",
+     -0.01
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 680.0,
+    "dist_bridge": 569.4,
+    "dist_water": 551.5,
+    "dist_bando": 1575.8,
+    "dist_landmark": 20.6,
+    "dist_road_busy": 158.8,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.1
+   }
+  },
+  {
+   "spot": "Gibside, Column to Liberty",
+   "profile": "cine5",
+   "kinds": [
+    "landmark",
+    "trees",
+    "ruin"
+   ],
+   "source": "osm+local",
+   "status": "listed",
+   "rank": 108,
+   "n_listed": 244,
+   "score": 62,
+   "pct": 99.2,
+   "eligible": true,
+   "rule": 67,
+   "taste": 33,
+   "lifts": [
+    [
+     "landmark",
+     0.183
+    ],
+    [
+     "hero",
+     0.16
+    ],
+    [
+     "relief",
+     0.124
+    ],
+    [
+     "water",
+     0.04
+    ]
+   ],
+   "sinks": [
+    [
+     "permission",
+     -0.061
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 506.2,
+    "dist_bridge": 785.1,
+    "dist_water": 372.3,
+    "dist_bando": 3933.0,
+    "dist_landmark": 0.0,
+    "dist_road_busy": 850.9,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Ryton Willows",
+   "profile": "freestyle5",
+   "kinds": [
+    "river",
+    "beach",
+    "trees"
+   ],
+   "source": "osm+local",
+   "status": "found",
+   "rank": 12,
+   "n_listed": 250,
+   "score": 81,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 93,
+   "taste": 15,
+   "lifts": [
+    [
+     "public",
+     0.137
+    ],
+    [
+     "relief",
+     0.096
+    ],
+    [
+     "mix",
+     0.065
+    ],
+    [
+     "water",
+     0.053
+    ]
+   ],
+   "sinks": [
+    [
+     "permission",
+     -0.056
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 468.6,
+    "dist_bridge": 882.0,
+    "dist_water": 0.0,
+    "dist_bando": 3175.9,
+    "dist_landmark": 411.8,
+    "dist_road_busy": 1042.0,
+    "a1_frac": 1.0,
+    "a3_frac": 0.5,
+    "water_frac": 0.3
+   }
+  },
+  {
+   "spot": "Ryton Willows",
+   "profile": "cine5",
+   "kinds": [
+    "river",
+    "beach",
+    "trees"
+   ],
+   "source": "osm+local",
+   "status": "missed",
+   "rank": null,
+   "n_listed": 244,
+   "score": 40,
+   "pct": 95.6,
+   "eligible": true,
+   "rule": 42,
+   "taste": 33,
+   "lifts": [
+    [
+     "water",
+     0.124
+    ],
+    [
+     "relief",
+     0.09
+    ],
+    [
+     "landmark",
+     0.084
+    ],
+    [
+     "edges",
+     0.038
+    ]
+   ],
+   "sinks": [
+    [
+     "permission",
+     -0.061
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 497.4,
+    "dist_bridge": 971.0,
+    "dist_water": 51.0,
+    "dist_bando": 3315.5,
+    "dist_landmark": 397.0,
+    "dist_road_busy": 1091.0,
+    "a1_frac": 1.0,
+    "a3_frac": 0.2,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Chopwell Wood",
+   "profile": "freestyle5",
+   "kinds": [
+    "trees"
+   ],
+   "source": "osm+local",
+   "status": "missed",
+   "rank": null,
+   "n_listed": 250,
+   "score": 22,
+   "pct": 62.0,
+   "eligible": true,
+   "rule": 25,
+   "taste": 4,
+   "lifts": [
+    [
+     "relief",
+     0.076
+    ],
+    [
+     "sunset",
+     0.05
+    ],
+    [
+     "vertical",
+     0.034
+    ],
+    [
+     "edges",
+     0.012
+    ]
+   ],
+   "sinks": [
+    [
+     "permission",
+     -0.056
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 170.3,
+    "dist_bridge": 1817.3,
+    "dist_water": 603.3,
+    "dist_bando": 4801.3,
+    "dist_landmark": 774.5,
+    "dist_road_busy": 1325.2,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Penshaw Hill quarry",
+   "profile": "freestyle5",
+   "kinds": [
+    "quarry",
+    "hill",
+    "bando"
+   ],
+   "source": "osm+local",
+   "status": "missed",
+   "rank": null,
+   "n_listed": 250,
+   "score": 48,
+   "pct": 96.4,
+   "eligible": true,
+   "rule": 54,
+   "taste": 11,
+   "lifts": [
+    [
+     "relief",
+     0.096
+    ],
+    [
+     "mix",
+     0.067
+    ],
+    [
+     "sunset",
+     0.061
+    ],
+    [
+     "vertical",
+     0.023
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.015
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 352.9,
+    "dist_bridge": 1177.1,
+    "dist_water": 807.7,
+    "dist_bando": 6591.2,
+    "dist_landmark": 114.0,
+    "dist_road_busy": 173.3,
+    "a1_frac": 1.0,
+    "a3_frac": 0.1,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Marsden old quarry",
+   "profile": "freestyle5",
+   "kinds": [
+    "quarry",
+    "relief"
+   ],
+   "source": "osm+local",
+   "status": "listed",
+   "rank": 183,
+   "n_listed": 250,
+   "score": 63,
+   "pct": 99.3,
+   "eligible": true,
+   "rule": 58,
+   "taste": 88,
+   "lifts": [
+    [
+     "public",
+     0.137
+    ],
+    [
+     "relief",
+     0.065
+    ],
+    [
+     "sunset",
+     0.053
+    ],
+    [
+     "mix",
+     0.033
+    ]
+   ],
+   "sinks": [
+    [
+     "permission",
+     -0.056
+    ],
+    [
+     "busy",
+     -0.007
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 671.2,
+    "dist_bridge": 4008.6,
+    "dist_water": 718.1,
+    "dist_bando": 4508.2,
+    "dist_landmark": 46.1,
+    "dist_road_busy": 280.2,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Northern Spire bridge, Sunderland",
+   "profile": "cine5",
+   "kinds": [
+    "bridge",
+    "river",
+    "landmark"
+   ],
+   "source": "osm+local",
+   "status": "found",
+   "rank": 35,
+   "n_listed": 244,
+   "score": 70,
+   "pct": 99.7,
+   "eligible": true,
+   "rule": 68,
+   "taste": 82,
+   "lifts": [
+    [
+     "landmark",
+     0.188
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "bridge",
+     0.131
+    ],
+    [
+     "relief",
+     0.041
+    ]
+   ],
+   "sinks": [
+    [
+     "road",
+     -0.042
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 713.1,
+    "dist_bridge": 5.0,
+    "dist_water": 0.0,
+    "dist_bando": 1867.3,
+    "dist_landmark": 0.0,
+    "dist_road_busy": 5.0,
+    "a1_frac": 1.0,
+    "a3_frac": 0.1,
+    "water_frac": 0.2
+   }
+  },
+  {
+   "spot": "Herd Sand and the Groyne, South Shields",
+   "profile": "cine5",
+   "kinds": [
+    "beach",
+    "coast",
+    "landmark"
+   ],
+   "source": "web",
+   "status": "found",
+   "rank": 13,
+   "n_listed": 244,
+   "score": 78,
+   "pct": 99.9,
+   "eligible": true,
+   "rule": 77,
+   "taste": 83,
+   "lifts": [
+    [
+     "landmark",
+     0.148
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "coast",
+     0.136
+    ],
+    [
+     "hero",
+     0.096
+    ]
+   ],
+   "sinks": [
+    [
+     "permission",
+     -0.022
+    ],
+    [
+     "busy",
+     -0.016
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 549.9,
+    "dist_bridge": 1029.4,
+    "dist_water": 0.0,
+    "dist_bando": 5996.8,
+    "dist_landmark": 110.0,
+    "dist_road_busy": 629.3,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 1.0
+   }
+  },
+  {
+   "spot": "Herd Sand and the Groyne, South Shields",
+   "profile": "freestyle5",
+   "kinds": [
+    "beach",
+    "coast",
+    "landmark"
+   ],
+   "source": "web",
+   "status": "listed",
+   "rank": 53,
+   "n_listed": 250,
+   "score": 74,
+   "pct": 99.9,
+   "eligible": true,
+   "rule": 81,
+   "taste": 35,
+   "lifts": [
+    [
+     "public",
+     0.137
+    ],
+    [
+     "beach",
+     0.059
+    ],
+    [
+     "water",
+     0.053
+    ],
+    [
+     "relief",
+     0.052
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.023
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 453.7,
+    "dist_bridge": 770.1,
+    "dist_water": 131.2,
+    "dist_bando": 6054.8,
+    "dist_landmark": 240.0,
+    "dist_road_busy": 426.9,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Seaton Sluice harbour and South Beach",
+   "profile": "cine5",
+   "kinds": [
+    "coast",
+    "beach",
+    "relief"
+   ],
+   "source": "web",
+   "status": "listed",
+   "rank": 67,
+   "n_listed": 244,
+   "score": 70,
+   "pct": 99.7,
+   "eligible": true,
+   "rule": 66,
+   "taste": 93,
+   "lifts": [
+    [
+     "coast",
+     0.161
+    ],
+    [
+     "water",
+     0.147
+    ],
+    [
+     "landmark",
+     0.116
+    ],
+    [
+     "relief",
+     0.045
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.02
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 796.5,
+    "dist_bridge": 528.4,
+    "dist_water": 14.1,
+    "dist_bando": 5622.1,
+    "dist_landmark": 61.8,
+    "dist_road_busy": 230.2,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Ravensworth Castle ruins",
+   "profile": "freestyle5",
+   "kinds": [
+    "ruin",
+    "bando",
+    "trees"
+   ],
+   "source": "osm+local",
+   "status": "missed",
+   "rank": null,
+   "n_listed": 250,
+   "score": 39,
+   "pct": 91.3,
+   "eligible": true,
+   "rule": 45,
+   "taste": 10,
+   "lifts": [
+    [
+     "relief",
+     0.073
+    ],
+    [
+     "mix",
+     0.066
+    ],
+    [
+     "vertical",
+     0.034
+    ],
+    [
+     "sunset",
+     0.021
+    ]
+   ],
+   "sinks": [
+    [
+     "farm",
+     -0.017
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 360.6,
+    "dist_bridge": 1697.1,
+    "dist_water": 1212.7,
+    "dist_bando": 3511.3,
+    "dist_landmark": 60.2,
+    "dist_road_busy": 770.1,
+    "a1_frac": 1.0,
+    "a3_frac": 1.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Ravensworth Castle ruins",
+   "profile": "cine5",
+   "kinds": [
+    "ruin",
+    "bando",
+    "trees"
+   ],
+   "source": "osm+local",
+   "status": "found",
+   "rank": 34,
+   "n_listed": 244,
+   "score": 73,
+   "pct": 99.8,
+   "eligible": true,
+   "rule": 70,
+   "taste": 91,
+   "lifts": [
+    [
+     "landmark",
+     0.183
+    ],
+    [
+     "hero",
+     0.16
+    ],
+    [
+     "relief",
+     0.086
+    ],
+    [
+     "sunset",
+     0.047
+    ]
+   ],
+   "sinks": [],
+   "raw": {
+    "dist_hazard": 389.9,
+    "dist_bridge": 1774.0,
+    "dist_water": 1103.7,
+    "dist_bando": 3413.1,
+    "dist_landmark": 25.0,
+    "dist_road_busy": 799.1,
+    "a1_frac": 1.0,
+    "a3_frac": 0.3,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Hylton Castle",
+   "profile": "cine5",
+   "kinds": [
+    "landmark",
+    "ruin",
+    "park"
+   ],
+   "source": "osm+local",
+   "status": "listed",
+   "rank": 62,
+   "n_listed": 244,
+   "score": 68,
+   "pct": 99.6,
+   "eligible": true,
+   "rule": 64,
+   "taste": 93,
+   "lifts": [
+    [
+     "landmark",
+     0.183
+    ],
+    [
+     "hero",
+     0.16
+    ],
+    [
+     "relief",
+     0.074
+    ],
+    [
+     "sunset",
+     0.043
+    ]
+   ],
+   "sinks": [
+    [
+     "busy",
+     -0.014
+    ],
+    [
+     "permission",
+     -0.007
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 897.0,
+    "dist_bridge": 1169.9,
+    "dist_water": 659.3,
+    "dist_bando": 2037.5,
+    "dist_landmark": 0.0,
+    "dist_road_busy": 746.2,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  },
+  {
+   "spot": "Finchale Priory",
+   "profile": "cine5",
+   "kinds": [
+    "ruin",
+    "river",
+    "landmark"
+   ],
+   "source": "osm+local",
+   "status": "found",
+   "rank": 1,
+   "n_listed": 244,
+   "score": 89,
+   "pct": 100.0,
+   "eligible": true,
+   "rule": 88,
+   "taste": 93,
+   "lifts": [
+    [
+     "landmark",
+     0.157
+    ],
+    [
+     "water",
+     0.142
+    ],
+    [
+     "hero",
+     0.138
+    ],
+    [
+     "bridge",
+     0.11
+    ]
+   ],
+   "sinks": [
+    [
+     "permission",
+     -0.02
+    ]
+   ],
+   "raw": {
+    "dist_hazard": 185.0,
+    "dist_bridge": 40.0,
+    "dist_water": 39.1,
+    "dist_bando": 525.0,
+    "dist_landmark": 0.0,
+    "dist_road_busy": 1110.9,
+    "a1_frac": 1.0,
+    "a3_frac": 0.0,
+    "water_frac": 0.0
+   }
+  }
+ ],
+ "bandos": null,
+ "metrics": {
+  "cine5": {
+   "n": 29,
+   "top_n": 50,
+   "recall": 0.586,
+   "mrr": 0.0846
+  },
+  "cine85": {
+   "n": 4,
+   "top_n": 50,
+   "recall": 1.0,
+   "mrr": 0.1826
+  },
+  "freestyle5": {
+   "n": 15,
+   "top_n": 50,
+   "recall": 0.333,
+   "mrr": 0.1497
+  }
+ },
+ "evidence": {}
+}

@@ -7,6 +7,7 @@ import functools
 import json
 import logging
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -312,11 +313,17 @@ def seed_group(region: Region, seed, profile, shape):
 
 
 def score_and_export(region: Region, n_spots: int = 250, previews: int = 100_000, strict: bool = False,
-                     set_scale: bool = False) -> dict:
+                     set_scale: bool = False, *, laz_dir: Path | None = None,
+                     laz_weights: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> dict:
     """Score every cell and export the spots. By default legality is a label on each spot, not a filter:
     the app lists potential places and says which rules they meet. No-fly zones, MOD land and danger areas
     stay out either way. strict=True only lists spots each drone may fly under its Open subcategory.
     set_scale=True (reference region only) freezes this run's best rule scores as the scale for every region."""
+    if laz_dir is not None:
+        from . import laz_scoring
+
+        laz_cells = laz_scoring.load(region, laz_dir)
+        log.info("LAZ: %.1f%% of the region observed", 100 * laz_cells["coverage"].mean())
     if not set_scale:
         check_scale(strict_version=False)
     rasterize.build_land_raster(region)  # the lines keep off its homes, car parks and school grounds
@@ -374,10 +381,17 @@ def score_and_export(region: Region, n_spots: int = 250, previews: int = 100_000
         # already 0..1 (1 = just like the seeds).
         top = float(rule[eligible].max()) if eligible.any() else 1.0
         top = score_scale(region, key, meta["legal_mode"], top, set_scale=set_scale)
-        rule_n = scoring.soft_cap(rule / max(top, 1e-6))
+        style_rule = scoring.rule_score(style, profile)
+        if laz_dir is not None and any(laz_weights):
+            terms = laz_scoring.components(laz_cells, profile.radius_cells)
+            delta = laz_scoring.adjustment(terms, laz_weights)
+            rule_n = laz_scoring.scaled_rule(rule, top, delta)
+            style_n = laz_scoring.scaled_rule(style_rule, top, delta)
+        else:
+            rule_n = scoring.soft_cap(rule / max(top, 1e-6))
+            style_n = scoring.soft_cap(style_rule / max(top, 1e-6))
         final = scoring.blend(rule_n, sim, taste)
         # Same blend on the place's style alone, ignoring any A3 mask: how your seed spots score.
-        style_n = scoring.soft_cap(scoring.rule_score(style, profile) / max(top, 1e-6))
         style_final = scoring.blend(style_n, sim, taste)
         # best first, down to MIN_LIST: a dull region lists a few spots, not always n_spots
         spots = scoring.pick_spots(final, eligible, profile.spacing_m, n_spots, anchor=profile.anchor(cells),

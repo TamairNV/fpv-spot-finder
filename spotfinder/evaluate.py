@@ -93,7 +93,7 @@ def bando_report(b: dict | None) -> str:
     return "\n".join(out)
 
 
-def _score(region: Region) -> tuple[dict, dict]:
+def _score(region: Region, **score_options) -> tuple[dict, dict]:
     """score_and_export's results without touching web/public or config/score_scale.json. The reference
     region is graded on its own best cells, as `score --set-scale` would scale it (the scale file is put
     back after), so a change to the rules shows up in eval before the scale is re-frozen."""
@@ -102,7 +102,7 @@ def _score(region: Region) -> tuple[dict, dict]:
     ref = next(iter(pipeline.load_regions()))
     try:
         with mock.patch.object(export, "write_all"), mock.patch.object(export, "write_regions_index"):
-            results = pipeline.score_and_export(region, previews=0, set_scale=region.key == ref)
+            results = pipeline.score_and_export(region, previews=0, set_scale=region.key == ref, **score_options)
     finally:
         if saved is not None:
             scale.write_text(saved)
@@ -219,8 +219,8 @@ def report(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
-def run(region: Region, json_out=None) -> list[dict]:
-    scored = _score(region)
+def run(region: Region, json_out=None, **score_options) -> list[dict]:
+    scored = _score(region, **score_options)
     rows = grade(region, scored=scored)
     bandos = grade_bandos(region)
     metrics, evidence = profile_metrics(rows), grade_evidence(region, scored[0])

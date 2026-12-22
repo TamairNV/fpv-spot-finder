@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import os
 import sys
 import time
@@ -71,6 +72,10 @@ def main(argv: list[str] | None = None) -> None:
                            help="score even if config/score_scale.json was set by other scoring code")
         if name == "eval":
             p.add_argument("--json", type=Path, help="also write every row (rank, components, raw distances) here")
+        if name in ("score", "eval"):
+            p.add_argument("--laz-dir", type=Path, help="enable optional features from derived LAZ tiles")
+            p.add_argument("--laz-weights", type=float, nargs=3, metavar=("OPEN", "DENSITY", "HARD"),
+                           default=(0.0, 0.0, 0.0), help="experimental magnitudes on the calibrated rule scale")
         if name == "fit":
             p.add_argument("--profile", default="", help="comma-separated profiles (default: all)")
             p.add_argument("--folds", type=int, default=5, help="held-out folds over the known spots")
@@ -121,6 +126,11 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("--overwrite", action="store_true",
                            help="re-derive tiles whose output GeoTIFFs already exist")
     args = ap.parse_args(argv)
+    if args.cmd in ("score", "eval"):
+        if any(not math.isfinite(w) or w < 0 for w in args.laz_weights):
+            ap.error("--laz-weights must be finite and non-negative")
+        if any(args.laz_weights) and args.laz_dir is None:
+            ap.error("--laz-weights requires --laz-dir")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.cmd == "grid":
         from . import grid
@@ -243,7 +253,7 @@ def _run(args, region) -> None:
     if args.cmd == "eval":
         from . import evaluate
 
-        evaluate.run(region, json_out=args.json)
+        evaluate.run(region, json_out=args.json, laz_dir=args.laz_dir, laz_weights=tuple(args.laz_weights))
     if args.cmd == "fit":
         from . import fit
 
@@ -252,7 +262,9 @@ def _run(args, region) -> None:
                        verify=args.verify, out=args.out, **kw)
     if args.cmd in ("score", "run"):
         pipeline.score_and_export(region, n_spots=args.spots, previews=args.previews, strict=args.strict,
-                                  set_scale=getattr(args, "set_scale", False) and region.key == next(iter(load_regions())))
+                                  set_scale=getattr(args, "set_scale", False) and region.key == next(iter(load_regions())),
+                                  laz_dir=getattr(args, "laz_dir", None),
+                                  laz_weights=tuple(getattr(args, "laz_weights", (0.0, 0.0, 0.0))))
 
 
 if __name__ == "__main__":
