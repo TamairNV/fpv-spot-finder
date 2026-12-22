@@ -65,7 +65,11 @@ test('there and back: the leg turns round, and stops at the ring that has to be 
   assert.ok(back > 0);
   assert.equal(legOf(c, c.rings.length), null);
   const gap = c.rings.findIndex((r) => r.gap);
-  assert.ok(stretch(t, { show: 'next', p: [50, 5, 0], course: c, next: gap }).s <= 32, 'past a missed gap the line still starts before it');
+  for (const [i, x, dir] of [[gap, 50, 1], [c.rings.findIndex((r) => r.gap && r.s > 60), 10, -1]]) {
+    const w = stretch(t, { show: 'next', p: [x, 5, 0], course: c, next: i });
+    assert.equal(w.dir, dir);
+    assert.ok((30 - w.at) * dir > 3 && (30 - w.at) * dir < 7, `past a missed gap the line still starts before it: ${w.at}`);
+  }
   assert.equal(stretch(t, { show: 'next', p: [50, 5, 0], course: c, next: c.rings.length }), null);
 });
 
@@ -76,6 +80,7 @@ test('stretch: off, next, whole', () => {
   assert.ok(Math.abs(n.at - 80) < 1.1 && n.ahead === AHEAD && n.dir === 1);
   assert.ok(stretch(t, { show: 'next', p: [300, 5, 0] }).at <= 180.1, 'something left to see at the end');
   assert.equal(stretch(t, { show: 'all', p: [80, 5, 0] }).ahead, Infinity);
+  assert.equal(stretch(t, { show: 'all', p: [80, 5, 0] }).s, null, 'nothing to look up every frame');
 });
 
 test('settings: off when flying around, on when flying the line, rubbish ignored', () => {

@@ -74,8 +74,10 @@ export function stretch(track, { show, p, hint = null, course = null, next = 0 }
   if (show !== 'next' && show !== 'all') return null;
   const leg = course ? legOf(course, next) : { dir: 1, lo: 0, hi: track.length };
   if (!leg) return null;
-  const s = nearestOn(track, p, hint, leg.lo - 3, leg.hi);
-  if (show === 'all') return { s, at: s, dir: leg.dir, ahead: Infinity, behind: Infinity };
+  if (show === 'all') return { s: null, at: 0, dir: leg.dir, ahead: Infinity, behind: Infinity };
+  let s = nearestOn(track, p, hint, leg.dir > 0 ? leg.lo - 3 : leg.lo, leg.dir > 0 ? leg.hi : leg.hi + 3);
+  // flown past a ring that counts: keep the last few metres up to it on show, that's where you have to go back to
+  if (course) s = leg.dir > 0 ? Math.max(0, Math.min(s, leg.hi - 5)) : Math.min(track.length, Math.max(s, leg.lo + 5));
   // at the very end there would be nothing left to see when just flying around
   return { s, at: course ? s : Math.max(0, Math.min(s, track.length - 20)), dir: leg.dir, ahead: AHEAD, behind: 3 };
 }

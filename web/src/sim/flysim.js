@@ -255,6 +255,7 @@ export class FlySim {
   pickLine(idx) {
     const { p } = this, was = [this.padX, this.padZ];
     if (idx === p.activeLineIdx) return;
+    if (p.stand?.on) p.stand.close();      // its answers were for the other line
     p.selectLine(idx);
     this.dropCourse();
     this.rings = null;
@@ -588,7 +589,7 @@ export class FlySim {
     const row = (l, x) => el('label', { class: 'sim-row' }, el('span', {}, l), x);
     const say = (v) => `${Math.round(v.mean)} mph, gusts ${Math.round(v.gust)}, from the ${COMPASS[Math.round((v.from % 360) / 45) % 8]}`;
     const gaps = this.course?.rings.filter((r) => r.gap).length;
-    const lines = this.lineShow ? this.p.orderedLineEntries() : [], mine = this.racing ? 'line' : 'free';
+    const track = this.lineShow?.track, lines = this.p.orderedLineEntries(), mine = this.racing ? 'line' : 'free';
     const name = this.pad && (this.set.radios[this.padKey]?.name || radioName(this.pad.id));
     return [
       el('p', { class: 'sim-note sim-ready' }, !this.pad ? 'No radio plugged in. The keyboard works too: see Controls.' : this.map ? `${name} ready.` : `${name} needs setting up: see Controls.`),
@@ -596,8 +597,8 @@ export class FlySim {
       s.fly === 'line' && this.course ? el('p', {}, `The line from Watch line${this.course.laps ? `, there and back ${['', 'once', 'twice'][this.course.laps] || `${this.course.laps} times`}` : ''}: ${Math.round(this.course.length)} m, ${gaps ? `${gaps} gap${gaps > 1 ? 's' : ''} to thread` : 'no gaps'}. The clock starts when you leave the ground. `,
         best ? el('b', {}, `Your best: ${lapTime(best.t)}`) : 'No time set yet.') : el('p', {}, this.course ? 'No clock, no rings. Go anywhere inside the model.' : 'This spot has no line yet. Draw one in the 3D view and it can be flown against the clock.'),
       s.fly === 'line' && this.course ? this.toggle('Race the ghost of your best run', 'ghost', () => this.makeGhost()) : null,
-      this.lineShow ? row('Show the line', this.select([['off', 'Off'], ['next', 'Next stretch'], ['all', 'Whole line']], s.showLine[mine], (v) => { s.showLine[mine] = v; this.save(); this.drawCard(); })) : null,
-      lines.length > 1 && (this.racing || this.showing !== 'off') ? row('Which line', this.select(lines.map((l) => [l.idx, l.label]), this.p.activeLineIdx, (v) => this.pickLine(Number(v)))) : null,
+      track ? row('Show the line', this.select([['off', 'Off'], ['next', 'Next stretch'], ['all', 'Whole line']], s.showLine[mine], (v) => { s.showLine[mine] = v; this.save(); this.drawCard(); })) : null,
+      lines.length > 1 && (this.racing || this.showing !== 'off' || !track) ? row('Which line', this.select(lines.map((l) => [l.idx, l.label]), this.p.activeLineIdx, (v) => this.pickLine(Number(v)))) : null,
       row('Wind', this.select([['now', 'Today\u2019s, here'], ['none', 'None'], ['breeze', 'Breezy'], ['windy', 'Windy']], s.wind, (v) => { s.wind = v; this.save(); this.setWind(); this.drawCard(); })),
       el('p', { class: 'sim-note' }, s.wind === 'none' ? 'Still air.' : s.wind === 'now' ? (w ? [say(w), '. Calmer behind buildings and trees. ', weatherCredit(w.source)] : 'No forecast right now, so still air.') : [say(WINDS[s.wind]), '.']),
       s.analog ? this.powerRow() : null,
