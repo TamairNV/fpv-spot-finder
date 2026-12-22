@@ -27,7 +27,7 @@ export function marks({ radio, trees, power, bridges, size, groundAt, level = nu
     const s = size / n, D = new Uint16Array(n * n); let best = 0, at = -1;
     for (let k = 0; k < n * n; k++) if (level[k] === level[k]) D[k] = k % n && k >= n ? 1 + Math.min(D[k - 1], D[k - n], D[k - n - 1]) : 1;
     for (let k = 0; k < n * n; k++) if (D[k] > best) { best = D[k]; at = k; }
-    if (best * s > 24) { const x = ((at % n) + 1 - best / 2) * s - half, z = (Math.floor(at / n) + 1 - best / 2) * s - half; out.push({ kind: 'water', x, z, h: best * s, y: level[at] }); }
+    if (best * s > 24) { const x = ((at % n) + 1 - best / 2) * s - half, z = (Math.floor(at / n) + 1 - best / 2) * s - half; out.push({ kind: 'water', x, z, h: best * s, y: level[at - Math.floor(best / 2) * (n + 1)] }); }
   }
   if (cars.length >= 30) {
     let best = 0, at = null;

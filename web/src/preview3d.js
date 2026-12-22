@@ -212,7 +212,7 @@ export function shimmer(mat, uniforms, { sky = null } = {}) {
             + wv(mat2(0.6, -0.8, 0.8, 0.6) * p, 2.3, vec2(0.8, 0.3)) * 0.5 * (1.0 - smoothstep(40.0, 160.0, away)) + wv(p, 6.1, vec2(-1.1, 1.4)) * 0.35 * (1.0 - smoothstep(10.0, 50.0, away));
           s *= 0.04 + 0.13 * ruffled(p);
           vec3 N = normalize(vec3(-s.x, 1.0, -s.y)), r = reflect(V, N); r.y = abs(r.y);
-          float f = 0.03 + 0.97 * pow(1.0 - max(dot(-V, N), 0.0), 5.0);
+          float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(-V, N), 0.0, 1.0), 5.0);
           vec3 low = pow(uHorizon, vec3(2.2)) * 1.6, high = pow(uZenith, vec3(2.2)) * 1.6;
           vec3 mirror = mix(low, high, pow(clamp(r.y, 0.0, 1.0), 0.55)) * mix(0.55, 1.0, smoothstep(0.02, 0.16, r.y));      // banks and trees along the edge of the sky
           float glint = pow(max(dot(r, uSunDir), 0.0), mix(900.0, 160.0, smoothstep(20.0, 400.0, away)));

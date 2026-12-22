@@ -284,13 +284,17 @@ export class FlySim {
 
   // Once every square it could lead to is there
   findTour() {
-    if (this.tour !== undefined || !this.country) return;
-    const all = this.country.marksNear(this.padX, this.padZ, 640);
+    if (this.tour !== undefined || !this.country || this.state === 'fly' || (this.looks = (this.looks || 0) + 1) % 20) return;
+    const all = this.country.marksNear(this.padX, this.padZ, Math.min(640, this.country.reach - 60));
     if (!all) return;
     this.tour = pickTour(all, [this.padX, this.padZ]);
     if (this.tour) { this.tourId = tourKey(`${new URLSearchParams(location.search).get('region') || ''}/${location.hash.slice(1, 60)}`, this.tour); this.setTour(); }
-    if (this.state !== 'fly') this.drawCard();
+    if (this.touring && this.state === 'paused') this.restart = true;      // the clock only ever starts on the ground
+    this.drawCard();
   }
+
+  // Picked, but still looking for places to go
+  get seeking() { return this.set.fly === 'tour' && Boolean(this.country) && this.tour === undefined; }
 
   setTour() {
     this.tourRun = null; this.beacons?.dispose(); this.beacons = null;
@@ -307,7 +311,7 @@ export class FlySim {
     this.sound?.ping(got === 'done' ? 3 : 2);
     if (got === 'there') { const n = r.target; this.say(`${about(at)}. Next: ${n.home ? 'back to take-off' : `${n.name}, ${Math.round(Math.hypot(n.c[0] - q.p[0], n.c[2] - q.p[2]))} m away`}.`); this.sayFor = 4; return; }
     const all = store(TOUR_KEY, {}) || {}, was = Number(all[this.tourId]) || 0;
-    if (!was || r.t < was) { all[this.tourId] = Math.round(r.t * 10) / 10; save(TOUR_KEY, Object.fromEntries(Object.entries(all).slice(-60))); }
+    if (!was || r.t < was) { all[this.tourId] = r.t; save(TOUR_KEY, Object.fromEntries(Object.entries(all).slice(-60))); }
     this.say(`${lapTime(r.t)}. ${!was ? 'That\u2019s the time to beat.' : r.t < was ? `New best, ${(was - r.t).toFixed(1)} s quicker.` : `Best is ${lapTime(was)}.`} Reset to go again.`); this.sayFor = 7;
   }
 
@@ -329,6 +333,8 @@ export class FlySim {
     this.makeCourse();
     this.findPad();
     if (this.padX !== was[0] || this.padZ !== was[1]) {
+      this.tour = undefined;
+      this.setTour();
       this.dropPilot();
       this.makePilot();
       this.grass.dispose();
@@ -497,7 +503,7 @@ export class FlySim {
   syncGo() {
     if (!this.goBtn) return;
     this.goBtn.textContent = !this.warm ? 'Getting ready\u2026' : this.state === 'paused' ? 'Carry on' : this.radio ? 'Fly' : 'Fly with the keyboard';
-    this.goBtn.disabled = !this.warm || Boolean(this.teacher);
+    this.goBtn.disabled = !this.warm || Boolean(this.teacher) || this.seeking;
   }
 
   // Which control is on which stick, left across, left up, right across, right up
@@ -677,7 +683,7 @@ export class FlySim {
     const name = this.pad && (this.set.radios[this.padKey]?.name || radioName(this.pad.id));
     return [
       el('p', { class: 'sim-note sim-ready' }, !this.pad ? 'No radio plugged in. The keyboard works too: see Controls.' : this.map ? `${name} ready.` : `${name} needs setting up: see Controls.`),
-      this.course || this.country ? this.choice('What to do', [['free', 'Fly around'], this.course && ['line', 'Fly the line'], this.country && ['tour', 'Tour the area']].filter(Boolean), s.fly, (v) => { s.fly = v; this.restart = true; this.save(); this.setTour(); this.startRun(); this.drawCard(); }) : null,
+      this.course || this.country ? this.choice('What to do', [['free', 'Fly around'], this.course && ['line', 'Fly the line'], this.country && ['tour', 'Tour the area']].filter(Boolean), s.fly === 'tour' && !this.country ? 'free' : s.fly, (v) => { s.fly = v; this.restart = true; this.save(); this.setTour(); if (this.seeking) this.respawn(); else this.startRun(); this.drawCard(); }) : null,
       s.fly === 'tour' && this.country ? this.tourNote() :
       s.fly === 'line' && this.course ? el('p', {}, `The line from Watch line${this.course.laps ? `, there and back ${['', 'once', 'twice'][this.course.laps] || `${this.course.laps} times`}` : ''}: ${Math.round(this.course.length)} m, ${gaps ? `${gaps} gap${gaps > 1 ? 's' : ''} to thread` : 'no gaps'}. The clock starts when you leave the ground. `,
         best ? el('b', {}, `Your best: ${lapTime(best.t)}`) : 'No time set yet.') : el('p', {}, this.course ? `No clock, no rings. ${this.country ? 'Go anywhere: the country carries on past the spot.' : 'Go anywhere inside the model.'}` : 'This spot has no line yet. Draw one in the 3D view and it can be flown against the clock.'),
@@ -835,7 +841,7 @@ export class FlySim {
   // ---------- flying
 
   fly() {
-    if (!this.warm || !this.on) return;
+    if (!this.warm || !this.on || this.seeking) return;
     this.quad.rates = this.tune.rates;
     this.quad.infiniteBattery = this.set.endless;
     if (this.restart) this.respawn();
@@ -1070,9 +1076,14 @@ export class FlySim {
     const near = this.view === 'goggles' ? 1 : Math.min(1, 6 / Math.max(3, this.cam.position.distanceTo(this.model.group.position)));
     this.sound?.update(q.n, q.speed, near);
     if (this.sound) {
-      const w = this.world, n = w.touch(q.p[0], q.p[1], q.p[2], 3.2); let deep = 0;
-      for (let i = 0; i < n; i++) deep = Math.max(deep, Math.min(3.2, (w.pool || w.contacts)[i].depth));
-      this.sound.passing(near * (deep / 3.2), 3.2 - deep, near * Math.min(1, w.foliage(q.p[0], q.p[1], q.p[2]) || 0), q.speed);
+      // one look a frame, in turn round the quad: a single wide one misses what's in the next cell
+      const w = this.world, i = (this.ear = ((this.ear || 0) + 1) % 5), ox = [0, 2.2, -2.2, 0, 0][i], oz = [0, 0, 0, 2.2, -2.2][i];
+      let gap = 9;
+      for (let k = 0, n = w.touch(q.p[0] + ox, q.p[1], q.p[2] + oz, 2.2); k < n; k++) { const c = w.pool[k];          // from inside something the direction can't be trusted
+        if (c.depth < 2.15) { const d = 2.2 - c.depth; gap = Math.min(gap, Math.hypot(ox - c.nx * d, c.ny * d, oz - c.nz * d)); } }
+      (this.gaps ||= [9, 9, 9, 9, 9])[i] = gap;
+      gap = Math.min(...this.gaps);
+      this.sound.passing(near * Math.max(0, 1 - gap / 4), Math.min(gap, 4), near * Math.min(1, w.foliage(q.p[0], q.p[1], q.p[2]) || 0), q.speed);
     }
   }
 
