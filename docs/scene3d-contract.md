@@ -42,6 +42,14 @@ of the preview. Minified JSON, target under 400 KB raw for a dense housing squar
 }
 ```
 
+## `br` (optional)
+
+Bridges and viaducts (`spotfinder/bridges.py`): `[{"k": "deck", "v": [x,y,z, ...], "f": [corners]}]`, plain triangles in cm.
+Kinds: `deck` (the top, faces up, takes the satellite picture), `side` / `stone` (sides, underside, parapets), `steel`
+(arches, truss tops, hangers), `pier`. Where a bridge is comes from OSM; heights, arches, lower decks and piers are measured.
+A pier the laser didn't see is NOT drawn, so some decks float. The hangers and a pier's cut-outs are guesses. Where a `deck` is
+drawn, the preview's own deck blocks are left out; the preview PNG still has them (lines are planned on it).
+
 ## `ground` (optional)
 
 `"ground": 1` means `ground/<preview>.webp` exists: the ground of the plain (LiDAR) view, painted from the laser's

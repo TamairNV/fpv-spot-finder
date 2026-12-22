@@ -78,6 +78,12 @@ test('a post is not a wall: the signal gets round it, and undergrowth in a wood 
   assert.equal(smallThings(shed)[shed.idx(0.5, 0.5)], 0, 'part of the building it leans on');
 });
 
+test('radio goes under a bridge, and is cut from above it', () => {
+  const g = field([0, 12, -40, 40, 6, 9]);
+  assert.ok(wayLoss(g, from, behind(20)).solid < 8, 'under');
+  assert.ok(wayLoss(g, { ...from, y: 1.7 }, { x: 14, y: 9.4, z: 0.5 }).solid > 12, 'behind the deck');
+});
+
 test('a building corner counts however thin the slice the ray cuts off it', () => {
   const g = field([0, 6, 1, 7, 5, 8]);
   let cut = 0;

@@ -20,6 +20,7 @@ ROOF_M = 2.2
 MIN_ROOF_M2 = 14.0
 ECHO_M = 4.0       # this close to a mapped building it's that building, out of register
 LUMP_M = 2.5
+BRIDGE = 17
 SCATTER_M = 0.18   # hits this far off any local surface: leaves (roofs, walls and wires are flat or straight)
 
 
@@ -31,8 +32,9 @@ def scatter(P: np.ndarray, at: np.ndarray, k: int = 12) -> np.ndarray:
 
 
 class LaserFill:
-    def __init__(self, points: dict, frame: Frame, footprints):
-        """points: x, y, z, cls (BNG); footprints: the mapped outlines near the square."""
+    def __init__(self, points: dict, frame: Frame, footprints, bridges=()):
+        """points: x, y, z, cls (BNG); footprints: the mapped outlines near the square; bridges: those drawn as such
+        (bridges.py): nothing the laser hit on, over or under one is a building, a tree or a lump."""
         self.frame, self.points = frame, points
         x0, y0, x1, y1 = frame.bounds
         self.x0, self.y1, self.n = x0, y1, int(round(frame.size_m))
@@ -50,6 +52,15 @@ class LaserFill:
         self.i = np.clip((y1 - y).astype(int), 0, self.n - 1)
         self.j = np.clip((x - x0).astype(int), 0, self.n - 1)
         self._leaves_left_unclassified()
+        for b in bridges:
+            on = np.flatnonzero(shapely.contains_xy(b.deck.buffer(2.0), self.x, self.y) & (self.hag > 1.5))
+            if len(on):
+                level = b.level(self.x[on], self.y[on])
+                self.c[on[z[on] > level - 3]] = BRIDGE
+                self.c[on[self.c[on] == 6]] = BRIDGE
+            edge = np.flatnonzero((self.c == 6) & shapely.contains_xy(b.deck.buffer(5.0), self.x, self.y))      # its ragged sides
+            if len(edge):
+                self.c[edge[np.abs(z[edge] - b.level(self.x[edge], self.y[edge])) < 3]] = BRIDGE
 
     def _leaves_left_unclassified(self):
         """The survey leaves whole patches of some woods unclassified. Where such hits are scattered like

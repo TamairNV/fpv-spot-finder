@@ -18,6 +18,7 @@ import shapely
 
 from . import hazards3d, treekind
 from .config import WEB_DATA_DIR, Region, load_region, lonlat_to_bng
+from . import bridges
 from .laserfill import LaserFill
 from .laz_points import PointCloud, iter_spot_points, laz_dir, tiles_for_bounds
 from .roofs import fit_scene_buildings
@@ -177,13 +178,19 @@ def build_scene_with_stats(
         fill = None
         if pts:
             near = footprints.iloc[footprints.sindex.query(shapely.box(*frame.bounds).buffer(5), predicate="intersects")]
-            fill = LaserFill(pts, frame, near.geometry.values)
+            spans = bridges.build(region, frame, pts)
+            if spans:
+                scene["br"] = [p for b in spans for p in b.parts]
+                b_stats["bridges"] = len(spans)
+            fill = LaserFill(pts, frame, near.geometry.values, spans)
         if fill and fill.ok:
             more = fill.buildings()
             b_stats["unmapped"] = len(fill.found)
             buildings.extend(more)
             scene["blk"] = fill.lumps()
         scene.update(hazards3d.build(region, frame, pts, fill.canopy() if fill and fill.ok else None))
+        if pts and spans:
+            bridges.clear(scene, spans, frame)
         t = np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
         if len(t):
             x, y = frame.to_bng(t[:, 0], t[:, 1])

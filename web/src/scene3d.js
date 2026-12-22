@@ -53,6 +53,8 @@ export function worldToTerrainUv(x, z, n, res, half) {
 
 // ---------- validation & decoding
 
+export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier'];
+
 function isFin(x) {
   return typeof x === 'number' && Number.isFinite(x);
 }
@@ -86,12 +88,14 @@ export function parseScene(raw) {
     hasBarriers: false,
     hasTrees: false,
     hasPoles: false,
+    hasBridges: false,
     hasGround: raw.ground === 1,   // a painted ground picture exists (groundUrlFor)
     b: [],
     power: { towers: [], cables: [] },
     bar: [],
     trees: [],
     poles: [],
+    br: [],
   };
 
   const warn = (section, index, reason = 'invalid record') => {
@@ -102,6 +106,14 @@ export function parseScene(raw) {
     if (value !== undefined) warn(section);
     return [];
   };
+
+  // Bridges: parts { k: deck | side | stone | steel | pier, v: x, y, z cm, f: corners }
+  for (const [i, r] of records(raw.br, 'br').entries()) {
+    const n = Array.isArray(r?.v) ? r.v.length / 3 : 0;
+    if (!BRIDGE_PARTS.includes(r?.k) || !checkNumArray(r.v, 3, 9) || !checkNumArray(r.f, 3, 3) || r.f.some((q) => !Number.isInteger(q) || q < 0 || q >= n)) { warn('br', i); continue; }
+    scene.br.push({ k: r.k, v: r.v.map((q) => q * CM), f: r.f });
+  }
+  scene.hasBridges = scene.br.length > 0;
 
   // Buildings
   if (Array.isArray(raw.b)) {
@@ -803,6 +815,41 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 }
 
 // ---------- tree capping (keep the tallest and the loneliest)
+
+// One kind of bridge part as plain triangles with flat normals and the ground picture's coordinates
+export function buildBridgeArrays(parts, { n, res, half }) {
+  const count = parts.reduce((a, r) => a + r.f.length, 0);
+  const position = new Float32Array(count * 3), normal = new Float32Array(count * 3), uv = new Float32Array(count * 2);
+  let q = 0;
+  for (const { v, f } of parts) {
+    for (let t = 0; t < f.length; t += 3) {
+      const [a, b, c] = [f[t] * 3, f[t + 1] * 3, f[t + 2] * 3];
+      const ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];
+      const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz) || 1;
+      for (const k of [a, b, c]) {
+        position.set([v[k], v[k + 1], v[k + 2]], q * 3);
+        normal.set([nx / l, ny / l, nz / l], q * 3);
+        uv.set(worldToTerrainUv(v[k], v[k + 2], n, res, half), q * 2);
+        q++;
+      }
+    }
+  }
+  return { position, normal, uv, vertexCount: count };
+}
+
+// Preview cells within a cell or two of a drawn bridge deck: their old floating blocks aren't needed
+export function bridgeCells(scene, n, res, half) {
+  const out = new Uint8Array(n * n);
+  for (const { k, v, f } of scene?.br || []) {
+    if (k !== 'deck') continue;
+    for (let t = 0; t < f.length; t += 3) {
+      const [a, b, c] = [f[t] * 3, f[t + 1] * 3, f[t + 2] * 3], pad = 2 * res;
+      const lo = (q) => Math.max(0, Math.floor((Math.min(v[a + q], v[b + q], v[c + q]) - pad + half) / res)), hi = (q) => Math.min(n - 1, Math.floor((Math.max(v[a + q], v[b + q], v[c + q]) + pad + half) / res));
+      for (let i = lo(2); i <= hi(2); i++) for (let j = lo(0); j <= hi(0); j++) out[i * n + j] = 1;
+    }
+  }
+  return out;
+}
 
 export function selectTrees(trees, maxCount) {
   if (!trees?.length || trees.length <= maxCount) return trees ? trees.slice() : [];

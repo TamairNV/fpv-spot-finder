@@ -34,7 +34,7 @@ export function buildSignalGrid(pngGrid, scene, { res = 1 } = {}) {
       g[k] = pngGrid.g[pk];
       let c = pngGrid.cls[pk];
       let hk = pngGrid.h[pk];
-      if (keepObject && !keepObject(pk, c, hk)) {
+      if (keepObject && c !== DECK && !keepObject(pk, c, hk)) {      // decks stay: they block from above
         if (c === BUILDING || c === TREE || c === HARD) c = GROUND;
         hk = 0;
       }

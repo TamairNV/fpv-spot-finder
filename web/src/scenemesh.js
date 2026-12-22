@@ -12,6 +12,7 @@ import {
   buildRoofArrays,
   buildWallArrays,
   buildBarrierArrays,
+  buildBridgeArrays,
   buildCableSegments,
   buildBuildingCollider,
   rayHitsBuildings,
@@ -25,6 +26,13 @@ const NATURAL_WIRE_HEX = 0x2c3238;
 const NATURAL_PYLON_HEX = 0x7b858e;
 const NATURAL_WOOD_HEX = 0x5c4432;
 const MAX_BLD_FADES = 8;
+const BRIDGE_LOOK = {
+  deck: { color: 0x66666a, roughness: 0.92, metalness: 0 },
+  side: { color: 0xaaa499, roughness: 0.88, metalness: 0.02 },
+  stone: { color: 0x8f8069, roughness: 0.95, metalness: 0 },
+  pier: { color: 0x9b958a, roughness: 0.92, metalness: 0 },
+  steel: { color: 0x6f8580, roughness: 0.6, metalness: 0.25 },
+};
 
 const POLE_STYLE = {
   lamp: { r: 0.11, hex: 0x4b525a },
@@ -587,6 +595,24 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
     addBarMesh(bars.hedge, { roughness: 0.9, metalness: 0.0, flatShading: true });
   }
 
+  // 3b. Bridges: smooth decks (satellite picture on top), sides and parapets, arches, piers
+  let deckMat = null;
+  for (const [k, look] of Object.entries(BRIDGE_LOOK)) {
+    const parts = (sceneData.br || []).filter((r) => r.k === k);
+    if (!parts.length) continue;
+    const data = buildBridgeArrays(parts, { n, res, half }), geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(data.position, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(data.normal, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2));
+    geo.computeBoundingSphere();
+    const mat = new THREE.MeshStandardMaterial({ ...look, side: THREE.DoubleSide });
+    if (k === 'deck') deckMat = mat;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+    losMeshes.push(mesh);
+  }
+
   // 4. Poles (thin instanced cylinders)
   if (sceneData.hasPoles && sceneData.poles.length) {
     const poleGeo = new THREE.CylinderGeometry(0.85, 1.0, 1, 6);
@@ -674,6 +700,11 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
   }
 
   function setSatMode(sat, on) {
+    if (deckMat) {
+      deckMat.map = on && sat ? sat.texture : null;
+      deckMat.color.set(deckMat.map ? 0xffffff : BRIDGE_LOOK.deck.color);
+      deckMat.needsUpdate = true;
+    }
     fadeUniforms.uSatMode.value = on && sat ? 1 : 0;
     if (roofMat) {
       roofMat.map = on && sat ? sat.texture : null;
