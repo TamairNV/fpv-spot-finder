@@ -1,10 +1,10 @@
 // Rasterise a decoded scene3d (roof triangles, wall perimeters, barriers, tree crowns with crown underside)
 // into a 1 m (or 2 m) signal grid with the same interface signal.js, linesignal.js and standfind.js use:
 // { w, n, res, half, idx(x, z), groundAt(x, z), g, h, cls, cb }. Pure, no THREE.js import.
-import { buildFootprintMask } from './scene3d.js';
-import { HARD } from './previewcls.js';
+import { sceneTreeDimensions } from './scene3d.js';
+import { HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
 
-const GROUND = 0, PATH = 3, TREE = 4, BUILDING = 5, DECK = 6;
+const GROUND = 0, TREE = 4, BUILDING = 5, DECK = 6;
 
 export function buildSignalGrid(pngGrid, scene, { res = 1 } = {}) {
   const pngN = pngGrid.w ?? pngGrid.n;
@@ -19,8 +19,7 @@ export function buildSignalGrid(pngGrid, scene, { res = 1 } = {}) {
   const cls = new Uint8Array(N);
   const cb = new Float32Array(N);
 
-  const dropOldBld = Boolean(scene?.hasBuildings);
-  const dropOldTrees = Boolean(scene?.hasTrees);
+  const keepObject = scene && previewObjectFilter(scene, pngN, pngRes, half);
 
   for (let i = 0; i < w; i++) {
     const z = (i + 0.5) * res - half;
@@ -35,8 +34,8 @@ export function buildSignalGrid(pngGrid, scene, { res = 1 } = {}) {
       g[k] = pngGrid.g[pk];
       let c = pngGrid.cls[pk];
       let hk = pngGrid.h[pk];
-      if ((dropOldBld && c === BUILDING) || (dropOldTrees && c === TREE)) {
-        c = GROUND;
+      if (keepObject && !keepObject(pk, c, hk)) {
+        if (c === BUILDING || c === TREE || c === HARD) c = GROUND;
         hk = 0;
       }
       cls[k] = c;
@@ -44,33 +43,32 @@ export function buildSignalGrid(pngGrid, scene, { res = 1 } = {}) {
     }
   }
 
-  // Clear clutter/hard within 2 m of scene buildings or barriers (decks & base surface classes stay)
-  if (scene?.hasBuildings || scene?.hasBarriers) {
-    const mask = buildFootprintMask(scene, w, res, half, 2.0);
-    for (let k = 0; k < N; k++) {
-      if (!mask[k]) continue;
-      const c = cls[k];
-      if (c === GROUND || c === PATH) {
-        h[k] = 0;
-      } else if (c === HARD) {
-        cls[k] = GROUND;
-        h[k] = 0;
-      }
-    }
-  }
-
   const stampSolid = (k, cellCls, heightAboveGround) => {
     if (heightAboveGround <= 0.05) return;
     if (cls[k] === DECK && h[k] >= heightAboveGround) return;
-    if (cls[k] === BUILDING && cellCls !== BUILDING && h[k] >= heightAboveGround) return;
-    if (cls[k] === cellCls) {
-      if (heightAboveGround > h[k]) h[k] = heightAboveGround;
-    } else if (cellCls === BUILDING || cls[k] !== BUILDING) {
-      cls[k] = cellCls;
-      h[k] = heightAboveGround;
-      cb[k] = 0;
+    if (cls[k] === BUILDING || cls[k] === HARD) {
+      if (cellCls === BUILDING) cls[k] = BUILDING;
+      h[k] = Math.max(h[k], heightAboveGround);
+      return;
     }
+    cls[k] = cellCls;
+    h[k] = heightAboveGround;
+    cb[k] = 0;
   };
+
+  // Match the preview's 2 m columns, including when rasterising onto a finer grid.
+  for (const [k, height] of sceneLumpCells(scene, pngN, pngRes, half, pngGrid.cls)) {
+    const x = (k % pngN + 0.5) * pngRes, z = (Math.floor(k / pngN) + 0.5) * pngRes;
+    const r = SCENE_LUMP_WIDTH / 2;
+    const j0 = Math.max(0, Math.floor((x - r) / res)), j1 = Math.min(w, Math.ceil((x + r) / res));
+    const i0 = Math.max(0, Math.floor((z - r) / res)), i1 = Math.min(w, Math.ceil((z + r) / res));
+    for (let i = i0; i < i1; i++) {
+      for (let j = j0; j < j1; j++) {
+        const cell = i * w + j;
+        if (cls[cell] !== DECK) stampSolid(cell, HARD, height);
+      }
+    }
+  }
 
   // 1. Buildings: rasterise exact roof triangles + wall ring perimeters
   if (scene?.b?.length) {
@@ -167,7 +165,8 @@ export function buildSignalGrid(pngGrid, scene, { res = 1 } = {}) {
   // 3. Trees: ellipsoid crowns with crown underside `cb`
   if (scene?.trees?.length) {
     for (const tr of scene.trees) {
-      const tx = tr.x, tz = tr.z, th = tr.h, rad = tr.r, tc = tr.c;
+      const tx = tr.x, tz = tr.z;
+      const { h: th, r: rad, c: tc } = sceneTreeDimensions(tr);
       const mid = (th + tc) * 0.5;
       const hh = Math.max(0.4, (th - tc) * 0.5);
       const r2 = rad * rad;

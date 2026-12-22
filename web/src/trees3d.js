@@ -258,16 +258,18 @@ function flipRows(d, n) {
 // some sun through. Call it AFTER anything else that sets onBeforeCompile: it keeps what was there.
 export function leafLight(mat) {
   const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey?.() ?? '';
+  const { width, height } = mat.map.image;
   mat.onBeforeCompile = (sh, r) => {
     prev?.call(mat, sh, r);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
       // smaller mipmaps average the gaps away: lower the bar with distance so far trees keep their size
       .replace('#include <alphatest_fragment>', `
-        { vec2 px = fwidth(vMapUv) * 512.0; float far = clamp(log2(max(px.x, px.y)) * 0.16, 0.0, 0.3);
+        { vec2 px = fwidth(vMapUv) * vec2(${width.toFixed(1)}, ${height.toFixed(1)});
+          float far = clamp(log2(max(1.0, max(px.x, px.y))) * 0.16, 0.0, 0.3);
           if (diffuseColor.a < 0.45 - far) discard; diffuseColor.a = opacity; }`);
   };
-  mat.customProgramCacheKey = () => `${key}|leaves`;
+  mat.customProgramCacheKey = () => `${key}|leaves|${width}x${height}`;
   mat.needsUpdate = true;
   return mat;
 }

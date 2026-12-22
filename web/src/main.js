@@ -2875,7 +2875,7 @@ function showBando(f, push = true) {
     .map((s) => ({ f: s, d: haversine(f.geometry.coordinates, s.geometry.coordinates) }))
     .sort((a, b) => a.d - b.d).slice(0, 3);
   state.detail = renderBando({
-    head: $('#spot-head'), body: $('#detail-body'), bando: f, profile: state.profile, ratings, base: BASE, near,
+    head: $('#spot-head'), body: $('#detail-body'), bando: f, meta: state.meta, profile: state.profile, ratings, base: BASE, near,
     onBack: () => goBack(),
     onSpot: (s) => select(s.properties.id, true),
     onSave: savedChanged,
@@ -3235,7 +3235,7 @@ async function bandoPage(id) {
     .map((s) => ({ f: s, d: haversine(f.geometry.coordinates, s.geometry.coordinates) }))
     .sort((x, y) => x.d - y.d).slice(0, 3);
   state.page = renderBando({
-    head: $('#page-head'), body: $('#page-body'), bando: f, profile: state.profile, ratings, base: BASE, near,
+    head: $('#page-head'), body: $('#page-body'), bando: f, meta: state.meta, profile: state.profile, ratings, base: BASE, near,
     backLabel: 'Back to the map', onBack: pageBack,
     onSpot: (s) => navigate(`#/spot/${state.profile}/${s.properties.id}`),
     onSave: savedChanged,

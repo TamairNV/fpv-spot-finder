@@ -11,6 +11,7 @@ import { legalStatusOf, legalShapeSvg, batteryCellsEl } from './shapes.js';
 import { lineSummary, trickName } from './movecards.js';
 import { ownerNote } from './ownernote.js';
 import { lookAroundButton, lookAroundCard } from './lookaround.js';
+import { resolveScene3d, scene3dFromMeta } from './scenemeta.js';
 
 const NICE = {
   gaps: 'Gaps', lone: 'Lone trees', edges: 'Tree lines / edges', space: 'Open space', mix: 'Obstacle mix',
@@ -26,23 +27,6 @@ const BACK_ICON = svgMarkup('back');
 const STEP_ICON = svgMarkup('step');
 
 let activeDrawerTab = 'overview';
-const scene3dByBase = new Map();
-
-function resolveScene3d(base, meta) {
-  if (meta != null) {
-    const on = Boolean(meta?.sources?.scene3d);
-    if (base) scene3dByBase.set(base, on);
-    return Promise.resolve(on);
-  }
-  if (!base) return Promise.resolve(false);
-  if (scene3dByBase.has(base)) return Promise.resolve(scene3dByBase.get(base));
-  return fetch(`${base}/meta.json`).then((r) => (r.ok ? r.json() : null)).then((m) => {
-    const on = Boolean(m?.sources?.scene3d);
-    scene3dByBase.set(base, on);
-    return on;
-  }).catch(() => false);
-}
-
 export function spotArchetype(p, a3) {
   const kinds = p.kinds || [];
   const s = p.stats || {};
@@ -556,8 +540,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
           note('No 3D model for this spot yet.');
           return;
         }
-        const hasScene3d = Boolean(meta?.sources?.scene3d);
-        if (base) scene3dByBase.set(base, hasScene3d);
+        const hasScene3d = scene3dFromMeta(base, meta);
         p3dHost.replaceChildren();
         preview = new Preview3D(p3dHost, {
           spot: p, preview: m.preview, center: m.preview.center, profile,
