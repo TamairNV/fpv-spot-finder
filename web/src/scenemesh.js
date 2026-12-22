@@ -26,8 +26,10 @@ const NATURAL_WIRE_HEX = 0x2c3238;
 const NATURAL_PYLON_HEX = 0x7b858e;
 const NATURAL_WOOD_HEX = 0x5c4432;
 const MAX_BLD_FADES = 8;
+const PLAIN_DECK_M = 10;
 const BRIDGE_LOOK = {
   deck: { color: 0x66666a, roughness: 0.92, metalness: 0 },
+  plain: { color: 0x66666a, roughness: 0.92, metalness: 0 },
   side: { color: 0xaaa499, roughness: 0.88, metalness: 0.02 },
   stone: { color: 0x8f8069, roughness: 0.95, metalness: 0 },
   pier: { color: 0x9b958a, roughness: 0.92, metalness: 0 },
@@ -597,8 +599,15 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
 
   // 3b. Bridges: smooth decks (satellite picture on top), sides and parapets, arches, piers
   let deckMat = null;
+  // satellite pictures lean: what they show at a high deck's place is the river beside it, so those stay plain
+  const high = (r) => {
+    const up = [];
+    for (let q = 0; q < r.v.length; q += 3) up.push(r.v[q + 1] - groundAt(r.v[q], r.v[q + 2]));
+    return up.sort((a, b) => a - b)[up.length >> 1] > PLAIN_DECK_M;
+  };
+  const kind = (r) => (r.k === 'deck' && high(r) ? 'plain' : r.k);
   for (const [k, look] of Object.entries(BRIDGE_LOOK)) {
-    const parts = (sceneData.br || []).filter((r) => r.k === k);
+    const parts = (sceneData.br || []).filter((r) => kind(r) === k);
     if (!parts.length) continue;
     const data = buildBridgeArrays(parts, { n, res, half }), geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(data.position, 3));
