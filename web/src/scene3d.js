@@ -16,6 +16,11 @@ export function sceneUrlFor(previewUrl, enabled) {
 }
 
 // Convert sRGB [0..1] to linear [0..1] (Three.js r152+ interprets vertex color attributes as linear).
+// previews/500-262.png -> ground/500-262.webp: the ground painted from the laser's brightness (spotfinder/groundtex.py)
+export function groundUrlFor(previewUrl) {
+  return previewUrl.replace(/previews\/([^/?]+)\.png(?=$|\?)/, 'ground/$1.webp');
+}
+
 export function srgbToLinear(c) {
   const x = Math.max(0, Math.min(1, c));
   return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
@@ -83,6 +88,7 @@ export function parseScene(raw) {
     hasBarriers: false,
     hasTrees: false,
     hasPoles: false,
+    hasGround: raw.ground === 1,   // a painted ground picture exists (groundUrlFor)
     b: [],
     power: { towers: [], cables: [] },
     bar: [],

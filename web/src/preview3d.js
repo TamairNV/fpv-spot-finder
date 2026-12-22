@@ -36,6 +36,7 @@ import { sendSpotFlag, hasServer } from './server.js';
 import { decodeCls, HARD } from './previewcls.js';
 import {
   sceneUrlFor,
+  groundUrlFor,
   parseScene,
   buildFootprintMask,
   WALL_ECHO_M,
@@ -423,6 +424,7 @@ export class Preview3D {
     if (this.rise) await this.riseUp();
     if (this.disposed) return;
 
+    this.loadGround(url);
     if (!SANDBOXED && navigator.onLine !== false) this.satLoad = this.loadSat();
     if (this.autoPlay && this.line) {
       this.autoPlay = false;
@@ -494,6 +496,29 @@ export class Preview3D {
     this.tag.textContent = extra ? `${base} · ${extra}` : base;
   }
 
+  // The plain view's ground, painted from the laser's brightness, where a spot has one. Arrives on its own time;
+  // until then (or if it fails) the ground keeps its flat colours.
+  loadGround(url) {
+    if (!this.sceneData?.hasGround) return;
+    new THREE.TextureLoader().load(groundUrlFor(url), async (tex) => {
+      while (this.vid && !this.disposed) await this.vid.done;
+      if (this.disposed) { tex.dispose(); return; }
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      this.groundTex = tex;
+      if (!this.satMode) this.paintGround();
+    }, undefined, () => {});
+  }
+
+  paintGround() {
+    const map = this.satMode ? this.sat.texture : this.groundTex || null;
+    this.terrainMat.map = map;
+    this.terrainMat.vertexColors = !map;
+    this.terrainMat.needsUpdate = true;
+    if (this.play || this.sim) return;        // its loop draws
+    this.compileShaders();        // a textured ground is a different shader
+  }
+
   async loadSat() {
     try {
       const sat = await loadSatelliteTexture(this.center, this.half);
@@ -509,9 +534,6 @@ export class Preview3D {
   setSatMode(on) {
     if (!this.sat || !this.terrainMat) return;
     this.satMode = on;
-    this.terrainMat.map = on ? this.sat.texture : null;
-    this.terrainMat.vertexColors = !on;
-    this.terrainMat.needsUpdate = true;
     this.sceneMeshes?.setSatMode(this.sat, on);
     if (this.crownInsts?.length && this.treeData?.length) {
       const c = new THREE.Color(), satC = new THREE.Color();
@@ -528,8 +550,7 @@ export class Preview3D {
     this.satBtn?.classList.toggle('on', on);
     if (this.satBtn) this.satBtn.innerHTML = `${svgMarkup('sat')}<span>${on ? 'Sat 3D' : 'LiDAR'}</span>`;
     this.updateTag();
-    if (this.play || this.sim) return;        // its loop draws
-    this.compileShaders();        // a textured ground is a different shader
+    this.paintGround();
   }
 
   // ---------- scene
@@ -3507,6 +3528,7 @@ export class Preview3D {
     if (this.onGateDown) this.canvas?.removeEventListener('pointerdown', this.onGateDown);
     if (this.onGateUp) this.canvas?.removeEventListener('pointerup', this.onGateUp);
     this.sat?.texture.dispose();
+    this.groundTex?.dispose();
     this.planner?.dispose();
     this.sun?.shadow?.map?.dispose();
     window.removeEventListener('keydown', this.onKey);

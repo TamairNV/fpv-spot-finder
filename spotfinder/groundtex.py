@@ -1,0 +1,175 @@
+"""The ground of a spot's 3D view, painted from the laser's own brightness (docs/scene3d-contract.md, "ground").
+
+Every laser point says how strongly the ground sent the pulse back: tarmac hardly, road paint and lush grass a lot.
+That picture has no sun shadows, and it sees the ground under the trees. It has no colour, so the map says roughly
+what a place is (road, path, grass, wood) and the brightness says exactly where its edges, lines and worn patches are.
+Each survey, and each strip a plane flew, has its own scale: only ratios inside one square mean anything."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from scipy import ndimage
+
+from .scene_frame import Frame
+
+RES = 0.5            # metres per pixel: points are ~0.7 m apart
+GROUND, WATER, ROAD, PATH, TREE = 0, 1, 2, 3, 4
+MIN_POINTS = 0.3     # ground points per m2 below which there's nothing worth painting
+MIN_CONTRAST = 1.25  # grass must be this much brighter than tarmac for the brightness to say which is which
+
+# sRGB, dark to bright, in the look of the plain view (CLASS_COLOUR in preview3d.js)
+RAMPS = {
+    "tarmac": [(0.0, (62, 64, 68)), (0.6, (92, 94, 97)), (1.0, (120, 121, 121))],
+    "path": [(0.0, (116, 104, 86)), (0.6, (158, 144, 118)), (1.0, (184, 172, 144))],
+    "grass": [(0.0, (92, 88, 60)), (0.35, (88, 104, 58)), (0.7, (104, 132, 66)), (1.0, (134, 158, 84))],
+    "wood": [(0.0, (84, 78, 54)), (0.5, (96, 98, 62)), (1.0, (112, 126, 72))],
+    "water": [(0.0, (58, 92, 104)), (1.0, (70, 108, 120))],
+}
+PAINT = np.array([222, 220, 210], dtype="float32")
+
+
+def _ramp(name: str, t: np.ndarray) -> np.ndarray:
+    at, col = zip(*RAMPS[name])
+    return np.stack([np.interp(t, at, [c[k] for c in col]) for k in range(3)], axis=-1).astype("float32")
+
+
+def level_strips(x: np.ndarray, y: np.ndarray, v: np.ndarray, strip: np.ndarray, cell: float = 8.0) -> np.ndarray:
+    """Bring every flight strip to the scale of the biggest one, by the ground both have seen."""
+    ids, n = np.unique(strip, return_counts=True)
+    if len(ids) < 2:
+        return v
+    v = v.astype("float32").copy()
+    cx, cy = ((x - x.min()) // cell).astype(int), ((y - y.min()) // cell).astype(int)
+    key, w = cy * (cx.max() + 1) + cx, (cy.max() + 1) * (cx.max() + 1)
+
+    def means(m):
+        c = np.bincount(key[m], minlength=w)
+        return np.where(c >= 5, np.bincount(key[m], v[m], minlength=w) / np.maximum(c, 1), np.nan)
+
+    order = ids[np.argsort(-n)]
+    done = strip == order[0]
+    for s in order[1:]:
+        m = strip == s
+        r = means(done) / np.maximum(means(m), 1e-3)
+        if np.isfinite(r).sum() >= 10:
+            v[m] *= np.nanmedian(r)
+        done |= m
+    return v
+
+
+def brightness(x: np.ndarray, y: np.ndarray, v: np.ndarray, size_m: float) -> np.ndarray:
+    """Points at local x (east), y (south), both 0 to size_m, to a picture: RES per pixel, row 0 = north.
+    Gaps (under buildings, water) fill from around them."""
+    n = int(round(size_m / RES))
+    i, j = np.clip((y / RES).astype(int), 0, n - 1), np.clip((x / RES).astype(int), 0, n - 1)
+    k = i * n + j
+    c = np.bincount(k, minlength=n * n).reshape(n, n).astype("float32")
+    s = np.bincount(k, v, minlength=n * n).reshape(n, n).astype("float32")
+    out, have = np.zeros((n, n), "float32"), np.zeros((n, n), bool)
+    for sigma in (0.7, 1.2, 2.5, 6, 15, 40):
+        w = ndimage.gaussian_filter(c, sigma)
+        ok = ~have & (w * 2 * np.pi * sigma ** 2 > 0.6)
+        out[ok] = (ndimage.gaussian_filter(s, sigma)[ok] / w[ok])
+        have |= ok
+    out[~have] = np.average(v) if len(v) else 0
+    return out
+
+
+def _soft(mask: np.ndarray, metres: float = 1.2) -> np.ndarray:
+    """A 2 m class mask without its staircase edges (0 to 1)."""
+    return ndimage.gaussian_filter(mask.astype("float32"), metres / RES)
+
+
+def _streaks(mask: np.ndarray, min_m: float = 4.0) -> np.ndarray:
+    """Only blobs that are long: lane markings, not the odd bright car or cat's eye."""
+    lab, n = ndimage.label(mask, structure=np.ones((3, 3)))
+    if not n:
+        return mask
+    long_ = [max(q.stop - q.start for q in sl) * RES >= min_m for sl in ndimage.find_objects(lab)]
+    return np.concatenate([[False], long_])[lab]
+
+
+def paint(b: np.ndarray, cls: np.ndarray) -> np.ndarray | None:
+    """Brightness picture + the preview's classes on the same grid -> RGB, or None when the brightness can't tell tarmac from grass."""
+    road, path, tree, water = (_soft(cls == c) for c in (ROAD, PATH, TREE, WATER))
+    grass_ref = b[_soft(cls == GROUND) > 0.9]
+    if len(grass_ref) < 400:
+        return None
+    hi = float(np.percentile(grass_ref, 60))
+    core = b[road > 0.9]
+    if len(core) >= 200:
+        lo = float(np.percentile(core, 30))
+        if hi < lo * MIN_CONTRAST:
+            return None
+    else:
+        lo = float(np.percentile(b, 3))
+    t = np.clip((b - lo) / max(hi - lo, 1e-3), 0, 1.6)
+    g = np.clip(t / 1.35, 0, 1)
+
+    out = _ramp("grass", g)
+    mix = lambda a, col: out * (1 - a[..., None]) + col * a[..., None]
+    out = mix(np.clip(_soft(cls == TREE, 2.0) * 0.8, 0, 1), _ramp("wood", np.clip(g * 1.25, 0, 1)))
+    near_path = np.clip(path * 1.6, 0, 1)
+    out = mix(near_path, _ramp("path", g))
+    # Tarmac is where the map has a road nearby AND the laser saw something dark: the map's line is up to a few
+    # metres off, the laser's edge isn't. A thin bright line inside it is paint.
+    near_road = np.clip(_soft(ndimage.binary_dilation(cls == ROAD, iterations=int(1.5 / RES)), 0.8) * 1.3, 0, 1)
+    smooth = ndimage.median_filter(t, size=int(3 / RES) | 1)
+    dark = 1 / (1 + np.exp((smooth - 0.45) / 0.07))
+    tar = near_road * np.maximum(dark, 0.0)
+    out = mix(tar, _ramp("tarmac", np.clip(t, 0, 1)))
+    bright = np.clip((t - smooth - 0.12) / 0.3, 0, 1) * (tar > 0.75) * (ndimage.minimum_filter(dark, size=3) > 0.7)
+    line = bright * _streaks(bright > 0.15)
+    out = out * (1 - 0.8 * line[..., None]) + PAINT * 0.8 * line[..., None]
+    out = mix(np.clip((water - 0.35) * 3, 0, 1), _ramp("water", g))
+    return np.clip(out, 0, 255).astype("uint8")
+
+
+def texture(frame: Frame, x: np.ndarray, y: np.ndarray, intensity: np.ndarray, strip: np.ndarray) -> np.ndarray | None:
+    """Ground points (BNG) -> the picture the browser lays on the ground. It covers the preview's cell centres,
+    corner to corner (preview3d.js buildTerrain's uv), so it's one preview cell smaller than the square."""
+    pad = frame.res / 2
+    lx, lz = frame.to_local(x, y)
+    lx, lz, size = lx + frame.half - pad, lz + frame.half - pad, frame.size_m - 2 * pad
+    m = (lx >= 0) & (lz >= 0) & (lx < size) & (lz < size) & (intensity > 0)
+    if m.sum() < MIN_POINTS * size * size:
+        return None
+    lx, lz, v = lx[m], lz[m], intensity[m].astype("float32")
+    v = np.minimum(v, np.percentile(v, 99.5))        # cat's eyes, number plates
+    b = brightness(lx, lz, level_strips(lx, lz, v, strip[m]), size)
+    n = b.shape[0]
+    # classes on the same extent: drop the half cell round the edge
+    k = int(round(frame.res / RES))
+    fine = np.kron(frame.cls, np.ones((k, k), dtype="uint8"))
+    q = int(round(pad / RES))
+    fine = fine[q:q + n, q:q + n]
+    return paint(b, fine)
+
+
+def save(rgb: np.ndarray, dest: Path) -> int:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(rgb).save(dest, "WEBP", quality=82, method=6)
+    return dest.stat().st_size
+
+
+def read_square(laz: Path, bounds: tuple[float, float, float, float]):
+    """Ground points of a square: x, y, intensity, flight strip. Synthetic, withheld and overlap points stay out."""
+    import laspy
+
+    x0, y0, x1, y1 = bounds
+    parts = []
+    with laspy.open(laz) as f:
+        for c in f.chunk_iterator(4_000_000):
+            x, y = np.asarray(c.x), np.asarray(c.y)
+            m = (x >= x0) & (x < x1) & (y >= y0) & (y < y1) & (np.asarray(c.classification) == 2)
+            for flag in ("withheld", "synthetic", "overlap"):
+                if flag in c.point_format.dimension_names:
+                    m &= np.asarray(c[flag]) == 0
+            if m.any():
+                parts.append((x[m], y[m], np.asarray(c.intensity)[m], np.asarray(c.point_source_id)[m]))
+    if not parts:
+        return tuple(np.empty(0) for _ in range(4))
+    return tuple(np.concatenate(p) for p in zip(*parts))

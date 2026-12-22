@@ -41,3 +41,10 @@ of the preview. Minified JSON, target under 400 KB raw for a dense housing squar
   "poles": [{"k": "lamp", "x":, "z":, "h":}]                  // lamp | mast | floodlight | chimney
 }
 ```
+
+## `ground` (optional)
+
+`"ground": 1` means `ground/<preview>.webp` exists: the ground of the plain (LiDAR) view, painted from the laser's
+brightness (`spotfinder/groundtex.py`, `scripts/ground_textures.py`). 0.5 m per pixel, row 0 = north, and it covers the
+preview's cell CENTRES corner to corner, so it is one preview cell smaller than the square. Rebuilding the scene files
+drops the key: run the script again afterwards. The satellite view doesn't use it.
