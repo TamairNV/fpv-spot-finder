@@ -65,3 +65,14 @@ test('planner and samples agree: clear under the bridge, blocked behind its pier
   assert.equal(m(under).blocked, false);
   assert.equal(m(pier).blocked, true);
 });
+
+test('a parapet does not open up the slab, a beam does not hide a post, a tree does not soften a pier', () => {
+  const rail = { k: 'side', v: box('side', 500, 0, 100, 0, 0).v.map((q, i) => (i % 3 === 1 ? 1010 : q)), f: [1, 3, 7, 1, 7, 5] };
+  const sp = bridgeSpans(parseScene(raw([deck, low, rail])).scene, N, 2, 40);
+  assert.ok([...sp.values()].some((l) => l[0][1] > 10), 'the rail is there');
+  for (const list of sp.values()) for (const [lo] of list) assert.ok(lo < 8.1, `slab starts at ${lo}`);
+  const w = world(7); w.spans = new Map([[at(5, 0.5), [[9, 10, true]]]]); w.h[at(5, 0.5)] = 8;
+  assert.equal(topFor(w, at(5, 0.5), 5), 8);
+  const t = world(4); t.cb = new Float32Array(N * N).fill(2);
+  assert.equal(gridLink(t, { powerMw: 25, antenna: 'omni', system: 'analog' }, { x: 0.5, y: 4, z: -20, heading: 180 }, { x: 0.5, y: 4, z: 20 }).blocked, true);
+});

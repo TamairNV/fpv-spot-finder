@@ -3,7 +3,7 @@
 // make the strength ripple over a few centimetres of flight, so a moving quad flickers in bands, as real analog does.
 // Above about 10 dB carrier-to-noise FM video is clean but for grain; below it, clicks, slipping sync and lost colour.
 // Pure: analog.js draws what this decides.
-import { topFor } from '../spans.js';
+import { ownTop, spanTop } from '../spans.js';
 import { linkMargin, fresnelV, knifeEdgeDb, foliageDb, walkPath, ANTENNAS } from './../signal.js';
 import { HARD } from './../previewcls.js';
 
@@ -76,11 +76,13 @@ export function wayLoss(grid, from, at) {
   let worst = -Infinity, leaves = 0;
   walkPath(grid, from, at.x, at.z, (k, u, span = grid.res / Math.max(dist, grid.res)) => {
     const y = from.y + dy * u, ground = g[k];
-    const top = topFor(grid, k, y), hk = top - ground;       // under a bridge is open air
+    const top = ownTop(grid, k, y), hk = top - ground;       // under a bridge is open air
     const leafy = hk > 0 && (cls[k] === TREE || things[k] < 0);
     let v = fresnelV((leafy ? ground : top) - y, u * dist, (1 - u) * dist);
     // round the side of a small thing, if that's the shorter way
     if (things[k] > 0 && ground < y) v = Math.min(v, fresnelV(things[k], u * dist, (1 - u) * dist));
+    const bridge = spanTop(grid, k, y);
+    if (bridge > ground) v = Math.max(v, fresnelV(bridge - y, u * dist, (1 - u) * dist));       // solid, whatever else grows there
     if (v > worst) worst = v;
     if (leafy && top > y) {
       const base = cls[k] === TREE && cb ? ground + cb[k] : -Infinity;

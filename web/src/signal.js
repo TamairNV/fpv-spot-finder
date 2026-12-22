@@ -4,7 +4,7 @@
 // hill/building edge, and Weissberger loss through tree canopy. No reflections or interference.
 // Coordinates: x = east, z = -north, y = up (metres). Heading = degrees clockwise from north.
 
-import { DECK, topFor } from './spans.js';
+import { DECK, ownTop, spanTop } from './spans.js';
 
 const FREQ_MHZ = 5800;
 const FREQ_GHZ = FREQ_MHZ / 1000;
@@ -141,7 +141,7 @@ export function pathSamples(grid, from, tx, tz) {
     const under = grid.spans?.has(k) || cls[k] === DECK;
     const sample = { u, ground, top: ground + hk, tree };
     if (span !== undefined) sample.span = span;
-    if (under) sample.topFor = (y) => topFor(grid, k, y);       // depends on how high the ray is
+    if (under) { sample.topFor = (y) => ownTop(grid, k, y); sample.bridge = (y) => spanTop(grid, k, y); }       // depends on how high the ray is
     if (tree && cb) sample.base = ground + cb[k];
     out.push(sample);
   });
@@ -158,13 +158,13 @@ export function gridLink(grid, settings, pilot, target) {
   let worstV = -0.78, treeHits = 0, treeSpan = 0, legacyHits = 0, count = 0, blocked = false;
   walkPath(grid, pilot, target.x, target.z, (k, u, span) => {
     const rayY = pilot.y + dy * u, ground = g[k];
-    const top = topFor(grid, k, rayY), tree = top > ground && cls[k] === TREE_CLS;
-    const edge = (tree ? ground : top) - rayY;
+    const top = ownTop(grid, k, rayY), tree = top > ground && cls[k] === TREE_CLS, bridge = spanTop(grid, k, rayY);
+    const edge = Math.max(tree ? ground : top, bridge) - rayY;
     if (edge > 0 || (worstV < 0 && edge > clearHeight)) {
       const v = fresnelV(edge, u * dist, (1 - u) * dist);
       if (v > worstV) worstV = v;
     }
-    if (ground > rayY || (!tree && top > rayY)) blocked = true;
+    if (ground > rayY || bridge > rayY || (!tree && top > rayY)) blocked = true;
     if (tree && top > rayY && (!cb || rayY >= ground + cb[k])) {
       treeHits++;
       if (span === undefined) legacyHits++;
@@ -194,7 +194,7 @@ export function linkMargin(settings, pilot, target, samples) {
   for (const p of samples) {
     const rayY = pilot.y + dy * p.u;
     const top = p.topFor ? p.topFor(rayY) : p.top;
-    const edge = p.tree ? p.ground ?? 0 : top;
+    const edge = Math.max(p.tree ? p.ground ?? 0 : top, p.bridge ? p.bridge(rayY) : -Infinity);
     const v = fresnelV(edge - rayY, p.u * dist, (1 - p.u) * dist);
     if (v > worstV) worstV = v;
     if (p.tree && top > rayY && (p.base == null || rayY >= p.base)) {

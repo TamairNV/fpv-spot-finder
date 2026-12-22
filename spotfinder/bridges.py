@@ -35,6 +35,7 @@ class Site:
     kind: str
     layer: str
     stone: bool
+    along: object = None # the ways over it: which edges are its sides and which its ends
     rank: int = 0        # which source to believe first: outline, OSM line, Overture line
 
 
@@ -86,7 +87,7 @@ def sites(region: Region) -> tuple[list[Site], shapely.STRtree]:
         groups.setdefault((kind(t), t.get("layer", "1"), bool(osm.is_viaduct(t) and t.get("railway"))), []).append(g)
     for (k, layer, stone), gs in groups.items():
         for g in shapely.get_parts(shapely.line_merge(shapely.multilinestrings([p for x in gs for p in shapely.get_parts(x)]))):
-            out.append(Site(g, False, k, layer, stone, 1))
+            out.append(Site(g, False, k, layer, stone, g, 1))
     # the OSM extract keeps only outlines, railways, viaducts and paths: ordinary road bridges are in Overture
     try:
         seg = overture.load_layer(region, "segments")
@@ -96,9 +97,15 @@ def sites(region: Region) -> tuple[list[Site], shapely.STRtree]:
             by.setdefault("rail" if sub == "rail" else "foot" if c in FOOT else "road", []).extend(shapely.get_parts(g))
         for k, gs in by.items():
             for g in shapely.get_parts(shapely.line_merge(shapely.multilinestrings(gs))):
-                out.append(Site(g, False, k, "1", False, 2))
+                out.append(Site(g, False, k, "1", False, g, 2))
     except (FileNotFoundError, KeyError):
         pass
+    ways = [s.geom for s in out if not s.outline]
+    over = shapely.STRtree(ways)
+    for s in out:
+        if s.outline:
+            on = [w for w in shapely.intersection([ways[i] for i in over.query(s.geom, predicate="intersects")], s.geom) if w.length > 3]
+            s.along = shapely.multilinestrings([p for w in on for p in shapely.get_parts(w) if p.geom_type == "LineString"]) if on else None
     _sites.clear()
     _sites[region.key] = (out, shapely.STRtree([s.geom for s in out]))
     return _sites[region.key]
@@ -313,7 +320,7 @@ def _ground(frame: Frame, x, y):
     return frame.ground[i, j] + frame.ground_min
 
 
-def _deck_mesh(poly, lev: Level, frame: Frame, others, thick: float, P: np.ndarray, mats: dict[str, Mesh], parapets=True):
+def _deck_mesh(poly, lev: Level, frame: Frame, others, thick: float, P: np.ndarray, mats: dict[str, Mesh], parapets=True, along=None):
     """Top, underside, sides and parapets of one deck. Returns the triangles drawn as (corner xy) for the area in the air."""
     square = shapely.box(*frame.bounds)
     ring_pts = []
@@ -384,8 +391,14 @@ def _deck_mesh(poly, lev: Level, frame: Frame, others, thick: float, P: np.ndarr
             wall = False
         if wall:                                                        # looking along the bridge: its end, where the road goes on
             mid = (V[a] + V[b]) / 2
-            inside = shapely.intersection(poly, shapely.LineString([mid - out * 0.05, mid - out * 3 * wide]))
-            wall = inside.length < 2.4 * wide
+            if along is not None and not along.is_empty:
+                way = min(shapely.get_parts(along), key=shapely.Point(mid).distance)
+                q = way.project(shapely.Point(mid))
+                t = np.subtract(*(way.interpolate(np.clip(q + k, 0, way.length)).coords[0] for k in (2, -2)))
+                wall = abs(t @ out) < 0.7 * np.hypot(*t)
+            else:
+                inside = shapely.intersection(poly, shapely.LineString([mid - out * 0.05, mid - out * 3 * wide]))
+                wall = inside.length < 2.4 * wide
         if wall and any(o.contains(shapely.Point(m)) for o in others):
             wall = False
         h = 0.0
@@ -607,12 +620,18 @@ def build(region: Region | None, frame: Frame, points: dict | None) -> list[Brid
 
 def _add(out: list[Bridge], site: Site, polys, near, hard, frame: Frame, square) -> None:
     for poly in polys:
-        for b in out:                                               # already there, from its outline or the next track
-            if poly.intersection(b.deck).area > 0.5 * poly.area:
-                both = shapely.point_on_surface(poly.intersection(b.deck))
-                here_z = Level(near).at([[both.x, both.y]])[0]
-                if not np.isfinite(here_z) or abs(here_z - np.nan_to_num(b.top([[both.x, both.y]])[0], nan=here_z)) < 1.5:
-                    poly = shapely.difference(poly, b.deck.buffer(0.3))
+        there = []                                                  # already drawn, from an outline or the next track
+        for b in out:
+            both = poly.intersection(b.deck)
+            if both.area > 4:
+                at = shapely.point_on_surface(both)
+                gap = Level(near).at([[at.x, at.y]])[0] - b.top([[at.x, at.y]])[0]
+                if not abs(gap) >= 1.5:                             # the same level, or nobody knows
+                    there.append(b.deck)
+        if there:
+            there = shapely.union_all(there)
+            if poly.intersection(there).area > 0.5 * poly.area:
+                poly = shapely.difference(poly, there.buffer(0.3)).buffer(-1).buffer(1, join_style="mitre")
         for poly in shapely.get_parts(poly):
             if poly.geom_type != "Polygon" or poly.area < 25 or 4 * poly.area / poly.length < 1.5:
                 continue
@@ -624,7 +643,7 @@ def _add(out: list[Bridge], site: Site, polys, near, hard, frame: Frame, square)
             if not lev.ok:
                 continue
             thick, others = THICK[site.kind], [b.deck for b in out]
-            if not _deck_mesh(poly, lev, frame, others, thick, near, mats):
+            if not _deck_mesh(poly, lev, frame, others, thick, near, mats, along=site.along):
                 continue
             if site.kind != "foot":
                 _ribs(poly, lev, near, mats, square)

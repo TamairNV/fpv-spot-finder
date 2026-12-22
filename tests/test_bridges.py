@@ -71,9 +71,23 @@ class Bridges(unittest.TestCase):
     def test_broken_hits_and_a_long_flagged_road(self):
         self.floor[:50, 2] = np.nan
         self.deck = np.concatenate([slab(self.rng, 980, 1020, 995, 1005, 8, 3000), slab(self.rng, 921, 980, 995, 1005, 0.1, 3000)])
-        out, _ = self.build(site=Site(shapely.LineString([(922, 1000), (1078, 1000)]), False, "road", "1", False, 2))
+        out, _ = self.build(site=Site(shapely.LineString([(922, 1000), (1078, 1000)]), False, "road", "1", False, None, 2))
         x = self.part(out[0], "deck")[:, 0]
         self.assertTrue(-30 < x.min() and x.max() < 30, (x.min(), x.max()))      # the span, not the whole road
+
+    def test_short_wide_bridge_has_no_wall_across_its_road(self):
+        self.deck = slab(self.rng, 994, 1006, 995, 1005, 8, 3000)
+        g = shapely.box(994, 995, 1006, 1005)
+        out, _ = self.build(site=Site(g, True, "road", "1", False, shapely.multilinestrings([shapely.LineString([(994, 1000), (1006, 1000)])])))
+        s = self.part(out[0], "side")
+        self.assertGreater(np.abs(s[s[:, 1] > 8.5][:, 2]).min(), 4)
+
+    def test_two_halves_of_an_outline_are_not_drawn_again_from_the_road(self):
+        s = [Site(shapely.box(940, 995, 1000, 1005), True, "road", "1", False), Site(shapely.box(1000, 995, 1060, 1005), True, "road", "1", False),
+             Site(shapely.LineString([(940, 1000), (1060, 1000)]), False, "road", "1", False, None, 2)]
+        P = np.concatenate([self.deck, self.floor])
+        with mock.patch.object(bridges, "sites", return_value=(s, shapely.STRtree([q.geom for q in s]))):
+            self.assertEqual(len(bridges.build(object(), self.f, dict(x=P[:, 0], y=P[:, 1], z=P[:, 2]))), 2)
 
     def test_beams_face_outwards(self):
         for a, b in (([0, 0, 0], [5, 0, 0]), ([5, 3, 0], [0, 0, 4]), ([0, 0, 9], [0, 0, 0])):
