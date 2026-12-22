@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Matrix4, Raycaster, Vector3 } from 'three';
 import { treeTriangleBudget } from '../src/detailbudget.js';
-import { buildTrees, cheapCrownGeometry, crownGeometry, CROWN_RINGS, trunkGeometry, shapeOf, SHAPES } from '../src/trees3d.js';
+import { buildTrees, lightCrownGeometry, crownGeometry, trunkGeometry, shapeOf, SHAPES } from '../src/trees3d.js';
 
 // The atlas needs a canvas during mesh construction. These tests inspect the meshes on the CPU.
 const originalDocument = globalThis.document;
@@ -67,7 +67,7 @@ const treeAt = (i) => ({
 
 test('render meshes fit phone budgets and contain one crown and one trunk for every tree', () => {
   const matrix = new Matrix4();
-  for (const count of [0, 1, 500, 2000, 5000]) {
+  for (const count of [0, 1, 500, 1000, 1500]) {   // a scene file holds 1500 at most
     const trees = Array.from({ length: count }, (_, i) => treeAt(i));
     for (const memory of [4, 8]) {
       const triangleBudget = treeTriangleBudget({ coarse: true, deviceMemory: memory });
@@ -76,7 +76,7 @@ test('render meshes fit phone budgets and contain one crown and one trunk for ev
       for (const mesh of [...crowns, ...trunks]) triangles += mesh.count * mesh.geometry.index.count / 3;
       for (const mesh of crowns) triangles += Math.min(mesh.count, 32) * mesh.geometry.index.count / 3;
       assert.ok(triangles <= triangleBudget, `${count} trees used ${triangles} of ${triangleBudget}`);
-      assert.ok(crowns.length * 2 + trunks.length <= 12);
+      assert.ok(crowns.length <= 8 && trunks.length <= 2);
       assert.equal(crowns.reduce((n, mesh) => n + mesh.count, 0), count);
       const crownSlots = crowns.map(() => new Set());
       ref.forEach(({ mesh, i }, index) => {
@@ -101,24 +101,22 @@ test('render meshes fit phone budgets and contain one crown and one trunk for ev
 });
 
 test('cheap crowns use the same measured height, radius, transform and instance colour', () => {
-  for (const [lowerY, lowerR, upperY, upperR] of CROWN_RINGS) {
-    const p = cheapCrownGeometry().attributes.position;
-    let ymin = Infinity, ymax = -Infinity, radius = 0;
-    for (let i = 0; i < p.count; i++) {
-      const y = p.getY(i);
-      const [height, scale] = y === 0 || y === 1 ? [y, 1] : y < 0.5 ? [lowerY, lowerR] : [upperY, upperR];
-      ymin = Math.min(ymin, height);
-      ymax = Math.max(ymax, height);
-      radius = Math.max(radius, Math.hypot(p.getX(i), p.getZ(i)) * scale);
-    }
-    // Full crowns are fitted to these same measured unit bounds before instance scaling.
-    assert.ok(Math.abs(ymin) < 0.03 && Math.abs(ymax - 1) < 0.03 && Math.abs(radius - 1) < 0.03);
-  }
+  // Leaf cards have clear corners, so compare with the full crown, which is fitted to the measured size the same way
+  const box = (g) => {
+    const p = g.attributes.position; let lo = Infinity, hi = -Infinity, r = 0;
+    for (let i = 0; i < p.count; i++) { lo = Math.min(lo, p.getY(i)); hi = Math.max(hi, p.getY(i)); r = Math.max(r, Math.hypot(p.getX(i), p.getZ(i))); }
+    return [lo, hi, r];
+  };
+  SHAPES.forEach((name, s) => {
+    const a = box(crownGeometry(s)), b = box(lightCrownGeometry(s));
+    a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 0.16, `${name} ${v} ${b[i]}`));
+    assert.ok(lightCrownGeometry(s).index.count / 3 <= 44);
+  });
   const trees = Array.from({ length: 40 }, (_, i) => treeAt(i));
-  const [full, cheap] = [buildTrees(trees), buildTrees(trees, { triangleBudget: 20 * trees.length })];
+  const [full, cheap] = [buildTrees(trees), buildTrees(trees, { triangleBudget: 1 })];
   const fullMatrix = new Matrix4(), cheapMatrix = new Matrix4();
   cheap.ref.forEach(({ mesh, i, col }, n) => {
-    assert.equal(mesh.name, 'crowns-cheap');
+    assert.ok(mesh.name.startsWith('crowns-light-'));
     const original = full.ref[n];
     original.mesh.getMatrixAt(original.i, fullMatrix);
     mesh.getMatrixAt(i, cheapMatrix);
@@ -145,7 +143,7 @@ test('desktop still uses the original geometries and crown batches', () => {
 
 test('cheap trees return the same line-of-sight intersections as the original meshes', () => {
   const trees = [{ x: 0, z: 0, g: 0, h: 20, r: 4, c: 5, kind: 1 }];
-  const meshes = [buildTrees(trees), buildTrees(trees, { triangleBudget: 36 })].map(({ crowns, trunks }) => {
+  const meshes = [buildTrees(trees), buildTrees(trees, { triangleBudget: 1 })].map(({ crowns, trunks }) => {
     const roots = [...crowns, ...trunks];
     for (const mesh of roots) mesh.updateMatrixWorld(true);
     return roots;

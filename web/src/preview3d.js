@@ -42,7 +42,7 @@ import {
   selectTrees,
   worldToTerrainUv,
 } from './scene3d.js';
-import { applyCrownProfile, buildTrees, leafLight } from './trees3d.js';
+import { buildTrees, leafLight } from './trees3d.js';
 import { FrameBudget, treeTriangleBudget } from './detailbudget.js';
 import { buildSceneMeshes } from './scenemesh.js';
 import { buildSignalGrid } from './signalgrid.js';
@@ -71,7 +71,7 @@ const LINE_SIG_CACHE_MAX = 12;
 const CARD_HANDS_OFF_MS = 2500; // after a swipe on the move cards, playback leaves the strip alone this long
 const OCC_MAX_GHOST = 32;
 const OCC_MAX_FADES = OCC_MAX_GHOST * 4;
-const OCC_MAX_GROUPS = 8; // five crown groups, vegetation and buildings
+const OCC_MAX_GROUPS = 12; // eight crown groups, vegetation and buildings
 const COARSE = matchMedia('(pointer: coarse)');
 const PIXEL_CACHE_MAX = 6;
 const SCENE_TIMEOUT_MS = 2500;
@@ -1056,7 +1056,6 @@ export class Preview3D {
         const grp = this.occluders[this.setupOccluder(crown, budgetedTrees)];
         leafLight(crown.material);     // after setupOccluder: it keeps the see-through code that added
         leafLight(grp.ghost.material);
-        if (grp.crownProfiles) applyCrownProfile(grp.ghost.material);
       }
     }
     this.losMeshes = [this.terrainMesh, ...(this.trunkInsts ?? []), ...this.occMeshes].filter(Boolean);
@@ -1069,7 +1068,6 @@ export class Preview3D {
     if (!inst.geometry.boundingSphere) inst.geometry.computeBoundingSphere();
     inst.computeBoundingSphere();
     const ghostGeo = inst.geometry.clone();
-    const crownProfiles = inst.geometry.getAttribute('aCrownProfile');
     const alphas = new Float32Array(inst.count).fill(1);
     const alphaAttr = new THREE.InstancedBufferAttribute(alphas, 1);
     inst.geometry.setAttribute('aAlpha', alphaAttr);
@@ -1077,7 +1075,7 @@ export class Preview3D {
     if (!inst.material.userData._occOpaque) {
       inst.material.userData._occOpaque = true;
       const originalCompile = inst.material.onBeforeCompile;
-      inst.material.customProgramCacheKey = () => crownProfiles ? 'spotter-occ-opaque|crown-profile' : 'spotter-occ-opaque';
+      inst.material.customProgramCacheKey = () => 'spotter-occ-opaque';
       inst.material.onBeforeCompile = (sh, renderer) => {
         originalCompile.call(inst.material, sh, renderer);
         sh.vertexShader = sh.vertexShader
@@ -1092,8 +1090,6 @@ export class Preview3D {
     const ghostAlphas = new Float32Array(OCC_MAX_GHOST).fill(1);
     const ghostAlphaAttr = new THREE.InstancedBufferAttribute(ghostAlphas, 1);
     ghostGeo.setAttribute('aAlpha', ghostAlphaAttr);
-    const ghostProfiles = crownProfiles && new THREE.InstancedBufferAttribute(new Float32Array(OCC_MAX_GHOST * 4), 4);
-    if (ghostProfiles) ghostGeo.setAttribute('aCrownProfile', ghostProfiles);
     const ghostMat = inst.material.clone();
     ghostMat.transparent = true;
     if (singlePass) ghostMat.forceSinglePass = true;
@@ -1121,7 +1117,7 @@ export class Preview3D {
     this.scene.add(ghost);
 
     const gIdx = this.occluders.length;
-    this.occluders.push({ inst, alphas, alphaAttr, ghost, ghostAlphas, ghostAlphaAttr, crownProfiles, ghostProfiles, maxGhost: OCC_MAX_GHOST });
+    this.occluders.push({ inst, alphas, alphaAttr, ghost, ghostAlphas, ghostAlphaAttr, maxGhost: OCC_MAX_GHOST });
     this.occMeshes.push(inst);
     this._occGroupByMesh.set(inst, gIdx);
     return gIdx;
@@ -1214,7 +1210,6 @@ export class Preview3D {
         else this._occCol.setHex(0xffffff);
         grp.ghost.setColorAt(slot, this._occCol);
         grp.ghostAlphas[slot] = e.alpha;
-        grp.ghostProfiles?.copyAt(slot, grp.crownProfiles, e.id);
       } else if (grp.alphas[e.id] < 0.995) {
         grp.alphas[e.id] = 1;
         this._alphaDirty[e.gIdx] = 1;
@@ -1231,7 +1226,6 @@ export class Preview3D {
         grp.ghost.visible = true;
         grp.ghost.instanceMatrix.needsUpdate = true;
         if (grp.ghost.instanceColor) grp.ghost.instanceColor.needsUpdate = true;
-        if (grp.ghostProfiles) grp.ghostProfiles.needsUpdate = true;
         grp.ghostAlphaAttr.needsUpdate = true;
       } else if (grp.ghost.visible) {
         grp.ghost.count = 0;

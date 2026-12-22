@@ -7,11 +7,12 @@ export function treeTriangleBudget({ coarse = false, screenWidth, deviceMemory, 
 
 // Start with every tree in the cheap meshes, then spend the remaining triangles on
 // trees near the spot centre and tall trees. Fading submits a second copy of a crown.
-export function allocateFullTrees(trees, budget, { fullCrowns, fullTrunk, cheapCrown, cheapTrunk, ghostSlots }) {
+export function allocateFullTrees(trees, budget, { fullCrowns, fullTrunk, cheapCrown, cheapTrunk, ghostSlots, lightGroups = 1 }) {
   const full = new Uint8Array(trees.length);
   const cheaper = cheapCrown + cheapTrunk;
   let cheapCount = trees.length;
-  let remaining = budget - cheaper * cheapCount - cheapCrown * Math.min(cheapCount, ghostSlots);
+  const lightSlots = ghostSlots * lightGroups;   // one see-through copy mesh per light crown shape
+  let remaining = budget - cheaper * cheapCount - cheapCrown * Math.min(cheapCount, lightSlots);
   const ghostCounts = fullCrowns.map(() => 0);
   const priorities = trees.map(({ x, z, h }, i) => ({ i, score: Math.hypot(x, z) - 2 * h }));
   priorities.sort((a, b) => a.score - b.score || a.i - b.i);
@@ -20,7 +21,7 @@ export function allocateFullTrees(trees, budget, { fullCrowns, fullTrunk, cheapC
     const crown = fullCrowns[shape];
     let cost = crown + fullTrunk - cheaper;
     if (ghostCounts[shape] < ghostSlots) cost += crown;
-    if (cheapCount <= ghostSlots) cost -= cheapCrown;
+    if (cheapCount <= lightSlots) cost -= cheapCrown;
     if (cost > remaining) continue;
     full[i] = 1;
     remaining -= cost;
