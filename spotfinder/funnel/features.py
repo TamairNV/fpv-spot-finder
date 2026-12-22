@@ -23,7 +23,8 @@ from shapely.geometry import box
 from .. import bandos, context
 from ..config import Region
 from ..sources import canopy, osm, overture, terrain
-from .areas import BLOCK, block_shape, load
+from . import publicland
+from .areas import BLOCK, block_shape, in_us, load
 
 RES = 20            # m, working grid for map features and terrain
 N = BLOCK // RES    # pixels per square
@@ -87,6 +88,16 @@ class _Grid:
     def cover(self, geoms: list) -> np.ndarray:
         """Share of 20 m pixels a line runs through: how much path or road there is."""
         return blocks(self._crop(self.burn(geoms, True)).astype("float32"), np.mean)
+
+
+def land_features(region: Region, shapes: dict[str, list]) -> dict[str, np.ndarray]:
+    """US land by what its manager says about drones, as shares of each square (publicland.layers). A ban wins,
+    then "open", so the three never add up to more than the square."""
+    g = _Grid(region)
+    banned = g.burn(shapes["banned"], False).astype(bool)
+    open_ = g.burn(shapes["open"], False).astype(bool) & ~banned
+    unknown = g.burn(shapes["unknown"], False).astype(bool) & ~banned & ~open_
+    return {k: blocks(g._crop(v).astype("float32"), np.mean) for k, v in (("banned", banned), ("open", open_), ("unknown", unknown))}
 
 
 def _count(points: gpd.GeoSeries, region: Region, weights=None) -> np.ndarray:
@@ -255,6 +266,10 @@ def compute(region: Region) -> dict[str, np.ndarray]:
     o = osm.extract(region)
     out = {f"map:{k}": v for k, v in map_features(region, o, layers).items()} | {"keep:always": always_keep(region, o)}
     out |= {f"rough:{k}": v for k, v in (terrain_features(load_dtm(region)) | canopy_features(load_chm(region))).items()}
+    if in_us(region):  # OSM's idea of public land doesn't hold there, see publicland.py
+        land = land_features(region, publicland.layers(publicland.classify(publicland.fetch(region))))
+        out |= {f"land:{k}": v for k, v in land.items()}
+        out["map:public_frac"] = land["open"] + land["unknown"]
     out = {k: np.nan_to_num(v).astype("float32") for k, v in out.items()}
     tmp = path.with_suffix(".part.npz")
     np.savez_compressed(tmp, **out)

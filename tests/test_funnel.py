@@ -7,7 +7,7 @@ import pytest
 from shapely.geometry import LineString, Point, box
 
 from spotfinder.config import Region, load_region
-from spotfinder.funnel import areas, features, model, select
+from spotfinder.funnel import areas, features, model, publicland, select
 
 CRS = "EPSG:32613"
 AREA = Region(key="t", name="t", bbox=(500000, 4400000, 504000, 4403000), crs=CRS)  # 4 x 3 km
@@ -135,3 +135,50 @@ def test_target_takes_the_best_spot_in_the_square():
 def test_levels_use_only_their_own_sources():
     f = {"map:a": np.zeros((2, 2)), "rough:b": np.ones((2, 2))}
     assert model.matrix(f, 1)[1] == ["map:a"] and model.matrix(f, 2)[0].shape == (4, 2)
+
+
+def land(*rows):
+    cols = {"Category": "Fee", "Mang_Type": "", "Mang_Name": "", "Loc_Mang": "", "Loc_Own": "", "Des_Tp": "", "Unit_Nm": "",
+            "Pub_Access": "OA"}
+    return gpd.GeoDataFrame([cols | r for _, r in rows], geometry=[g for g, _ in rows], crs=CRS)
+
+
+@pytest.mark.parametrize("row,verdict", [
+    ({"Mang_Name": "USFS", "Des_Tp": "NF"}, "open"),
+    ({"Mang_Name": "USFS", "Des_Tp": "WA", "Pub_Access": "RA"}, "banned"),
+    ({"Mang_Name": "NPS", "Des_Tp": "NP"}, "banned"),
+    ({"Mang_Name": "CNTY", "Loc_Mang": "Jefferson County Open Space"}, "banned"),
+    ({"Mang_Name": "SFW", "Loc_Mang": "Colorado Parks & Wildlife"}, "banned"),
+    ({"Mang_Name": "CITY", "Loc_Mang": "City of Aurora"}, "unknown"),          # nobody has read Aurora's rule
+    ({"Mang_Name": "USFS", "Des_Tp": "NF", "Pub_Access": "XA"}, "unknown"),    # allowed, but you can't get in
+    ({"Mang_Name": "CITY", "Loc_Mang": None}, "unknown"),
+])
+def test_land_rules(row, verdict):
+    assert publicland.classify(land((box(0, 0, 1, 1), row)))["verdict"].tolist() == [verdict]
+
+
+def test_easements_are_not_public_land():
+    assert len(publicland.classify(land((box(0, 0, 1, 1), {"Category": "Easement", "Mang_Name": "USFS"})))) == 0
+
+
+def test_every_rule_says_where_it_was_read():
+    for r in publicland.load_rules():
+        assert r["verdict"] in {"open", "banned"} and r["why"] and r["source"] and r["read"] in {"official", "guide"}
+
+
+def test_a_ban_wins_where_land_overlaps():
+    sq = box(500000, 4402000, 501000, 4403000)
+    g = publicland.classify(land((sq, {"Mang_Name": "USFS", "Des_Tp": "NF"}),
+                                 (box(500000, 4402000, 500500, 4403000), {"Mang_Name": "USFS", "Des_Tp": "WA"}),
+                                 (sq, {"Mang_Name": "CITY", "Loc_Mang": "City of Aurora"})))
+    f = features.land_features(AREA, publicland.layers(g))
+    assert f["banned"][0, 0] == pytest.approx(0.5) and f["open"][0, 0] == pytest.approx(0.5) and f["unknown"].sum() == 0
+
+
+def test_a_half_fetched_land_map_is_an_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(type(AREA), "cache_dir", property(lambda self: tmp_path))
+    pages = iter([{"count": 3}, {"features": [{"properties": {}, "geometry": None}]}, {"features": []}])
+    monkeypatch.setattr(publicland, "_get", lambda params: next(pages))
+    with pytest.raises(RuntimeError, match="1 of 3"):
+        publicland.fetch(AREA)
+    assert not (tmp_path / "padus.parquet").exists()

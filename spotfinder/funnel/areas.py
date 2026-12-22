@@ -27,3 +27,7 @@ def load(key: str) -> Region:
 
 def block_shape(region: Region) -> tuple[int, int]:
     return region.height // BLOCK, region.width // BLOCK
+
+
+def in_us(region: Region) -> bool:
+    return region.key in load_us()

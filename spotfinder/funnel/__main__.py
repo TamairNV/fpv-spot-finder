@@ -23,6 +23,7 @@ from . import areas, features, model, select
 
 log = logging.getLogger("funnel")
 KEEP = {1: 0.5, 2: 0.3}  # of all land. England, unseen half: 99% of the top-10% spots after level 1, 97.6% after 2 (93% at 0.2)
+BANNED_SHARE = 0.5  # a square with drones banned on this much of it is out; the spot itself is checked at level 3
 MODEL = DATA_DIR / "funnel" / "model.joblib"
 
 
@@ -99,7 +100,9 @@ def cmd_run(key: str) -> None:
     shape = areas.block_shape(r)
     always = f["keep:always"] > 0
     wet = f["map:water_frac"] > 0.95
-    score, reason, alive = {}, {}, ~wet
+    banned = f.get("land:banned", np.zeros(shape)) >= BANNED_SHARE
+    log.info("out before ranking: %d km2 where drones are banned, %d km2 of open water", banned.sum(), (wet & ~banned).sum())
+    score, reason, alive = {}, {}, ~wet & ~banned
     for level in (1, 2):
         X, names = model.matrix(f, level)
         assert names == m["features"][level]
