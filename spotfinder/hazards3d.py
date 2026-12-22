@@ -2243,6 +2243,18 @@ def _spikes_to_masts(trees: list[int], poles: list[dict] | None, towers: list[di
 # ---------------------------------------------------------------- entry point
 
 
+def pylons_are_not_trees(trees: list[int], towers: list[dict]) -> list[int]:
+    """The laser's hits on a big lattice pylon look like a crown: a "tree" inside its legs and over half as tall is the pylon."""
+    big = [t for t in towers if t.get("h", 0) >= 2000]
+    if not big or not trees:
+        return trees
+    T = np.asarray(trees).reshape(-1, 5)
+    bad = np.zeros(len(T), bool)
+    for t in big:
+        bad |= (np.hypot(T[:, 0] - t["x"], T[:, 1] - t["z"]) < 650) & (T[:, 2] > max(1500, 0.5 * t["h"]))
+    return T[~bad].ravel().tolist()
+
+
 def build(region: Region, frame: Frame, points: dict | None = None, canopy: np.ndarray | None = None) -> dict:
     """Build 3D scene hazards for one spot square.
 
@@ -2264,6 +2276,7 @@ def build(region: Region, frame: Frame, points: dict | None = None, canopy: np.n
     poles = _build_poles(rc, frame, points=pts_idx)
     if trees:
         trees, poles = _spikes_to_masts(trees, poles, (power or {}).get("towers", []))
+        trees = pylons_are_not_trees(trees, (power or {}).get("towers", []))
     if trees:
         out["trees"] = trees
     if poles:

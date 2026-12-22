@@ -89,6 +89,15 @@ class Bridges(unittest.TestCase):
         with mock.patch.object(bridges, "sites", return_value=(s, shapely.STRtree([q.geom for q in s]))):
             self.assertEqual(len(bridges.build(object(), self.f, dict(x=P[:, 0], y=P[:, 1], z=P[:, 2]))), 2)
 
+    def test_treetops_and_cables_are_no_arch(self):
+        r = self.rng
+        x = r.uniform(955, 1045, 6000)
+        trees = np.c_[x, r.uniform(1003, 1012, 6000), 18 + 3 * np.sin((x - 950) / 30) - r.uniform(0, 2, 6000)]
+        x = r.uniform(960, 1040, 800)
+        cable = np.c_[x, np.full(800, 1000.0) + r.normal(0, 0.1, 800), 20 + 0.02 * (x - 1000) ** 2]
+        for extra in (trees, cable):
+            self.assertEqual(len(self.part(self.build(extra)[0][0], "steel")), 0)
+
     def test_beams_face_outwards(self):
         for a, b in (([0, 0, 0], [5, 0, 0]), ([5, 3, 0], [0, 0, 4]), ([0, 0, 9], [0, 0, 0])):
             v, f = bridges._box(a, b, 1, 1)

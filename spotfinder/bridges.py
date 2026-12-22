@@ -474,6 +474,8 @@ def _ribs(poly, lev, P: np.ndarray, mats: dict[str, Mesh], square) -> int:
             fit = np.polyval(co, u)
             if np.median(np.abs(zz - fit)) > 0.45 or np.mean(np.abs(zz - fit) < 0.9) < 0.75:
                 continue
+            if not _is_rib(a, fit, zz, s, t, q[:, 2], t0, lev, o, ax, square):
+                continue
             taken.append(t0)
             made += 1
             grid = np.linspace(a[0], a[-1], max(6, int(np.ptp(a) / 4)))
@@ -493,6 +495,30 @@ def _ribs(poly, lev, P: np.ndarray, mats: dict[str, Mesh], square) -> int:
                 if line[i] - deck[i] > 2.5:
                     mats["steel"].add(*_box([*xy[i], line[i] - 1.0], [*xy[i], deck[i]], 0.25, 0.25))
     return made
+
+
+def _is_rib(a, fit, zz, s, t, z, t0, lev, o, ax, square) -> bool:
+    """A real arch or truss, not treetops or cables: it bends one way, comes down to its deck (or keeps one height above
+    it, or leaves the square), and there's nothing at its height just outside it."""
+    chord = np.interp(a, a[[0, -1]], fit[[0, -1]])
+    if (fit < chord - 0.6).any() or np.abs(np.gradient(fit, a)).max() > 1.3:
+        return False
+    xy = o + a[:, None] * ax + t0 * np.array([-ax[1], ax[0]])
+    deck = lev.at(xy)
+    if np.isfinite(deck).mean() < 0.6:
+        return False
+    over = fit - np.interp(a, a[np.isfinite(deck)], deck[np.isfinite(deck)])
+    flat = np.ptp(over) < 2.0
+    rim = square.exterior
+    for e in (0, -1):
+        if not flat and over[e] > max(4.5, 0.4 * over.max()) and rim.distance(shapely.Point(xy[e])) > 8:
+            return False
+    near = (s > a[0] - 1) & (s < a[-1] + 1)
+    level = np.abs(z - np.interp(s, a, fit)) < 1.5
+    side = np.sign(t0) or 1.0
+    off = (t - t0) * side
+    b = lambda m: len(np.unique(np.floor(s[m & near & level] / 2)))
+    return b((off > 1.5) & (off < 2.6)) < 0.35 * b(np.abs(off) < 0.9)
 
 
 def _under(poly, lev: Level, frame: Frame, P: np.ndarray, thick: float, mats: dict[str, Mesh], others) -> tuple[int, tuple | None]:

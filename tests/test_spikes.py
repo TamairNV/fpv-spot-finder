@@ -41,3 +41,12 @@ def test_no_building_where_the_laser_saw_bare_ground():
     house = box(992, 995, 1008, 1005)
     assert len(fit_building(house, cloud(15.0), fr, cls="house")) == 1
     assert all(b["ridge"] - b["base"] >= 100 for b in fit_building(house, cloud(10.3), fr, cls="house"))
+
+
+def test_a_pylon_is_not_a_tree():
+    from spotfinder.hazards3d import pylons_are_not_trees as g
+    pylon, wood = {"k": "tower", "x": 0, "z": 0, "h": 4660}, {"k": "pole", "x": 0, "z": 0, "h": 900}
+    inside, low, beside = [10, 350, 4393, 615, 244], [0, 100, 900, 300, 100], [900, 0, 4000, 600, 300]
+    assert g(inside + low + beside, [pylon]) == low + beside
+    assert g([0, 0, 850, 200, 100], [wood]) == [0, 0, 850, 200, 100]
+    assert g([], [pylon]) == [] and g(low, []) == low
