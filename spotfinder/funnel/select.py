@@ -14,7 +14,7 @@ AUDIT_SHARE = 0.01
 def choose(score: np.ndarray, keep: float, alive: np.ndarray | None = None, always: np.ndarray | None = None,
            area_keep: int = AREA_KEEP, audit: float = AUDIT_SHARE, seed: int = 0) -> np.ndarray:
     """A reason code per square. `keep` is the share of ALL squares the ranking may take; `alive` are the ones
-    still in the running (the level before kept them), so level 2's 20% means 20% of the country, not of the 50%."""
+    still in the running (the level before kept them), so level 2's 30% means 30% of the country, not of the 50%."""
     alive = np.ones(score.shape, bool) if alive is None else alive
     out = np.zeros(score.shape, dtype="uint8")
     s = np.where(alive, score, -np.inf)

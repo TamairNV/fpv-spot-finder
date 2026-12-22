@@ -12,6 +12,7 @@ import logging
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import geopandas as gpd
@@ -61,10 +62,9 @@ def _download(url: str, dest: Path) -> Path:
 def source_tiles(region: Region) -> list[Path]:
     index = gpd.read_file(_download(f"{BASE_URL}/tiles.geojson", TILE_INDEX_CACHE))
     hits = index[index.intersects(box(*region.lonlat_bbox(pad_m=500)))]
-    return [
-        _download(f"{BASE_URL}/chm/{q}.tif", DATA_DIR / "cache" / "meta_chm" / f"{q}.tif")
-        for q in hits["tile"]
-    ]
+    get = lambda q: _download(f"{BASE_URL}/chm/{q}.tif", DATA_DIR / "cache" / "meta_chm" / f"{q}.tif")
+    with ThreadPoolExecutor(4) as ex:
+        return list(ex.map(get, hits["tile"]))
 
 
 def build_chm(region: Region, tile_m: int = 2000, refresh: bool = False) -> Path:

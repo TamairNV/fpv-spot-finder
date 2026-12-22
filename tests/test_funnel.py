@@ -74,6 +74,14 @@ def test_only_bridges_over_water_or_viaducts_count():
     assert world(lines=[via])["dist_bridge"][1, 3] == 0
 
 
+def test_ruins_and_viaducts_are_never_dropped_but_plain_bridges_can_be():
+    o = {"areas": frame([(box(503200, 4400200, 503300, 4400300), {"building": "ruins"})], ["tags"]),
+         "lines": frame([(LineString([(500300, 4402500), (500400, 4402500)]), {"bridge": "viaduct"}),
+                         (LineString([(501300, 4401500), (501400, 4401500)]), {"bridge": "yes"})], ["tags"]),
+         "nodes": frame([], ["tags"])}
+    assert np.argwhere(features.always_keep(AREA, o)).tolist() == [[0, 0], [2, 3]]
+
+
 def test_terrain_ignores_height_above_sea_level():
     n = features.N
     hill = np.zeros((2 * n, 2 * n), dtype="float32")

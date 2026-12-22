@@ -7,6 +7,7 @@ Arrays are (rows, cols) of 1 km squares, row 0 in the north."""
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import geopandas as gpd
 import numpy as np
@@ -98,6 +99,20 @@ def _count(points: gpd.GeoSeries, region: Region, weights=None) -> np.ndarray:
     return out
 
 
+def always_keep(region: Region, o: dict) -> np.ndarray:
+    """Squares no ranking may drop: a known ruin, a viaduct or a famous bridge. Not every bridge over water:
+    around Denver that alone was 18% of all squares."""
+    g = _Grid(region)
+    ruins = _ruins(_polys(o["areas"]))
+    famous = _tagged(o["lines"], osm.famous_bridge)
+    return g.dist(_geoms(ruins, _tagged(o["lines"], osm.is_viaduct), famous[famous.length >= context.FAMOUS_BRIDGE_M])) == 0
+
+
+def _ruins(areas: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    r = _tagged(areas, lambda t: bandos.is_bando(t) and not bandos.heritage(t))
+    return r[r.geometry.area >= bandos.MIN_AREA]
+
+
 def big_bridges(segments: gpd.GeoDataFrame, lines: gpd.GeoDataFrame, water: list) -> list:
     """Bridges worth flying as far as the map can tell: a viaduct, a famous one, or a long one over water."""
     seg = segments[segments["is_bridge"].fillna(False).astype(bool)]
@@ -121,8 +136,6 @@ def map_features(region: Region, o: dict, layers: dict) -> dict[str, np.ndarray]
     paths = _geoms(road[road["class"].isin(PATHS)])
     minor = _geoms(road[road["class"].isin(ROAD_MINOR)])
     busy = _geoms(road[road["class"].isin(ROAD_BUSY)])
-    ruin = lambda t: bandos.is_bando(t) and not bandos.heritage(t)
-    ruins = _tagged(areas, ruin)
     landmark = lambda t: (t.get("man_made") in context.LANDMARK_MAN_MADE or t.get("historic") in context.LANDMARK_HISTORIC
                           or t.get("tourism") in {"viewpoint", "attraction"})
     beaches = _geoms(_tagged(areas, lambda t: t.get("natural") in context.BEACH_NATURAL))
@@ -138,7 +151,7 @@ def map_features(region: Region, o: dict, layers: dict) -> dict[str, np.ndarray]
         "dist_water": g.dist(water),
         "dist_bridge": g.dist(big_bridges(seg, lines, water)),
         "dist_footbridge": g.dist(_geoms(_tagged(lines, lambda t: t.get("bridge") not in (None, "no")))),
-        "dist_ruin": g.dist(_geoms(ruins[ruins.geometry.area >= bandos.MIN_AREA])),
+        "dist_ruin": g.dist(_geoms(_ruins(areas))),
         "dist_beach": g.dist([x for x in beaches if x.area >= context.BEACH_MIN_M2]),
         "dist_sea": g.dist(sea),
         "dist_cliff": g.dist(_geoms(_tagged(lines, lambda t: t.get("natural") == "cliff"),
@@ -206,14 +219,30 @@ def load_chm(region: Region) -> np.ndarray:
     have = region.cache_dir / "chm_1m.tif"
     if have.exists():
         return _read(have, region, CHM_RES)
+    small = region.cache_dir / f"chm_{CHM_RES}m.tif"
+    if not small.exists():
+        shrink_chm(region, small)
+    return _read(small, region, CHM_RES)
+
+
+def shrink_chm(region: Region, dest) -> None:
+    """The source tiles are up to 1 GB each, with no small version inside, so this is the big download of level 2.
+    Run it where the internet is fast (`funnel trees <area>` on the server) and copy the small file over."""
     xmin, _, _, ymax = region.bbox
     out = np.zeros((region.height // CHM_RES, region.width // CHM_RES), dtype="float32")
-    for p in canopy.source_tiles(region):
-        with rasterio.open(p) as src, WarpedVRT(
-                src, crs=region.crs, transform=from_origin(xmin, ymax, CHM_RES, CHM_RES), width=out.shape[1],
-                height=out.shape[0], resampling=Resampling.average, dtype="float32") as v:
-            np.maximum(out, v.read(1), out=out)
-    return out
+    grid = dict(crs=region.crs, transform=from_origin(xmin, ymax, CHM_RES, CHM_RES), width=out.shape[1], height=out.shape[0])
+    with ThreadPoolExecutor(4) as ex:
+        for part in ex.map(lambda p: _average(p, grid), canopy.source_tiles(region)):
+            np.maximum(out, part, out=out)
+    tmp = dest.with_suffix(".part.tif")
+    with rasterio.open(tmp, "w", driver="GTiff", count=1, dtype="float32", compress="deflate", predictor=3, tiled=True, **grid) as d:
+        d.write(out, 1)
+    tmp.replace(dest)
+
+
+def _average(path, grid: dict) -> np.ndarray:
+    with rasterio.open(path) as src, WarpedVRT(src, resampling=Resampling.average, dtype="float32", **grid) as v:
+        return v.read(1)
 
 
 def compute(region: Region) -> dict[str, np.ndarray]:
@@ -223,7 +252,8 @@ def compute(region: Region) -> dict[str, np.ndarray]:
         with np.load(path) as d:
             return {k: d[k] for k in d.files}
     layers = {k: overture.load_layer(region, k) for k in ("water", "land", "segments", "places", "buildings")}
-    out = {f"map:{k}": v for k, v in map_features(region, osm.extract(region), layers).items()}
+    o = osm.extract(region)
+    out = {f"map:{k}": v for k, v in map_features(region, o, layers).items()} | {"keep:always": always_keep(region, o)}
     out |= {f"rough:{k}": v for k, v in (terrain_features(load_dtm(region)) | canopy_features(load_chm(region))).items()}
     out = {k: np.nan_to_num(v).astype("float32") for k, v in out.items()}
     tmp = path.with_suffix(".part.npz")

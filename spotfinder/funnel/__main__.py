@@ -1,6 +1,7 @@
-"""python -m spotfinder.funnel features <area...> [--workers N] | train --web DIR | run <area>
+"""python -m spotfinder.funnel features <area...> [--workers N] | trees <area> | train --web DIR | run <area>
 
 features: work out the square features (England's regions for training, or a US area; downloads what's missing).
+trees:    only fetch and shrink the tree heights (big download: do it on the machine with the fast line).
 train:    learn the ranking from every English region with features, and check it on the half it didn't see.
 run:      levels 1 and 2 on an area: out/<area>/funnel.parquet (every square: features, scores, level, reason)
           and funnel.geojson for a look on a map."""
@@ -13,7 +14,6 @@ import logging
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
-import joblib
 import numpy as np
 import pandas as pd
 from pyproj import Transformer
@@ -22,7 +22,7 @@ from ..config import DATA_DIR, load_regions
 from . import areas, features, model, select
 
 log = logging.getLogger("funnel")
-KEEP = {1: 0.5, 2: 0.2}
+KEEP = {1: 0.5, 2: 0.3}  # of all land. England, unseen half: 99% of the top-10% spots after level 1, 97.6% after 2 (93% at 0.2)
 MODEL = DATA_DIR / "funnel" / "model.joblib"
 
 
@@ -63,6 +63,8 @@ def training_set(web: Path) -> tuple[dict, np.ndarray, np.ndarray, np.ndarray]:
 
 
 def cmd_train(web: Path) -> None:
+    import joblib
+
     f, y, e, _ = training_set(web)
     west = e < np.median(e)
     out, held = {"features": {}, "models": {}, "england": {}}, {}
@@ -90,10 +92,12 @@ def shift(q: np.ndarray, X: np.ndarray, names: list[str]) -> pd.Series:
 
 
 def cmd_run(key: str) -> None:
+    import joblib
+
     r = areas.load(key)
     f, m = features.compute(r), joblib.load(MODEL)
     shape = areas.block_shape(r)
-    always = (f["map:dist_ruin"] == 0) | (f["map:dist_bridge"] == 0)
+    always = f["keep:always"] > 0
     wet = f["map:water_frac"] > 0.95
     score, reason, alive = {}, {}, ~wet
     for level in (1, 2):
@@ -128,12 +132,17 @@ def main() -> None:
     p.add_argument("--workers", type=int, default=1)
     p = sub.add_parser("train")
     p.add_argument("--web", type=Path, required=True)
+    p = sub.add_parser("trees")
+    p.add_argument("area")
     p = sub.add_parser("run")
     p.add_argument("area")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     if a.cmd == "features":
         raise SystemExit(1 if cmd_features(a.areas, a.workers) else 0)
+    if a.cmd == "trees":
+        features.load_chm(areas.load(a.area))
+        return
     cmd_train(a.web) if a.cmd == "train" else cmd_run(a.area)
 
 
