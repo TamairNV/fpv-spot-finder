@@ -33,20 +33,20 @@ import { myLine, saveMyLine, forgetSharedLink } from './mylines.js';
 import { videoSupport } from './videoplan.js';
 import { waterLevels, waterGeometry } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
-import { decodeCls, HARD } from './previewcls.js';
+import { decodeCls, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
 import {
   sceneUrlFor,
   groundUrlFor,
-  parseScene,
-  buildFootprintMask,
-  WALL_ECHO_M,
+  sceneTreeDimensions,
   selectTrees,
   worldToTerrainUv,
 } from './scene3d.js';
 import { buildTrees, leafLight } from './trees3d.js';
+import { FrameBudget, treeTriangleBudget } from './detailbudget.js';
 import { buildSceneMeshes } from './scenemesh.js';
 import { buildSignalGrid } from './signalgrid.js';
 import { nearDetail } from './terraindetail.js';
+import { loadScene } from './sceneload.js';
 
 export const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
@@ -72,11 +72,10 @@ const LINE_SIG_CACHE_MAX = 12;
 const CARD_HANDS_OFF_MS = 2500; // after a swipe on the move cards, playback leaves the strip alone this long
 const OCC_MAX_GHOST = 32;
 const OCC_MAX_FADES = OCC_MAX_GHOST * 4;
+const OCC_MAX_GROUPS = 12; // eight crown groups, vegetation and buildings
 const COARSE = matchMedia('(pointer: coarse)');
 const PIXEL_CACHE_MAX = 6;
-const SCENE_TIMEOUT_MS = 2500;
 const pixelCache = new Map();
-const sceneCache = new Map();
 
 // Pooled WebGLRenderer + canvas so opening many spots never exhausts browser WebGL contexts
 let sharedRenderer = null;
@@ -157,42 +156,6 @@ async function loadPixels(url) {
   return p;
 }
 
-async function loadScene(url) {
-  if (sceneCache.has(url)) {
-    const cached = sceneCache.get(url);
-    sceneCache.delete(url);
-    sceneCache.set(url, cached);
-    return cached;
-  }
-  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = setTimeout(() => ac?.abort(), SCENE_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, ac ? { signal: ac.signal } : undefined);
-    if (!res.ok) return null;
-    let raw;
-    try {
-      raw = await res.json();
-    } catch (e) {
-      console.warn('scene3d: ignored invalid JSON', url, e?.message || e);
-      return null;
-    }
-    const parsed = parseScene(raw);
-    if (!parsed.ok) {
-      console.warn('scene3d: ignored invalid scene', url, parsed.error);
-      return null;
-    }
-    sceneCache.set(url, parsed.scene);
-    if (sceneCache.size > PIXEL_CACHE_MAX) {
-      sceneCache.delete(sceneCache.keys().next().value);
-    }
-    return parsed.scene;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 const REDUCED_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: true };
 
 // Moving ripples on the water: the normal is tilted by a few travelling sine waves in world space, so the
@@ -271,9 +234,10 @@ export class Preview3D {
     this._occGroupByMesh = new Map();
     this._fadePool = Array.from({ length: OCC_MAX_FADES }, () => ({ gIdx: -1, id: -1, alpha: 1, seen: false }));
     this._fadeCount = 0;
-    this._groupFades = new Int32Array(8);
-    this._ghostSlots = new Int32Array(8);
-    this._alphaDirty = new Uint8Array(8);
+    this._groupFades = new Int32Array(OCC_MAX_GROUPS);
+    this._ghostSlots = new Int32Array(OCC_MAX_GROUPS);
+    this._alphaDirty = new Uint8Array(OCC_MAX_GROUPS);
+    this.frameBudget = new FrameBudget();
     this._pickRay = new THREE.Raycaster();
     this._pickNdc = new THREE.Vector2();
     this._tapDown = null;
@@ -387,12 +351,20 @@ export class Preview3D {
   }
 
   async load(url) {
-    const sceneUrl = sceneUrlFor(url, this.scene3d);
-    const [px, sceneData] = await Promise.all([
-      loadPixels(url),
-      sceneUrl ? loadScene(sceneUrl) : Promise.resolve(null),
-    ]);
     if (this.disposed) return;
+    this.sceneRequest?.release();
+    const sceneUrl = sceneUrlFor(url, this.scene3d);
+    const request = this.sceneRequest = sceneUrl ? loadScene(sceneUrl) : { promise: null, release() {} };
+    let px, loaded;
+    try {
+      [px, loaded] = await Promise.all([loadPixels(url), request.promise]);
+    } finally {
+      request.release();
+    }
+    if (this.disposed || this.sceneRequest !== request) return;
+    if (loaded?.failed) {
+      this.stage.append(el('div', { class: 'p3d-haz-tag p3d-scene-note', role: 'status' }, 'Power lines not loaded'));
+    }
     const n = px.w, res = this.preview.res, half = (n * res) / 2;
     this.n = n;
     this.res = res;
@@ -400,7 +372,7 @@ export class Preview3D {
     this.cls = px.cls;
     this.h = px.h;
     this.g = px.g;
-    this.sceneData = sceneData;
+    this.sceneData = loaded?.scene ?? null;
     // In slices, so the page can paint and take taps in between; nothing is drawn until it's all there.
     this.building = true;
     for (const part of [
@@ -561,13 +533,31 @@ export class Preview3D {
 
   setPlayPixelRatio(flying) {
     if (!this.renderer) return;
+    this.resetFrameSamples();
     const dpr = window.devicePixelRatio || 1;
-    this.renderer.setPixelRatio(Math.min(dpr, flying ? (COARSE.matches ? 1.0 : 1.25) : (COARSE.matches ? 1.25 : 1.5)));
+    this.renderer.setPixelRatio(Math.min(dpr, this.frameBudget.cap,
+      flying ? (COARSE.matches ? 1.0 : 1.25) : (COARSE.matches ? 1.25 : 1.5)));
     this.resize();
+  }
+
+  resetFrameSamples() {
+    cancelAnimationFrame(this.frameSampleRaf);
+    this.frameBudget.reset();
+  }
+
+  sampleFrame(now, duration) {
+    if (this.disposed || this.building || this.vid || document.hidden || contextLost || activePreview !== this) {
+      this.frameBudget.reset();
+      return;
+    }
+    if (this.frameBudget.sample(now, duration, this.renderer.getPixelRatio())) {
+      this.renderer.setPixelRatio(this.frameBudget.cap);
+    }
   }
 
   onContextLost() {
     this.sim?.close();
+    this.resetFrameSamples();
     this.vid?.end();
     if (this.play) this.stopLine();
     if (this.tag) this.tag.textContent = '3D paused (GPU reset)';
@@ -891,13 +881,16 @@ export class Preview3D {
   buildObjects() {
     const { n, res, half } = this;
     const scData = this.sceneData;
-    const dropGridBld = Boolean(scData?.hasBuildings);
+    const triangleBudget = treeTriangleBudget({
+      coarse: COARSE.matches,
+      screenWidth: Math.min(window.screen?.width ?? Infinity, window.screen?.height ?? Infinity),
+      deviceMemory: navigator.deviceMemory,
+      hardwareConcurrency: navigator.hardwareConcurrency,
+    });
+    const budgetedTrees = Number.isFinite(triangleBudget);
     const useSceneTrees = Boolean(scData?.hasTrees);
-    const footprintMask = (scData?.hasBuildings || scData?.hasBarriers)
-      ? buildFootprintMask(scData, n, res, half, 2.0)
-      : null;
-    // map outlines sit up to ~2 m off the LiDAR, so tall cells hugging a wall are that wall again
-    const wallMask = scData?.hasBuildings ? buildFootprintMask({ b: scData.b }, n, res, half, WALL_ECHO_M) : null;
+    const keepObject = previewObjectFilter(scData, n, res, half);
+    const lumpH = sceneLumpCells(scData, n, res, half, this.cls);
 
     const rawBoxCells = [];
     const peakTrees = [];
@@ -908,9 +901,8 @@ export class Preview3D {
       for (let j = 0; j < n; j++) {
         const k = i * n + j;
         const h = this.h[k], cls = this.cls[k];
-        if (h < 0.75 || cls === 1 || cls === 2) continue;
+        if (!keepObject(k, cls, h)) continue;
         if (cls === 4) {
-          if (useSceneTrees || h < 1.6) continue;
           // Local 3x3 peak check preserves lone trees and prominent canopy tops
           let isPeak = true;
           for (let di = -1; di <= 1 && isPeak; di++) {
@@ -926,19 +918,11 @@ export class Preview3D {
           if (isPeak) peakTrees.push(k);
           else if ((i % 2 === 0) && (j % 2 === 0)) strideTrees.push(k);
         } else {
-          if (dropGridBld && cls === 5) continue;
-          if (footprintMask && footprintMask[k] && cls !== DECK) continue;
-          if ((wallMask?.[k] || scData?.blk) && h >= 2.5 && cls !== DECK) continue;
           rawBoxCells.push(k);
         }
       }
     }
 
-    const lumpH = new Map();   // the laser's own solid lumps instead (see scene3d-contract.md, "blk")
-    for (let q = 0; scData?.blk && q < scData.blk.length; q += 3) {
-      const k = this.idx(scData.blk[q], scData.blk[q + 1]);
-      if (k >= 0 && this.cls[k] !== DECK) lumpH.set(k, Math.max(lumpH.get(k) || 0, scData.blk[q + 2]));
-    }
     let boxCells = rawBoxCells;
     if (rawBoxCells.length > 2800) {
       boxCells = rawBoxCells.filter((k) => {
@@ -958,7 +942,7 @@ export class Preview3D {
     // Low unclassified clutter on open ground (hedges, shrubs, walls, parked cars) used to be 2 m grey cubes
     // that read as rocks. Under 5 m it becomes bushes (lines of them read as hedges); taller stays a slim box.
     const isClutter = (k) => (this.cls[k] === 0 || this.cls[k] === 3);
-    const bushCells = boxCells.filter((k) => isClutter(k) && this.h[k] < 5);
+    const bushCells = boxCells.filter((k) => !lumpH.has(k) && isClutter(k) && this.h[k] < 5);
     boxCells = boxCells.filter((k) => !(isClutter(k) && this.h[k] < 5));
     boxCells = boxCells.filter((k) => !lumpH.has(k)).concat([...lumpH.keys()]);
     if (bushCells.length) {
@@ -1010,7 +994,8 @@ export class Preview3D {
         // unclassified clutter: not a full 2 m block; a VOM-known hard thing (wall, van, shed) a bit fuller
         // (with a scene, tall ones are structures nobody mapped: whole blocks, not a clump of pillars)
         const slim = scData?.hasBuildings && h >= 2.5 ? 1 : isClutter(k) ? 0.45 : this.cls[k] === HARD ? 0.7 : 1;
-        m.makeScale(res * slim, slab, res * slim);
+        const width = lumpH.has(k) ? SCENE_LUMP_WIDTH : res * slim;
+        m.makeScale(width, slab, width);
         m.setPosition((j + 0.5) * res - half, this.g[k] + h - slab, (i + 0.5) * res - half);
         inst.setMatrixAt(idx, m);
         if (this.cls[k] === 5) c.copy(BUILDING).offsetHSL(0, 0, Math.min(h, 30) / 320);
@@ -1025,19 +1010,16 @@ export class Preview3D {
       this.setupOccluder(inst);
     }
 
-    // Stylized multi-tiered organic trees: from scene.trees when present (capped at 1500/900),
-    // otherwise peaks + stride fill from the preview PNG grid.
+    // Measured scene trees when available, otherwise peaks + stride fill from the preview PNG.
+    // The phone budget changes detail, so it can keep the whole measured tree list.
     const treeSpecs = [];
     if (useSceneTrees) {
-      const cap = COARSE.matches ? 900 : 1500;
-      const picked = selectTrees(scData.trees, cap);
+      const picked = budgetedTrees ? scData.trees : selectTrees(scData.trees, 1500);
       for (const tr of picked) {
-        const h = Math.max(1.2, tr.h);
-        const rad = Math.max(0.6, Math.min(18, tr.r));
-        const c = Math.max(0, Math.min(h - 0.5, tr.c));
+        const dims = sceneTreeDimensions(tr);
         const g = this.drawnGroundAt(tr.x, tr.z);
         const [u, v] = worldToTerrainUv(tr.x, tr.z, n, res, half);
-        treeSpecs.push({ x: tr.x, z: tr.z, g, h, r: rad, c, kind: tr.kind, u, v });
+        treeSpecs.push({ x: tr.x, z: tr.z, g, ...dims, kind: tr.kind, u, v });
       }
     } else {
       let treeCells = peakTrees.slice(0, MAX_TREES);
@@ -1060,26 +1042,26 @@ export class Preview3D {
 
     this.treeSpecs = treeSpecs;
     if (treeSpecs.length) {
-      // leafy crowns at the measured size, one mesh per crown shape (trees3d.js)
-      const built = buildTrees(treeSpecs, { coarse: COARSE.matches });
-      this.scene.add(built.trunks, ...built.crowns);
-      this.trunkInst = built.trunks;
+      const built = buildTrees(treeSpecs, { coarse: COARSE.matches, triangleBudget, ghostSlots: OCC_MAX_GHOST });
+      this.scene.add(...built.trunks, ...built.crowns);
+      this.trunkInsts = built.trunks;
       this.crownInsts = built.crowns;
       this.treeData = treeSpecs.map((t, i) => ({ u: t.u, v: t.v, ref: built.ref[i] }));
       for (const crown of built.crowns) {
-        const grp = this.occluders[this.setupOccluder(crown)];
-        leafLight(crown.material);     // after setupOccluder: it keeps the see-through code that added
+        const grp = this.occluders[this.setupOccluder(crown, budgetedTrees)];
+        leafLight(crown.material);
         leafLight(grp.ghost.material);
       }
     }
-    this.losMeshes = [this.terrainMesh, this.trunkInst, ...this.occMeshes].filter(Boolean);
+    this.losMeshes = [this.terrainMesh, ...(this.trunkInsts ?? []), ...this.occMeshes,
+      ...(this.sceneMeshes?.losMeshes ?? [])].filter(Boolean);
   }
 
   // Per-instance see-through fading for InstancedMeshes without breaking opaque depth sorting:
   // opaque instances keep normal depthWrite; any instance currently fading (<0.995) discards in the
   // opaque pass and is drawn in a small companion transparent ghost InstancedMesh at its eased alpha.
-  setupOccluder(inst) {
-    inst.geometry.computeBoundingSphere();
+  setupOccluder(inst, singlePass = false) {
+    if (!inst.geometry.boundingSphere) inst.geometry.computeBoundingSphere();
     inst.computeBoundingSphere();
     const ghostGeo = inst.geometry.clone();
     const alphas = new Float32Array(inst.count).fill(1);
@@ -1088,8 +1070,10 @@ export class Preview3D {
 
     if (!inst.material.userData._occOpaque) {
       inst.material.userData._occOpaque = true;
+      const originalCompile = inst.material.onBeforeCompile;
       inst.material.customProgramCacheKey = () => 'spotter-occ-opaque';
-      inst.material.onBeforeCompile = (sh) => {
+      inst.material.onBeforeCompile = (sh, renderer) => {
+        originalCompile.call(inst.material, sh, renderer);
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vOccAlpha;')
           .replace('#include <project_vertex>', '#include <project_vertex>\nvOccAlpha = aAlpha;');
@@ -1104,17 +1088,20 @@ export class Preview3D {
     ghostGeo.setAttribute('aAlpha', ghostAlphaAttr);
     const ghostMat = inst.material.clone();
     ghostMat.transparent = true;
+    if (singlePass) ghostMat.forceSinglePass = true;
     ghostMat.depthWrite = false;
     ghostMat.opacity = 1;
     ghostMat.userData = {};
-    ghostMat.customProgramCacheKey = () => 'spotter-occ-ghost';
+    ghostMat.customProgramCacheKey = () => singlePass ? 'spotter-occ-ghost-tree' : 'spotter-occ-ghost';
+    // Apply the instance fade after the material cutout, including the leaf atlas cutout.
+    const fadeChunk = '#include <alphatest_fragment>';
     ghostMat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vOccAlpha;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvOccAlpha = aAlpha;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float vOccAlpha;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vOccAlpha;');
+        .replace(fadeChunk, `${fadeChunk}\ndiffuseColor.a *= vOccAlpha;`);
     };
     const ghost = new THREE.InstancedMesh(ghostGeo, ghostMat, OCC_MAX_GHOST);
     ghost.setMatrixAt(0, this._occMat.identity());
@@ -2593,6 +2580,7 @@ export class Preview3D {
     // `now` is the frame's own timestamp: steady, where performance.now() wobbles with how busy the page is
     const loop = (now) => {
       if (!this.play || this.disposed || contextLost || activePreview !== this) return;
+      if (last !== null) this.sampleFrame(now, now - last);
       const dt = last == null ? 0 : Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       const advancing = !this.play.paused && !this.play.scrubbing;
@@ -3477,13 +3465,18 @@ export class Preview3D {
     if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
     if (this.play || this.sim || this.building) return;
     cancelAnimationFrame(this.raf);
-    this.raf = requestAnimationFrame(() => {
-      if (this.disposed || this.building || !this.renderer || contextLost || activePreview !== this) return;
+    this.raf = requestAnimationFrame((now) => {
+      if (this.disposed || this.building || this.play || !this.renderer || contextLost || activePreview !== this) return;
       this.controls.update();
       this.planner?.frame();
       this.renderer.render(this.scene, this.camera);
       this.editor?.frame();
       this.stand?.frame();
+      // Water is deliberately throttled. Time the next browser frame rather than
+      // the interval between two water redraws.
+      if (!document.hidden && this.renderer?.getPixelRatio() > 1) {
+        this.frameSampleRaf = requestAnimationFrame((next) => this.sampleFrame(next, next - now));
+      }
     });
   }
 
@@ -3512,6 +3505,9 @@ export class Preview3D {
     if (this.disposed) return;
     this.sim?.close();
     this.disposed = true;
+    this.sceneRequest?.release();
+    this.sceneRequest = null;
+    this.resetFrameSamples();
     this.vidPanel?.close();
     this.lineSigTask?.cancel();
     this.lineSigTask = this.lineSigPendingKey = this.lineSig = null;
@@ -3539,8 +3535,11 @@ export class Preview3D {
 
     const geos = new Set();
     const mats = new Set();
+    const instances = new Set();
     const collect = (root) => root?.traverse((o) => {
       if (o.geometry) geos.add(o.geometry);
+      if (o.isInstancedMesh) instances.add(o);
+      if (o.customDepthMaterial) mats.add(o.customDepthMaterial);
       if (o.material) {
         for (const m of [].concat(o.material)) mats.add(m);
       }
@@ -3555,8 +3554,11 @@ export class Preview3D {
     if (this.gateMats) {
       Object.values(this.gateMats).forEach((m) => mats.add(m));
     }
+    instances.forEach((mesh) => mesh.dispose());
     geos.forEach((g) => g.dispose());
-    mats.forEach((m) => { m.map?.dispose(); m.dispose(); });
+    const maps = new Set();
+    mats.forEach((m) => { if (m.map) maps.add(m.map); m.dispose(); });
+    maps.forEach((map) => map.dispose());
 
     if (activePreview === this) {
       sharedRenderer?.renderLists?.dispose();
@@ -3568,6 +3570,8 @@ export class Preview3D {
     this.sceneMeshes = this.sceneData = this.sigGrid = this.terrainVertsY = null;
     this.hazBtn = this.hazTag = null;
     this.cls = this.h = this.g = this.treeData = this.gates = this.gateHits = this.quad = this.losRing = null;
+    this.trunkInsts = this.crownInsts = null;
+    this._occGroupByMesh.clear();
     this.occluders = this.occMeshes = this.losMeshes = this.lineMoves = null;
     this.flightPath = this.availableLines = this.styleChipEls = this.fullStylesEl = this.lineSumEl = null;
     this.lineCards = this.cardEls = this.lineSigCache = null;

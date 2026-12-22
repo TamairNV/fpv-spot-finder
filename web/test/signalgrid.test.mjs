@@ -131,3 +131,70 @@ test('signalgrid works end-to-end with findStands', () => {
   const res = findStands(grid, stations, DEFAULTS, { step: 4 });
   assert.ok(res.picks.length >= 1, 'findStands finds picks on 1m signal grid');
 });
+
+test('long scene rays hit a single cell, including a diagonal cell clipped at the corner', () => {
+  const grid = buildSignalGrid(makePngGrid(160, 2), {});
+  const pilot = { x: -151.5, y: 2, z: -151.4 };
+  const target = { x: 151.5, y: 2, z: 151.6 };
+  // The ray crosses each z boundary just before the x boundary, entering this cell for only 0.1 m in x.
+  const k = grid.idx(-0.5, 0.5);
+  grid.cls[k] = 5;
+  grid.h[k] = 14;
+  const samples = pathSamples(grid, pilot, target.x, target.z);
+  assert.equal(samples.filter(({ top }) => top === 14).length, 1);
+  const result = marginTo(grid, DEFAULTS, pilot, target);
+  assert.equal(result.blocked, true);
+  assert.equal(result.margin, linkMargin(DEFAULTS, pilot, target, samples).margin);
+});
+
+test('ground below a wooded hill blocks before canopy is considered', () => {
+  const grid = buildSignalGrid(makePngGrid(), {});
+  const k = grid.idx(0.5, 0.5);
+  grid.cls[k] = 4;
+  grid.g[k] = 4;
+  grid.h[k] = 8;
+  grid.cb[k] = 3;
+  const result = marginTo(grid, DEFAULTS, { x: -12, y: 2, z: 0.5 }, { x: 12, y: 2, z: 0.5 });
+  assert.equal(result.blocked, true);
+  assert.equal(result.trees, 0);
+});
+
+test('scene lumps occupy 2 m, replace tall clutter and preserve preview buildings and decks', () => {
+  const png = makePngGrid(20, 2, (x, z) => {
+    if (z !== 1) return {};
+    if (x === 5) return { cls: 5, h: 8 };
+    if (x === 9) return { cls: 6, h: 5 };
+    if (x === 13) return { cls: 7, h: 5 };
+    return { h: 3 };
+  });
+  const { scene } = parseScene({
+    v: 1, size: 4000, blk: [100, 100, 700, 500, 100, 200, 900, 100, 900],
+    bar: [{ k: 'wall', h: 100, p: [500, -500, 500, 500] }],
+  });
+  const grid = buildSignalGrid(png, scene);
+  for (const x of [0.5, 1.5]) {
+    for (const z of [0.5, 1.5]) {
+      assert.equal(grid.h[grid.idx(x, z)], 7);
+      assert.equal(grid.cls[grid.idx(x, z)], 7);
+      assert.equal(standable(grid, x, z), false);
+    }
+  }
+  assert.equal(grid.h[grid.idx(2.5, 0.5)], 0);
+  assert.equal(grid.h[grid.idx(5.5, 0.5)], 8);
+  assert.equal(grid.cls[grid.idx(5.5, 0.5)], 5);
+  assert.equal(grid.h[grid.idx(9.5, 0.5)], 5);
+  assert.equal(grid.cls[grid.idx(9.5, 0.5)], 6);
+  assert.equal(standable(grid, 13.5, 0.5), true);
+});
+
+test('grid trees use the same minimum and maximum radius as drawn crowns', () => {
+  const png = makePngGrid(40, 2);
+  const { scene } = parseScene({
+    v: 1, size: 8000, trees: [-2000, 50, 900, 10, 300, 1000, 50, 900, 2500, 300],
+  });
+  const grid = buildSignalGrid(png, scene);
+  assert.equal(grid.cls[grid.idx(-20.5, 0.5)], 4);
+  assert.equal(grid.cls[grid.idx(-19.5, 0.5)], 4);
+  assert.equal(grid.cls[grid.idx(27.5, 0.5)], 4);
+  assert.equal(grid.cls[grid.idx(28.5, 0.5)], 0);
+});

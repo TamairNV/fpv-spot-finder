@@ -389,6 +389,7 @@ function makeWoodPoleGeometry() {
 
 export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinAlongWall, resolution }) {
   const group = new THREE.Group();
+  const losMeshes = [];
   const fadeUniforms = {
     uFadeIds: { value: new Float32Array(MAX_BLD_FADES).fill(-1) },
     uFadeAlphas: { value: new Float32Array(MAX_BLD_FADES).fill(1) },
@@ -498,6 +499,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
       inst.castShadow = true;
       inst.computeBoundingSphere();
       group.add(inst);
+      losMeshes.push(inst);
     }
 
     if (woodPoles.length) {
@@ -578,6 +580,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
+      losMeshes.push(mesh);
     };
     addBarMesh(bars.stone, { roughness: 0.92, metalness: 0.02 });
     addBarMesh(bars.fence, { roughness: 0.85, metalness: 0.12 });
@@ -602,6 +605,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
     inst.castShadow = sceneData.poles.length <= 200;
     inst.computeBoundingSphere();
     group.add(inst);
+    losMeshes.push(inst);
   }
 
   // ---------- runtime controls
@@ -723,7 +727,6 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
     if (estCoreMat) {
       estCoreMat.color.setHex(on ? HAZARD_HEX : NATURAL_WIRE_HEX);
       estCoreMat.linewidth = on ? 2.4 : 1.8;
-      estCoreMat.dashed = Boolean(on);
     }
     if (estHalo) estHalo.visible = Boolean(on);
   }
@@ -735,6 +738,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
 
   return {
     group,
+    losMeshes,
     roofMesh,
     roofGhostMesh,
     wallMesh,

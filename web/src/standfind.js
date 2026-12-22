@@ -3,13 +3,12 @@
 // of the line they can see, and how far away the quad gets (the CAA wants it kept in sight).
 // Pure: no DOM, no THREE, so it runs in stand.worker.js and in the tests.
 // Grid = the 3D preview's decoded grid { w, res, cls, h, g }; x = east, z = -north, metres from the centre.
-import { linkMargin, knifeEdgeDb, fresnelV, foliageDb, GREEN_DB } from './signal.js';
+import { gridLink, GREEN_DB } from './signal.js';
 import { facingLine } from './linesignal.js';
 import { HARD } from './previewcls.js';
 
 const GROUND = 0, WATER = 1, ROAD = 2, PATH = 3, TREE = 4, BUILDING = 5, DECK = 6;
 const OBJ_MIN = 0.75;        // object heights below this are ground clutter (pathSamples ignores them too)
-const MAX_STEPS = 60;        // samples per ray, as pathSamples
 export const EYE = 1.7;
 export const CLEAR_OF_LINE_M = 5;
 export const DEDUPE_M = 15;
@@ -60,38 +59,8 @@ function eyeAt(grid, k) {
   return grid.g[k] + (grid.cls[k] === DECK && grid.h[k] >= OBJ_MIN ? grid.h[k] : 0) + EYE;
 }
 
-// Link margin from pilot to target, exactly as linkMargin(settings, pilot, target, pathSamples(...)),
-// without building the sample array; also says whether something solid (not a tree) blocks the view.
-export function marginTo(grid, settings, pilot, target) {
-  const { g, h, cls, res, cb } = grid;
-  const n = grid.w, half = (n * res) / 2;
-  const dx = target.x - pilot.x, dz = target.z - pilot.z, dy = target.y - pilot.y;
-  const dist = Math.hypot(Math.hypot(dx, dz), dy);
-  const steps = Math.min(MAX_STEPS, Math.ceil(Math.hypot(dx, dz) / res));
-  let worstV = -Infinity, treeHits = 0, count = 0, blocked = false;
-  for (let s = 1; s < steps; s++) {
-    const u = s / steps;
-    const j = Math.floor((pilot.x + dx * u + half) / res), i = Math.floor((pilot.z + dz * u + half) / res);
-    if (i < 0 || j < 0 || i >= n || j >= n) continue;
-    const k = i * n + j;
-    count++;
-    const ground = g[k], hk = h[k] >= OBJ_MIN ? h[k] : 0, top = ground + hk;
-    const tree = cls[k] === TREE && hk > 0;
-    const rayY = pilot.y + dy * u;
-    const v = fresnelV((tree ? ground : top) - rayY, u * dist, (1 - u) * dist);
-    if (v > worstV) worstV = v;
-    if (top > rayY) {
-      if (tree) {
-        if (!cb || rayY >= ground + cb[k]) treeHits++;
-      } else {
-        blocked = true;
-      }
-    }
-  }
-  const free = linkMargin(settings, pilot, target, []).margin;
-  const margin = free - knifeEdgeDb(worstV) - foliageDb(treeHits * (dist / (count + 1)));
-  return { margin, blocked, trees: treeHits };
-}
+// The same link model used by the Signal planner, with solid terrain blockage for sight scoring.
+export const marginTo = gridLink;
 
 export function nearScore(distM) {
   if (distM <= 120) return 1;

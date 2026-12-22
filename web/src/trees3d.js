@@ -3,9 +3,10 @@
 // One unit crown is 1 in radius and runs from y = 0 (underside) to 1 (top), so scaling an instance by
 // (radius, height - underside, radius) keeps the measured outline exactly.
 //
-// buildTrees() returns InstancedMeshes only: one per crown shape, one for the trunks, so ~1500 trees are
-// 6 draw calls and the 3D view's see-through fading (one alpha per instance) still works.
+// Crowns are instanced by shape. With a triangle budget (phones) the trees that don't fit get a light crown:
+// the same recipe with a coarse core and a few big leaf cards.
 import * as THREE from 'three';
+import { allocateFullTrees } from './detailbudget.js';
 
 export const SHAPES = ['round', 'domed', 'tall', 'conifer'];
 const CONIFER = 3;
@@ -42,7 +43,9 @@ const PROFILE = [
 const CELL = { broad: [0, 0.5], fine: [0.5, 0.5], needle: [0, 0], solid: [0.5, 0] };
 const LEAF = ['broad', 'broad', 'fine', 'needle'];
 
-export function crownGeometry(shape, { cards = 46, seed = 1 } = {}) {
+const LIGHT = { cards: 11, rings: 3, segs: 5, cardScale: 1.5, coreScale: 0.86 };
+
+export function crownGeometry(shape, { cards = 46, seed = 1, rings, segs, cardScale = 1, coreScale = 1 } = {}) {
   const R = rng(seed * 977 + shape * 131), prof = PROFILE[shape], cone = shape === CONIFER;
   const pos = [], nor = [], uv = [], col = [], idx = [], solid = [];
   // boughs: the lumps that give a crown its outline
@@ -67,7 +70,7 @@ export function crownGeometry(shape, { cards = 46, seed = 1 } = {}) {
   };
 
   // the core: closed, so a crown is never see-through from afar when small leaves blur away
-  const ringN = cone ? 8 : 9, segN = cone ? 9 : 10, inset = cone ? 0.7 : 0.8;
+  const ringN = rings ?? (cone ? 8 : 9), segN = segs ?? (cone ? 9 : 10), inset = (cone ? 0.7 : 0.8) * coreScale;
   const su = CELL.solid[0] + 0.02, sv = CELL.solid[1] + 0.02, sw = 0.46;
   for (let i = 0; i <= ringN; i++) {
     const t = 0.05 + (i / ringN) * 0.89;
@@ -105,7 +108,7 @@ export function crownGeometry(shape, { cards = 46, seed = 1 } = {}) {
     a1.crossVectors(Math.abs(n.y) > 0.95 ? a1.set(1, 0, 0) : up, n).normalize();
     a2.crossVectors(n, a1);
     const spin = cone ? 0 : R() * 6.283, c = Math.cos(spin), s = Math.sin(spin);
-    const size = cone ? 0.2 + 0.34 * (1 - t) : 0.32 + R() * 0.12;
+    const size = (cone ? 0.2 + 0.34 * (1 - t) : 0.32 + R() * 0.12) * cardScale;
     const sy = cone ? 1.25 : 1;
     const ao = 0.72 + 0.28 * Math.min(1, 0.25 + t);
     solid.push([p.x, p.y, p.z, 0.8 * size * Math.hypot(a1.x, a1.z), 0.8 * size * 0.62 * Math.abs(a2.y)]);
@@ -141,7 +144,18 @@ export function crownGeometry(shape, { cards = 46, seed = 1 } = {}) {
 
 // Trunk: y 0 (ground) to 1 (well inside the crown), radius 1 at breast height, flared foot, five boughs
 // that start at 0.62 and reach into the crown.
-export function trunkGeometry() {
+export function trunkGeometry({ cheap = false } = {}) {
+  if (cheap) {
+    const g = new THREE.BufferGeometry();
+    // Two crossed tapered panels reach from the flared foot into the crown.
+    g.setAttribute('position', new THREE.Float32BufferAttribute([
+      -1.7, 0, 0, 1.7, 0, 0, 0.2, 1, 0, -0.2, 1, 0,
+      0, 0, 1.7, 0, 0, -1.7, 0, 1, -0.2, 0, 1, 0.2,
+    ], 3));
+    g.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    g.computeVertexNormals();
+    return g;
+  }
   const pos = [], nor = [], idx = [], R = rng(7);
   const tube = (pts, rad, seg) => {
     const base = pos.length / 3, d = new THREE.Vector3(), s = new THREE.Vector3(), t = new THREE.Vector3();
@@ -174,6 +188,8 @@ export function trunkGeometry() {
   g.setIndex(idx);
   return g;
 }
+
+export const lightCrownGeometry = (shape) => crownGeometry(shape, LIGHT);
 
 // The leaves, drawn once: four cells of near-white leaves (the tree's own colour multiplies them)
 export function leafAtlas(size = 512) {
@@ -242,16 +258,18 @@ function flipRows(d, n) {
 // some sun through. Call it AFTER anything else that sets onBeforeCompile: it keeps what was there.
 export function leafLight(mat) {
   const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey?.() ?? '';
+  const { width, height } = mat.map.image;
   mat.onBeforeCompile = (sh, r) => {
     prev?.call(mat, sh, r);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
       // smaller mipmaps average the gaps away: lower the bar with distance so far trees keep their size
       .replace('#include <alphatest_fragment>', `
-        { vec2 px = fwidth(vMapUv) * 512.0; float far = clamp(log2(max(px.x, px.y)) * 0.16, 0.0, 0.3);
+        { vec2 px = fwidth(vMapUv) * vec2(${width.toFixed(1)}, ${height.toFixed(1)});
+          float far = clamp(log2(max(1.0, max(px.x, px.y))) * 0.16, 0.0, 0.3);
           if (diffuseColor.a < 0.45 - far) discard; diffuseColor.a = opacity; }`);
   };
-  mat.customProgramCacheKey = () => `${key}|leaves`;
+  mat.customProgramCacheKey = () => `${key}|leaves|${width}x${height}`;
   mat.needsUpdate = true;
   return mat;
 }
@@ -264,29 +282,79 @@ export const leafTexture = () => (sharedAtlas ||= leafAtlas(512));
 
 let sharedAtlas = null;   // drawn once per visit; a disposed texture goes back to the GPU when it's next used
 
+// Keep the same CPU line-of-sight surfaces when simplifying the render geometry.
+// The invisible children inherit the render mesh's world transform and use a
+// separate bounding sphere per original crown shape.
+function useOriginalRaycast(mesh, groups) {
+  const matrix = new THREE.Matrix4(), hits = [];
+  const proxies = groups.map(({ geometry, slots, material = mesh.material }) => {
+    geometry.computeBoundingBox();
+    const proxy = new THREE.InstancedMesh(geometry, material, slots.length);
+    slots.forEach((slot, i) => {
+      mesh.getMatrixAt(slot, matrix);
+      proxy.setMatrixAt(i, matrix);
+    });
+    proxy.computeBoundingSphere();
+    proxy.visible = false;
+    mesh.add(proxy);
+    return { proxy, slots };
+  });
+  mesh.raycast = (ray, out) => {
+    for (const { proxy, slots } of proxies) {
+      proxy.raycast(ray, hits);
+      for (const hit of hits) {
+        hit.object = mesh;
+        hit.instanceId = slots[hit.instanceId];
+        out.push(hit);
+      }
+      hits.length = 0;
+    }
+  };
+}
+
 /**
  * trees: [{ x, z, g (ground y), h, r, c (crown underside above ground), kind?, id? }], metres.
- * Returns { crowns: [InstancedMesh], trunks, ref: [{ mesh, i, col }] (one per tree, in order) }.
+ * Returns crown and trunk meshes, plus one crown ref per input tree in input order.
  */
-export function buildTrees(trees, { coarse = false } = {}) {
+export function buildTrees(trees, { coarse = false, triangleBudget = Infinity, ghostSlots = 32 } = {}) {
   const atlas = sharedAtlas ||= leafAtlas(coarse ? 256 : 512);
   const spec = trees.map((t, i) => {
     const R = rng(Math.round(t.x * 10) * 73856093 ^ Math.round(t.z * 10) * 19349663 ^ i * 0);
-    return { ...t, R, shape: shapeOf(t, t.kind, R()) };
+    return { ...t, R, shape: shapeOf(t, t.kind, R()), index: i };
   });
+  const byShape = SHAPES.map(() => []);
+  for (const t of spec) byShape[t.shape].push(t);
+  const fullGeos = byShape.map((group, shape) => group.length ? crownGeometry(shape, { cards: coarse ? 26 : 46 }) : null);
+  const fullTrunkGeo = trunkGeometry();
+  const budgeted = Number.isFinite(triangleBudget);
+  const lightGeos = byShape.map((group, shape) => budgeted && group.length ? lightCrownGeometry(shape) : null);
+  const cheapTrunkGeo = budgeted ? trunkGeometry({ cheap: true }) : null;
+  const triangles = (g) => g ? g.index.count / 3 : 0;
+  const useFull = budgeted ? allocateFullTrees(spec, triangleBudget, {
+    fullCrowns: fullGeos.map(triangles),
+    fullTrunk: triangles(fullTrunkGeo),
+    cheapCrown: Math.max(...lightGeos.map(triangles)),
+    cheapTrunk: triangles(cheapTrunkGeo),
+    ghostSlots,
+    lightGroups: lightGeos.filter(Boolean).length,
+  }) : null;
+  const cheaper = useFull ? spec.filter(({ index }) => !useFull[index]) : [];
+  const fullCount = spec.length - cheaper.length;
+
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  const ref = new Array(trees.length), crowns = [];
-  const trunkMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
-  const trunks = new THREE.InstancedMesh(trunkGeometry(), trunkMat, Math.max(1, trees.length));
-  trunks.count = trees.length;
-  SHAPES.forEach((_, shape) => {
-    const mine = spec.map((t, i) => [t, i]).filter(([t]) => t.shape === shape);
-    if (!mine.length) return;
-    const mat = new THREE.MeshStandardMaterial({ map: atlas, vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 });
-    const mesh = new THREE.InstancedMesh(crownGeometry(shape, { cards: coarse ? 26 : 46 }), mat, mine.length);
-    mesh.name = `crowns-${SHAPES[shape]}`;
-    mine.forEach(([t, i], k) => {
-      const { R } = t, yaw = R() * 6.283, squash = 0.93 + R() * 0.07;
+  const ref = new Array(trees.length), crowns = [], trunks = [];
+  const fullTrunkMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
+  const fullTrunks = fullCount ? new THREE.InstancedMesh(fullTrunkGeo, fullTrunkMat, fullCount) : null;
+  const cheapTrunks = cheaper.length ? new THREE.InstancedMesh(cheapTrunkGeo,
+    new THREE.MeshStandardMaterial({ roughness: 0.95, side: THREE.DoubleSide }), cheaper.length) : null;
+  const fullTrunkSlots = [];
+  if (cheaper.length && fullCount) {
+    let slot = 0;
+    for (const { index } of spec) if (useFull[index]) fullTrunkSlots[index] = slot++;
+  }
+  const fillCrown = (mesh, members, trunk, trunkSlot) => {
+    members.forEach((t, k) => {
+      const { R, shape, index } = t, yaw = R() * 6.283, squash = 0.93 + R() * 0.07;
       const under = Math.min(t.c, t.h - 1);
       q.setFromEuler(e.set(0, yaw, 0));
       s.set(t.r, t.h - under, t.r * squash);
@@ -295,21 +363,49 @@ export function buildTrees(trees, { coarse = false } = {}) {
       const col = shape === CONIFER ? FIR.clone() : GREENS[Math.floor(R() * GREENS.length)].clone().lerp(DEEP, Math.min(0.75, t.h / 34));
       col.offsetHSL((R() - 0.5) * 0.025, (R() - 0.5) * 0.08, (R() - 0.5) * 0.05);
       mesh.setColorAt(k, col);
-      ref[i] = { mesh, i: k, col };
+      ref[index] = { mesh, i: k, col };
       // trunk: from just under the ground (slopes) to 60% up the crown; about 1/28 of the height thick
       const thick = Math.max(0.07, t.h / 56) * (shape === 2 ? 0.8 : 1), top = shape === CONIFER ? 0.8 : 0.55;
       const tall = under + (t.h - under) * top + 0.4;
       s.set(thick, tall, thick);
       m.compose(p.set(t.x, t.g - 0.4, t.z), q, s);
-      trunks.setMatrixAt(i, m);
-      trunks.setColorAt(i, (shape === CONIFER ? PINE : shape === 2 ? PALE : BARK).clone().offsetHSL(0, 0, (R() - 0.5) * 0.06));
+      const slot = trunkSlot(index, k);
+      trunk.setMatrixAt(slot, m);
+      trunk.setColorAt(slot, (shape === CONIFER ? PINE : shape === 2 ? PALE : BARK).clone().offsetHSL(0, 0, (R() - 0.5) * 0.06));
     });
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
     crowns.push(mesh);
+  };
+  const crownMaterial = () => new THREE.MeshStandardMaterial({
+    map: atlas, vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85, metalness: 0,
   });
-  trunks.castShadow = !coarse;
-  trunks.receiveShadow = true;
-  trunks.computeBoundingSphere();
+  byShape.forEach((group, shape) => {
+    const members = cheaper.length ? group.filter(({ index }) => useFull[index]) : group;
+    if (!members.length) return;
+    const mesh = new THREE.InstancedMesh(fullGeos[shape], crownMaterial(), members.length);
+    mesh.name = `crowns-${SHAPES[shape]}`;
+    fillCrown(mesh, members, fullTrunks, (i) => cheaper.length ? fullTrunkSlots[i] : i);
+  });
+  if (cheaper.length) {
+    let from = 0;
+    byShape.forEach((group, shape) => {
+      const members = group.filter(({ index }) => !useFull[index]);
+      if (!members.length) return;
+      const mesh = new THREE.InstancedMesh(lightGeos[shape], crownMaterial(), members.length), at = from;
+      mesh.name = `crowns-light-${SHAPES[shape]}`;
+      fillCrown(mesh, members, cheapTrunks, (_, k) => at + k);
+      useOriginalRaycast(mesh, [{ geometry: fullGeos[shape], slots: members.map((_, k) => k) }]);
+      from += members.length;
+    });
+    useOriginalRaycast(cheapTrunks, [{ geometry: fullTrunkGeo, material: fullTrunkMat, slots: cheaper.map((_, i) => i) }]);
+  }
+  for (const trunk of [fullTrunks, cheapTrunks]) {
+    if (!trunk) continue;
+    trunk.castShadow = !coarse;
+    trunk.receiveShadow = true;
+    trunk.computeBoundingSphere();
+    trunks.push(trunk);
+  }
   return { crowns, trunks, ref };
 }

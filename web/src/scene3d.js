@@ -74,15 +74,13 @@ export function parseScene(raw) {
   if (!isFin(raw.size) || raw.size <= 0 || raw.size > 200000) {
     return { ok: false, error: `invalid size=${String(raw.size)}` };
   }
-  if (raw.year !== undefined && raw.year !== null && !isFin(raw.year)) {
-    return { ok: false, error: 'invalid year' };
-  }
+  if (raw.year != null && !isFin(raw.year)) console.warn('scene3d: ignored invalid year');
 
   const scene = {
     v: 1,
     sizeM: raw.size * CM,
     src: typeof raw.src === 'string' ? raw.src : 'none',
-    year: raw.year ?? null,
+    year: isFin(raw.year) ? raw.year : null,
     hasBuildings: false,
     hasPower: false,
     hasBarriers: false,
@@ -96,34 +94,46 @@ export function parseScene(raw) {
     poles: [],
   };
 
+  const warn = (section, index, reason = 'invalid record') => {
+    console.warn(`scene3d: ignored ${section}${index === undefined ? '' : `[${index}]`} (${reason})`);
+  };
+  const records = (value, section) => {
+    if (Array.isArray(value)) return value;
+    if (value !== undefined) warn(section);
+    return [];
+  };
+
   // Buildings
-  if (raw.b !== undefined) {
-    if (!Array.isArray(raw.b)) return { ok: false, error: 'b is not an array' };
-    scene.hasBuildings = true;
-    for (let bi = 0; bi < raw.b.length; bi++) {
+  if (Array.isArray(raw.b)) {
+    buildings: for (let bi = 0; bi < raw.b.length; bi++) {
       const rb = raw.b[bi];
-      if (!rb || typeof rb !== 'object') return { ok: false, error: `b[${bi}] not object` };
-      if (!isFin(rb.base) || !isFin(rb.eave) || !isFin(rb.ridge)) {
-        return { ok: false, error: `b[${bi}] invalid base/eave/ridge` };
+      if (!rb || !isFin(rb.base) || !isFin(rb.eave) || !isFin(rb.ridge)) {
+        warn('b', bi, 'invalid base/eave/ridge');
+        continue;
       }
       if (rb.err !== undefined && rb.err !== null && !isFin(rb.err)) {
-        return { ok: false, error: `b[${bi}] invalid err` };
+        warn('b', bi, 'invalid err');
+        continue;
       }
-      if (!checkNumArray(rb.v, 3, 0)) return { ok: false, error: `b[${bi}].v invalid` };
-      if (!Array.isArray(rb.f) || rb.f.length % 3 !== 0) return { ok: false, error: `b[${bi}].f invalid` };
+      if (!checkNumArray(rb.v, 3) || !Array.isArray(rb.f) || rb.f.length % 3 || !Array.isArray(rb.w)) {
+        warn('b', bi, 'invalid geometry arrays');
+        continue;
+      }
       const vCount = rb.v.length / 3;
       for (let fi = 0; fi < rb.f.length; fi++) {
         const idx = rb.f[fi];
         if (!Number.isInteger(idx) || idx < 0 || idx >= vCount) {
-          return { ok: false, error: `b[${bi}].f[${fi}] index out of range (${idx}/${vCount})` };
+          warn('b', bi, 'face index out of range');
+          continue buildings;
         }
       }
-      if (!Array.isArray(rb.w)) return { ok: false, error: `b[${bi}].w not array` };
       const rings = [];
       for (let ri = 0; ri < rb.w.length; ri++) {
         const ring = rb.w[ri];
-        if (!checkNumArray(ring, 3, 0)) return { ok: false, error: `b[${bi}].w[${ri}] invalid` };
-        if (ring.length > 0 && ring.length < 9) return { ok: false, error: `b[${bi}].w[${ri}] fewer than 3 points` };
+        if (!checkNumArray(ring, 3) || (ring.length > 0 && ring.length < 9)) {
+          warn('b', bi, 'invalid wall ring');
+          continue buildings;
+        }
         if (ring.length >= 9) {
           const out = new Float32Array(ring.length);
           for (let q = 0; q < ring.length; q++) out[q] = ring[q] * CM;
@@ -149,23 +159,18 @@ export function parseScene(raw) {
         w: rings,
       });
     }
-  }
+    scene.hasBuildings = raw.b.length === 0 || scene.b.length > 0;
+  } else if (raw.b !== undefined) warn('b');
 
   // Power
-  if (raw.power !== undefined) {
-    if (!raw.power || typeof raw.power !== 'object' || Array.isArray(raw.power)) {
-      return { ok: false, error: 'power is not an object' };
-    }
-    const rt = raw.power.towers ?? [];
-    const rc = raw.power.cables ?? [];
-    if (!Array.isArray(rt) || !Array.isArray(rc)) {
-      return { ok: false, error: 'power.towers/cables must be arrays' };
-    }
+  if (raw.power && typeof raw.power === 'object' && !Array.isArray(raw.power)) {
+    const rt = records(raw.power.towers, 'power.towers');
+    const rc = records(raw.power.cables, 'power.cables');
     for (let i = 0; i < rt.length; i++) {
       const t = rt[i];
-      if (!t || typeof t !== 'object') return { ok: false, error: `power.towers[${i}] not object` };
-      if (!isFin(t.x) || !isFin(t.z) || !isFin(t.y) || !isFin(t.h) || !isFin(t.a) || t.h <= 0) {
-        return { ok: false, error: `power.towers[${i}] invalid numbers` };
+      if (!t || !isFin(t.x) || !isFin(t.z) || !isFin(t.y) || !isFin(t.h) || !isFin(t.a) || t.h <= 0) {
+        warn('power.towers', i);
+        continue;
       }
       scene.power.towers.push({
         k: t.k === 'pole' ? 'pole' : 'tower',
@@ -179,7 +184,8 @@ export function parseScene(raw) {
     for (let i = 0; i < rc.length; i++) {
       const c = rc[i];
       if (!c || typeof c !== 'object' || !checkNumArray(c.p, 3, 6)) {
-        return { ok: false, error: `power.cables[${i}] invalid` };
+        warn('power.cables', i);
+        continue;
       }
       const p = new Float32Array(c.p.length);
       for (let q = 0; q < c.p.length; q++) p[q] = c.p[q] * CM;
@@ -190,60 +196,64 @@ export function parseScene(raw) {
       });
     }
     scene.hasPower = scene.power.towers.length > 0 || scene.power.cables.length > 0;
-  }
+  } else if (raw.power !== undefined) warn('power');
 
   // Barriers
-  if (raw.bar !== undefined) {
-    if (!Array.isArray(raw.bar)) return { ok: false, error: 'bar is not an array' };
+  if (Array.isArray(raw.bar)) {
     scene.hasBarriers = true;
     for (let i = 0; i < raw.bar.length; i++) {
       const br = raw.bar[i];
       if (!br || typeof br !== 'object' || !isFin(br.h) || br.h <= 0 || !checkNumArray(br.p, 2, 4)) {
-        return { ok: false, error: `bar[${i}] invalid` };
+        warn('bar', i);
+        continue;
       }
       const p = new Float32Array(br.p.length);
       for (let q = 0; q < br.p.length; q++) p[q] = br.p[q] * CM;
       const k = br.k === 'fence' || br.k === 'hedge' ? br.k : 'wall';
       scene.bar.push({ k, h: br.h * CM, p });
     }
-  }
+  } else if (raw.bar !== undefined) warn('bar');
 
-  // Trees
-  if (raw.trees !== undefined) {
-    if (!checkNumArray(raw.trees, 5, 0)) return { ok: false, error: 'trees must be flat 5-tuples' };
-    scene.hasTrees = true;
+  // Trees retain the original tuple index so tk still matches after a skipped tree.
+  if (Array.isArray(raw.trees)) {
     for (let i = 0; i < raw.trees.length; i += 5) {
-      const h = raw.trees[i + 2] * CM;
-      const r = raw.trees[i + 3] * CM;
-      const c = raw.trees[i + 4] * CM;
-      if (!(h > 0) || !(r > 0) || c < 0) {
-        return { ok: false, error: `trees[${i / 5}] invalid h/r/c` };
+      const record = raw.trees.slice(i, i + 5);
+      if (!checkNumArray(record, 5, 5) || record[2] <= 0 || record[3] <= 0 || record[4] < 0) {
+        warn('trees', i / 5);
+        continue;
       }
+      const [x, z, h, r, c] = record.map((v) => v * CM);
       scene.trees.push({
-        x: raw.trees[i] * CM,
-        z: raw.trees[i + 1] * CM,
-        kind: Array.isArray(raw.tk) && raw.tk[i / 5] === 1 ? 1 : 0,   // 1 = conifer
-        h,
-        r,
+        x, z, h, r,
+        kind: Array.isArray(raw.tk) && raw.tk[i / 5] === 1 ? 1 : 0,
         c: Math.min(c, Math.max(0, h - 0.3)),
       });
     }
-  }
+    scene.hasTrees = raw.trees.length === 0 || scene.trees.length > 0;
+  } else if (raw.trees !== undefined) warn('trees');
 
   // Solid lumps
-  if (raw.blk !== undefined) {
-    if (!checkNumArray(raw.blk, 3, 0)) return { ok: false, error: 'blk must be flat triples' };
-    scene.blk = Float32Array.from(raw.blk, (v) => v * CM);
-  }
+  if (Array.isArray(raw.blk)) {
+    const lumps = [];
+    for (let i = 0; i < raw.blk.length; i += 3) {
+      const record = raw.blk.slice(i, i + 3);
+      if (!checkNumArray(record, 3, 3) || record[2] <= 0) {
+        warn('blk', i / 3);
+        continue;
+      }
+      for (const v of record) lumps.push(v * CM);
+    }
+    if (raw.blk.length === 0 || lumps.length) scene.blk = Float32Array.from(lumps);
+  } else if (raw.blk !== undefined) warn('blk');
 
   // Poles
-  if (raw.poles !== undefined) {
-    if (!Array.isArray(raw.poles)) return { ok: false, error: 'poles is not an array' };
+  if (Array.isArray(raw.poles)) {
     scene.hasPoles = true;
     for (let i = 0; i < raw.poles.length; i++) {
       const pl = raw.poles[i];
       if (!pl || typeof pl !== 'object' || !isFin(pl.x) || !isFin(pl.z) || !isFin(pl.h) || pl.h <= 0) {
-        return { ok: false, error: `poles[${i}] invalid` };
+        warn('poles', i);
+        continue;
       }
       scene.poles.push({
         k: typeof pl.k === 'string' ? pl.k : 'lamp',
@@ -252,7 +262,7 @@ export function parseScene(raw) {
         h: pl.h * CM,
       });
     }
-  }
+  } else if (raw.poles !== undefined) warn('poles');
 
   return { ok: true, scene };
 }
@@ -363,6 +373,11 @@ export function pointInWallRings(px, pz, rings) {
     }
   }
   return inside;
+}
+
+export function sceneTreeDimensions(tree) {
+  const h = Math.max(1.2, tree.h);
+  return { h, r: Math.max(0.6, Math.min(18, tree.r)), c: Math.max(0, Math.min(h - 0.5, tree.c)) };
 }
 
 export const WALL_ECHO_M = 4;   // tall grid cells this close to a drawn wall are the same wall, out of register

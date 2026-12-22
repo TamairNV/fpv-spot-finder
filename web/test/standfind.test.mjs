@@ -210,3 +210,14 @@ test('a pick only claims the whole line when it really sees it', () => {
   assert.equal(pickLabel({ kind: 'path', also: [], sightPct: 30 }), 'Nearest the path');
   assert.equal(pickLabel({ kind: 'signal', also: ['sight', 'path'], sightPct: 70 }), 'Best signal · Best view · Nearest the path');
 });
+
+test('2 m tiles keep short legacy samples and check cells skipped on long rays', () => {
+  const grid = makeGrid(160, 2, (x) => x === 1 ? { cls: 7, h: 9 } : {});
+  const pilot = { x: -149, y: EYE, z: 1 };
+  const short = { x: -49, y: 2, z: 1 };
+  const samples = pathSamples(grid, pilot, short.x, short.z);
+  assert.deepEqual(samples.map(({ u }) => u), Array.from({ length: 49 }, (_, i) => (i + 1) / 50));
+  assert.equal(marginTo(grid, S, pilot, short).blocked, false);
+  const long = { x: 149, y: 2, z: 1 };
+  assert.equal(marginTo(grid, S, pilot, long).blocked, true);
+});

@@ -1,5 +1,7 @@
 """Fast checks on the bits that are easy to get subtly wrong. No network, no big data."""
 
+import json
+
 import numpy as np
 
 from spotfinder import bandos, features, legal, parks, scoring
