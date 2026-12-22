@@ -175,6 +175,24 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             diffuseColor.rgb *= (0.90 + 0.14 * m1 * m2);
           }
 
+          // What the wall is made of, close to: brick courses where it's brick-coloured, blocks and stains elsewhere
+          float wallNear = 1.0 - smoothstep(0.012, 0.045, max(fwU, fwH));
+          float reddish = smoothstep(1.35, 1.9, diffuseColor.r / max(diffuseColor.g, 0.001));
+          if (wMode < 0.5 || wMode > 2.5) {
+            vec2 bs = mix(vec2(0.45, 0.225), vec2(0.225, 0.075), step(0.5, reddish));
+            vec2 bq = vec2(u, h) / bs; bq.x += 0.5 * mod(floor(bq.y), 2.0);
+            vec2 bf = fract(bq) * bs; float bh = spotWinHash(floor(bq) + seed);
+            float joint = max(1.0 - smoothstep(0.004, 0.004 + fwU * 1.2, min(bf.x, bs.x - bf.x)), 1.0 - smoothstep(0.004, 0.004 + fwH * 1.2, min(bf.y, bs.y - bf.y)));
+            vec3 laid = diffuseColor.rgb * mix(0.93 + 0.14 * bh, 0.7 + 0.6 * bh, reddish);
+            laid = mix(laid, mix(diffuseColor.rgb * 0.8, vec3(0.36, 0.33, 0.29), reddish), joint * mix(0.35, 0.7, reddish));
+            diffuseColor.rgb = mix(diffuseColor.rgb, laid, wallNear);
+          } else if (wMode < 1.5) {          // profiled metal sheet
+            diffuseColor.rgb *= 1.0 + 0.13 * sin(u * 25.1) * (1.0 - smoothstep(0.03, 0.12, fwU));
+          }
+          { float st = spotWinHash(vec2(floor(u * 1.7), seed)) * 0.6 + sin(u * 0.9 + seed) * 0.4;          // rain stains, damp at the foot
+            diffuseColor.rgb *= 1.0 - 0.10 * st * smoothstep(0.35, 1.0, h / max(eaveH, 1.0)) - 0.14 * (1.0 - smoothstep(0.0, 1.1, h + 0.25 * st)); }
+
+          float winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0; vec3 winRoom = vec3(0.0);
           // Windows: none on walls < 3 m wide, none above the eave (gable triangles stay plain)
           if (wMode < 3.5 && wallW >= 3.0 && eaveH >= 2.2 && h >= 0.65 && h <= eaveH - 0.3) {
             float winMask = 0.0;
@@ -226,18 +244,32 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                     winCY += (fract(wSeed * 7.1) - 0.5) * 0.14;
                   }
 
-                  float dx = abs(colM - spacing * 0.5) - wW * 0.5;
+                  // a front door in some houses' ground floor, in place of a window
+                  float door = step(rowIdx, 0.5) * step(eaveH, 9.5) * (1.0 - isGlass) * (1.0 - isRuin) * step(0.72, fract(wSeed * 5.7)) * step(1.5, nCols);
+                  wW = mix(wW, 0.95, door); winCY = mix(winCY, 1.0, door); winHH = mix(winHH, 1.02, door);
+                  float cx = colM - spacing * 0.5;
+                  float dx = abs(cx) - wW * 0.5;
                   float dy = abs(rowM - winCY) - winHH;
                   float mx = 1.0 - smoothstep(-fwU, fwU, dx);
                   float my = 1.0 - smoothstep(-fwH, fwH, dy);
                   float distFade = (1.0 - smoothstep(0.26, 0.72, fwU / spacing)) * (1.0 - smoothstep(0.26, 0.72, fwH / storeyH));
                   float areaFrac = (wW / spacing) * (winHH * 2.0 / storeyH);
                   winMask = mix(areaFrac * 0.42, mx * my, distFade) * keep;
+                  float nearBy = distFade * (1.0 - smoothstep(0.03, 0.12, max(fwU, fwH)));
 
-                  // Subtle sill trim up close on non-ruin windows
-                  float sill = (1.0 - smoothstep(-fwU, fwU, dx - 0.07))
-                    * (1.0 - smoothstep(-fwH, fwH, abs(rowM - (winCY - winHH - 0.055)) - 0.05)) * distFade;
-                  frameMask = sill * (1.0 - isRuin) * (1.0 - isGlass) * keep;
+                  // frame, glazing bars, the lintel's shade on the top of the glass, sill and lintel
+                  float bar = max(1.0 - smoothstep(0.022, 0.022 + fwU * 1.5, abs(cx)) * step(0.85, wW), 1.0 - smoothstep(0.022, 0.022 + fwH * 1.5, abs(rowM - winCY - winHH * 0.34)));
+                  float frame = max(smoothstep(-0.065 - fwU, -0.065 + fwU, dx), smoothstep(-0.065 - fwH, -0.065 + fwH, dy));
+                  frame = max(frame, bar * (1.0 - isGlass * 0.6));
+                  winFrame = frame * nearBy * (1.0 - isRuin) * (1.0 - door);
+                  winShade = smoothstep(winCY + winHH - 0.3, winCY + winHH - 0.05, rowM) * nearBy;
+                  winDoor = door * nearBy;
+                  winPanel = nearBy * door * (step(abs(abs(cx) - 0.19), 0.13) * step(abs(abs(rowM - 0.95) - 0.42), 0.3));
+                  winRoom = vec3(fract(wSeed * 31.3), fract(wSeed * 17.9), fract(wSeed * 11.1));
+                  winY = (rowM - winCY) / winHH;
+                  float sill = (1.0 - smoothstep(-fwU, fwU, dx - 0.09)) * (1.0 - smoothstep(-fwH, fwH, abs(rowM - (winCY - winHH - 0.06)) - 0.055));
+                  float lintel = (1.0 - smoothstep(-fwU, fwU, dx - 0.13)) * (1.0 - smoothstep(-fwH, fwH, abs(rowM - (winCY + winHH + 0.1)) - 0.09));
+                  frameMask = max(sill * (1.0 - door), lintel * step(0.4, vWallStyle.z / 98.0)) * distFade * (1.0 - isRuin) * (1.0 - isGlass) * keep;
                 }
               }
             }
@@ -245,17 +277,30 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             if (winMask > 0.001) {
               vec3 glassCol = isRuin > 0.5
                 ? vec3(0.014, 0.014, 0.015)
-                : mix(vec3(0.045, 0.068, 0.098), vec3(0.085, 0.115, 0.145), wSeed);
-              diffuseColor.rgb = mix(diffuseColor.rgb, glassCol, winMask * 0.88);
-              spotWinGlass = winMask * (1.0 - isRuin);
+                : mix(vec3(0.03, 0.04, 0.052), vec3(0.075, 0.085, 0.09), wSeed);
+              // curtains or a blind in about half of them
+              if (isRuin < 0.5) glassCol = mix(glassCol, mix(vec3(0.34, 0.31, 0.27), vec3(0.46, 0.45, 0.42), winRoom.y), step(0.5, winRoom.x) * step(winRoom.z * 1.6 - 0.7, winY) * 0.75);
+              glassCol *= 1.0 - 0.55 * winShade;
+              glassCol = mix(glassCol, vec3(0.72, 0.72, 0.7) * mix(1.0, 0.28, step(0.86, winRoom.z)), winFrame);
+              vec3 paint = winRoom.x < 0.3 ? vec3(0.3, 0.028, 0.03) : winRoom.x < 0.55 ? vec3(0.02, 0.05, 0.11) : winRoom.x < 0.75 ? vec3(0.02, 0.085, 0.05) : vec3(0.62, 0.62, 0.6);
+              glassCol = mix(glassCol, paint * (1.0 - 0.3 * winPanel), winDoor);
+              diffuseColor.rgb = mix(diffuseColor.rgb, glassCol, winMask * 0.94);
+              spotWinGlass = winMask * (1.0 - isRuin) * (1.0 - winFrame) * (1.0 - winDoor);
             }
             if (frameMask > 0.001) {
-              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.18 + vec3(0.03), frameMask * 0.45);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.48, 0.43), frameMask * 0.6);
             }
           }
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.22, spotWinGlass * 0.85);`);
+        roughnessFactor = mix(roughnessFactor, 0.22, spotWinGlass * 0.85);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        if (spotWinGlass > 0.01) {          // glass shows the sky, more of it the flatter you look along it
+          vec3 V = normalize(vWPos - cameraPosition), N = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+          vec3 r = reflect(V, N); float f = 0.1 + 0.75 * pow(1.0 - abs(dot(V, N)), 4.0);
+          vec3 sky = r.y > 0.0 ? mix(vec3(0.5, 0.62, 0.72), vec3(0.1, 0.22, 0.45), min(1.0, r.y * 1.6)) : mix(vec3(0.3, 0.32, 0.3), vec3(0.07, 0.075, 0.06), min(1.0, -r.y * 5.0));
+          totalEmissiveRadiance += sky * f * spotWinGlass;
+        }`);
   };
 }
 

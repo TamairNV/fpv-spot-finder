@@ -6,6 +6,7 @@ import { Atlas } from './atlas.js';
 import { WideWorld, COLLAR } from './wideworld.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, GREENS, DEEP, FIR, BARK, PALE, PINE } from '../trees3d.js';
 import { patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
+import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
 import { nearDetail } from '../terraindetail.js';
 import { shimmer } from '../preview3d.js';
 
@@ -60,6 +61,7 @@ export class Country {
     this.shadowSize(this.small ? 2048 : 4096);
     this.baseMesh = p.scene.children.filter((o) => o.userData.plinth);
     this.baseMesh.forEach((o) => { o.visible = false; });
+    this.dress();
     this.hills().catch(() => {});
     this.homePicture().catch(() => {});
     this.look(0, 0);
@@ -99,7 +101,9 @@ export class Country {
     };
     patchWallMaterial(this.m.wall, none, false);
     shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }));
-    this.crowns = SHAPES.map((_, s) => [crownGeometry(s, { cards: 46 }), lightCrownGeometry(s)]);
+    this.crowns = SHAPES.map((_, s) => [boughGeometry(s), lightCrownGeometry(s)]);
+    this.spray = sprayTexture(this.small ? 512 : 1024);
+    this.m.bough = boughMaterial(this.spray);
     this.trunks = [trunkGeometry(), trunkGeometry({ cheap: true })];
     this.bushGeo = [crownGeometry(0, { cards: 16, seed: 5 }), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
     this.blockGeo = new THREE.BoxGeometry(1.8, 1, 1.8).translate(0, 0.5, 0);
@@ -113,13 +117,24 @@ export class Country {
     return m;
   }
 
+  // The spot's own trees in the same leaves
+  dress() {
+    this.wore = [];
+    for (const o of this.p.crownInsts || []) {
+      const shape = SHAPES.findIndex((s) => o.name.endsWith(s));
+      if (shape < 0 || this.small) continue;
+      this.wore.push([o, o.geometry, o.material]);
+      o.geometry = this.crowns[shape][0]; o.material = this.m.bough;
+    }
+  }
+
   // Trees too far off to show a leaf: three crossed pictures of the real crown, lit as if it were round
   flatTrees() {
     const r = this.p.renderer, S = 256, rt = new THREE.WebGLRenderTarget(S * SHAPES.length, S, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, colorSpace: THREE.NoColorSpace });
     const stage = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1.12, 1.12, 1.04, -0.04, -3, 3), mat = new THREE.MeshBasicMaterial({ map: leafTexture(), vertexColors: true, alphaTest: 0.35, side: THREE.DoubleSide, fog: false, toneMapped: false });
     const clear = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
     r.setRenderTarget(rt); r.setClearColor(0x5c7a3c, 0); r.clear();
-    this.crowns.forEach(([geo], s) => { const mesh = new THREE.Mesh(geo, mat); stage.add(mesh); rt.viewport.set(s * S, 0, S, S); rt.scissor.set(s * S, 0, S, S); rt.scissorTest = true; r.setRenderTarget(rt); r.render(stage, cam); stage.remove(mesh); });
+    SHAPES.map((_, s) => crownGeometry(s, { cards: 46 })).forEach((geo, s) => { const mesh = new THREE.Mesh(geo, mat); stage.add(mesh); rt.viewport.set(s * S, 0, S, S); rt.scissor.set(s * S, 0, S, S); rt.scissorTest = true; r.setRenderTarget(rt); r.render(stage, cam); stage.remove(mesh); geo.dispose(); });
     r.setRenderTarget(null); r.setClearColor(clear, alpha);
     mat.dispose();
     this.flatRT = rt;
@@ -162,13 +177,12 @@ export class Country {
     // the spot's ground counts u, v from the middle of its first cell to the middle of its last
     t.matrixAutoUpdate = false;
     t.matrix.set(2 * edge * uv[1], -2 * edge * uv[2], uv[0] - edge * uv[1] + edge * uv[2], 2 * edge * uv[4], -2 * edge * uv[5], uv[3] - edge * uv[4] + edge * uv[5], 0, 0, 1);
-    this.homeUv = uv;
     p.terrainMat.map = t; p.terrainMat.vertexColors = false; p.terrainMat.needsUpdate = true;
     p.sceneMeshes?.setSatMode({ texture: t, sampleRGB: p.sat?.sampleRGB || (() => [0.45, 0.45, 0.42]) }, true);
     if (this.collar) { this.collar.material.map = this.collarTex(); this.collar.material.color.set(0xffffff); this.collar.material.needsUpdate = true; }
   }
 
-  collarTex() { if (!this.homeTex) return null; const t = this.homeTex.clone(); t.matrix.identity(); t.onUpdate = null; return (this.collarMap = t); }
+  collarTex() { return this.homeTex || null; }
 
   // Ten metres round the spot that lead from its ground to the country's. Needs the squares it crosses.
   buildCollar() {
@@ -178,8 +192,8 @@ export class Country {
     for (let a = -E; a < E; a += step) pts.push([E, a, 1, 0]);
     for (let a = E; a > -E; a -= step) pts.push([a, E, 0, 1]);
     for (let a = E; a > -E; a -= step) pts.push([-E, a, -1, 0]);
-    const uv = this.homeUv || this.atlas.picture(0, 0, 2 * (E + COLLAR + 1)).uv, pos = [], tex = [], ix = [], n = pts.length;
-    for (const r of R) for (const [x, z] of pts) { const k = (E + r) / E, X = x * k, Z = z * k; pos.push(X, world.groundAt(X, Z), Z); tex.push(uv[0] + uv[1] * X + uv[2] * Z, uv[3] + uv[4] * X + uv[5] * Z); }
+    const pos = [], tex = [], ix = [], n = pts.length;
+    for (const r of R) for (const [x, z] of pts) { const k = (E + r) / E, X = x * k, Z = z * k; pos.push(X, world.groundAt(X, Z), Z); tex.push((X + E) / (2 * E), (E - Z) / (2 * E)); }
     for (let q = 0; q + 1 < R.length; q++) for (let i = 0; i < n; i++) { const j = (i + 1) % n, a = q * n + i, b = q * n + j; ix.push(a, b, a + n, b, b + n, a + n); }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(tex, 2)); geo.setIndex(ix); geo.computeVertexNormals();
@@ -380,7 +394,7 @@ export class Country {
     const lod = t.d < LEAFY && !this.small ? 0 : t.d < LIGHT ? 1 : 2, near = t.d < SUN_REACH + 40;
     for (const o of t.crowns) {
       o.castShadow = near;
-      if (o.userData.lod !== lod) { o.userData.lod = lod; o.geometry = this.crowns[o.userData.shape][lod]; o.material = lod === 2 ? this.m.flat : this.m.leaf; }
+      if (o.userData.lod !== lod) { o.userData.lod = lod; o.geometry = this.crowns[o.userData.shape][lod]; o.material = [this.m.bough, this.m.leaf, this.m.flat][lod]; }
     }
     if (t.trunks) { t.trunks.visible = lod < 2; t.trunks.castShadow = near; t.trunks.geometry = this.trunks[lod ? 1 : 0]; }
     if (t.bushes) { t.bushes.visible = t.d < BUSH_FAR; t.bushes.castShadow = near && lod === 0; t.bushes.geometry = this.bushGeo[lod ? 1 : 0]; }
@@ -434,9 +448,10 @@ export class Country {
     this.tiles.forEach((t) => this.drop_(t));
     this.tiles.clear();
     this.group.removeFromParent();
+    for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }
     if (!this.atlas) return;
     this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
-    this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.collarMap?.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose();
+    this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose();
     for (const m of Object.values(this.m || {})) m.dispose();
     for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo]) g?.dispose();
     if (p.disposed || !p.scene) return;
