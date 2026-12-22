@@ -11,6 +11,7 @@ from functools import lru_cache
 
 import geopandas as gpd
 import numpy as np
+import pyarrow.parquet as pq
 import shapely
 
 from .config import Region
@@ -36,7 +37,7 @@ def _labels(cache_dir):
     areas, points = [], []
     for name in ("osm_areas", "overture_land", "osm_nodes"):
         path = cache_dir / f"{name}.parquet"
-        if not path.exists():
+        if not path.exists() or "tags" not in pq.read_schema(path).names:
             continue
         d = gpd.read_parquet(path, columns=["tags", "geometry"])
         for g, t in zip(d.geometry.values, d["tags"].values):
