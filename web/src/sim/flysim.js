@@ -388,6 +388,12 @@ export class FlySim {
     this.goBtn.disabled = !this.warm || Boolean(this.teacher);
   }
 
+  // Which control is on which stick, left across, left up, right across, right up
+  stickOrder() {
+    const m = STICK_MODE[this.set.stickMode];
+    return this.map?.swap ? m.map((k) => ({ yaw: 'roll', roll: 'yaw' }[k] || k)) : m;
+  }
+
   stickPicture() {
     const NS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(NS, 'svg');
@@ -401,7 +407,7 @@ export class FlySim {
     return {
       svg,
       show: (s) => {
-        const mode = STICK_MODE[this.set.stickMode], at = (k) => (k === 'throttle' && !this.map?.sprung ? s[k] * 2 - 1 : s[k]);
+        const mode = this.stickOrder(), at = (k) => (k === 'throttle' && !this.map?.sprung ? s[k] * 2 - 1 : s[k]);
         [0, 1].forEach((i) => {
           const c = i ? 165 : 55, x = c + at(mode[i * 2]) * 34, y = 50 - at(mode[i * 2 + 1]) * 34;
           dots[i].setAttribute('cx', x); dots[i].setAttribute('cy', y);
@@ -491,6 +497,7 @@ export class FlySim {
       el('h3', { class: 'sim-ok' }, `${name} ready`),
       pic.svg,
       this.map.sprung ? el('p', {}, 'Left stick climbs and turns, right stick leans. It holds height when you let go.') : this.modeRow(),
+      this.swapRow(),
       el('h3', {}, 'Switches ', el('small', {}, 'optional')),
       ...rows.map((r) => r.row),
       this.map.sprung ? null : el('button', { class: 'sim-link', onclick: () => { this.teacher = new Teacher(); this.drawCard(); } }, 'Sticks wrong? Set them up again'),
@@ -500,6 +507,17 @@ export class FlySim {
   modeRow() {
     return el('label', { class: 'sim-row' }, el('span', {}, 'Stick mode'),
       this.select([1, 2, 3, 4].map((m) => [m, m === 2 ? 'Mode 2 (throttle left)' : m === 1 ? 'Mode 1 (throttle right)' : `Mode ${m}`]), this.set.stickMode, (v) => { this.set.stickMode = Number(v); this.save(); }));
+  }
+
+  swapRow() {
+    const i = el('input', { type: 'checkbox', checked: Boolean(this.map.swap), onchange: () => { this.map.swap = i.checked; this.keep(); } });
+    return el('label', { class: 'sim-check' }, i, el('span', {}, 'Swap yaw and roll'));
+  }
+
+  // On two tabs: people look for it with the flying, and with the antennas
+  powerRow() {
+    return el('label', { class: 'sim-row' }, el('span', {}, 'VTX power'),
+      this.select(POWERS_MW.map((m) => [m, `${m} mW${m === 25 ? ' (UK limit without a licence)' : ''}`]), this.set.powerMw, (v) => { this.set.powerMw = Number(v); this.save(); }));
   }
 
   select(options, value, on) {
@@ -538,6 +556,7 @@ export class FlySim {
       s.fly === 'line' && this.course ? this.toggle('Race the ghost of your best run', 'ghost', () => this.makeGhost()) : null,
       row('Wind', this.select([['now', 'Today\u2019s, here'], ['none', 'None'], ['breeze', 'Breezy'], ['windy', 'Windy']], s.wind, (v) => { s.wind = v; this.save(); this.setWind(); this.drawCard(); })),
       el('p', { class: 'sim-note' }, s.wind === 'none' ? 'Still air.' : s.wind === 'now' ? (w ? [say(w), '. Calmer behind buildings and trees. ', weatherCredit(w.source)] : 'No forecast right now, so still air.') : [say(WINDS[s.wind]), '.']),
+      s.analog ? this.powerRow() : null,
       row('Light', this.select([['summer', 'Summer afternoon'], ['now', 'As in the 3D view']], s.light, (v) => { s.light = v; this.save(); this.applyLight(); })),
       this.toggle('After a crash, carry on from where it landed', 'flip'),
       this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
@@ -604,7 +623,7 @@ export class FlySim {
       this.choice('Picture', [[true, 'Analog'], [false, 'Clean']], s.analog, (v) => { s.analog = v; this.save(); this.drawCard(); }),
       ...(s.analog ? [
         el('p', {}, 'The static is worked out from where the pilot stands: distance, buildings, trees and antennas. Move the pilot in Signal, then come back.'),
-        row('Transmitter', this.select(POWERS_MW.map((m) => [m, `${m} mW${m === 25 ? ' (UK limit without a licence)' : ''}`]), s.powerMw, (v) => { s.powerMw = Number(v); this.save(); })),
+        this.powerRow(),
         row('Goggle antennas', this.select(Object.entries(ANTENNAS).map(([k, a]) => [k, a.label]), s.antenna, (v) => { s.antenna = v; this.save(); })),
       ] : []),
       this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; }),

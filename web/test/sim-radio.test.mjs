@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { guessMap, readSticks, Teacher, SwitchFinder, switchOn, widen, radioName, radioKey, pickPad, validMap, PAD_MAP } from '../src/sim/radio.js';
+import { cleanSettings } from '../src/sim/settings.js';
 
 const BEE = 'JUMPER Bumblebe Joystick (Vendor: 1209 Product: 4f54)';
 const pad = (axes, buttons = [], id = BEE, mapping = '') => ({ id, axes, buttons: buttons.map((p) => ({ pressed: Boolean(p) })), mapping, connected: true });
@@ -102,4 +103,14 @@ test('gamepads: left stick up climbs, right stick up is nose down', () => {
 
 test('rubbish from storage is refused', () => {
   for (const m of [null, {}, { sticks: {} }, { sticks: { throttle: { a: 0, lo: -1, hi: 1 }, yaw: { a: 0, lo: -1, mid: 0, hi: 1 }, pitch: { a: 1, lo: -1, mid: 0, hi: 1 }, roll: { a: 2, lo: -1, mid: 0, hi: 1 } } }]) assert.equal(validMap(m), false);
+});
+
+test('yaw and roll can trade sticks, and that survives a save', () => {
+  const pad = { id: 'x', axes: [0.5, 0, -1, -0.25], buttons: [], mapping: '' };
+  const map = guessMap({ ...pad, axes: [0, 0, -1, 0] }), a = readSticks(map, pad);
+  map.swap = true;
+  const b = readSticks(map, pad);
+  assert.ok(a.roll > 0.4 && a.yaw < -0.2);
+  assert.deepEqual([b.yaw, b.roll, b.pitch, b.throttle], [a.roll, a.yaw, a.pitch, a.throttle]);
+  assert.equal(cleanSettings({ radios: { r: { name: 'r', map } } }).radios.r.map.swap, true);
 });

@@ -185,7 +185,10 @@ export class Quad {
       n[i] += dn;
       const vax = vb[1] + w[2] * mx - w[0] * mz;              // air through this prop
       const grip = clamp(1 - vax / (s.pitchV * Math.max(n[i], 0.12)), -0.25, 1.22);
-      const f = this.turtle ? -0.55 * fMax * n[i] * n[i] : fMax * n[i] * n[i] * grip * ge * (1 - 0.16 * sink) * (1 - 0.35 * this.leaves);
+      let f = this.turtle ? -0.55 * fMax * n[i] * n[i] : fMax * n[i] * n[i] * grip * ge * (1 - 0.16 * sink) * (1 - 0.35 * this.leaves);
+      // air coming through faster than the blades screw into it: they brake, so a throttle cut on the way up bites
+      const over = s.brake ? vax - s.pitchV * n[i] : 0;
+      if (over > 0) f -= 0.5 * RHO * (this.discA / 4) * s.brake * over * over;
       F += f;
       tx += -mz * f;
       tz += mx * f;

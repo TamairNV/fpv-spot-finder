@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { VideoLink, meanLink, quadAntennaDb, LINES } from '../src/sim/link.js';
+import { VideoLink, meanLink, wayLoss, smallThings, quadAntennaDb, LINES } from '../src/sim/link.js';
 
 const open = { res: 2, idx: () => 0, g: [0], h: [0], cls: [0] };
 const pilot = { x: 0, y: 1.7, z: 0, heading: 0 };
@@ -56,4 +56,37 @@ test('fading follows the distance to the pilot, not where the map starts', () =>
 test('banking the antenna at the pilot loses signal', () => {
   assert.ok(Math.abs(quadAntennaDb([0, 1, 0], [1, 0, 0])) < 1e-9);
   assert.ok(quadAntennaDb([1, 0, 0], [1, 0, 0]) < -10);
+});
+
+// 1 m cells, 100 m across; put(x0, x1, z0, z1, class, height, crown base)
+function field(...things) {
+  const n = 100, N = n * n, g = { n, w: n, res: 1, half: 50, g: new Float32Array(N), h: new Float32Array(N), cls: new Uint8Array(N), cb: new Float32Array(N),
+    idx: (x, z) => { const j = Math.floor(x + 50), i = Math.floor(z + 50); return i < 0 || j < 0 || i >= n || j >= n ? -1 : i * n + j; } };
+  for (const [x0, x1, z0, z1, c, h, cb = 0] of things) for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) { const k = g.idx(x + 0.5, z + 0.5); g.cls[k] = c; g.h[k] = h; g.cb[k] = cb; }
+  return g;
+}
+const from = { x: -45, y: 1.7, z: 0.5 }, behind = (x) => ({ x, y: 1.7, z: 0.5 });
+
+test('a post is not a wall: the signal gets round it, and undergrowth in a wood counts as leaves', () => {
+  const wall = wayLoss(field([0, 1, -40, 40, 7, 3]), from, behind(4)).solid;
+  const post = wayLoss(field([0, 1, 0, 1, 7, 3]), from, behind(4)).solid;
+  assert.ok(wall > 25 && post < wall - 8, `wall ${wall} post ${post}`);
+  const wood = field([-20, 20, -20, 20, 4, 12, 3], [0, 2, 0, 2, 7, 3]);
+  assert.equal(smallThings(wood)[wood.idx(0.5, 0.5)], -1);
+  assert.ok(wayLoss(wood, from, behind(4)).solid < 8);
+  const shed = field([0, 1, 0, 1, 7, 3], [1, 9, -4, 4, 5, 4]);
+  assert.equal(smallThings(shed)[shed.idx(0.5, 0.5)], 0, 'part of the building it leans on');
+});
+
+test('deeper into a wood loses more, a little at a time; a building cuts it at once', () => {
+  const wood = field([0, 50, -20, 20, 4, 12]);
+  let last = 0;
+  for (let x = 1; x < 45; x += 0.25) {
+    const { trees, solid } = wayLoss(wood, from, behind(x));
+    assert.ok(trees >= last - 0.2 && trees - last < 0.6, `at ${x} m: ${last} -> ${trees}`); assert.ok(solid < 7);
+    last = trees;
+  }
+  assert.ok(last > 10 && last < 25, `45 m of wood ${last}`);
+  const after = (m) => { const l = new VideoLink(4), q = quad(0, 5, 0), a = { margin: 20, blocked: 0, trees: 0, dir: [1, 0, 0], dist: 50 }; l.field(a, q); for (let i = 0; i < 12; i++) l.field({ ...a, margin: 0, ...m }, q); return l.margin; };
+  assert.ok(after({ blocked: 20 }) < 2, 'wall'); assert.ok(after({ trees: 20 }) > 12, 'trees');
 });

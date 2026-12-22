@@ -133,6 +133,12 @@ test('5": punch-out, dead drop and battery feel right', () => {
   assert.ok(t > 240 && t < 720, `hover time ${t} s`);
 });
 
+test('5": idling props brake a climb after a throttle cut', () => {
+  const w = flat(), climb = (brake) => { const q = new Quad({ ...QUADS.freestyle5, brake }); q.reset(0, 50, 0); q.armed = true; q.v = [0, 18, 0]; let t = 0; while (q.v[1] > 0 && t++ < 5000) q.step(w); return t; };
+  const on = climb(QUADS.freestyle5.brake), off = climb(0);
+  assert.ok(on < off * 0.97 && on > off * 0.8, `${on} ms, ${off} without`);
+});
+
 test('angle mode levels itself; climb assist holds height', () => {
   const w = flat(), q = fly('freestyle5');
   q.mode = 'angle'; q.cmd.climb = 0; q.cmd.roll = 0.6;

@@ -1,6 +1,7 @@
 // The quads you can fly. Metres, kg, newtons. Body axes: +x right, +y up, -z forward.
 // Thrust is static thrust of all four motors at a full battery; `pitchV` is the airspeed along the prop
-// axis where thrust reaches zero at full rpm, which is what limits top speed.
+// axis where thrust reaches zero at full rpm, which is what limits top speed. `brake` is the drag of idling props,
+// as a share of their disc (the 5" was tuned with its pilot: harder pull, less hang; the rest leave it out).
 
 const actual = (rc, srate, expo, yaw = [rc, srate, expo]) => ({
   type: 'actual',
@@ -10,9 +11,9 @@ const actual = (rc, srate, expo, yaw = [rc, srate, expo]) => ({
 
 export const QUADS = {
   freestyle5: {
-    label: '5" freestyle', blurb: 'Six cells, eight to one. Fast, punchy, floats when you cut it.',
-    mass: 0.72, inertia: [0.0026, 0.0046, 0.0022], thrust: 57, pitchV: 58, tauUp: 0.02, tauDown: 0.028,
-    cq: 0.014, k: [26, 13, 26], cda: [0.02, 0.017, 0.009], rotorDrag: 0.2,
+    label: '5" freestyle', blurb: 'Six cells, nine to one. Fast and punchy, and it drops when you cut it.',
+    mass: 0.72, inertia: [0.0026, 0.0046, 0.0022], thrust: 64, pitchV: 58, tauUp: 0.017, tauDown: 0.021,
+    cq: 0.014, k: [26, 13, 26], cda: [0.02, 0.017, 0.009], rotorDrag: 0.2, brake: 0.4,
     arm: [0.082, 0.078], propR: 0.0648, blades: 3, maxRpm: 27500, body: { r: 0.042, y: 0.0 }, motorY: 0.026,
     cells: 6, mah: 1300, rInt: 0.016, eff: 0.3, crash: 7.5, restitution: 0.32,
     cam: { pos: [0, 0.03, -0.068], tilt: 28, hfov: 112 }, rates: actual(7, 67, 0),

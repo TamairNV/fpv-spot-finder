@@ -69,6 +69,7 @@ export function readSticks(map, pad, dead = 0.008) {
     const d = map.sprung ? 0.08 : dead;
     out[s] = Math.abs(x) < d ? 0 : clamp((x - Math.sign(x) * d) / (1 - d), -1, 1);
   }
+  if (map.swap) [out.yaw, out.roll] = [out.roll, out.yaw];      // yaw and roll on each other's stick
   return out;
 }
 
