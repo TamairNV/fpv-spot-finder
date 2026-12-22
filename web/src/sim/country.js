@@ -496,10 +496,11 @@ export class Country {
     t.power?.dispose?.();
   }
 
-  /** Colour of the open ground at (x, z) outside the spot, or null: not there, or water */
+  /** Colour of the open ground at (x, z) outside the spot, null on water, undefined while it's on its way */
   colour(x, z) {
     const t = this.tiles.get(this.atlas.keyAt(x, z));
-    if (!t?.land || this.world.water(x, z) === this.world.water(x, z)) return null;
+    if (!t?.land) return t && t.state !== 'bad' && !t.shown ? undefined : null;
+    if (!Number.isNaN(this.world.water(x, z))) return null;
     const c = (v) => Math.max(0, Math.min(159, Math.floor((v + 160) / 2))), k = (c(z - t.z) * 160 + c(x - t.x)) * 3;
     return [t.land[k] / 255, t.land[k + 1] / 255, t.land[k + 2] / 255];
   }

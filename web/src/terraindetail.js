@@ -28,6 +28,7 @@ export function nearDetail(mat, uDetail, cut = null) {
       .replace('#include <color_fragment>', `#include <color_fragment>
         ${cut ? 'if (max(abs(vGPos.x), abs(vGPos.z)) < uHole) discard;' : ''}
         ${cut?.uMask ? 'if (texture2D(uMask, (uMaskAt.xy + vec2(vGPos.x, -vGPos.z) / uMaskAt.z) / 64.0).r > 0.5) discard;' : ''}
+        vec2 gdx = dFdx(vGPos.xz), gdy = dFdy(vGPos.xz);
         if (uDetail > 0.0) {
           float gd = length(vGPos - cameraPosition);
           vec2 gp = vGPos.xz;
@@ -36,17 +37,22 @@ export function nearDetail(mat, uDetail, cut = null) {
           float grassy = smoothstep(-0.02, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92);
           float bare = smoothstep(0.16, 0.42, (hi - lo) / (hi + 0.01)) * (1.0 - grassy);
           vec3 kind = vec3(grassy, (1.0 - grassy) * (1.0 - bare), bare);
-          float a1 = dot(texture2D(uGrain, gp * 0.42).rgb, kind), a2 = dot(texture2D(uGrain, mat2(0.8, -0.6, 0.6, 0.8) * gp * 0.127).rgb, kind);
-          float a3 = dot(texture2D(uGrain, mat2(0.28, 0.96, -0.96, 0.28) * gp * 0.031).rgb, kind);       // no repeats to be seen from higher up
+          float a1 = 0.5, a2 = 0.5, a3 = 0.5;
+          mat2 t2 = mat2(0.8, -0.6, 0.6, 0.8) * 0.127, t3 = mat2(0.28, 0.96, -0.96, 0.28) * 0.031;
+          if (gd < 60.0) a1 = dot(textureGrad(uGrain, gp * 0.42, gdx * 0.42, gdy * 0.42).rgb, kind);
+          if (gd < 150.0) a2 = dot(textureGrad(uGrain, t2 * gp, t2 * gdx, t2 * gdy).rgb, kind);
+          if (gd < 320.0) a3 = dot(textureGrad(uGrain, t3 * gp, t3 * gdx, t3 * gdy).rgb, kind);       // no repeats to be seen from higher up
           float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * 0.8 * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * 0.45 * (1.0 - smoothstep(150.0, 320.0, gd));
           diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
           gBump = (a1 + 0.6 * a2) * dot(kind, vec3(0.05, 0.008, 0.035)) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd));
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        if (gBump > 0.0) {          // light and shade on it
+        {          // light and shade on it
           vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
-          float det = dot(sx, r1);
-          normal = normalize(abs(det) * normal - sign(det) * (dFdx(gBump) * r1 + dFdy(gBump) * r2));
+          float det = dot(sx, r1), bx = dFdx(gBump), by = dFdy(gBump);
+          vec3 bent = abs(det) * normal - sign(det) * (bx * r1 + by * r2);
+          float bl = dot(bent, bent);
+          if (gBump > 0.0 && bl > 1e-20) normal = bent * inversesqrt(bl);
         }`);
   };
 }

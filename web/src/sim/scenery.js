@@ -73,6 +73,7 @@ export class Grass {
     const { p } = this, k = p.idx(x, z), far = this.sim?.country;
     if (far && Math.max(Math.abs(x), Math.abs(z)) > far.edge) {
       const v = far.colour(x, z);
+      if (v === undefined) return undefined;
       return v && v[1] >= v[0] * 0.97 && v[1] >= v[2] * 1.04 ? this.c.setRGB(v[0] * 1.1, v[1] * 1.18, v[2] * 0.95, THREE.SRGBColorSpace) : null;
     }
     if (k < 0 || (p.waterLevel && p.waterLevel[k] === p.waterLevel[k])) return null;
@@ -93,13 +94,16 @@ export class Grass {
     mesh.visible = eye.y - ground(eye.x, eye.z) < REACH;
     if (!mesh.visible) return;
     const ci = Math.floor(eye.x / GAP), cj = Math.floor(eye.z / GAP);
-    let changed = false;
+    if (ci === this.ci && cj === this.cj && !this.waiting) return;
+    this.ci = ci; this.cj = cj;
+    let changed = false, waiting = 0;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const gx = ci - ((((ci - i) % N) + N) % N) + (N >> 1), gz = cj - ((((cj - j) % N) + N) % N) + (N >> 1), k = j * N + i;
       if (cell[k * 2] === gx && cell[k * 2 + 1] === gz) continue;
       cell[k * 2] = gx; cell[k * 2 + 1] = gz;
       const h1 = (Math.imul(gx, 73856093) ^ Math.imul(gz, 19349663)) >>> 0, a = (h1 % 997) / 997, b = ((h1 >>> 10) % 991) / 991, c = ((h1 >>> 20) % 983) / 983;
       const x = (gx + a) * GAP, z = (gz + b) * GAP, col = Math.hypot(x - this.clear[0], z - this.clear[1]) < 0.55 ? null : this.tint(x, z);
+      if (col === undefined) { waiting++; cell[k * 2] = 1 << 30; }       // ask again when the ground is there
       if (col) {
         const s = 0.8 + c * 0.9, hgt = 0.09 + c * c * 0.17;
         m.makeRotationY(a * 6.283).scale(V.set(s, hgt, s)).setPosition(x, ground(x, z) - 0.01, z);
@@ -108,6 +112,7 @@ export class Grass {
       mesh.setMatrixAt(k, m);
       changed = true;
     }
+    this.waiting = waiting > 0;
     if (changed) { mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; }
   }
 
