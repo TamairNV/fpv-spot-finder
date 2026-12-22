@@ -3,7 +3,7 @@
 // make the strength ripple over a few centimetres of flight, so a moving quad flickers in bands, as real analog does.
 // Above about 10 dB carrier-to-noise FM video is clean but for grain; below it, clicks, slipping sync and lost colour.
 // Pure: analog.js draws what this decides.
-import { linkMargin, fresnelV, knifeEdgeDb, foliageDb, ANTENNAS } from './../signal.js';
+import { linkMargin, fresnelV, knifeEdgeDb, foliageDb, walkPath, ANTENNAS } from './../signal.js';
 import { HARD } from './../previewcls.js';
 
 export const LINES = 480;             // visible lines
@@ -71,12 +71,9 @@ export function smallThings(grid) {
 export function wayLoss(grid, from, at) {
   if (!grid?.g) return { solid: 0, trees: 0 };
   const { g, h, cls, cb } = grid, things = smallThings(grid);
-  const dx = at.x - from.x, dy = at.y - from.y, dz = at.z - from.z, flat = Math.hypot(dx, dz), dist = Math.hypot(flat, dy);
-  const n = Math.min(1200, Math.ceil(flat / (grid.res / 2))), step = dist / Math.max(1, n);
+  const dy = at.y - from.y, dist = Math.hypot(at.x - from.x, dy, at.z - from.z);
   let worst = -Infinity, leaves = 0;
-  for (let i = 1; i < n; i++) {
-    const u = i / n, k = grid.idx(from.x + dx * u, from.z + dz * u);
-    if (k < 0) continue;
+  walkPath(grid, from, at.x, at.z, (k, u, span = grid.res / Math.max(dist, grid.res)) => {
     const y = from.y + dy * u, ground = g[k], hk = h[k] >= 0.75 ? h[k] : 0, top = ground + hk;
     const leafy = hk > 0 && (cls[k] === TREE || things[k] < 0);
     let v = fresnelV((leafy ? ground : top) - y, u * dist, (1 - u) * dist);
@@ -85,9 +82,9 @@ export function wayLoss(grid, from, at) {
     if (v > worst) worst = v;
     if (leafy && top > y) {
       const base = cls[k] === TREE && cb ? ground + cb[k] : -Infinity;
-      leaves += step * clamp(Math.min(top - y, y - base) / 1.2, 0, 1);
+      leaves += span * dist * clamp(Math.min(top - y, y - base) / 1.2, 0, 1);
     }
-  }
+  }, true);
   return { solid: knifeEdgeDb(worst), trees: foliageDb(leaves * CROWN_FILL) };
 }
 
@@ -118,6 +115,9 @@ export class VideoLink {
     this.quality = 1;
     this.t = 0;
   }
+
+  // A new flight, or goggles back on: nothing left over from where the quad was
+  forget() { this.margin = null; this.blocked = this.trees = 0; }
 
   rand() {
     let x = this.s;

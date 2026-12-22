@@ -76,14 +76,15 @@ const TREE_CLS = 4;
 
 // Visit the portion of the ray in each grid cell, in order. Legacy 2 m tiles keep their
 // original sampling for short rays, where the old cap did not increase the sample spacing.
-function walkPath(grid, from, tx, tz, visit) {
+// exact: true walks the cells whatever the tile.
+export function walkPath(grid, from, tx, tz, visit, exact = false) {
   const { res } = grid;
   if (!(res > 0)) return;
   const n = grid.w ?? grid.n;
   const half = (n * res) / 2;
   const dx = tx - from.x, dz = tz - from.z;
   if ((!dx && !dz) || !Number.isFinite(dx) || !Number.isFinite(dz)) return;
-  const steps = !n || (res === 2 && !grid.cb) ? Math.ceil(Math.hypot(dx, dz) / res) : Infinity;
+  const steps = !n || (!exact && res === 2 && !grid.cb) ? Math.ceil(Math.hypot(dx, dz) / res) : Infinity;
   if (!n || steps <= 60) {
     for (let i = 1; i < steps; i++) {
       const u = i / steps;

@@ -78,6 +78,13 @@ test('a post is not a wall: the signal gets round it, and undergrowth in a wood 
   assert.equal(smallThings(shed)[shed.idx(0.5, 0.5)], 0, 'part of the building it leans on');
 });
 
+test('a building corner counts however thin the slice the ray cuts off it', () => {
+  const g = field([0, 6, 1, 7, 5, 8]);
+  let cut = 0;
+  for (let i = 0; i < 60; i++) if (wayLoss(g, { x: -40, y: 1.7, z: 0.5 }, { x: 5.9 + i / 20, y: 1.7, z: 1.02 + i * 0.0006 }).solid > 15) cut++;
+  assert.equal(cut, 60);
+});
+
 test('deeper into a wood loses more, a little at a time; a building cuts it at once', () => {
   const wood = field([0, 50, -20, 20, 4, 12]);
   let last = 0;
@@ -87,6 +94,9 @@ test('deeper into a wood loses more, a little at a time; a building cuts it at o
     last = trees;
   }
   assert.ok(last > 10 && last < 25, `45 m of wood ${last}`);
-  const after = (m) => { const l = new VideoLink(4), q = quad(0, 5, 0), a = { margin: 20, blocked: 0, trees: 0, dir: [1, 0, 0], dist: 50 }; l.field(a, q); for (let i = 0; i < 12; i++) l.field({ ...a, margin: 0, ...m }, q); return l.margin; };
-  assert.ok(after({ blocked: 20 }) < 2, 'wall'); assert.ok(after({ trees: 20 }) > 12, 'trees');
+  const after = (m, n = 6) => { const l = new VideoLink(4), q = quad(0, 5, 0), a = { margin: 20, blocked: 0, trees: 0, dir: [1, 0, 0], dist: 50 }; l.field(a, q); for (let i = 0; i < n; i++) l.field({ ...a, margin: 0, ...m }, q); return l.margin; };
+  assert.ok(after({ blocked: 20 }) < 2.5, 'wall, a tenth of a second'); assert.ok(after({ trees: 20 }) > 16, 'trees'); assert.ok(after({ trees: 20 }, 180) < 1);
+  const m = meanLink(kit, from, quad(30, 1.7, 0.5), wood), o = meanLink(kit, from, quad(30, 1.7, 0.5), field());
+  assert.ok(m.trees > 8 && Math.abs(o.margin - m.margin - m.trees - m.blocked + o.blocked) < 1e-6);
+  const l = new VideoLink(4); l.field(m, quad(30, 1.7, 0.5)); l.forget(); l.field(o, quad(30, 1.7, 0.5)); assert.equal(l.margin, o.margin);
 });

@@ -390,7 +390,7 @@ export class FlySim {
 
   // Which control is on which stick, left across, left up, right across, right up
   stickOrder() {
-    const m = STICK_MODE[this.set.stickMode];
+    const m = STICK_MODE[this.map?.sprung ? 2 : this.set.stickMode];      // gamepads are always laid out as mode 2
     return this.map?.swap ? m.map((k) => ({ yaw: 'roll', roll: 'yaw' }[k] || k)) : m;
   }
 
@@ -496,7 +496,7 @@ export class FlySim {
     return [
       el('h3', { class: 'sim-ok' }, `${name} ready`),
       pic.svg,
-      this.map.sprung ? el('p', {}, 'Left stick climbs and turns, right stick leans. It holds height when you let go.') : this.modeRow(),
+      this.map.sprung ? el('p', {}, `Left stick climbs and ${this.map.swap ? 'leans sideways, right stick turns and leans forward' : 'turns, right stick leans'}. It holds height when you let go.`) : this.modeRow(),
       this.swapRow(),
       el('h3', {}, 'Switches ', el('small', {}, 'optional')),
       ...rows.map((r) => r.row),
@@ -510,7 +510,7 @@ export class FlySim {
   }
 
   swapRow() {
-    const i = el('input', { type: 'checkbox', checked: Boolean(this.map.swap), onchange: () => { this.map.swap = i.checked; this.keep(); } });
+    const i = el('input', { type: 'checkbox', checked: Boolean(this.map.swap), onchange: () => { this.map.swap = i.checked; this.keep(); this.drawCard(); } });
     return el('label', { class: 'sim-check' }, i, el('span', {}, 'Swap yaw and roll'));
   }
 
@@ -668,7 +668,7 @@ export class FlySim {
     if (!pad) return;
     if (this.teacher) {
       this.teacher.feed(pad, dt);
-      if (this.teacher.done) this.learn({ ...this.teacher.map, switches: this.map?.switches || {} }, radioName(pad.id));
+      if (this.teacher.done) this.learn({ ...this.teacher.map, switches: this.map?.switches || {}, ...(this.map?.swap ? { swap: true } : {}) }, radioName(pad.id));
       return;
     }
     if (this.finder) {
@@ -760,6 +760,7 @@ export class FlySim {
 
   respawn() {
     const g = this.world.groundAt(this.padX, this.padZ);
+    this.link.forget();
     this.quad.wind.fill(0);                                           // settle in still air
     this.quad.reset(this.padX, g + 0.1, this.padZ, this.padHeading);
     for (let i = 0; i < 700; i++) this.quad.step(this.world);        // settle on its feet
@@ -789,6 +790,7 @@ export class FlySim {
 
   setView(v) {
     this.view = v;
+    this.link.forget();
     this.viewBtn.innerHTML = `${svgMarkup('camera')}<span>${VIEW_LABEL[v]}</span>`;
     this.chase = null;
     this.linearSky(v === 'goggles');
