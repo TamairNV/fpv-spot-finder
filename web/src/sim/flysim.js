@@ -421,11 +421,12 @@ export class FlySim {
 
   buildUI() {
     this.card = el('div', { class: 'sim-card' });
+    this.credit = el('div', { class: 'sim-credit', text: 'Imagery © Esri, Maxar, Earthstar Geographics' });
     this.hud = el('div', { class: 'sim-hud', hidden: true },
       el('button', { class: 'p3d-pill', html: `${svgMarkup('pause')}<span>Menu</span>`, title: 'Pause (Esc)', onclick: () => this.pause() }),
       this.viewBtn = el('button', { class: 'p3d-pill', title: 'Change view (V)', onclick: () => this.nextView() }),
       el('button', { class: 'p3d-pill', html: `${svgMarkup('rotl')}<span>Reset</span>`, title: 'Back to take-off (R)', onclick: () => this.respawn() }));
-    this.root = el('div', { class: 'sim' }, this.card, this.hud, this.msg);
+    this.root = el('div', { class: 'sim' }, this.card, this.hud, this.credit, this.msg);
     this.p.wrap.append(this.root);
     this.drawCard();
   }

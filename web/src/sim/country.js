@@ -318,7 +318,7 @@ export class Country {
   }
 
   wantPic(t) {
-    const [, z, px] = PICS.find(([d]) => t.d < d), has = Math.max(0, ...Object.keys(t.pics));
+    const [, z, px] = PICS.find(([d]) => t.d < d), has = Math.max(t.due || 0, ...Object.keys(t.pics));         // due: come in, not on the card yet
     if (this.small && z === 19) return has >= 18 ? null : { z: 18, px: 1024 };
     if (z > 17 && !has) return { z: 17, px: 512 };       // something to look at first
     return z > has && !t.failed?.[z] ? { z, px } : null;
@@ -330,7 +330,8 @@ export class Country {
       const { im } = await this.ask({ job: 'picture', box: (t.uv ||= this.atlas.picture(t.x, t.z, this.atlas.size)).box, z, px, py: px, small: !t.pixels });
       if (this.tiles.get(t.key) !== t || this.dead) { im.close(); return; }
       const tex = this.texture(im);
-      this.queue.push(() => { if (this.tiles.get(t.key) !== t) { tex.dispose(); return; } this.p.renderer.initTexture(tex); t.pics[z] = tex; this.wear(t); });
+      t.due = z;
+      this.queue.push(() => { t.due = 0; if (this.tiles.get(t.key) !== t) { tex.dispose(); return; } this.p.renderer.initTexture(tex); t.pics[z]?.dispose(); t.pics[z] = tex; this.wear(t); });
     } catch { (t.failed ||= {})[z] = true; if (z === 17) t.plain = true; }
     t.fetching = false;
   }
