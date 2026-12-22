@@ -37,7 +37,8 @@ def _ramp(name: str, t: np.ndarray) -> np.ndarray:
 
 
 def level_strips(x: np.ndarray, y: np.ndarray, v: np.ndarray, strip: np.ndarray, cell: float = 8.0) -> np.ndarray:
-    """Bring every flight strip to the scale of the biggest one, by the ground both have seen."""
+    """Bring every flight strip to the scale of the biggest one, by the ground both have seen. Two surveys that only
+    meet along a line share no ground: those are matched by what lies within ~15 m either side of it."""
     ids, n = np.unique(strip, return_counts=True)
     if len(ids) < 2:
         return v
@@ -49,14 +50,32 @@ def level_strips(x: np.ndarray, y: np.ndarray, v: np.ndarray, strip: np.ndarray,
         c = np.bincount(key[m], minlength=w)
         return np.where(c >= 5, np.bincount(key[m], v[m], minlength=w) / np.maximum(c, 1), np.nan)
 
-    order = ids[np.argsort(-n)]
-    done = strip == order[0]
-    for s in order[1:]:
+    def beside(a, b):
+        """Ratios of a's cells to the b cells one or two steps away."""
+        a, b = (q.reshape(cy.max() + 1, -1) for q in (a, b))
+        out = []
+        for d in (1, 2):
+            for p, q in ((a[d:], b[:-d]), (a[:-d], b[d:]), (a[:, d:], b[:, :-d]), (a[:, :-d], b[:, d:])):
+                out.append((p / np.maximum(q, 1e-3)).ravel())
+        return np.concatenate(out)
+
+    todo = list(ids[np.argsort(-n)])
+    done = strip == todo.pop(0)
+    while todo:
+        ref, best = means(done), None
+        for s in todo:                       # the strip that shares most ground with what's settled goes next
+            r = ref / np.maximum(means(strip == s), 1e-3)
+            k = np.isfinite(r).sum()
+            if best is None or k > best[0]:
+                best = (k, s, r)
+        k, s, r = best
         m = strip == s
-        r = means(done) / np.maximum(means(m), 1e-3)
+        if k < 10:
+            r = beside(ref, means(m))
         if np.isfinite(r).sum() >= 10:
             v[m] *= np.nanmedian(r)
         done |= m
+        todo.remove(s)
     return v
 
 
@@ -155,21 +174,24 @@ def save(rgb: np.ndarray, dest: Path) -> int:
     return dest.stat().st_size
 
 
-def read_square(laz: Path, bounds: tuple[float, float, float, float]):
-    """Ground points of a square: x, y, intensity, flight strip. Synthetic, withheld and overlap points stay out."""
+def read_squares(laz: Path, squares: dict[str, tuple[float, float, float, float]]) -> dict[str, tuple]:
+    """Ground points of several squares of one tile, read once: {name: (x, y, intensity, flight strip)}.
+    Synthetic, withheld and overlap points stay out."""
     import laspy
 
-    x0, y0, x1, y1 = bounds
-    parts = []
+    parts: dict[str, list] = {k: [] for k in squares}
     with laspy.open(laz) as f:
         for c in f.chunk_iterator(4_000_000):
-            x, y = np.asarray(c.x), np.asarray(c.y)
-            m = (x >= x0) & (x < x1) & (y >= y0) & (y < y1) & (np.asarray(c.classification) == 2)
+            m = np.asarray(c.classification) == 2
             for flag in ("withheld", "synthetic", "overlap"):
                 if flag in c.point_format.dimension_names:
                     m &= np.asarray(c[flag]) == 0
-            if m.any():
-                parts.append((x[m], y[m], np.asarray(c.intensity)[m], np.asarray(c.point_source_id)[m]))
-    if not parts:
-        return tuple(np.empty(0) for _ in range(4))
-    return tuple(np.concatenate(p) for p in zip(*parts))
+            if not m.any():
+                continue
+            x, y = np.asarray(c.x)[m], np.asarray(c.y)[m]
+            v, s = np.asarray(c.intensity)[m], np.asarray(c.point_source_id)[m]
+            for k, (x0, y0, x1, y1) in squares.items():
+                q = np.flatnonzero((x >= x0) & (x < x1) & (y >= y0) & (y < y1))
+                if len(q):
+                    parts[k].append((x[q], y[q], v[q], s[q]))
+    return {k: tuple(np.concatenate(p) for p in zip(*ps)) for k, ps in parts.items() if ps}
