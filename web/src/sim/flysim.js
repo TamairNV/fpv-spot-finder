@@ -12,6 +12,7 @@ import { RATE_TYPES, RATE_LABEL, stickRate, parseBetaflight } from './rates.js';
 import { Quad, STEP } from './physics.js';
 import { worldFrom, clearPad } from './simworld.js';
 import { Country } from './country.js';
+import { pickTour, tourKey, about, TourRun, Beacons } from './tour.js';
 import { grain } from './grain.js';
 import { uGrain } from '../terraindetail.js';
 import { VideoLink, meanLink } from './link.js';
@@ -30,6 +31,7 @@ import {
   STICKS, SWITCHES, pickPad, radioKey, radioName, guessMap, readSticks, widen, switchOn, SwitchFinder, Teacher, PAD_MAP,
 } from './radio.js';
 
+const TOUR_KEY = 'fpvspots:simtours';
 const BEST_KEY = 'fpvspots:simbest', BEST_MAX = 8;      // best runs kept, newest first
 const WINDS = { breeze: { mean: 9, gust: 14, from: 240 }, windy: { mean: 18, gust: 29, from: 240 } };
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
@@ -139,6 +141,7 @@ export class FlySim {
     const until = performance.now() + 9000;
     while (this.on && !c.settled && performance.now() < until) await new Promise((ok) => setTimeout(ok, 50));
     c.rush = false;
+    this.drawCard();
   }
 
   findPad() {
@@ -181,6 +184,7 @@ export class FlySim {
     this.wake?.release?.().catch(() => {});
     clearInterval(this.poll);
     this.leaving?.();
+    this.beacons?.dispose();
     if (this.country) { this.country = null; p.skyMesh?.scale.setScalar(1); p.skyMesh?.position.set(0, 0, 0); }
     this.sound?.dispose();
     this.sound = null;
@@ -274,6 +278,39 @@ export class FlySim {
     p.scene.add(this.rings);
   }
 
+  // ---------- a tour of the area
+
+  get touring() { return this.set.fly === 'tour' && Boolean(this.tour); }
+
+  // Once every square it could lead to is there
+  findTour() {
+    if (this.tour !== undefined || !this.country) return;
+    const all = this.country.marksNear(this.padX, this.padZ, 640);
+    if (!all) return;
+    this.tour = pickTour(all, [this.padX, this.padZ]);
+    if (this.tour) { this.tourId = tourKey(`${new URLSearchParams(location.search).get('region') || ''}/${location.hash.slice(1, 60)}`, this.tour); this.setTour(); }
+    if (this.state !== 'fly') this.drawCard();
+  }
+
+  setTour() {
+    this.tourRun = null; this.beacons?.dispose(); this.beacons = null;
+    if (!this.touring) return;
+    const home = [this.padX, this.world.groundAt(this.padX, this.padZ) + 2, this.padZ];
+    this.tourRun = new TourRun(this.tour, home);
+    this.beacons = new Beacons(this.tour, home);
+    this.p.scene.add(this.beacons.group);
+  }
+
+  stepTour(dt) {
+    const q = this.quad, r = this.tourRun, off = q.armed && q.p[1] - this.world.groundAt(q.p[0], q.p[2]) > this.rest + 0.25, at = r.target, got = r.step(q.p, off, dt);
+    if (!got) return;
+    this.sound?.ping(got === 'done' ? 3 : 2);
+    if (got === 'there') { const n = r.target; this.say(`${about(at)}. Next: ${n.home ? 'back to take-off' : `${n.name}, ${Math.round(Math.hypot(n.c[0] - q.p[0], n.c[2] - q.p[2]))} m away`}.`); this.sayFor = 4; return; }
+    const all = store(TOUR_KEY, {}) || {}, was = Number(all[this.tourId]) || 0;
+    if (!was || r.t < was) { all[this.tourId] = Math.round(r.t * 10) / 10; save(TOUR_KEY, Object.fromEntries(Object.entries(all).slice(-60))); }
+    this.say(`${lapTime(r.t)}. ${!was ? 'That\u2019s the time to beat.' : r.t < was ? `New best, ${(was - r.t).toFixed(1)} s quicker.` : `Best is ${lapTime(was)}.`} Reset to go again.`); this.sayFor = 7;
+  }
+
   dropCourse() {
     this.lineShow?.dispose();
     this.rings?.traverse((o) => o.geometry?.dispose());
@@ -330,6 +367,7 @@ export class FlySim {
   get best() { const k = this.bestKey; return cleanBests(store(BEST_KEY, [])).find((x) => x.k === k) || null; }
 
   startRun() {
+    this.tourRun?.reset();
     this.run?.reset();
     this.lineShow?.forget();
     this.tape = new Tape();
@@ -594,6 +632,15 @@ export class FlySim {
       this.select(POWERS_MW.map((m) => [m, `${m} mW${m === 25 ? ' (UK limit)' : ''}`]), this.set.powerMw, (v) => { this.set.powerMw = Number(v); this.save(); }));
   }
 
+  tourNote() {
+    if (this.tour === undefined) return el('p', { class: 'sim-wait' }, 'Looking for places to visit nearby');
+    if (!this.tour) return el('p', {}, 'Nothing that stands out near this spot. Fly around instead.');
+    const best = Number((store(TOUR_KEY, {}) || {})[this.tourId]) || 0;
+    return el('div', {}, el('p', {}, `${(this.tour.length / 1000).toFixed(1)} km round real places here, then home. Fly over each beam of light, in order. `, best ? el('b', {}, `Your best: ${lapTime(best)}`) : 'No time set yet.'),
+      el('ol', { class: 'sim-steps' }, this.tour.stops.map((x) => el('li', {}, about(x)))),
+      this.set.analog && this.set.range === 'real' ? el('p', { class: 'sim-note' }, 'You may lose the picture on the way. For an easy ride set Range to Free, below.') : null);
+  }
+
   rangeRow() {
     return el('label', { class: 'sim-row' }, el('span', {}, 'Range'),
       this.select([['real', 'Real: fly too far and you lose the picture'], ['free', 'Free: the picture never drops']], this.set.range, (v) => { this.set.range = v; this.save(); }));
@@ -630,9 +677,10 @@ export class FlySim {
     const name = this.pad && (this.set.radios[this.padKey]?.name || radioName(this.pad.id));
     return [
       el('p', { class: 'sim-note sim-ready' }, !this.pad ? 'No radio plugged in. The keyboard works too: see Controls.' : this.map ? `${name} ready.` : `${name} needs setting up: see Controls.`),
-      this.course ? this.choice('What to do', [['free', 'Fly around'], ['line', 'Fly the line']], s.fly, (v) => { s.fly = v; this.restart = true; this.save(); this.startRun(); this.drawCard(); }) : null,
+      this.course || this.country ? this.choice('What to do', [['free', 'Fly around'], this.course && ['line', 'Fly the line'], this.country && ['tour', 'Tour the area']].filter(Boolean), s.fly, (v) => { s.fly = v; this.restart = true; this.save(); this.setTour(); this.startRun(); this.drawCard(); }) : null,
+      s.fly === 'tour' && this.country ? this.tourNote() :
       s.fly === 'line' && this.course ? el('p', {}, `The line from Watch line${this.course.laps ? `, there and back ${['', 'once', 'twice'][this.course.laps] || `${this.course.laps} times`}` : ''}: ${Math.round(this.course.length)} m, ${gaps ? `${gaps} gap${gaps > 1 ? 's' : ''} to thread` : 'no gaps'}. The clock starts when you leave the ground. `,
-        best ? el('b', {}, `Your best: ${lapTime(best.t)}`) : 'No time set yet.') : el('p', {}, this.course ? 'No clock, no rings. Go anywhere inside the model.' : 'This spot has no line yet. Draw one in the 3D view and it can be flown against the clock.'),
+        best ? el('b', {}, `Your best: ${lapTime(best.t)}`) : 'No time set yet.') : el('p', {}, this.course ? `No clock, no rings. ${this.country ? 'Go anywhere: the country carries on past the spot.' : 'Go anywhere inside the model.'}` : 'This spot has no line yet. Draw one in the 3D view and it can be flown against the clock.'),
       s.fly === 'line' && this.course ? this.toggle('Race the ghost of your best run', 'ghost', () => this.makeGhost()) : null,
       track ? row('Show the line', this.select([['off', 'Off'], ['next', 'Next stretch'], ['all', 'Whole line']], s.showLine[mine], (v) => { s.showLine[mine] = v; this.save(); this.drawCard(); })) : null,
       lines.length > 1 && (this.racing || this.showing !== 'off' || !track) ? row('Which line', this.select(lines.map((l) => [l.idx, l.label]), this.p.activeLineIdx, (v) => this.pickLine(Number(v)))) : null,
@@ -979,6 +1027,8 @@ export class FlySim {
       if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = now / 1000;
       this.p.skyMesh.position.copy(eye);
       this.haze();
+      this.findTour();
+      this.beacons?.show(this.tourRun.next, this.cam.position);
     }
     if (this.state !== 'fly') { this.menuFrame(now / 1000); return; }
 
@@ -991,12 +1041,12 @@ export class FlySim {
     this.acc = Math.min(0.1, this.acc + dt);
     const live = this.radio && !this.map.sprung;
     if (live) { this.trace.push(performance.now(), this.sticks); q.smooth = this.trace.smooth; } else q.smooth = 0.012;
-    const race = this.racing;
+    const race = this.racing, tour = this.touring && this.tourRun;
     while (this.acc >= STEP) {
       if (live) this.trace.at(now - this.acc * 1000, q.cmd);
       if (this.wind && (this.windN = (this.windN + 1 || 0) % 5) === 0) { const w = this.wind.step(q.p, q.speed, STEP * 5); q.wind[0] = w[0]; q.wind[1] = w[1]; q.wind[2] = w[2]; }
       q.step(this.world);
-      if (race) this.stepRun(STEP);
+      if (race) this.stepRun(STEP); else if (tour) this.stepTour(STEP);
       this.acc -= STEP;
     }
     this.placeGhost();
@@ -1019,6 +1069,11 @@ export class FlySim {
     if (this.view === 'goggles') this.goggleFrame(now / 1000, fdt); else this.outsideFrame(fdt);
     const near = this.view === 'goggles' ? 1 : Math.min(1, 6 / Math.max(3, this.cam.position.distanceTo(this.model.group.position)));
     this.sound?.update(q.n, q.speed, near);
+    if (this.sound) {
+      const w = this.world, n = w.touch(q.p[0], q.p[1], q.p[2], 3.2); let deep = 0;
+      for (let i = 0; i < n; i++) deep = Math.max(deep, Math.min(3.2, (w.pool || w.contacts)[i].depth));
+      this.sound.passing(near * (deep / 3.2), 3.2 - deep, near * Math.min(1, w.foliage(q.p[0], q.p[1], q.p[2]) || 0), q.speed);
+    }
   }
 
   get grassy() { return this.set.grass && !this.lite; }
@@ -1061,14 +1116,14 @@ export class FlySim {
       link = this.link.field(mean, state, { antenna: s.antenna, dt });
     }
     const dx = this.home[0] - q.p[0], dz = this.home[2] - q.p[2];
-    const r = this.racing ? this.run : null, target = r && !r.done ? this.course.rings[r.next] : null;
+    const tr = this.touring ? this.tourRun : null, r = tr || (this.racing ? this.run : null), target = tr ? tr.target : r && !r.done ? this.course.rings[r.next] : null;
     let turn = null;
     if (target) {
       const d = (this.aim ||= new THREE.Vector3()).set(...target.c).sub(cam.position).applyQuaternion((this.inv ||= new THREE.Quaternion()).copy(cam.quaternion).invert());
       if (d.z > 0 || Math.hypot(d.x, d.y) > -d.z * 0.75) turn = Math.atan2(d.x, d.y);
     }
     const osd = s.osd ? this.osd.draw({
-      lap: r ? `${r.next}/${this.course.rings.length}  ${lapTime(r.t)}` : '', next: turn,
+      lap: r ? `${r.next}/${tr ? tr.total : this.course.rings.length}  ${lapTime(r.t)}` : '', next: turn,
       t: q.flightT, cell: q.cell, cells: this.spec.cells, mah: q.used, amps: q.amps,
       throttle: q.cmd.climb == null ? q.cmd.throttle : (q.n[0] + q.n[1] + q.n[2] + q.n[3]) / 4,
       speed: q.speed, alt: q.p[1] - this.home[1], homeDist: Math.hypot(dx, dz), homeDir: Math.atan2(dx, -dz) - Math.atan2(-q.back[0], q.back[2]),

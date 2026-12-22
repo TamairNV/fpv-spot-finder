@@ -42,7 +42,7 @@ export function cleanSettings(raw = {}, kit = {}) {
     volume: num(s.volume, 0, 1, 0.5),
     endless: Boolean(s.endless),
     wind: pick(s.wind, ['now', 'none', 'breeze', 'windy'], 'now'),
-    fly: pick(s.fly, ['free', 'line'], 'free'),
+    fly: pick(s.fly, ['free', 'line', 'tour'], 'free'),
     showLine: { free: pick(s.showLine?.free, SHOW, 'off'), line: pick(s.showLine?.line, SHOW, 'next') },
     flip: s.flip !== false,
     ghost: s.ghost !== false,

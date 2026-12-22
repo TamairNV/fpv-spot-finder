@@ -159,8 +159,9 @@ const REDUCED_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-r
 
 // Moving ripples on the water: the normal is tilted by a few travelling sine waves in world space, so the
 // sun's highlight glints and drifts across the surface; a faint brightness swell rides along with it.
-export function shimmer(mat, uniforms) {
-  mat.customProgramCacheKey = () => 'spotter-water-shimmer';
+// sky (simulator): the sky's own uniforms; the water then mirrors it, sun and all
+export function shimmer(mat, uniforms, { sky = null } = {}) {
+  mat.customProgramCacheKey = () => `spotter-water-shimmer${sky ? '-mirror' : ''}`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = uniforms.uTime;
     sh.vertexShader = sh.vertexShader
@@ -184,6 +185,41 @@ export function shimmer(mat, uniforms) {
           float dx = sin(p.x * 0.55 + t * 1.3) * 0.6 + sin((p.x + p.y) * 1.1 - t * 1.9) * 0.3 + sin(p.y * 2.3 + t * 2.7) * 0.15;
           float dz = cos(p.y * 0.6 - t * 1.1) * 0.6 + cos((p.x - p.y) * 1.3 + t * 1.7) * 0.3 + cos(p.x * 2.1 - t * 2.3) * 0.15;
           normal = normalize(normal + (viewMatrix * vec4(dx * 0.1, 0.0, dz * 0.1, 0.0)).xyz); }`);
+    if (!sky) return;
+    sh.uniforms.uSunDir = sky.uSunDir; sh.uniforms.uZenith = sky.uZenith; sh.uniforms.uHorizon = sky.uHorizon;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('uniform float uTime;', `uniform float uTime; uniform vec3 uSunDir, uZenith, uHorizon;
+        float wh(vec2 p) { p = fract(p * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13 + p.y * 3.7); }
+        // slope of smooth noise drifting along v: ripples with no pattern to them
+        vec2 wv(vec2 p, float f, vec2 v) {
+          p = p * f + v * uTime; vec2 i = mod(floor(p), 1024.0), t = fract(p), u = t * t * (3.0 - 2.0 * t), d = 6.0 * t * (1.0 - t);
+          float a = wh(i), b = wh(i + vec2(1.0, 0.0)), c = wh(i + vec2(0.0, 1.0)), e = wh(i + 1.0), k = a - b - c + e;
+          return d * vec2(b - a + k * u.y, c - a + k * u.x);
+        }
+        float ruffled(vec2 p) { return 0.5 + 0.5 * sin(p.x * 0.013 + uTime * 0.05) * sin(p.y * 0.017 - p.x * 0.006 - uTime * 0.04); }`)
+      .replace('#include <normal_fragment_begin>', `{          // river water: brown-green at the edge, nearly black in the middle
+          float edge = 0.0;
+          #ifdef USE_COLOR
+            edge = smoothstep(0.02, 0.3, vColor.g);
+          #endif
+          diffuseColor.rgb = mix(vec3(0.016, 0.027, 0.021), vec3(0.075, 0.075, 0.042), edge);
+        }
+        #include <normal_fragment_begin>`)
+      .replace('#include <opaque_fragment>', `{
+          vec3 V = normalize(vWPos - cameraPosition); float away = length(vWPos - cameraPosition); vec2 p = vWPos.xz;
+          // ripples of several lengths; the short ones melt into a rougher shine further off
+          vec2 s = wv(mat2(0.8, 0.6, -0.6, 0.8) * p, 0.35, vec2(0.25, 0.1)) * 0.5 + wv(p.yx, 0.9, vec2(-0.3, 0.42)) * 0.55 * (1.0 - smoothstep(120.0, 420.0, away))
+            + wv(mat2(0.6, -0.8, 0.8, 0.6) * p, 2.3, vec2(0.8, 0.3)) * 0.5 * (1.0 - smoothstep(40.0, 160.0, away)) + wv(p, 6.1, vec2(-1.1, 1.4)) * 0.35 * (1.0 - smoothstep(10.0, 50.0, away));
+          s *= 0.04 + 0.13 * ruffled(p);
+          vec3 N = normalize(vec3(-s.x, 1.0, -s.y)), r = reflect(V, N); r.y = abs(r.y);
+          float f = 0.03 + 0.97 * pow(1.0 - max(dot(-V, N), 0.0), 5.0);
+          vec3 low = pow(uHorizon, vec3(2.2)) * 1.6, high = pow(uZenith, vec3(2.2)) * 1.6;
+          vec3 mirror = mix(low, high, pow(clamp(r.y, 0.0, 1.0), 0.55)) * mix(0.55, 1.0, smoothstep(0.02, 0.16, r.y));      // banks and trees along the edge of the sky
+          float glint = pow(max(dot(r, uSunDir), 0.0), mix(900.0, 160.0, smoothstep(20.0, 400.0, away)));
+          outgoingLight = mix(outgoingLight * 0.62, mirror, f) + vec3(1.0, 0.9, 0.72) * glint * mix(9.0, 2.2, smoothstep(20.0, 400.0, away)) * step(0.0, uSunDir.y);
+          diffuseColor.a = mix(0.86, 1.0, f);
+        }
+        #include <opaque_fragment>`);
   };
 }
 

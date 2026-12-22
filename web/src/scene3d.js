@@ -305,7 +305,8 @@ const WALL_PALETTE = {
   brick: [0x9e624b, 0xaa6c52, 0x8f5844, 0xb0755b].map(hexToSrgb),
   stone: [0xb9ac95, 0xc4b79f, 0xab9e87, 0xbfb39d].map(hexToSrgb),
   render: [0xddd6c9, 0xe6e0d4, 0xd4ccbe, 0xe2dbd0].map(hexToSrgb),
-  concrete: [0xadaaa2, 0xb8b5ad, 0x9f9d96].map(hexToSrgb),
+  // 'concrete' is what a block gets when nobody has said what it's made of: a British mix
+  concrete: [0xadaaa2, 0x8e6450, 0xb39f7e, 0x9f9d96, 0x9b5f49, 0xc9c1b2, 0x7d5748, 0xbda988].map(hexToSrgb),
   metal: [0xb2bac1, 0xc0c8ce, 0xa5aeb6].map(hexToSrgb),
   glass: [0x587185, 0x627c90, 0x4e6679].map(hexToSrgb),
   ruin: [0x7d7568, 0x8b8173, 0x70695e].map(hexToSrgb),

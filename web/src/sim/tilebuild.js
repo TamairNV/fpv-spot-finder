@@ -2,6 +2,7 @@
 // fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
 // Axes: metres from the square's middle, y above sea level.
 import { findCars } from './cars.js';
+import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
 import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid } from '../scene3d.js';
 import { waterLevels, waterArrays } from '../waterarrays.js';
@@ -110,9 +111,10 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   for (const c of s.power.cables) { let p = []; const end = () => { if (p.length > 3) power.cables.push({ ...c, p }); p = []; }; for (let q = 0; q + 2 < c.p.length; q += 3) if (inHole(c.p[q], c.p[q + 2])) end(); else p.push(c.p[q], c.p[q + 1], c.p[q + 2]); end(); }
   const poles = s.poles.filter(out3).map((p) => ({ ...p, y: groundAt(p.x, p.z) }));
 
-  return { ground, g, gn, size, roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
+  const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
+  return { ground, g, gn, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
     bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,
-    radio: radioCells({ roofs, trees, size, heightAt: groundAt }),
+    radio,
     hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes: boxes.concat(parked), half }), level: level ? { n, wl: level } : null };
 }
 

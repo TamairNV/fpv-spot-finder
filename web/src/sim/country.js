@@ -109,7 +109,7 @@ export class Country {
       ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, std({ ...look, side: THREE.DoubleSide })])),
     };
     patchWallMaterial(this.m.wall, none, false);
-    shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }));
+    shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }), { sky: this.p.skyUniforms });
     this.crowns = SHAPES.map((_, s) => [boughGeometry(s), lightCrownGeometry(s)]);
     this.spray = sprayTexture(this.small ? 512 : 1024);
     this.m.bough = boughMaterial(this.spray);
@@ -148,6 +148,8 @@ export class Country {
   // The spot's own trees in the same leaves
   dress() {
     this.wore = [];
+    this.p.scene.traverse((o) => { if (o.isMesh && o.material?.customProgramCacheKey?.() === 'spotter-water-shimmer') this.wore.push([o, o.geometry, o.material]); });
+    for (const [o] of this.wore) o.material = this.m.water;
     for (const o of this.p.crownInsts || []) {
       const shape = SHAPES.findIndex((s) => o.name.endsWith(s));
       if (shape < 0 || this.small) continue;
@@ -323,7 +325,7 @@ export class Country {
       t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json`, location.href).href, box: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead) return;
-      t.data = data; t.state = 'built'; t.land = data.land;
+      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks;
       this.world.add(t.key, { x: t.x, z: t.z, ...data });
       this.radio.add(t.x, t.z, this.atlas.size, data.radio);
       this.queue.push(() => this.stand(t));
@@ -494,6 +496,13 @@ export class Country {
     t.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); });
     for (const m of Object.values(t.skin)) m?.dispose();
     t.power?.dispose?.();
+  }
+
+  /** Everything worth flying to within r of (x, z), or null while squares are still coming */
+  marksNear(x, z, r) {
+    const list = this.atlas.near(x, z, r).map((t) => this.tiles.get(t.key));
+    if (list.some((t) => !t || (!t.marks && !t.bad))) return null;
+    return list.flatMap((t) => (t.marks || []).map((m) => ({ ...m, x: m.x + t.x, z: m.z + t.z, y: m.y + this.drop })));
   }
 
   /** Colour of the open ground at (x, z) outside the spot, null on water, undefined while it's on its way */

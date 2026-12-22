@@ -31,6 +31,14 @@ export class MotorSound {
     this.airG.gain.value = 0;
     this.air.connect(this.airF).connect(this.airG).connect(this.out);
     this.air.start();
+    // your own noise coming back off what you pass: a few milliseconds late, sharper the closer it is
+    this.echo = ac.createDelay(0.05); this.echoF = ac.createBiquadFilter(); this.echoF.type = 'highpass'; this.echoF.frequency.value = 500;
+    this.echoG = ac.createGain(); this.echoG.gain.value = 0;
+    this.tone.connect(this.echo); this.airG.connect(this.echo); this.echo.connect(this.echoF).connect(this.echoG).connect(this.out);
+    // and the rush of it going by; leaves hiss higher
+    this.rush = ac.createBufferSource(); this.rush.buffer = buf; this.rush.loop = true; this.rush.playbackRate.value = 0.83;
+    this.rushF = ac.createBiquadFilter(); this.rushF.type = 'bandpass'; this.rushF.Q.value = 0.8; this.rushG = ac.createGain(); this.rushG.gain.value = 0;
+    this.rush.connect(this.rushF).connect(this.rushG).connect(this.out); this.rush.start();
     this.setVolume(volume);
   }
 
@@ -38,6 +46,16 @@ export class MotorSound {
 
   resume() { this.ac?.resume?.().catch(() => {}); this.setVolume(this.volume); }
   hush() { if (this.ac) this.out.gain.setTargetAtTime(0, this.ac.currentTime, 0.04); }
+
+  /** close: 0 (nothing within reach) .. 1 (touching); gap: metres to it; leaves: 0..1 */
+  passing(close, gap, leaves, speed) {
+    if (!this.ac) return;
+    const t = this.ac.currentTime, v = Math.min(1, speed / 28);
+    this.echo.delayTime.setTargetAtTime(Math.min(0.045, 0.0008 + (2 * gap) / 343), t, 0.02);
+    this.echoG.gain.setTargetAtTime(0.75 * close ** 1.5, t, 0.03);
+    this.rushF.frequency.setTargetAtTime(420 + 900 * v + 2600 * leaves, t, 0.03);
+    this.rushG.gain.setTargetAtTime(0.7 * v * v * close ** 1.3 + 0.4 * leaves * (0.15 + v), t, 0.02);
+  }
 
   // near: 0..1, how close the listener is (1 = on board)
   update(n, speed, near = 1) {
