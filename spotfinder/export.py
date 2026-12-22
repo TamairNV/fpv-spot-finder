@@ -1068,14 +1068,9 @@ HARD_CLS = 7  # preview class for hard non-building objects (heights.Tile.other)
 HARD_R = 10   # ...written as R = 10, not 7 * 40 (> 255): round(10 / 40) = 0 for web code that predates it
 
 
-def write_preview(reader: HeightReader, dtm: np.ndarray, region: Region, x: float, y: float, path: Path,
-                  size_m: int = PREVIEW_M, res_m: int = PREVIEW_RES, decks: Decks | None = None) -> dict:
-    """160 x 160 px at 2 m: R = class*40 (0 ground, 1 water, 2 road, 3 path, 4 tree, 5 building, 6 a bridge or
-    viaduct deck), or R = HARD_R for something tall the VOM says isn't vegetation (wall, van, shed, mast:
-    web/src/preview3d.js draws a grey box; older web code rounds it to ground clutter, as before),
-    G = height above ground (0.25 m), B = ground (0.5 m above min)."""
-    half = size_m // 2
-    x0, y0 = int(round(x - half)), int(round(y - half))
+def land_grids(reader: HeightReader, x0: int, y0: int, size_m: int, res_m: int, decks: Decks | None = None):
+    """What covers a square and how tall it is, on the preview's grid: (HeightReader tile, height in metres,
+    preview class). Row 0 = north."""
     t = reader.tile(x0, y0, size_m, 0)
     n = size_m // res_m
     pool = lambda a, fn: fn(a.reshape(n, res_m, n, res_m), axis=(1, 3))
@@ -1104,6 +1099,19 @@ def write_preview(reader: HeightReader, dtm: np.ndarray, region: Region, x: floa
     cls[tree] = 4  # a cell with any crown in it stays a tree
     cls[bld] = 5
     cls[deck & (h >= 4)] = 6  # the 3D view draws it as a slab with open air (the arches) below
+    return t, h, cls
+
+
+def write_preview(reader: HeightReader, dtm: np.ndarray, region: Region, x: float, y: float, path: Path,
+                  size_m: int = PREVIEW_M, res_m: int = PREVIEW_RES, decks: Decks | None = None) -> dict:
+    """160 x 160 px at 2 m: R = class*40 (0 ground, 1 water, 2 road, 3 path, 4 tree, 5 building, 6 a bridge or
+    viaduct deck), or R = HARD_R for something tall the VOM says isn't vegetation (wall, van, shed, mast:
+    web/src/preview3d.js draws a grey box; older web code rounds it to ground clutter, as before),
+    G = height above ground (0.25 m), B = ground (0.5 m above min)."""
+    half = size_m // 2
+    x0, y0 = int(round(x - half)), int(round(y - half))
+    n = size_m // res_m
+    t, h, cls = land_grids(reader, x0, y0, size_m, res_m, decks)
     xmin, _, _, ymax = region.bbox
     # Ground: sample the 5 m DTM at each pixel centre (nearest, then smoothed over about 5 m).
     cols = ((x0 + (np.arange(n) + 0.5) * res_m - xmin) / legal.RES).astype(int)

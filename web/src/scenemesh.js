@@ -27,7 +27,7 @@ const NATURAL_PYLON_HEX = 0x7b858e;
 const NATURAL_WOOD_HEX = 0x5c4432;
 const MAX_BLD_FADES = 8;
 const PLAIN_DECK_M = 10;
-const BRIDGE_LOOK = {
+export const BRIDGE_LOOK = {
   deck: { color: 0x66666a, roughness: 0.92, metalness: 0 },
   plain: { color: 0x66666a, roughness: 0.92, metalness: 0 },
   side: { color: 0xaaa499, roughness: 0.88, metalness: 0.02 },
@@ -59,7 +59,7 @@ float spotBldFade(float id) {
 }
 `;
 
-function patchRoofMaterial(mat, uniforms, ghost) {
+export function patchRoofMaterial(mat, uniforms, ghost) {
   mat.customProgramCacheKey = () => (ghost ? 'spotter-roof-ghost' : 'spotter-roof-opaque');
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uFadeIds = uniforms.uFadeIds;
@@ -113,7 +113,7 @@ function patchRoofMaterial(mat, uniforms, ghost) {
   };
 }
 
-function patchWallMaterial(mat, uniforms, ghost) {
+export function patchWallMaterial(mat, uniforms, ghost) {
   mat.customProgramCacheKey = () => (ghost ? 'spotter-wall-ghost' : 'spotter-wall-opaque');
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uFadeIds = uniforms.uFadeIds;

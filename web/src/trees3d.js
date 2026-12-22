@@ -274,9 +274,9 @@ export function leafLight(mat) {
   return mat;
 }
 
-const BARK = new THREE.Color('#5a4a3c'), PALE = new THREE.Color('#8d8576'), PINE = new THREE.Color('#5d4030');
-const GREENS = ['#7fae4e', '#6da047', '#8fb557', '#9ab85e'].map((c) => new THREE.Color(c));
-const DEEP = new THREE.Color('#4f8340'), FIR = new THREE.Color('#4b8055');
+export const BARK = new THREE.Color('#5a4a3c'), PALE = new THREE.Color('#8d8576'), PINE = new THREE.Color('#5d4030');
+export const GREENS = ['#7fae4e', '#6da047', '#8fb557', '#9ab85e'].map((c) => new THREE.Color(c));
+export const DEEP = new THREE.Color('#4f8340'), FIR = new THREE.Color('#4b8055');
 
 export const leafTexture = () => (sharedAtlas ||= leafAtlas(512));
 

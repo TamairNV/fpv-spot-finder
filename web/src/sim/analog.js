@@ -190,12 +190,33 @@ export class Goggles {
     this.r.render(this.stage, this.ortho);
   }
 
+  // Miles of country and a leaf a hand away don't fit one depth buffer: everything past `split` metres is drawn first, on
+  // its own, and becomes the backdrop for what's nearer. sky: hidden in the near half.
+  twice(scene, rt) {
+    const { r, cam } = this, { near, far } = cam, back = scene.background;
+    if (this.farRT?.width !== rt.width || this.farRT.height !== rt.height || this.farRT.samples !== rt.samples) {
+      this.farRT?.dispose();
+      this.farRT = new THREE.WebGLRenderTarget(rt.width, rt.height, { type: THREE.HalfFloatType, samples: rt.samples, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    }
+    const lens = (a, b) => { cam.near = a; cam.far = b; cam.updateProjectionMatrix(); };
+    lens(this.split, 16000);
+    r.setRenderTarget(this.farRT);
+    r.render(scene, cam);
+    lens(near, this.split * 1.01);
+    if (this.sky) this.sky.visible = false;
+    scene.background = this.farRT.texture;
+    r.setRenderTarget(rt);
+    r.render(scene, cam);
+    scene.background = back;
+    if (this.sky) this.sky.visible = true;
+    lens(near, far);
+  }
+
   /** link: VideoLink after field(), or null for a clean picture. osd: texture or null. */
   render(scene, { link, osd, exposure = 1, view }) {
     const r = this.r, L = this.lens.uniforms, clean = !link;
     const rt = this.sceneTarget(clean, view.w);
-    r.setRenderTarget(rt);
-    r.render(scene, this.cam);
+    if (this.split) this.twice(scene, rt); else { r.setRenderTarget(rt); r.render(scene, this.cam); }
     L.uScene.value = rt.texture;
     L.uOsd.value = osd;
     L.uOsdOn.value = osd ? 1 : 0;
@@ -232,7 +253,7 @@ export class Goggles {
   }
 
   dispose() {
-    for (const t of [this.sceneRT, this.cleanRT, this.camRT, this.sigRT, this.picRT, this.lineTex]) t?.dispose();
+    for (const t of [this.farRT, this.sceneRT, this.cleanRT, this.camRT, this.sigRT, this.picRT, this.lineTex]) t?.dispose();
     for (const m of [this.lens, this.encode, this.decode, this.show]) m.dispose();
     this.quad.geometry.dispose();
   }

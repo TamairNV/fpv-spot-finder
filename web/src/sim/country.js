@@ -1,0 +1,449 @@
+// The world outside the spot, in the simulator: squares of the national grid streamed in around the quad as it flies
+// (docs/world-contract.md), hills to the horizon behind them, and sharper satellite pictures on everything, the spot
+// included. Building and picture-stitching happen in tile.worker.js; here they are put on the card a piece at a time.
+import * as THREE from 'three';
+import { Atlas } from './atlas.js';
+import { WideWorld, COLLAR } from './wideworld.js';
+import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, GREENS, DEEP, FIR, BARK, PALE, PINE } from '../trees3d.js';
+import { patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
+import { nearDetail } from '../terraindetail.js';
+import { shimmer } from '../preview3d.js';
+
+const REACH = 1150, KEEP = 1500;              // metres to a square's nearest edge: fetched, and let go of
+const FAR_SPAN = 14080, FAR_DROP = 2;         // the hills
+const LEAFY = 90, LIGHT = 420;                // trees: every leaf, a lighter crown, then flat pictures of one
+const BUSH_FAR = 330, BUSH_MOST = 900;
+const PICS = [[60, 19, 2048], [430, 18, 1024], [Infinity, 17, 512]];       // within, web map zoom, pixels across
+const SUN_REACH = 230, SUN_STEP = 40;
+const CONIFER = SHAPES.indexOf('conifer');
+const MASK = 64;
+
+const attr = (geo, name, a, n) => { if (a) geo.setAttribute(name, new THREE.BufferAttribute(a, n)); return geo; };
+const freed = function () { this.array = null; };          // on the card: the page needn't keep its own copy
+
+export class Country {
+  /** p: Preview3D; base: its SimWorld; url: the region's world/ folder; small: a machine to go easy on */
+  constructor(p, base, { url, small = false, onNews = () => {} }) {
+    this.p = p; this.base = base; this.url = url; this.small = small; this.onNews = onNews;
+    this.reach = small ? 650 : REACH;
+    this.edge = p.half - p.res / 2;
+    this.tiles = new Map();
+    this.jobs = new Map();
+    this.queue = [];
+    this.next = 0;
+    this.group = new THREE.Group();
+    this.group.name = 'country';
+    this.eye = new THREE.Vector3();
+    this.dead = false;
+  }
+
+  // Resolves true once there's a map here, false if this spot has none
+  async open() {
+    const index = await fetch(`${this.url}index.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!index || this.dead || !this.p.center) return false;
+    const { p } = this, a = (this.atlas = new Atlas(index));
+    a.setHome(p.center[0], p.center[1], p.n * p.res);
+    this.drop = -p.preview.ground_min;
+    this.world = new WideWorld(this.base, { edge: this.edge, drop: this.drop, keyAt: (x, z) => a.keyAt(x, z) });
+    const n = this.small ? 1 : 2;
+    this.workers = Array.from({ length: n }, () => {
+      const w = new Worker(new URL('./tile.worker.js', import.meta.url), { type: 'module' });
+      w.onmessage = ({ data }) => { const j = this.jobs.get(data.id); this.jobs.delete(data.id); if (j) { w.busy--; if (data.err) j.no(new Error(data.err)); else j.ok(data.out); } };
+      w.busy = 0;
+      return w;
+    });
+    this.materials();
+    p.scene.add(this.group);
+    this.fogWas = p.scene.fog;
+    p.scene.fog = new THREE.FogExp2(p.scene.fog.color.clone(), 2.3e-4);
+    this.sunWas = { size: p.sun.shadow.mapSize.x, far: p.sun.shadow.camera.far };
+    this.shadowSize(this.small ? 2048 : 4096);
+    this.baseMesh = p.scene.children.filter((o) => o.userData.plinth);
+    this.baseMesh.forEach((o) => { o.visible = false; });
+    this.hills().catch(() => {});
+    this.homePicture().catch(() => {});
+    this.look(0, 0);
+    return true;
+  }
+
+  // Everything within a few hundred metres is standing: time to take off without seeing the world arrive
+  get settled() { return this.ready || (this.ready = !this.atlas.near(this.eye.x, this.eye.z, 260).some((t) => !this.tiles.get(t.key)?.shown && !this.tiles.get(t.key)?.bad)); }
+
+  ask(msg, move = []) {
+    const w = this.workers.reduce((a, b) => (b.busy < a.busy ? b : a)), id = ++this.next;
+    w.busy++;
+    const done = new Promise((ok, no) => this.jobs.set(id, { ok, no }));
+    w.postMessage({ id, ...msg }, move);
+    done.stop = () => w.postMessage({ id, job: 'stop' });
+    return done;
+  }
+
+  // ---------- what things are made of
+
+  materials() {
+    const std = (o) => new THREE.MeshStandardMaterial(o), box = this.edge + COLLAR, none = { uFadeIds: { value: new Float32Array(8).fill(-1) }, uFadeAlphas: { value: new Float32Array(8).fill(1) }, uHasFades: { value: 0 }, uSatMode: { value: 1 } };
+    this.uHole = { value: box };
+    this.uDetail = this.p.detailU || { value: 1 };
+    this.fades = none;
+    this.m = {
+      wall: std({ vertexColors: true, roughness: 0.88, metalness: 0.04 }),
+      stone: std({ vertexColors: true, roughness: 0.92, metalness: 0.02 }),
+      fence: std({ vertexColors: true, roughness: 0.85, metalness: 0.12 }),
+      hedge: std({ vertexColors: true, roughness: 0.9, flatShading: true }),
+      water: std({ vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+      trunk: std({ roughness: 0.95, side: THREE.DoubleSide }),
+      leaf: leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })),
+      block: std({ roughness: 0.8, color: 0x8f8678 }),
+      pole: std({ roughness: 0.65, metalness: 0.3, color: 0x6b737b }),
+      ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, std({ ...look, side: THREE.DoubleSide })])),
+    };
+    patchWallMaterial(this.m.wall, none, false);
+    shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }));
+    this.crowns = SHAPES.map((_, s) => [crownGeometry(s, { cards: 46 }), lightCrownGeometry(s)]);
+    this.trunks = [trunkGeometry(), trunkGeometry({ cheap: true })];
+    this.bushGeo = [crownGeometry(0, { cards: 16, seed: 5 }), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
+    this.blockGeo = new THREE.BoxGeometry(1.8, 1, 1.8).translate(0, 0.5, 0);
+    this.poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 1, 6).translate(0, 0.5, 0);
+    this.flatTrees();
+  }
+
+  ground(hole = true) {
+    const m = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0, color: 0x8a9478 });
+    nearDetail(m, this.uDetail, hole ? { uHole: this.uHole } : null);
+    return m;
+  }
+
+  // Trees too far off to show a leaf: three crossed pictures of the real crown, lit as if it were round
+  flatTrees() {
+    const r = this.p.renderer, S = 256, rt = new THREE.WebGLRenderTarget(S * SHAPES.length, S, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, colorSpace: THREE.NoColorSpace });
+    const stage = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1.12, 1.12, 1.04, -0.04, -3, 3), mat = new THREE.MeshBasicMaterial({ map: leafTexture(), vertexColors: true, alphaTest: 0.35, side: THREE.DoubleSide, fog: false, toneMapped: false });
+    const clear = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
+    r.setRenderTarget(rt); r.setClearColor(0x5c7a3c, 0); r.clear();
+    this.crowns.forEach(([geo], s) => { const mesh = new THREE.Mesh(geo, mat); stage.add(mesh); rt.viewport.set(s * S, 0, S, S); rt.scissor.set(s * S, 0, S, S); rt.scissorTest = true; r.setRenderTarget(rt); r.render(stage, cam); stage.remove(mesh); });
+    r.setRenderTarget(null); r.setClearColor(clear, alpha);
+    mat.dispose();
+    this.flatRT = rt;
+    this.m.flat = new THREE.MeshStandardMaterial({ map: rt.texture, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9 });
+    rt.texture.image = { width: S * SHAPES.length, height: S };
+    leafLight(this.m.flat);
+    SHAPES.forEach((_, s) => {
+      const pos = [], nor = [], uv = [], ix = [];
+      for (let k = 0; k < 3; k++) {
+        const a = (k * Math.PI) / 3, c = Math.cos(a), d = Math.sin(a), o = k * 4;
+        for (const [x, y] of [[-1.12, -0.04], [1.12, -0.04], [1.12, 1.04], [-1.12, 1.04]]) {
+          pos.push(x * c, y, x * d);
+          const n = new THREE.Vector3(x * c, (y - 0.35) * 1.5 + 0.35, x * d).normalize();
+          nor.push(n.x, n.y, n.z);
+          uv.push((s + (x + 1.12) / 2.24) / SHAPES.length, (y + 0.04) / 1.08);
+        }
+        ix.push(o, o + 1, o + 2, o, o + 2, o + 3);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix);
+      this.crowns[s].push(g);
+    });
+  }
+
+  // ---------- pictures
+
+  texture(im) {
+    const t = new THREE.Texture(im);
+    t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = this.small ? 2 : 8; t.needsUpdate = true;
+    t.onUpdate = () => { im.close(); t.onUpdate = null; };
+    return t;
+  }
+
+  // Sharp satellite picture for the spot's own ground and roofs, turned to fit the national grid, and the collar with it
+  async homePicture() {
+    const { p, edge } = this, { box, uv } = this.atlas.picture(0, 0, 2 * (edge + COLLAR + 1));
+    const { im } = await this.ask({ job: 'picture', box, z: 19, px: this.small ? 1024 : 2048, py: this.small ? 1024 : 2048 });
+    if (this.dead) { im.close(); return; }
+    const t = (this.homeTex = this.texture(im));
+    // the spot's ground counts u, v from the middle of its first cell to the middle of its last
+    t.matrixAutoUpdate = false;
+    t.matrix.set(2 * edge * uv[1], -2 * edge * uv[2], uv[0] - edge * uv[1] + edge * uv[2], 2 * edge * uv[4], -2 * edge * uv[5], uv[3] - edge * uv[4] + edge * uv[5], 0, 0, 1);
+    this.homeUv = uv;
+    p.terrainMat.map = t; p.terrainMat.vertexColors = false; p.terrainMat.needsUpdate = true;
+    p.sceneMeshes?.setSatMode({ texture: t, sampleRGB: p.sat?.sampleRGB || (() => [0.45, 0.45, 0.42]) }, true);
+    if (this.collar) { this.collar.material.map = this.collarTex(); this.collar.material.color.set(0xffffff); this.collar.material.needsUpdate = true; }
+  }
+
+  collarTex() { if (!this.homeTex) return null; const t = this.homeTex.clone(); t.matrix.identity(); t.onUpdate = null; return (this.collarMap = t); }
+
+  // Ten metres round the spot that lead from its ground to the country's. Needs the squares it crosses.
+  buildCollar() {
+    if (this.collar) return;
+    const { edge: E, world } = this, R = [0, 1.5, 4, 7, COLLAR], step = 2, pts = [];
+    for (let a = -E; a < E; a += step) pts.push([a, -E, 0, -1]);
+    for (let a = -E; a < E; a += step) pts.push([E, a, 1, 0]);
+    for (let a = E; a > -E; a -= step) pts.push([a, E, 0, 1]);
+    for (let a = E; a > -E; a -= step) pts.push([-E, a, -1, 0]);
+    const uv = this.homeUv || this.atlas.picture(0, 0, 2 * (E + COLLAR + 1)).uv, pos = [], tex = [], ix = [], n = pts.length;
+    for (const r of R) for (const [x, z] of pts) { const k = (E + r) / E, X = x * k, Z = z * k; pos.push(X, world.groundAt(X, Z), Z); tex.push(uv[0] + uv[1] * X + uv[2] * Z, uv[3] + uv[4] * X + uv[5] * Z); }
+    for (let q = 0; q + 1 < R.length; q++) for (let i = 0; i < n; i++) { const j = (i + 1) % n, a = q * n + i, b = q * n + j; ix.push(a, b, a + n, b, b + n, a + n); }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(tex, 2)); geo.setIndex(ix); geo.computeVertexNormals();
+    const mat = this.ground(false); mat.side = THREE.DoubleSide; mat.map = this.collarTex(); if (mat.map) mat.color.set(0xffffff);
+    this.collar = new THREE.Mesh(geo, mat); this.collar.receiveShadow = true;
+    this.group.add(this.collar);
+  }
+
+  async hills() {
+    const { atlas: a } = this, f = a.far, n = Math.floor(FAR_SPAN / f.step) + 1, [hx, hy] = a.home;
+    const im = await createImageBitmap(await (await fetch(this.url + f.file)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const c = new OffscreenCanvas(f.w, f.h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+    const px = g.getImageData(0, 0, f.w, f.h).data;
+    const span = (n - 1) * f.step, { box, uv } = a.picture(0, 0, span), pos = new Float32Array(n * n * 3), tex = new Float32Array(n * n * 2), ix = [];
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const x = j * f.step - span / 2, z = i * f.step - span / 2, cx = Math.min(f.w - 1.001, Math.max(0, (hx + x - f.x0) / f.step)), cy = Math.min(f.h - 1.001, Math.max(0, (f.y1 - hy + z) / f.step));
+      const q = (r, s) => { const k = (r * f.w + s) * 4; return px[k] * 256 + px[k + 1]; }, r = Math.floor(cy), s = Math.floor(cx), u = cx - s, v = cy - r, k = i * n + j;
+      pos[k * 3] = x; pos[k * 3 + 2] = z;
+      pos[k * 3 + 1] = (q(r, s) * (1 - u) * (1 - v) + q(r, s + 1) * u * (1 - v) + q(r + 1, s) * (1 - u) * v + q(r + 1, s + 1) * u * v) / 10 + f.min - FAR_DROP;
+      tex[k * 2] = uv[0] + uv[1] * x + uv[2] * z; tex[k * 2 + 1] = uv[3] + uv[4] * x + uv[5] * z;
+      if (i < n - 1 && j < n - 1) ix.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+    }
+    if (this.dead) return;
+    const geo = new THREE.BufferGeometry();
+    attr(attr(geo, 'position', pos, 3), 'uv', tex, 2).setIndex(ix); geo.computeVertexNormals();
+    // a square that's standing hides the hills under it
+    this.mask = new THREE.DataTexture(new Uint8Array(MASK * MASK), MASK, MASK, THREE.RedFormat); this.mask.needsUpdate = true;
+    const [mx, my] = [Math.floor(hx / a.size) - MASK / 2, Math.floor(hy / a.size) - MASK / 2]; this.maskAt = [mx, my];
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, color: 0x8a9478 });
+    nearDetail(mat, { value: 0 }, { uHole: this.uHole, uMask: { value: this.mask }, uMaskAt: { value: new THREE.Vector3(hx / a.size - mx, hy / a.size - my, a.size) } });
+    this.far = new THREE.Mesh(geo, mat); this.far.position.y = this.drop; this.far.frustumCulled = false;
+    this.group.add(this.far);
+    this.tiles.forEach((t) => { if (t.shown) this.cover(t, 1); });
+    const got = await this.ask({ job: 'picture', box, z: this.small ? 13 : 14, px: 2048, py: 2048 });
+    if (this.dead) { got.im.close(); return; }
+    mat.map = this.farTex = this.texture(got.im); mat.color.set(0xffffff); mat.needsUpdate = true;
+  }
+
+  cover(t, on) { if (!this.mask) return; const x = t.tx - this.maskAt[0], y = t.ty - this.maskAt[1]; if (x < 0 || y < 0 || x >= MASK || y >= MASK) return; this.mask.image.data[y * MASK + x] = on ? 255 : 0; this.mask.needsUpdate = true; }
+
+  // ---------- squares coming and going
+
+  look(x, z) {
+    this.at = [x, z];
+    const near = this.atlas.near(x, z, this.reach);
+    for (const t of near) if (!this.tiles.has(t.key)) this.tiles.set(t.key, { ...t, pics: {}, state: 'wait' });
+    for (const [key, t] of this.tiles) {
+      const h = this.atlas.size / 2;
+      t.d = Math.hypot(Math.max(0, Math.abs(x - t.x) - h), Math.max(0, Math.abs(z - t.z) - h));
+      if (t.d > KEEP) { this.drop_(t); this.tiles.delete(key); }
+    }
+    this.order = [...this.tiles.values()].sort((a, b) => a.d - b.d);
+    for (const t of this.order) if (t.shown) this.detail(t);
+  }
+
+  feed() {
+    let build = 0, pics = 0;
+    for (const t of this.order) { if (t.state === 'build') build++; if (t.fetching) pics++; }
+    for (const t of this.order) {
+      if (build < this.workers.length * 2 && t.state === 'wait') { this.build(t); build++; }
+      if (pics < 4 && !t.fetching && t.state !== 'bad') { const w = this.wantPic(t); if (w) { this.fetchPic(t, w); pics++; } }
+      if (build >= this.workers.length * 2 && pics >= 4) break;
+    }
+  }
+
+  async build(t) {
+    t.state = 'build';
+    const E = this.edge + 1, s = this.atlas.size / 2, out = Math.abs(t.x) > s + E + COLLAR || Math.abs(t.z) > s + E + COLLAR;
+    try {
+      t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json`, location.href).href, uv: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
+      const data = await t.job;
+      if (this.tiles.get(t.key) !== t || this.dead) return;
+      t.data = data; t.state = 'built';
+      this.world.add(t.key, { x: t.x, z: t.z, ...data });
+      this.queue.push(() => this.stand(t));
+    } catch { t.state = 'bad'; t.bad = true; }
+  }
+
+  wantPic(t) {
+    const [, z, px] = PICS.find(([d]) => t.d < d), has = Math.max(0, ...Object.keys(t.pics));
+    if (this.small && z === 19) return has >= 18 ? null : { z: 18, px: 1024 };
+    if (z > 17 && !has) return { z: 17, px: 512 };       // something to look at first
+    return z > has && !t.failed?.[z] ? { z, px } : null;
+  }
+
+  async fetchPic(t, { z, px }) {
+    t.fetching = true;
+    try {
+      const { im } = await this.ask({ job: 'picture', box: (t.uv ||= this.atlas.picture(t.x, t.z, this.atlas.size)).box, z, px, py: px, small: !t.pixels });
+      if (this.tiles.get(t.key) !== t || this.dead) { im.close(); return; }
+      const tex = this.texture(im);
+      this.queue.push(() => { if (this.tiles.get(t.key) !== t) { tex.dispose(); return; } this.p.renderer.initTexture(tex); t.pics[z] = tex; this.wear(t); });
+    } catch { (t.failed ||= {})[z] = true; if (z === 17) t.plain = true; }
+    t.fetching = false;
+  }
+
+  // The sharpest picture it has; ones much sharper than its distance needs are let go
+  wear(t) {
+    const want = PICS.find(([d]) => t.d * 0.6 < d)[1];
+    for (const z of Object.keys(t.pics).map(Number)) if (z > want && z > 17) { t.pics[z].dispose(); delete t.pics[z]; }
+    const best = t.pics[Math.max(...Object.keys(t.pics))];
+    if (!t.skin || !best || t.skin.ground.map === best) return;
+    for (const m of [t.skin.ground, t.skin.roof, t.skin.deck]) if (m) { const fresh = !m.map; m.map = best; m.color.set(0xffffff); m.vertexColors = false; if (fresh) m.needsUpdate = true; }
+  }
+
+  stand(t) {
+    const d = t.data, g = (t.group = new THREE.Group()), { m } = this;
+    g.position.set(t.x, this.drop, t.z);
+    const mesh = (arrays, mat, extra = {}, cast = true) => {
+      if (!arrays || !(arrays.position?.length)) return null;
+      const geo = new THREE.BufferGeometry();
+      attr(attr(attr(attr(geo, 'position', arrays.position, 3), 'normal', arrays.normal, 3), 'color', extra.color ? arrays.color : null, 3), 'uv', extra.uv ? arrays.uv : null, 2);
+      for (const [k, n] of Object.entries(extra.more || {})) attr(geo, k, arrays[k], n);
+      if (arrays.index) geo.setIndex(new THREE.BufferAttribute(arrays.index, 1));
+      geo.computeBoundingSphere();
+      for (const a of Object.values(geo.attributes)) a.onUpload(freed);
+      const o = new THREE.Mesh(geo, mat);
+      o.castShadow = cast; o.receiveShadow = true;
+      g.add(o);
+      return o;
+    };
+    t.skin = { ground: this.ground(), roof: new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, vertexColors: true }) };
+    patchRoofMaterial(t.skin.roof, this.fades, false);
+    mesh(d.ground, t.skin.ground, { uv: true }, false);
+    mesh(d.roofs, t.skin.roof, { uv: true, color: true, more: { aRoofKind: 1, aRibCoord: 1 } });
+    mesh(d.walls, m.wall, { color: true, more: { aWallUV: 4, aWallStyle: 4 } });
+    for (const k of ['stone', 'fence', 'hedge']) mesh(d.bars[k], m[k], { color: true });
+    for (const [k, a] of Object.entries(d.bridges)) { if (k === 'deck') t.skin.deck = new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide }); mesh(a, k === 'deck' ? t.skin.deck : m[`br_${k}`], { uv: k === 'deck' }); }
+    const w = mesh(d.water, m.water, { color: true }, false); if (w) w.renderOrder = 1;
+    if (d.power.towers.length || d.power.cables.length) {
+      const s = (t.power = buildSceneMeshes({ hasPower: true, power: d.power, b: [], bar: [], br: [], poles: [] }, { n: 160, res: 2, half: 160, groundAt: () => 0, groundMinAlongWall: () => 0, resolution: { x: 1000, y: 750 } }));
+      s.setHazards(false); g.add(s.group);
+    }
+    const M = new THREE.Matrix4();
+    const many = (geo, mat, n, set) => { if (!n) return; const o = new THREE.InstancedMesh(geo, mat, n); for (let i = 0; i < n; i++) { set(i); o.setMatrixAt(i, M); } o.castShadow = o.receiveShadow = true; o.computeBoundingSphere(); g.add(o); return o; };
+    many(this.blockGeo, m.block, d.boxes.length / 4, (i) => { const [x, y, z, h] = d.boxes.subarray(i * 4, i * 4 + 4); M.makeScale(1, h, 1).setPosition(x, y, z); });
+    many(this.poleGeo, m.pole, d.poles.length, (i) => { const q = d.poles[i]; M.makeScale(1, q.h, 1).setPosition(q.x, q.y, q.z); });
+    this.plant(t, g);
+    g.updateMatrixWorld(true);
+    g.traverse((o) => { o.matrixAutoUpdate = false; });
+    t.data = null;
+    this.wear(t);
+    // it shows once it has a picture (or there's none to be had): no flash of bare ground
+    this.queue.unshift(() => this.show(t));
+  }
+
+  show(t) {
+    if (this.tiles.get(t.key) !== t) return;
+    if (!t.skin.ground.map && !t.plain) { if ((t.waited = (t.waited || 0) + 1) < 400) { this.later.push(() => this.show(t)); return; } }
+    this.group.add(t.group);
+    t.shown = true; t.state = 'shown';
+    this.cover(t, 1);
+    this.detail(t);
+    if (t.d < SUN_REACH) this.p.markShadowsDirty();
+    if (!this.collar && ['-1,-1', '1,-1', '-1,1', '1,1'].every((s) => { const [a, b] = s.split(',').map((v) => v * (this.edge + COLLAR)); return this.tiles.get(this.atlas.keyAt(a, b))?.shown || !this.atlas.tiles.has(this.atlas.keyAt(a, b)); })) this.buildCollar();
+    this.onNews();
+  }
+
+  plant(t, g) {
+    const T = t.data.trees, n = T.length / 7, by = SHAPES.map(() => []), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      const [x, y, z, h, r, c, kind] = T.subarray(i * 7, i * 7 + 7), R = rng(Math.round(x * 10) * 73856093 ^ Math.round(z * 10) * 19349663);
+      by[shapeOf({ h, r, c }, kind ? 'conifer' : undefined, R())].push({ x, y, z, h, r, c, R });
+    }
+    t.crowns = []; t.trunks = null;
+    const trunks = n ? new THREE.InstancedMesh(this.trunks[1], this.m.trunk, n) : null;
+    let k = 0;
+    by.forEach((list, shape) => {
+      if (!list.length) return;
+      const o = new THREE.InstancedMesh(this.crowns[shape][1], this.m.leaf, list.length);
+      list.forEach((a, i) => {
+        const { R } = a, yaw = R() * 6.283, squash = 0.93 + R() * 0.07;
+        o.setMatrixAt(i, M.compose(p.set(a.x, a.y + a.c, a.z), q.setFromEuler(e.set(0, yaw, 0)), s.set(a.r, a.h - a.c, a.r * squash)));
+        const col = shape === CONIFER ? FIR.clone() : GREENS[Math.floor(R() * GREENS.length)].clone().lerp(DEEP, Math.min(0.75, a.h / 34));
+        o.setColorAt(i, col.offsetHSL((R() - 0.5) * 0.025, (R() - 0.5) * 0.08, (R() - 0.5) * 0.05));
+        const thick = Math.max(0.07, a.h / 56) * (shape === 2 ? 0.8 : 1), top = shape === CONIFER ? 0.8 : 0.55;
+        trunks.setMatrixAt(k, M.compose(p.set(a.x, a.y - 0.4, a.z), q, s.set(thick, a.c + (a.h - a.c) * top + 0.4, thick)));
+        trunks.setColorAt(k++, (shape === CONIFER ? PINE : shape === 2 ? PALE : BARK).clone().offsetHSL(0, 0, (R() - 0.5) * 0.06));
+      });
+      o.receiveShadow = true; o.computeBoundingSphere(); o.userData.shape = shape; o.userData.lod = 1;
+      g.add(o); t.crowns.push(o);
+    });
+    if (trunks) { trunks.receiveShadow = true; trunks.computeBoundingSphere(); g.add(trunks); t.trunks = trunks; }
+    const B = t.data.bushes, nb = B.length / 4, step = Math.max(1, nb / BUSH_MOST), m = Math.floor(nb / step);
+    if (m) {
+      const o = (t.bushes = new THREE.InstancedMesh(this.bushGeo[1], this.m.leaf, m)), c = new THREE.Color();
+      for (let i = 0; i < m; i++) {
+        const a = Math.floor(i * step) * 4, R = rng(Math.round(B[a] * 10) * 73856093 ^ Math.round(B[a + 2] * 10) * 19349663), h = Math.max(0.9, B[a + 3]), w = (1.3 + R() * 0.55) * Math.min(1.5, Math.sqrt(step));
+        o.setMatrixAt(i, M.compose(p.set(B[a], B[a + 1] - 0.15 - h * 0.1, B[a + 2]), q.setFromEuler(e.set(0, R() * 6.28, 0)), s.set(w, h * 1.12, w * (0.9 + R() * 0.2))));
+        o.setColorAt(i, c.set([0x6f8f45, 0x5f8440, 0x7c9a50, 0x587a3e][i & 3]).offsetHSL(0, 0, R() * 0.08 - 0.04));
+      }
+      o.receiveShadow = true; o.computeBoundingSphere(); g.add(o);
+    }
+  }
+
+  // How closely a square's trees are drawn, by how far off it is
+  detail(t) {
+    const lod = t.d < LEAFY && !this.small ? 0 : t.d < LIGHT ? 1 : 2, near = t.d < SUN_REACH + 40;
+    for (const o of t.crowns) {
+      o.castShadow = near;
+      if (o.userData.lod !== lod) { o.userData.lod = lod; o.geometry = this.crowns[o.userData.shape][lod]; o.material = lod === 2 ? this.m.flat : this.m.leaf; }
+    }
+    if (t.trunks) { t.trunks.visible = lod < 2; t.trunks.castShadow = near; t.trunks.geometry = this.trunks[lod ? 1 : 0]; }
+    if (t.bushes) { t.bushes.visible = t.d < BUSH_FAR; t.bushes.castShadow = near && lod === 0; t.bushes.geometry = this.bushGeo[lod ? 1 : 0]; }
+  }
+
+  drop_(t) {
+    t.job?.stop?.();
+    this.world.remove(t.key);
+    if (t.shown) this.cover(t, 0);
+    for (const x of Object.values(t.pics)) x.dispose();
+    if (!t.group) return;
+    t.group.removeFromParent();
+    const shared = new Set([...this.crowns.flat(), ...this.trunks, ...this.bushGeo, this.blockGeo, this.poleGeo]);
+    t.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); });
+    for (const m of Object.values(t.skin)) m?.dispose();
+    t.power?.dispose?.();
+  }
+
+  // ---------- every frame
+
+  update(eye) {
+    this.eye.copy(eye);
+    if (Math.hypot(eye.x - this.at[0], eye.z - this.at[1]) > 25) this.look(eye.x, eye.z);
+    this.feed();
+    this.later = [];
+    const t0 = performance.now();
+    while (this.queue.length && performance.now() - t0 < (this.rush ? 12 : 3)) this.queue.shift()();
+    this.queue.push(...this.later);
+    this.shade(eye);
+  }
+
+  shadowSize(px) { const s = this.p.sun.shadow; s.mapSize.set(px, px); s.map?.dispose(); s.map = null; this.p.markShadowsDirty(); }
+
+  // The sun's shadows are drawn once for a patch around you, and again when you've moved on
+  shade(eye) {
+    const { p } = this, x = Math.round(eye.x / SUN_STEP) * SUN_STEP, z = Math.round(eye.z / SUN_STEP) * SUN_STEP;
+    if (this.sunAt?.[0] === x && this.sunAt[1] === z) return;
+    this.sunAt = [x, z];
+    const y = this.world.groundAt(x, z), dir = p.skyUniforms.uSunDir.value;
+    p.sun.target.position.set(x, y, z);
+    p.sun.position.copy(p.sun.target.position).addScaledVector(dir, 500);
+    p.sun.target.updateMatrixWorld();
+    p.markShadowsDirty();
+  }
+
+  /** How the ground and everything on it looks from the air to the Signal model, or null while the squares aren't there */
+  dispose() {
+    this.dead = true;
+    const { p } = this;
+    this.workers?.forEach((w) => w.terminate());
+    this.tiles.forEach((t) => this.drop_(t));
+    this.tiles.clear();
+    this.group.removeFromParent();
+    if (!this.atlas) return;
+    this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
+    this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.collarMap?.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose();
+    for (const m of Object.values(this.m || {})) m.dispose();
+    for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo]) g?.dispose();
+    if (p.disposed || !p.scene) return;
+    if (this.fogWas) { this.fogWas.color.copy(p.scene.fog.color); p.scene.fog = this.fogWas; }
+    this.baseMesh?.forEach((o) => { o.visible = true; });
+    p.sun.target.position.set(0, 0, 0); p.sun.target.updateMatrixWorld();
+    if (this.sunWas) this.shadowSize(this.sunWas.size);
+    if (this.homeTex) p.setSatMode?.(p.satMode && !!p.sat);
+  }
+}

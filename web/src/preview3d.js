@@ -159,7 +159,7 @@ const REDUCED_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-r
 
 // Moving ripples on the water: the normal is tilted by a few travelling sine waves in world space, so the
 // sun's highlight glints and drifts across the surface; a faint brightness swell rides along with it.
-function shimmer(mat, uniforms) {
+export function shimmer(mat, uniforms) {
   mat.customProgramCacheKey = () => 'spotter-water-shimmer';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = uniforms.uTime;
@@ -188,7 +188,7 @@ function shimmer(mat, uniforms) {
 }
 
 export class Preview3D {
-  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose, sharedLine = null, shareUrl = null, legalSrc = null, rise = false, onRisen = null, scene3d = false }) {
+  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose, sharedLine = null, shareUrl = null, legalSrc = null, rise = false, onRisen = null, scene3d = false, world = false }) {
     this.host = host;
     this.onClose = onClose;
     this.spot = spot;
@@ -203,6 +203,7 @@ export class Preview3D {
     this.rise = rise;               // a freshly built spot: the ground grows out of the flat (buildui.js)
     this.onRisen = onRisen;
     this.scene3d = Boolean(scene3d);
+    this.world = Boolean(world);        // the region has the country around its spots (docs/world-contract.md)
     this.sceneData = null;
     this.sceneMeshes = null;
     this.sigGrid = null;
@@ -352,6 +353,7 @@ export class Preview3D {
   async load(url) {
     if (this.disposed) return;
     this.sceneRequest?.release();
+    this.worldUrl = this.world && url.includes('previews/') ? `${url.slice(0, url.indexOf('previews/'))}world/` : null;
     const sceneUrl = sceneUrlFor(url, this.scene3d);
     const request = this.sceneRequest = sceneUrl ? loadScene(sceneUrl) : { promise: null, release() {} };
     let px, loaded;
@@ -856,6 +858,7 @@ export class Preview3D {
     geo.setIndex(index);
     geo.computeVertexNormals();
     const base = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x1d2328, roughness: 0.95, side: THREE.DoubleSide }));
+    base.userData.plinth = true;
     this.scene.add(base);
   }
 

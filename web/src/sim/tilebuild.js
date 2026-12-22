@@ -1,0 +1,138 @@
+// One square of the world (docs/world-contract.md) -> everything the page needs, as plain arrays: ground, roofs, walls,
+// fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
+// Axes: metres from the square's middle, y above sea level.
+import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid } from '../scene3d.js';
+import { waterLevels, waterArrays } from '../waterarrays.js';
+import { SimWorld } from './world.js';
+import { heightOn } from './atlas.js';
+import { flat } from './flat.js';
+
+const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
+
+/**
+ * raw: the square's file; uv: Atlas.picture().uv; hole: the spot's own square in this one's axes [x0, z0, x1, z1] or
+ * null: what stands in there is drawn from the spot's scene.
+ */
+export function buildTile(raw, { uv, hole = null }) {
+  const got = parseScene(raw);
+  if (!got.ok) throw new Error(got.error);
+  const s = got.scene, size = s.sizeM, half = size / 2, n = Math.round(size / RES), gn = Math.round(Math.sqrt(raw.g.length));
+  const g = Float32Array.from(raw.g, (v) => v / 100);
+  const inHole = (x, z, m = 0) => hole && x > hole[0] - m && x < hole[2] + m && z > hole[1] - m && z < hole[3] + m;
+  const U = (x, z) => uv[0] + uv[1] * x + uv[2] * z, V = (x, z) => uv[3] + uv[4] * x + uv[5] * z;
+
+  // water first: the ground dips under it
+  const cls = new Uint8Array(n * n), cg = new Float32Array(n * n);
+  for (let q = 0; q + 2 < (raw.water?.length || 0); q += 3) cls.fill(1, raw.water[q] * n + raw.water[q + 1], raw.water[q] * n + raw.water[q + 1] + raw.water[q + 2]);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) cg[i * n + j] = heightOn(g, gn, size, (j + 0.5) * RES - half, (i + 0.5) * RES - half);
+  const level = waterLevels(cls, cg, n), step = size / (gn - 1), cells = step / RES;
+  if (level) for (let i = 0; i < gn; i++) for (let j = 0; j < gn; j++) {
+    let lo = Infinity;
+    for (let a = Math.max(0, Math.floor((i - 0.7) * cells)); a < Math.min(n, (i + 0.7) * cells); a++) for (let b = Math.max(0, Math.floor((j - 0.7) * cells)); b < Math.min(n, (j + 0.7) * cells); b++) if (level[a * n + b] < lo) lo = level[a * n + b];
+    if (lo < Infinity) g[i * gn + j] = Math.min(g[i * gn + j], lo - 0.45);
+  }
+  const groundAt = (x, z) => heightOn(g, gn, size, x, z);
+  const lowAlong = (x0, z0, x1, z1) => { let lo = Infinity; const k = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / step)); for (let q = 0; q <= k; q++) lo = Math.min(lo, groundAt(x0 + ((x1 - x0) * q) / k, z0 + ((z1 - z0) * q) / k)); return lo; };
+
+  // ground, with a skirt down its sides: a neighbour that isn't there yet, or is coarser, never shows as a crack
+  const N = gn * gn, rim = 4 * (gn - 1), position = new Float32Array((N + rim * 2) * 3), normal = new Float32Array((N + rim * 2) * 3), tuv = new Float32Array((N + rim * 2) * 2);
+  const put = (k, x, y, z, nx, ny, nz) => { position.set([x, y, z], k * 3); normal.set([nx, ny, nz], k * 3); tuv[k * 2] = U(x, z); tuv[k * 2 + 1] = V(x, z); };
+  const slope = (i, j) => { const a = g[i * gn + Math.max(0, j - 1)], b = g[i * gn + Math.min(gn - 1, j + 1)], c = g[Math.max(0, i - 1) * gn + j], d = g[Math.min(gn - 1, i + 1) * gn + j], sx = j && j < gn - 1 ? 2 : 1, sz = i && i < gn - 1 ? 2 : 1, x = (a - b) / (sx * step), z = (c - d) / (sz * step), l = Math.hypot(x, 1, z); return [x / l, 1 / l, z / l]; };
+  for (let i = 0; i < gn; i++) for (let j = 0; j < gn; j++) put(i * gn + j, j * step - half, g[i * gn + j], i * step - half, ...slope(i, j));
+  const index = [];
+  for (let i = 0; i < gn - 1; i++) for (let j = 0; j < gn - 1; j++) {
+    const a = i * gn + j, x = j * step - half, z = i * step - half;
+    if (hole && x >= hole[0] && x + step <= hole[2] && z >= hole[1] && z + step <= hole[3]) continue;
+    index.push(a, a + gn, a + 1, a + 1, a + gn, a + gn + 1);
+  }
+  const edge = [];
+  for (let j = 0; j < gn - 1; j++) edge.push([0, j]);
+  for (let i = 0; i < gn - 1; i++) edge.push([i, gn - 1]);
+  for (let j = gn - 1; j > 0; j--) edge.push([gn - 1, j]);
+  for (let i = gn - 1; i > 0; i--) edge.push([i, 0]);
+  edge.forEach(([i, j], q) => {
+    const k = i * gn + j, x = j * step - half, z = i * step - half, t = N + q * 2, u = N + ((q + 1) % rim) * 2;
+    put(t, x, g[k], z, 0, 1, 0); put(t + 1, x, g[k] - 25, z, 0, 1, 0);
+    index.push(t, u, t + 1, u, u + 1, t + 1);
+  });
+  const ground = { position, normal, uv: tuv, index: new Uint32Array(index) };
+
+  // buildings: the spot draws every one that reaches into its square
+  const reaches = (b) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, in_ = false; for (const r of b.w) for (let q = 0; q < r.length; q += 3) { x0 = Math.min(x0, r[q]); x1 = Math.max(x1, r[q]); z0 = Math.min(z0, r[q + 1]); z1 = Math.max(z1, r[q + 1]); in_ ||= inHole(r[q], r[q + 1]); } return in_ || inHole((x0 + x1) / 2, (z0 + z1) / 2) || inHole(...buildingCentroid(b)); };
+  if (hole) s.b = s.b.filter((b) => !reaches(b));
+  const at = { n, res: RES, half }, roofs = buildRoofArrays(s.b, at), walls = buildWallArrays(s.b, lowAlong, at);
+  for (let k = 0; k < roofs.vertexCount; k++) { const x = roofs.position[k * 3], z = roofs.position[k * 3 + 2]; roofs.uv[k * 2] = U(x, z); roofs.uv[k * 2 + 1] = V(x, z); }
+
+  // fences and walls, broken where they run into the spot's square
+  const bar = [];
+  for (const b of s.bar) { let p = []; const end = () => { if (p.length > 2) bar.push({ ...b, p }); p = []; }; for (let q = 0; q < b.p.length; q += 2) if (inHole(b.p[q], b.p[q + 1])) end(); else p.push(b.p[q], b.p[q + 1]); end(); }
+  const bars = buildBarrierArrays(bar, groundAt);
+
+  const bridges = {}, kinds = {};
+  for (const r of s.br) {
+    const keep = [];
+    for (let q = 0; q < r.f.length; q += 3) { const c = [0, 2].map((o) => (r.v[r.f[q] * 3 + o] + r.v[r.f[q + 1] * 3 + o] + r.v[r.f[q + 2] * 3 + o]) / 3); if (!inHole(...c)) keep.push(r.f[q], r.f[q + 1], r.f[q + 2]); }
+    if (!keep.length) continue;
+    const up = []; for (let q = 0; q < r.v.length; q += 3) up.push(r.v[q + 1] - groundAt(r.v[q], r.v[q + 2]));
+    const k = r.k === 'deck' && up.sort((a, b) => a - b)[up.length >> 1] > HIGH_DECK_M ? 'plain' : r.k;
+    (kinds[k] ||= []).push({ v: r.v, f: keep });
+  }
+  for (const [k, parts] of Object.entries(kinds)) { const d = (bridges[k] = buildBridgeArrays(parts, at)); for (let q = 0; q < d.vertexCount; q++) { const x = d.position[q * 3], z = d.position[q * 3 + 2]; d.uv[q * 2] = U(x, z); d.uv[q * 2 + 1] = V(x, z); } }
+
+  const wl = level && level.slice();
+  if (wl && hole) for (let k = 0; k < n * n; k++) if (cls[k] && inHole((k % n + 0.5) * RES - half, (Math.floor(k / n) + 0.5) * RES - half, -1)) { cls[k] = 0; wl[k] = NaN; }
+  const water = wl ? waterArrays(cls, wl, n, RES, half) : null;
+
+  const trees = [], hits = [];
+  for (const t of s.trees) {
+    if (inHole(t.x, t.z)) continue;
+    const { h, r, c } = sceneTreeDimensions(t), y = groundAt(t.x, t.z), under = Math.min(c, h - 1);
+    trees.push(t.x, y, t.z, h, r, under, t.kind ? 1 : 0);
+    hits.push({ x: t.x, z: t.z, g: y, r, y0: y + under, y1: y + h, thick: Math.max(0.07, h / 56) });
+  }
+  const bushes = [], boxes = [];
+  for (let q = 0; q + 2 < (raw.bush?.length || 0); q += 3) {
+    const x = (raw.bush[q] + 0.5) * RES - half, z = (raw.bush[q + 1] + 0.5) * RES - half;
+    if (!inHole(x, z)) bushes.push(x, groundAt(x, z), z, raw.bush[q + 2] / 10);
+  }
+  for (let q = 0; q + 2 < (s.blk?.length || 0); q += 3) {
+    const [x, z, h] = [s.blk[q], s.blk[q + 1], s.blk[q + 2]];
+    if (!inHole(x, z)) boxes.push(x, groundAt(x, z), z, h);
+  }
+  const out3 = (p) => !inHole(p.x, p.z);
+  const power = { towers: s.power.towers.filter(out3), cables: [] };
+  for (const c of s.power.cables) { let p = []; const end = () => { if (p.length > 3) power.cables.push({ ...c, p }); p = []; }; for (let q = 0; q + 2 < c.p.length; q += 3) if (inHole(c.p[q], c.p[q + 2])) end(); else p.push(c.p[q], c.p[q + 1], c.p[q + 2]); end(); }
+  const poles = s.poles.filter(out3).map((p) => ({ ...p, y: groundAt(p.x, p.z) }));
+
+  return { ground, g, gn, size, roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
+    bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), power, poles,
+    hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, half }), level: level ? { n, wl: level } : null };
+}
+
+const strip = ({ bBoxes, triRanges, wallMeta, ...a }) => a;
+
+// What the quad can touch, indexed here so that the page only has to take delivery
+function solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, half }) {
+  const tris = [];
+  let far = half;
+  for (const m of [roofs, walls, ...Object.values(bars), ...Object.values(bridges)]) for (let k = 0; k + 8 < (m.vertexCount || 0) * 3; k += 9) {
+    for (let q = 0; q < 9; q++) tris.push(m.position[k + q]);
+    if (flat(tris, tris.length - 9)) tris.length -= 9; else for (let q = 0; q < 9; q += 3) far = Math.max(far, Math.abs(m.position[k + q]), Math.abs(m.position[k + q + 2]));
+  }
+  const bx = [], leaf = [], wires = [];
+  for (let q = 0; q < boxes.length; q += 4) bx.push(boxes[q] - LUMP_W / 2, boxes[q + 1], boxes[q + 2] - LUMP_W / 2, boxes[q] + LUMP_W / 2, boxes[q + 1] + boxes[q + 3], boxes[q + 2] + LUMP_W / 2);
+  for (const t of power.towers) { const w = t.k === 'tower' ? t.h * 0.05 : 0.15; bx.push(t.x - w, t.y, t.z - w, t.x + w, t.y + t.h, t.z + w); }
+  for (const p of poles) bx.push(p.x - 0.12, p.y, p.z - 0.12, p.x + 0.12, p.y + p.h, p.z + 0.12);
+  for (let q = 0; q < bushes.length; q += 4) { const h = Math.max(0.9, bushes[q + 3]); leaf.push(bushes[q], bushes[q + 1] + h * 0.42, bushes[q + 2], 1.35, h * 0.52); }
+  for (const c of power.cables) for (let q = 0; q + 5 < c.p.length; q += 3) wires.push(...c.p.slice(q, q + 6));
+  for (const t of hits) far = Math.max(far, Math.abs(t.x) + t.r, Math.abs(t.z) + t.r);
+  const w = new SimWorld({ half: Math.min(far, half + 90) + 1, groundAt: null, tris: Float32Array.from(tris), boxes: Float32Array.from(bx), trees: hits, bushes: Float32Array.from(leaf), wires: Float32Array.from(wires) });
+  return { half: w.half, nc: w.nc, tris: w.tris, boxes: w.boxes, trees: w.trees, bushes: w.bushes, wires: w.wires, lists: w.lists };
+}
+
+// Every buffer in there, for handing over without copying
+export function buffersOf(o, out = new Set()) {
+  if (ArrayBuffer.isView(o)) out.add(o.buffer);
+  else if (o && typeof o === 'object') for (const v of Object.values(o)) if (typeof v === 'object') buffersOf(v, out);
+  return out;
+}

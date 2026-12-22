@@ -548,6 +548,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
           legalSrc: base && meta.region?.legal_corners ? { meta, url: `${base}/legal_lookup.png` } : null,
           rise,
           scene3d: hasScene3d,
+          world: Boolean(meta?.sources?.world),
           shareUrl: SANDBOXED || isSeed ? null : (code) => spotShareUrl(profile, p.id, code),
         });
         return preview.load(m.url);
@@ -719,6 +720,7 @@ export function renderBando({ head, body, bando, meta = null, profile, ratings, 
       preview = new Preview3D(p3dHost, {
         spot: { title }, preview: { ...p.p, center: [lon, lat] }, center: [lon, lat], profile, radiusM: 0,
         scene3d: hasScene3d,
+        world: Boolean(meta?.sources?.world),
       });
       return preview.load(`${base}/${p.p.file}`);
     }).catch((e) => {

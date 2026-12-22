@@ -11,6 +11,7 @@ import { QUADS, QUAD_KEYS, quadForProfile } from './quads.js';
 import { RATE_TYPES, RATE_LABEL, stickRate, parseBetaflight } from './rates.js';
 import { Quad, STEP } from './physics.js';
 import { worldFrom, clearPad } from './simworld.js';
+import { Country } from './country.js';
 import { VideoLink, meanLink } from './link.js';
 import { Goggles } from './analog.js';
 import { DroneModel } from './dronemodel.js';
@@ -112,7 +113,27 @@ export class FlySim {
     p.wrap.classList.add('simming');
     this.last = performance.now();
     this.raf = requestAnimationFrame((now) => this.loop(now));
-    this.warmUp();
+    this.goOut().then(() => this.warmUp());
+  }
+
+  // The country around the spot, where the region has it: flying on past the spot's edge
+  async goOut() {
+    const { p } = this;
+    if (!p.worldUrl) return;
+    const c = new Country(p, this.world, { url: p.worldUrl, small: (navigator.deviceMemory || 8) < 4 });
+    if (!(await c.open().catch((e) => { console.warn('country', e); return false; })) || !this.on) { c.dispose(); return; }
+    this.country = c;
+    this.world = c.world;
+    this.goggles.split = 60;
+    this.goggles.sky = p.skyMesh;
+    this.cam.far = 16000;
+    this.cam.near = 0.04;
+    p.skyMesh.scale.setScalar(7);
+    this.setWind();
+    c.rush = true;
+    const until = performance.now() + 9000;
+    while (this.on && !c.settled && performance.now() < until) await new Promise((ok) => setTimeout(ok, 50));
+    c.rush = false;
   }
 
   findPad() {
@@ -153,6 +174,7 @@ export class FlySim {
     if (this.wentFull && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     this.wake?.release?.().catch(() => {});
     clearInterval(this.poll);
+    if (this.country) { this.country.dispose(); this.country = null; p.skyMesh?.scale.setScalar(1); p.skyMesh?.position.set(0, 0, 0); }
     this.sound?.dispose();
     this.sound = null;
     this.model?.dispose();
@@ -219,7 +241,7 @@ export class FlySim {
   setWind() {
     const { p } = this, w = this.set.wind === 'now' ? this.today : WINDS[this.set.wind];
     const topAt = (x, z) => { const k = p.idx(x, z); return k < 0 ? -1e3 : p.g[k] + p.h[k]; };
-    this.wind = w ? new Wind({ mean: w.mean * MPH, gust: (w.gust ?? w.mean * 1.4) * MPH, from: w.from, groundAt: (x, z) => p.groundAt(x, z), topAt }) : null;
+    this.wind = w ? new Wind({ mean: w.mean * MPH, gust: (w.gust ?? w.mean * 1.4) * MPH, from: w.from, groundAt: (x, z) => (this.country ? this.world.groundAt(x, z) : p.groundAt(x, z)), topAt }) : null;
     if (!w) this.quad?.wind.fill(0);
   }
 
@@ -841,6 +863,12 @@ export class FlySim {
     this.linearSky(v === 'goggles');
   }
 
+  // Far things fade into exactly the sky behind them
+  haze() {
+    const { p } = this, c = p.scene.fog.color.copy(p.skyUniforms.uHorizon.value);
+    c.setRGB(c.r ** 2.2 * 1.6, c.g ** 2.2 * 1.6, c.b ** 2.2 * 1.6);      // as the sky shader does
+  }
+
   // The sky shader writes screen colours; the goggle picture is drawn in linear light first
   linearSky(on) { if (this.p.skyUniforms?.uLinear) this.p.skyUniforms.uLinear.value = on ? 1 : 0; }
 
@@ -906,6 +934,14 @@ export class FlySim {
   }
 
   bounds() {
+    if (this.country) {                 // the edge is where the map stops, not where the spot does
+      const [x, , z] = this.quad.p, w = this.world, [vx, , vz] = this.quad.v;
+      this.offMap = w.known(x, z) ? 0 : (this.offMap || 0) + 1;
+      if (this.offMap > 240) { this.offMap = 0; this.respawn(); return; }
+      this.sticky = !w.known(x + vx * 2.5, z + vz * 2.5) && !this.country.atlas.tiles.has(this.country.atlas.keyAt(x + vx * 2.5, z + vz * 2.5));
+      if (this.sticky && !this.quad.crashed) this.say('Turn back: the map stops here');
+      return;
+    }
     const [x, , z] = this.quad.p, over = Math.max(Math.abs(x), Math.abs(z)) - this.world.half;
     if (over > 25) { this.respawn(); return; }
     this.sticky = over > -22;
@@ -920,6 +956,13 @@ export class FlySim {
     this.last = now;
     this.pollPad(dt);
     if (this.p.waterU) this.p.waterU.uTime.value = now / 1000;
+    if (this.country) {
+      const at = this.state === 'fly' ? this.quad.p : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
+      this.country.update(eye);
+      if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = now / 1000;
+      this.p.skyMesh.position.copy(eye);
+      this.haze();
+    }
     if (this.state !== 'fly') { this.menuFrame(now / 1000); return; }
 
     const q = this.quad;
