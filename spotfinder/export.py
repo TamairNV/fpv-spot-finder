@@ -1328,14 +1328,21 @@ def write_regions_index() -> list[dict]:
 
     app = CONFIG_DIR / "app.toml"
     shown = tomllib.loads(app.read_text()).get("regions") if app.exists() else None
+    hand = set(load_regions(grid=False))
     out = []
     for key, r in load_regions().items():
         if not (WEB_DATA_DIR / key / "meta.json").exists() or (shown and key not in shown):
             continue
         w, s, e, n = r.lonlat_bbox()
         cx, cy = bng_to_lonlat((r.bbox[0] + r.bbox[2]) / 2, (r.bbox[1] + r.bbox[3]) / 2)
-        out.append({"key": key, "name": _grid_name(r, cx, cy) if key.startswith("g") else r.name, "center": [round(cx, 5), round(cy, 5)],
-                    "bbox": [round(v, 5) for v in (w, s, e, n)]})
+        out.append({
+            "key": key,
+            "name": _grid_name(r, cx, cy) if key not in hand else r.name,
+            "center": [round(cx, 5), round(cy, 5)],
+            "bbox": [round(v, 5) for v in (w, s, e, n)],
+            "bbox_bng": list(r.bbox),
+            "hand": key in hand,
+        })
     WEB_DATA_DIR.mkdir(parents=True, exist_ok=True)
     tmp = WEB_DATA_DIR / f"regions.json.{os.getpid()}"  # parallel queue jobs each rewrite it
     tmp.write_text(json.dumps(out))
@@ -1345,6 +1352,7 @@ def write_regions_index() -> list[dict]:
 
 
 NATIONAL_TOP = 60  # spots per region and drone in the zoomed-out, whole-country layer
+_GRID_KEY = re.compile(r"^g[a-z]{2}\d\d$")
 
 
 @functools.lru_cache(maxsize=4)
@@ -1355,30 +1363,52 @@ def _owner_index(keys: tuple[str, ...]):
     return regions, set(load_regions(grid=False)), [regions.get(k) for k in keys]
 
 
+def _is_hand_entry(r: dict) -> bool:
+    if isinstance(r.get("hand"), bool):
+        return r["hand"]
+    return not _GRID_KEY.match(r.get("key", ""))
+
+
 def owner_of(regions: list[dict], lon: float, lat: float) -> int | None:
-    """Index of the region a point belongs to on the one big map. For configured regions it's
-    seams.owner on their BNG boxes (hand-made before grid, then the nearest centre), the same rule
-    score_and_export picks spots by, so a spot is never shown twice. Otherwise (or outside every BNG box)
-    the one whose centre is nearest, of those whose lon/lat box holds it, as web/src/national.js does."""
+    """Index of the region a point belongs to on the one big map. Uses seams.owner on BNG boxes
+    (hand-made before grid, then nearest centre, then listing order) — from each entry's `bbox_bng`
+    or configured regions — matching score_and_export and web/src/national.js ownerOf. Falls back
+    to lon/lat boxes when no BNG boxes are available."""
     from . import seams
     from .config import lonlat_to_bng
 
+    if not regions:
+        return None
+    if all(r.get("bbox_bng") for r in regions):
+        x, y = lonlat_to_bng(lon, lat)
+        best, best_key = None, None
+        for i, r in enumerate(regions):
+            b = r["bbox_bng"]
+            if not seams.contains(b, x, y):
+                continue
+            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            key = (0 if _is_hand_entry(r) else 1, (x - cx) ** 2 + (y - cy) ** 2, i)
+            if best_key is None or key < best_key:
+                best, best_key = i, key
+        return best
     all_regions, hand, boxes = _owner_index(tuple(r.get("key", "") for r in regions))
     known = [b for b in boxes if b is not None]
     if known:
         x, y = lonlat_to_bng(lon, lat)
         got = seams.owner(x, y, known, all_regions, hand)
+        if len(known) == len(regions):
+            return boxes.index(got) if got is not None else None
         if got is not None:
             return boxes.index(got)
-    best, best_d = None, math.inf
+    best, best_key = None, None
     k = math.cos(math.radians(lat))
     for i, r in enumerate(regions):
         w, s, e, n = r["bbox"]
         if not (w <= lon <= e and s <= lat <= n):
             continue
-        d = ((lon - r["center"][0]) * k) ** 2 + (lat - r["center"][1]) ** 2
-        if d < best_d:
-            best, best_d = i, d
+        key = (0 if _is_hand_entry(r) else 1, ((lon - r["center"][0]) * k) ** 2 + (lat - r["center"][1]) ** 2, i)
+        if best_key is None or key < best_key:
+            best, best_key = i, key
     return best
 
 

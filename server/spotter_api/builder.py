@@ -97,14 +97,20 @@ def cell_for(key: str, lat: float, lon: float) -> tuple[int, int] | None:
 
 
 def region_for(lat: float, lon: float) -> str | None:
-    """The processed region a point falls in, or None."""
+    """The processed region that owns a point (seams.owner: hand-made before grid, then nearest centre), or None."""
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return None
-    for reg in ready_regions():
-        w, s, e, n = reg["bbox_lonlat"]
-        if w <= lon <= e and s <= lat <= n and cell_for(reg["key"], lat, lon) is not None:
-            return reg["key"]
-    return None
+    from spotfinder import seams
+    from spotfinder.config import load_regions, lonlat_to_bng
+
+    all_regions = load_regions()
+    hand = set(load_regions(grid=False))
+    ready = [all_regions[r["key"]] for r in ready_regions() if r["key"] in all_regions]
+    if not ready:
+        return None
+    x, y = lonlat_to_bng(lon, lat)
+    got = seams.owner(x, y, ready, all_regions, hand)
+    return got.key if got is not None else None
 
 
 def _metres(lat1, lon1, lat2, lon2) -> float:
