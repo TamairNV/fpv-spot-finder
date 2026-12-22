@@ -45,6 +45,7 @@ import {
 import { buildTrees, leafLight } from './trees3d.js';
 import { buildSceneMeshes } from './scenemesh.js';
 import { buildSignalGrid } from './signalgrid.js';
+import { nearDetail } from './terraindetail.js';
 
 const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
@@ -248,6 +249,7 @@ export class Preview3D {
     this.terrainM = 0;
     this.terrainStep = 1;
     this.stand = null;              // Where to stand (standui.js), loaded on first use
+    this.sim = null;                // Fly it (sim/flysim.js) while it's open; it does its own drawing
     this.standPilot = null;         // where Where to stand has the pilot, while it's open
     this.disposed = false;
     this.rec = null;
@@ -342,6 +344,7 @@ export class Preview3D {
     this.wrap.append(this.stage, close);
     this.host.append(this.wrap);
     this.onKey = (e) => {
+      if (this.sim) return;         // the simulator has the keyboard
       if (this.vidPanel) {
         if (e.key === 'Escape') this.vidPanel.close();
         return;
@@ -525,7 +528,7 @@ export class Preview3D {
     this.satBtn?.classList.toggle('on', on);
     if (this.satBtn) this.satBtn.innerHTML = `${svgMarkup('sat')}<span>${on ? 'Sat 3D' : 'LiDAR'}</span>`;
     this.updateTag();
-    if (this.play) return;        // its loop draws
+    if (this.play || this.sim) return;        // its loop draws
     this.compileShaders();        // a textured ground is a different shader
   }
 
@@ -543,6 +546,7 @@ export class Preview3D {
   }
 
   onContextLost() {
+    this.sim?.close();
     this.vid?.end();
     if (this.play) this.stopLine();
     if (this.tag) this.tag.textContent = '3D paused (GPU reset)';
@@ -600,6 +604,7 @@ export class Preview3D {
       uZenith: { value: new THREE.Color(0x2d6aa6) },
       uHorizon: { value: new THREE.Color(0xaed3ee) },
       uSunColor: { value: new THREE.Color(0xfff1c9) },
+      uLinear: { value: 0 },        // 1 while the simulator draws into its own linear-light picture
     };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.skyUniforms,
@@ -618,6 +623,7 @@ export class Preview3D {
         uniform vec3 uZenith;
         uniform vec3 uHorizon;
         uniform vec3 uSunColor;
+        uniform float uLinear;
         varying vec3 vDir;
         void main() {
           vec3 d = normalize(vDir);
@@ -626,6 +632,7 @@ export class Preview3D {
           float sdot = max(dot(d, normalize(uSunDir)), 0.0);
           sky += uSunColor * pow(sdot, 12.0) * 0.42;
           sky += uSunColor * smoothstep(0.9991, 0.9997, sdot) * 1.45;
+          if (uLinear > 0.5) sky = pow(max(sky, 0.0), vec3(2.2)) * 1.6;
           gl_FragColor = vec4(sky, 1.0);
         }
       `,
@@ -792,6 +799,7 @@ export class Preview3D {
     geo.setIndex(index);
     geo.computeVertexNormals();
     this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.0 });
+    nearDetail(this.terrainMat, this.detailU = { value: 0 });
     this.terrainMesh = new THREE.Mesh(geo, this.terrainMat);
     this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
@@ -1019,6 +1027,7 @@ export class Preview3D {
       }
     }
 
+    this.treeSpecs = treeSpecs;
     if (treeSpecs.length) {
       // leafy crowns at the measured size, one mesh per crown shape (trees3d.js)
       const built = buildTrees(treeSpecs, { coarse: COARSE.matches });
@@ -1559,6 +1568,26 @@ export class Preview3D {
   toggleSignal() {
     this.tipDone?.();
     (this.planner ||= new SignalPlanner(this)).toggle();
+  }
+
+  // The simulator (sim/), loaded on tap
+  flyIt() {
+    this.tipDone?.();
+    if (this.sim || this.simLoading || !this.renderer) return;
+    if (this.play) this.stopLine();
+    if (this.editor) this.stopEdit();
+    if (this.movingPad) this.toggleMovePad(false);
+    if (!this.wrap.classList.contains('full')) this.toggleFull(true);
+    this.flyBtn?.classList.add('busy');
+    this.simLoading = import('./sim/flysim.js').then(async ({ FlySim }) => {
+      while (this.building && !this.disposed) await new Promise((r) => setTimeout(r, 50));   // still compiling the view
+      if (this.disposed || !this.wrap.classList.contains('full')) return;
+      new FlySim(this).open();
+    }).catch((e) => {
+      console.warn('sim:', e);
+      this.sim?.close();
+      this.updateTag('The simulator didn\u2019t load. Try again.');
+    }).finally(() => { this.simLoading = null; this.flyBtn?.classList.remove('busy'); });
   }
 
   get signalOn() {
@@ -3346,6 +3375,16 @@ export class Preview3D {
       this.tools.prepend(this.playBtn);
       this.syncLineBtns();
     }
+    // Needs a radio, a gamepad or keys, so not on phones
+    if (!COARSE.matches || navigator.getGamepads?.()?.[0]) {
+      this.flyBtn = el('button', {
+        class: 'p3d-pill p3d-fly-btn',
+        title: 'Fly this spot in a simulator, with your own radio',
+        html: `${svgMarkup('quad')}<span>Simulator</span>`,
+        onclick: () => this.flyIt(),
+      });
+      this.tools.prepend(this.flyBtn);
+    }
     // Explore leads the small view's tool row (on a phone that row scrolls sideways; it was off-screen at the end)
     const openBtn = this.tools.querySelector('.p3d-open');
     if (openBtn) this.tools.prepend(openBtn);
@@ -3389,6 +3428,7 @@ export class Preview3D {
     }
     this.wrap.classList.toggle('full', on);
     document.body.classList.toggle('p3d-full', on);
+    if (!on) this.sim?.close();
     if (!on) this.vidPanel?.close();
     if (!on && this.editor) this.stopEdit();
     if (!on) this.stand?.close();
@@ -3404,7 +3444,7 @@ export class Preview3D {
 
   render() {
     if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
-    if (this.play || this.building) return;
+    if (this.play || this.sim || this.building) return;
     cancelAnimationFrame(this.raf);
     this.raf = requestAnimationFrame(() => {
       if (this.disposed || this.building || !this.renderer || contextLost || activePreview !== this) return;
@@ -3429,7 +3469,7 @@ export class Preview3D {
       this.shimmerRaf = requestAnimationFrame(tick);
       if (this.vid) return;
       this.waterU.uTime.value = t / 1000;       // the Watch line loop renders by itself and picks this up
-      if (this.play || document.hidden || this.onScreen === false || activePreview !== this) return;
+      if (this.play || this.sim || document.hidden || this.onScreen === false || activePreview !== this) return;
       if (t - (this.lastShimmer || 0) < 50) return;
       this.lastShimmer = t;
       this.render();
@@ -3439,6 +3479,7 @@ export class Preview3D {
 
   dispose() {
     if (this.disposed) return;
+    this.sim?.close();
     this.disposed = true;
     this.vidPanel?.close();
     this.lineSigTask?.cancel();

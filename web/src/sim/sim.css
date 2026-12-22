@@ -1,0 +1,93 @@
+/* Fly it: the simulator's menu and in-flight bits. Loaded with flysim.js. */
+.p3d-wrap.simming :is(.p3d-tools, .p3d-ui, .p3d-full-styles, .p3d-tip, .p3d-tag, .p3d-haz-tag, .p3d-close, .p3d-signal, .p3d-hint, .p3d-stand) { display: none !important; }
+.p3d-wrap.sim-flying { cursor: none; background: #000; }
+.p3d-wrap.sim-flying:hover:active { cursor: auto; }
+.sim { position: absolute; inset: 0; z-index: 6; pointer-events: none; color: #fbf3e4; font-size: 14px; line-height: 1.45; }
+.sim > * { pointer-events: auto; }
+.sim [hidden] { display: none !important; }
+.sim-card {
+  position: absolute; left: max(16px, env(safe-area-inset-left)); top: max(16px, env(safe-area-inset-top)); bottom: max(16px, env(safe-area-inset-bottom));
+  width: min(390px, calc(100vw - 32px)); display: flex; flex-direction: column; background: rgba(32, 29, 26, .95);
+  border: 1px solid rgba(251, 243, 228, .2); border-radius: var(--radius-md); overflow: hidden;
+}
+.sim-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 6px; }
+.sim h2 { margin: 0; font: 800 26px/1.1 var(--font-display, "Bricolage Grotesque", sans-serif); color: inherit; }
+.sim h3 { margin: 16px 0 6px; font: 700 15px/1.3 inherit; font-family: inherit; color: #fbf3e4; }
+.sim h3:first-child { margin-top: 4px; }
+.sim h3 small { font-weight: 500; color: #b9ad9d; }
+.sim p { margin: 0 0 10px; color: #d8cdbd; }
+.sim button { font: inherit; color: inherit; cursor: pointer; }
+.sim-x { border: 0; background: none; padding: 10px; margin: -6px -8px 0 0; border-radius: 50%; }
+.sim-x svg { width: 18px; height: 18px; display: block; fill: currentColor; }
+.sim-x:hover { background: rgba(251, 243, 228, .12); }
+.sim-tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid rgba(251, 243, 228, .16); }
+.sim-tabs button { flex: 1; min-height: 42px; border: 0; background: none; font-weight: 700; color: #b9ad9d; border-bottom: 3px solid transparent; }
+.sim-tabs button[aria-selected="true"] { color: #fbf3e4; border-color: var(--signal); }
+.sim-body { flex: 1; overflow-y: auto; padding: 14px 16px; overscroll-behavior: contain; }
+.sim-foot { padding: 12px 16px 12px; border-top: 1px solid rgba(251, 243, 228, .16); }
+.sim-foot p { margin: 8px 0 0; font-size: 12px; color: #b9ad9d; }
+.sim-go { width: 100%; min-height: 50px; border: 0; border-radius: var(--radius-pill, 999px); background: var(--signal); color: #201d1a !important; font-weight: 800 !important; font-size: 17px !important; }
+.sim-go:disabled { opacity: .55; cursor: default; }
+.sim-steps { margin: 0 0 10px; padding-left: 20px; }
+.sim-steps li { margin: 5px 0; }
+.sim-wait { display: flex; align-items: center; gap: 8px; }
+.sim-wait::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--signal); animation: sim-pulse 1.2s infinite alternate; }
+@keyframes sim-pulse { to { opacity: .2; } }
+.sim-ok::before { content: "\2713"; display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 8px; border-radius: 50%; background: var(--signal); color: #201d1a; font-size: 13px; }
+.sim kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin-right: 3px; text-align: center; border: 1px solid rgba(251, 243, 228, .35); border-bottom-width: 2px; border-radius: 5px; font: 600 12px/1.5 var(--font-mono, monospace); color: #fbf3e4; }
+.sim-sticks { width: 100%; max-width: 300px; display: block; margin: 6px auto 10px; }
+.sim-sticks rect { fill: rgba(251, 243, 228, .06); stroke: rgba(251, 243, 228, .3); stroke-width: 1.5; }
+.sim-sticks path { stroke: rgba(251, 243, 228, .16); stroke-width: 1; }
+.sim-sticks line { stroke: #8d8375; stroke-width: 5; stroke-linecap: round; }
+.sim-sticks .dot { fill: var(--signal); }
+.sim-sticks .want { fill: var(--pop); }
+.sim-ask { min-height: 42px; }
+.sim-dots { display: flex; justify-content: center; gap: 8px; margin: 0 0 12px; }
+.sim-dots i { width: 9px; height: 9px; border-radius: 50%; background: rgba(251, 243, 228, .22); }
+.sim-dots .now { background: var(--pop); }
+.sim-dots .done { background: var(--signal); }
+.sim-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.sim-two button, .sim-body > .sim-yes { min-height: 44px; border-radius: var(--radius-pill, 999px); border: 1px solid rgba(251, 243, 228, .35); background: none; font-weight: 700; padding: 0 16px; }
+.sim .sim-yes { background: var(--signal); color: #201d1a; border-color: var(--signal); }
+.sim-link { border: 0; background: none; padding: 8px 0; text-decoration: underline; text-underline-offset: 3px; color: #d8cdbd !important; }
+.sim-row { display: flex; align-items: center; gap: 8px; min-height: 42px; border-bottom: 1px solid rgba(251, 243, 228, .1); }
+.sim-row > span { flex: 1; font-weight: 600; }
+.sim-row em { font-style: normal; color: #b9ad9d; }
+.sim-row button { border: 1px solid rgba(251, 243, 228, .3); background: none; border-radius: 8px; min-height: 32px; padding: 0 10px; }
+.sim-lamp { width: 9px; height: 9px; border-radius: 50%; background: rgba(251, 243, 228, .2); }
+.sim-lamp.on { background: var(--signal); }
+.sim select, .sim input[type="number"], .sim textarea { font: inherit; color: #fbf3e4; background: #14110f; border: 1px solid rgba(251, 243, 228, .3); border-radius: 8px; padding: 6px 8px; max-width: 210px; }
+.sim textarea { width: 100%; max-width: none; box-sizing: border-box; font: 12px/1.4 var(--font-mono, monospace); }
+.sim-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 12px 0; border: 1px solid rgba(251, 243, 228, .3); border-radius: var(--radius-pill, 999px); overflow: hidden; }
+.sim-seg button { border: 0; background: none; min-height: 40px; font-weight: 700; }
+.sim-seg button[aria-checked="true"] { background: var(--signal); color: #201d1a; }
+.sim-quads { display: grid; gap: 6px; }
+.sim-quads button { text-align: left; padding: 9px 12px; border: 1px solid rgba(251, 243, 228, .22); background: none; border-radius: 10px; }
+.sim-quads button[aria-checked="true"] { border-color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); }
+.sim-quads b { display: block; }
+.sim-quads span { color: #b9ad9d; font-size: 13px; }
+.sim-slide { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; padding: 8px 0; font-weight: 600; }
+.sim-slide input { grid-column: 1 / -1; width: 100%; accent-color: var(--signal); }
+.sim-slide output { font-family: var(--font-mono, monospace); font-weight: 500; }
+.sim-check { display: flex; align-items: center; gap: 10px; min-height: 42px; font-weight: 600; cursor: pointer; }
+.sim-check input { width: 18px; height: 18px; accent-color: var(--signal); }
+.sim-rates { margin-top: 6px; }
+.sim-rates summary { font-weight: 700; min-height: 40px; display: flex; align-items: center; cursor: pointer; }
+.sim-rates summary::before { content: "\25B8"; margin-right: 8px; }
+.sim-rates[open] summary::before { content: "\25BE"; }
+.sim-rates table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 13px; }
+.sim-rates th { text-align: left; font-weight: 600; color: #b9ad9d; padding: 3px 4px 3px 0; }
+.sim-rates td { padding: 3px 6px 3px 0; font-family: var(--font-mono, monospace); white-space: nowrap; }
+.sim-rates input[type="number"] { width: 66px; box-sizing: border-box; }
+.sim-said { min-height: 20px; color: var(--signal) !important; }
+.sim :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.sim-hud { position: absolute; right: 12px; top: 12px; display: flex; gap: 6px; opacity: .28; transition: opacity .15s; }
+.sim-hud:hover, .sim-hud:focus-within { opacity: 1; cursor: auto; }
+.sim-msg {
+  position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); max-width: calc(100vw - 40px); text-align: center;
+  background: rgba(20, 17, 15, .86); border-radius: 12px; padding: 11px 18px; font-weight: 700; font-size: 17px;
+}
+@media (max-width: 720px) {
+  .sim-card { top: auto; right: 16px; width: auto; max-height: 66vh; }
+}
+@media (prefers-reduced-motion: reduce) { .sim-wait::before { animation: none; } }

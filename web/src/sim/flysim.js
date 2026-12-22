@@ -1,0 +1,787 @@
+// The simulator: the spot's own 3D model as a simulator. This file is the loop and the screens; the flying is physics.js, the
+// radio radio.js, the picture link.js + analog.js. Loaded on tap from preview3d.js.
+import * as THREE from 'three';
+import SunCalc from 'suncalc';
+import './sim.css';
+import { el, store, save } from '../util.js';
+import { svgMarkup } from '../icons.js';
+import { ANTENNAS, POWERS_MW } from '../signal.js';
+import { savedSignalSettings } from '../signal3d.js';
+import { QUADS, QUAD_KEYS, quadForProfile } from './quads.js';
+import { RATE_TYPES, RATE_LABEL, stickRate, parseBetaflight } from './rates.js';
+import { Quad, STEP } from './physics.js';
+import { worldFrom, clearPad } from './simworld.js';
+import { VideoLink, meanLink } from './link.js';
+import { Goggles } from './analog.js';
+import { DroneModel } from './dronemodel.js';
+import { Osd } from './osd.js';
+import { MotorSound } from './sound.js';
+import { SIM_KEY, cleanSettings } from './settings.js';
+import {
+  STICKS, SWITCHES, pickPad, radioKey, radioName, guessMap, readSticks, widen, switchOn, SwitchFinder, Teacher, PAD_MAP,
+} from './radio.js';
+
+const LOW = 0.05;                 // throttle counts as down
+const EYE = 1.7;
+const VIEWS = ['goggles', 'chase', 'pilot'];
+const VIEW_LABEL = { goggles: 'Goggles', chase: 'Chase', pilot: 'From the ground' };
+const HIT_NAME = { ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
+const TEACH = {
+  rest: ['Hands off', 'Throttle all the way down, let the other stick sit in the middle.'],
+  throttle: ['Throttle up', 'Push the throttle all the way up, hold it a moment, then pull it right down.'],
+  yaw: ['Turn right', 'Push yaw fully right, then let go.'],
+  pitch: ['Lean forward', 'Push pitch fully forward (away from you), then let go.'],
+  roll: ['Lean right', 'Push roll fully right, then let go.'],
+};
+// [left x, left y, right x, right y]
+const STICK_MODE = {
+  1: ['yaw', 'pitch', 'roll', 'throttle'], 2: ['yaw', 'throttle', 'roll', 'pitch'],
+  3: ['roll', 'pitch', 'yaw', 'throttle'], 4: ['roll', 'throttle', 'yaw', 'pitch'],
+};
+const KEYS = { KeyW: ['climb', 1], KeyS: ['climb', -1], KeyA: ['yaw', -1], KeyD: ['yaw', 1], ArrowUp: ['pitch', 1], ArrowDown: ['pitch', -1], ArrowLeft: ['roll', -1], ArrowRight: ['roll', 1] };
+
+export class FlySim {
+  constructor(preview) {
+    this.p = preview;
+    this.kit = savedSignalSettings();
+    this.set = cleanSettings(store(SIM_KEY, {}), this.kit);
+    this.state = 'menu';
+    this.tab = 'controls';
+    this.view = 'goggles';
+    this.keys = new Set();
+    this.ease = { climb: 0, yaw: 0, pitch: 0, roll: 0 };
+    this.sticks = null;
+    this.teacher = null;
+    this.finder = null;
+    this.on = false;
+  }
+
+  get key() { return this.set.quad || quadForProfile(this.p.profile); }
+  get spec() { return QUADS[this.key]; }
+  get tune() { return this.set.tune[this.key]; }
+
+  save() { save(SIM_KEY, this.set); }
+
+  // ---------- open / close
+
+  open() {
+    if (this.on) return;
+    const { p } = this;
+    this.on = true;
+    p.sim = this;
+    p.resetOccluders();
+    if (p.detailU) p.detailU.value = 1;
+    this.world = worldFrom(p);
+    this.hidden = [];
+    const t = p.takeoff || { x: 0, z: 0 };
+    [this.padX, this.padZ] = clearPad(this.world, t.x, t.z);
+    this.padHeading = Math.hypot(this.padX, this.padZ) > 6 ? (Math.atan2(-this.padX, this.padZ) * 180) / Math.PI : 0;
+    this.goggles = new Goggles(p.renderer);
+    this.osd = new Osd();
+    this.link = new VideoLink();
+    this.cam = new THREE.PerspectiveCamera(50, 1, 0.02, 3000);
+    this.chase = null;
+    this.exposure = 1;
+    this.msg = el('div', { class: 'sim-msg', role: 'status', hidden: true });
+    this.makePilot();
+    this.makeQuad();
+    this.applyGuides();
+    this.timeWas = p.time;
+    this.applyLight();
+    this.buildUI();
+    this.onKeyDown = (e) => this.key_(e, true);
+    this.onKeyUp = (e) => this.key_(e, false);
+    this.onBlur = () => { this.keys.clear(); if (document.hidden && this.state === 'fly') this.pause(); };
+    this.onFull = () => { if (!document.fullscreenElement && this.wentFull && this.state === 'fly') this.pause(); };
+    window.addEventListener('keydown', this.onKeyDown, true);
+    window.addEventListener('keyup', this.onKeyUp, true);
+    window.addEventListener('blur', this.onBlur);
+    document.addEventListener('visibilitychange', this.onBlur);
+    document.addEventListener('fullscreenchange', this.onFull);
+    p.wrap.classList.add('simming');
+    this.last = performance.now();
+    this.raf = requestAnimationFrame((now) => this.loop(now));
+    this.warmUp();
+  }
+
+  // The goggle picture is drawn off screen, which needs its own build of every shader: do it behind the menu
+  async warmUp() {
+    const r = this.p.renderer;
+    try {
+      this.goggles.setLens(this.tune.hfov, this.aspect());
+      r.setRenderTarget(this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
+      const jobs = r.compile(this.p.scene, this.goggles.cam);
+      r.setRenderTarget(null);
+      const until = performance.now() + 6000;
+      while (this.on && jobs.size && performance.now() < until) {
+        for (const m of jobs) { const g = r.properties.get(m).currentProgram; if (!g || g.isReady()) jobs.delete(m); }
+        await new Promise((ok) => setTimeout(ok, 20));
+      }
+    } catch { r.setRenderTarget(null); }
+    this.warm = true;
+    this.syncGo();
+  }
+
+  close() {
+    if (!this.on) return;
+    const { p } = this;
+    this.on = false;
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener('keydown', this.onKeyDown, true);
+    window.removeEventListener('keyup', this.onKeyUp, true);
+    window.removeEventListener('blur', this.onBlur);
+    document.removeEventListener('visibilitychange', this.onBlur);
+    document.removeEventListener('fullscreenchange', this.onFull);
+    if (this.wentFull && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    this.wake?.release?.().catch(() => {});
+    this.sound?.dispose();
+    this.sound = null;
+    this.model?.dispose();
+    this.pilotFig?.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    this.pilotFig?.removeFromParent();
+    this.goggles?.dispose();
+    this.osd?.dispose();
+    this.hidden?.forEach((o) => { o.visible = true; });
+    this.linearSky(false);
+    if (p.detailU) p.detailU.value = 0;
+    this.root?.remove();
+    p.wrap.classList.remove('simming', 'sim-flying');
+    p.sim = null;
+    if (p.disposed || !p.renderer) return;
+    p.renderer.setRenderTarget(null);
+    if (this.timeWas) p.setTime(this.timeWas);
+    if (p.sceneMeshes?.hasPower) p.sceneMeshes.setHazards(p.hazardsOn);
+    p.setPlayPixelRatio(false);
+    p.markShadowsDirty();
+    p.render();
+  }
+
+  makeQuad() {
+    this.model?.dispose();
+    this.sound?.dispose();
+    this.sound = null;
+    this.model = new DroneModel(this.key, this.spec, this.p.renderer);
+    this.p.scene.add(this.model.group);
+    this.quad = new Quad(this.spec, { rates: this.tune.rates, seed: 11, infiniteBattery: this.set.endless });
+    this.respawn();
+  }
+
+  // Someone your height where the Signal planner or Where to stand has you, else a few steps behind the pad
+  makePilot() {
+    const { p } = this, away = (this.padHeading * Math.PI) / 180;
+    const chosen = p.standPilot || (p.planner?.on ? p.planner.pilot : null);
+    const x = chosen ? chosen.x : this.padX - Math.sin(away) * 3, z = chosen ? chosen.z : this.padZ + Math.cos(away) * 3;
+    const g = p.drawnGroundAt(x, z);
+    const heading = Number.isFinite(chosen?.heading) ? chosen.heading : Math.hypot(x, z) > 1 ? (Math.atan2(-x, z) * 180) / Math.PI : this.padHeading;
+    this.pilot = { x, z, y: g + EYE, heading };
+    const fig = (this.pilotFig = new THREE.Group()), mat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 });
+    const add = (geo, c, y, dz = 0) => { const m = new THREE.Mesh(geo, mat(c)); m.position.set(0, y, dz); fig.add(m); };
+    add(new THREE.CapsuleGeometry(0.17, 0.62, 4, 10), 0x2b3a55, 0.5);
+    add(new THREE.CapsuleGeometry(0.22, 0.42, 4, 12), 0xd2452f, 1.15);
+    add(new THREE.SphereGeometry(0.12, 14, 10), 0xd8a884, 1.63);
+    add(new THREE.BoxGeometry(0.2, 0.11, 0.1), 0x15171a, 1.65, -0.12);
+    add(new THREE.BoxGeometry(0.17, 0.09, 0.05), 0xe8b90a, 1.12, -0.3);      // the radio
+    fig.position.set(x, g, z);
+    fig.rotation.y = (-heading * Math.PI) / 180;
+    p.scene.add(fig);
+  }
+
+  // Bright by default: under a low December sun the ground is close to black
+  applyLight() {
+    const { p } = this;
+    let t = this.timeWas;
+    if (this.set.light === 'summer' && p.center) {
+      const june = new Date((p.date || new Date()).getFullYear(), 5, 21, 12);
+      t = new Date(+SunCalc.getTimes(june, p.center[1], p.center[0]).solarNoon + 2.5 * 3600e3);
+    }
+    if (t) { p.setTime(t); p.markShadowsDirty(); }
+  }
+
+  applyGuides() {
+    const { p } = this, on = this.set.guides;
+    this.hidden.forEach((o) => { o.visible = true; });
+    this.hidden = [p.planner?.group, p.stand?.group, p.quad, p.losRing, on ? null : p.markers].filter((o) => o?.visible);
+    this.hidden.forEach((o) => { o.visible = false; });
+    p.sceneMeshes?.setHazards(on);
+  }
+
+  // ---------- screens
+
+  buildUI() {
+    this.card = el('div', { class: 'sim-card' });
+    this.hud = el('div', { class: 'sim-hud', hidden: true },
+      el('button', { class: 'p3d-pill', html: `${svgMarkup('pause')}<span>Menu</span>`, title: 'Pause (Esc)', onclick: () => this.pause() }),
+      this.viewBtn = el('button', { class: 'p3d-pill', title: 'Change view (V)', onclick: () => this.nextView() }),
+      el('button', { class: 'p3d-pill', html: `${svgMarkup('rotl')}<span>Reset</span>`, title: 'Back to take-off (R)', onclick: () => this.respawn() }));
+    this.root = el('div', { class: 'sim' }, this.card, this.hud, this.msg);
+    this.p.wrap.append(this.root);
+    this.drawCard();
+  }
+
+  drawCard() {
+    const tabs = [['controls', 'Controls'], ['quad', 'Quad'], ['video', 'Video']];
+    const flown = this.quad.flightT > 0 || this.state === 'paused';
+    this.live = null;
+    this.goBtn = el('button', { class: 'sim-go', onclick: () => this.fly() });
+    const body = { controls: () => this.controlsTab(), quad: () => this.quadTab(), video: () => this.videoTab() }[this.tab]();
+    this.card.replaceChildren(
+      el('div', { class: 'sim-head' },
+        el('h2', {}, flown ? 'Paused' : 'Simulator'),
+        el('button', { class: 'sim-x', 'aria-label': 'Leave the simulator', html: svgMarkup('close'), onclick: () => this.close() })),
+      el('div', { class: 'sim-tabs', role: 'tablist' }, tabs.map(([k, l]) => el('button', {
+        role: 'tab', 'aria-selected': String(this.tab === k), onclick: () => { this.tab = k; this.finder = this.teacher = null; this.drawCard(); },
+      }, l))),
+      el('div', { class: 'sim-body' }, body),
+      el('div', { class: 'sim-foot' }, this.goBtn,
+        el('p', {}, 'Practice only. Whether you can fly here for real is on the spot\u2019s page. Settings save by themselves on this device.')));
+    this.syncGo();
+  }
+
+  syncGo() {
+    if (!this.goBtn) return;
+    this.goBtn.textContent = !this.warm ? 'Getting ready\u2026' : this.state === 'paused' ? 'Carry on' : this.radio ? 'Fly' : 'Fly with the keyboard';
+    this.goBtn.disabled = !this.warm || Boolean(this.teacher);
+  }
+
+  stickPicture() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 220 100');
+    svg.setAttribute('class', 'sim-sticks');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'Your sticks, live');
+    svg.innerHTML = [55, 165].map((x) => `<rect x="${x - 42}" y="8" width="84" height="84" rx="14"/><path d="M${x} 14v72M${x - 36} 50h72"/>`).join('')
+      + '<circle class="want" r="11" visibility="hidden"/><line/><line/><circle class="dot" r="8"/><circle class="dot" r="8"/>';
+    const dots = [...svg.querySelectorAll('.dot')], arms = [...svg.querySelectorAll('line')], want = svg.querySelector('.want');
+    return {
+      svg,
+      show: (s) => {
+        const mode = STICK_MODE[this.set.stickMode], at = (k) => (k === 'throttle' && !this.map?.sprung ? s[k] * 2 - 1 : s[k]);
+        [0, 1].forEach((i) => {
+          const c = i ? 165 : 55, x = c + at(mode[i * 2]) * 34, y = 50 - at(mode[i * 2 + 1]) * 34;
+          dots[i].setAttribute('cx', x); dots[i].setAttribute('cy', y);
+          for (const [k, v] of [['x1', c], ['y1', 50], ['x2', x], ['y2', y]]) arms[i].setAttribute(k, v);
+        });
+      },
+      // a ghost making the move being asked for
+      ghost: (step, t) => {
+        const mode = STICK_MODE[this.set.stickMode], i = mode.indexOf(step);
+        want.setAttribute('visibility', i < 0 ? 'hidden' : 'visible');
+        dots.concat(arms).forEach((o) => o.setAttribute('visibility', 'hidden'));
+        if (i < 0) return;
+        const u = Math.min(1, (t % 1.8) / 0.7), e = u * u * (3 - 2 * u), v = step === 'throttle' ? e * 2 - 1 : e;
+        want.setAttribute('cx', (i > 1 ? 165 : 55) + (i % 2 ? 0 : v * 34));
+        want.setAttribute('cy', 50 - (i % 2 ? v * 34 : 0));
+      },
+    };
+  }
+
+  controlsTab() {
+    const pad = this.pad;
+    if (!pad) {
+      return [
+        el('h3', {}, 'Plug in your radio'),
+        el('ol', { class: 'sim-steps' },
+          el('li', {}, 'Connect it to this computer with a USB data cable.'),
+          el('li', {}, 'If the radio asks, choose ', el('b', {}, 'USB Joystick (HID)'), '.'),
+          el('li', {}, 'Move a stick.')),
+        el('p', { class: 'sim-wait' }, 'Looking for it\u2026'),
+        el('h3', {}, 'No radio?'),
+        el('p', {}, el('kbd', {}, 'W'), el('kbd', {}, 'S'), ' up and down, ', el('kbd', {}, 'A'), el('kbd', {}, 'D'), ' turn, arrow keys lean. It levels and holds height by itself. A gamepad works too.'),
+      ];
+    }
+    const pic = this.stickPicture();
+    const name = this.set.radios[this.padKey]?.name || radioName(pad.id);
+    if (this.teacher) {
+      const h = el('h3', {}), t = el('p', { class: 'sim-ask' }), dots = el('div', { class: 'sim-dots' }, this.teacher.steps.map(() => el('i', {})));
+      let shown = null, t0 = 0;
+      this.live = (now) => {
+        const { step, i } = this.teacher;
+        if (step !== shown) {
+          shown = step; t0 = now;
+          [h.textContent, t.textContent] = TEACH[step] || ['Done', ''];
+          [...dots.children].forEach((d, q) => { d.className = q < i ? 'done' : q === i ? 'now' : ''; });
+        }
+        if (this.teacher.wait) t.textContent = this.teacher.wait.down ? 'Now all the way back down.' : 'Got it. Let go.';
+        pic.ghost(step, now - t0);
+      };
+      return [h, t, pic.svg, dots, this.modeRow(), el('button', { class: 'sim-link', onclick: () => { this.teacher = null; this.drawCard(); } }, 'Cancel')];
+    }
+    if (!this.map) {
+      const guess = guessMap(pad);
+      if (guess) {
+        this.live = () => pic.show(readSticks(guess, this.pad));
+        return [
+          el('h3', {}, `${name} found`),
+          el('p', {}, 'Move your sticks. Does the picture copy them?'),
+          pic.svg,
+          el('div', { class: 'sim-two' },
+            el('button', { class: 'sim-yes', onclick: () => this.learn(guess, name) }, 'Yes, that\u2019s right'),
+            el('button', { onclick: () => { this.teacher = new Teacher(); this.drawCard(); } }, 'No, show it')),
+          this.modeRow(),
+        ];
+      }
+      this.live = () => { if (guessMap(this.pad)) this.drawCard(); };      // throttle came down: a guess is possible now
+      return [
+        el('h3', {}, `${name} found`),
+        el('p', {}, 'Pull the throttle right down and let the other stick centre. Or show it your sticks in four moves:'),
+        el('button', { class: 'sim-yes', onclick: () => { this.teacher = new Teacher(); this.drawCard(); } }, 'Set up my sticks'),
+      ];
+    }
+    const label = { arm: ['Arm', 'by itself'], mode: ['Self-level', 'off'], reset: ['Reset', 'R key, or by itself'] };
+    const what = (s) => (s.b != null ? `CH${s.b + 9}` : `CH${s.a + 1}`);
+    const rows = SWITCHES.map((k) => {
+      const sw = this.map.switches[k], busy = this.finder?.for === k;
+      const lamp = el('i', { class: 'sim-lamp' });
+      return { k, lamp, row: el('div', { class: 'sim-row' }, lamp, el('span', {}, label[k][0]),
+        el('em', {}, busy ? 'Flip the switch now' : sw ? (this.map.sprung ? 'Button' : what(sw)) : label[k][1]),
+        el('button', { onclick: () => { this.finder = busy ? null : Object.assign(new SwitchFinder(this.map, this.pad), { for: k }); this.drawCard(); } }, busy ? 'Cancel' : sw ? 'Change' : 'Set'),
+        sw && !busy ? el('button', { 'aria-label': `Clear ${label[k][0]}`, onclick: () => { delete this.map.switches[k]; this.keep(); this.drawCard(); } }, '\u00d7') : null) };
+    });
+    this.live = () => {
+      pic.show(readSticks(this.map, this.pad));
+      rows.forEach((r) => r.lamp.classList.toggle('on', switchOn(this.map.switches[r.k], this.pad)));
+    };
+    return [
+      el('h3', { class: 'sim-ok' }, `${name} ready`),
+      pic.svg,
+      this.map.sprung ? el('p', {}, 'Left stick climbs and turns, right stick leans. It holds height when you let go.') : this.modeRow(),
+      el('h3', {}, 'Switches ', el('small', {}, 'optional')),
+      ...rows.map((r) => r.row),
+      this.map.sprung ? null : el('button', { class: 'sim-link', onclick: () => { this.teacher = new Teacher(); this.drawCard(); } }, 'Sticks wrong? Set them up again'),
+    ];
+  }
+
+  modeRow() {
+    return el('label', { class: 'sim-row' }, el('span', {}, 'Stick mode'),
+      this.select([1, 2, 3, 4].map((m) => [m, m === 2 ? 'Mode 2 (throttle left)' : m === 1 ? 'Mode 1 (throttle right)' : `Mode ${m}`]), this.set.stickMode, (v) => { this.set.stickMode = Number(v); this.save(); }));
+  }
+
+  select(options, value, on) {
+    const s = el('select', { onchange: () => on(s.value) }, options.map(([v, l]) => el('option', { value: v, selected: String(v) === String(value) }, l)));
+    return s;
+  }
+
+  slider(label, value, { min, max, step = 1, unit = '' }, on) {
+    const out = el('output', {}, `${value}${unit}`);
+    const i = el('input', { type: 'range', min, max, step, value, oninput: () => { out.textContent = `${i.value}${unit}`; on(Number(i.value)); } });
+    return el('label', { class: 'sim-slide' }, el('span', {}, label), out, i);
+  }
+
+  toggle(label, key, on) {
+    const i = el('input', { type: 'checkbox', checked: this.set[key], onchange: () => { this.set[key] = i.checked; this.save(); on?.(); } });
+    return el('label', { class: 'sim-check' }, i, el('span', {}, label));
+  }
+
+  choice(name, options, value, on) {
+    return el('div', { class: 'sim-seg', role: 'radiogroup', 'aria-label': name }, options.map(([v, l]) => el('button', {
+      role: 'radio', 'aria-checked': String(v === value), onclick: () => on(v),
+    }, l)));
+  }
+
+  quadTab() {
+    const t = this.tune, r = t.rates;
+    const rateRow = (axis, l) => {
+      const max = el('td', {}), show = () => { max.textContent = `${Math.round(stickRate(r.type, r[axis], 1))}\u00b0/s`; };
+      show();
+      const mul = (f) => (r.type === 'actual' && f !== 'expo') || (r.type === 'quick' && f === 'srate') ? 10 : f === 'expo' || r.type !== 'actual' ? 0.01 : 1;
+      const cell = (f) => {
+        const k = mul(f), i = el('input', { type: 'number', step: k === 10 ? 10 : 0.01, min: 0, 'aria-label': `${l} ${f}`, value: Number((r[axis][f] * k).toFixed(2)), onchange: () => {
+          const v = Number(i.value) / k;
+          if (Number.isFinite(v)) r[axis][f] = Math.round(Math.min(f === 'expo' ? 100 : f === 'rc' ? 255 : 200, Math.max(f === 'rc' ? 1 : 0, v)));
+          i.value = Number((r[axis][f] * k).toFixed(2));
+          this.save(); show();
+        } });
+        return el('td', {}, i);
+      };
+      return el('tr', {}, el('th', { scope: 'row' }, l), cell('rc'), cell('srate'), cell('expo'), max);
+    };
+    const head = r.type === 'actual' ? ['Centre', 'Max', 'Expo'] : r.type === 'quick' ? ['RC rate', 'Max', 'Expo'] : ['RC rate', 'Super', 'Expo'];
+    const paste = el('textarea', { rows: 3, placeholder: 'Betaflight > CLI > type diff all > copy it all in here', 'aria-label': 'Betaflight CLI text' });
+    const said = el('p', { class: 'sim-said', role: 'status' });
+    paste.addEventListener('input', () => {
+      if (!paste.value.trim()) { said.textContent = ''; return; }
+      const got = parseBetaflight(paste.value);
+      if (!got || got.error) { said.textContent = got?.error || 'No rates in that text yet.'; return; }
+      t.rates = this.quad.rates = got.rates;
+      this.save();
+      this.ratesOpen = true;
+      this.drawCard();
+      this.card.querySelector('.sim-said').textContent = 'Your rates are in.';
+    });
+    return [
+      el('div', { class: 'sim-quads', role: 'radiogroup', 'aria-label': 'Quad' }, QUAD_KEYS.map((k) => el('button', {
+        role: 'radio', 'aria-checked': String(k === this.key), onclick: () => { this.set.quad = k; this.save(); this.state = 'menu'; this.makeQuad(); this.drawCard(); },
+      }, el('b', {}, QUADS[k].label), el('span', {}, QUADS[k].blurb)))),
+      this.choice('Flight mode', [['acro', 'Acro'], ['angle', 'Self-level']], this.set.mode, (v) => { this.set.mode = v; this.save(); this.drawCard(); }),
+      this.slider('Camera tilt', t.tilt, { min: 0, max: 60, unit: '\u00b0' }, (v) => { t.tilt = v; this.save(); }),
+      this.slider('Lens width', t.hfov, { min: 80, max: 128, unit: '\u00b0' }, (v) => { t.hfov = v; this.save(); }),
+      el('details', { class: 'sim-rates', open: Boolean(this.ratesOpen), ontoggle: (e) => { this.ratesOpen = e.target.open; } },
+        el('summary', {}, 'Rates'),
+        el('div', { class: 'sim-row' }, el('span', {}, 'Type'), this.select(RATE_TYPES.map((k) => [k, RATE_LABEL[k]]), r.type, (v) => {
+          // same feel to start from: carry the top speed over
+          const top = Object.fromEntries(['roll', 'pitch', 'yaw'].map((a) => [a, stickRate(r.type, r[a], 1)]));
+          r.type = v;
+          for (const a of ['roll', 'pitch', 'yaw']) r[a] = v === 'betaflight' ? { rc: 100, srate: Math.round(Math.max(0, Math.min(95, 100 * (1 - 200 / Math.max(201, top[a]))))), expo: 0 } : { rc: v === 'quick' ? 35 : 7, srate: Math.round(top[a] / 10), expo: 0 };
+          this.save(); this.drawCard();
+        })),
+        el('table', {}, el('thead', {}, el('tr', {}, el('th', {}), head.map((h) => el('th', { scope: 'col' }, h)), el('th', { scope: 'col' }, 'Full stick'))),
+          el('tbody', {}, rateRow('roll', 'Roll'), rateRow('pitch', 'Pitch'), rateRow('yaw', 'Yaw'))),
+        el('p', {}, 'Same numbers as your real quad? Paste them:'), paste, said,
+        el('button', { class: 'sim-link', onclick: () => { t.rates = this.quad.rates = JSON.parse(JSON.stringify(this.spec.rates)); this.save(); this.drawCard(); } }, 'Back to the default rates')),
+    ];
+  }
+
+  videoTab() {
+    const s = this.set, row = (l, x) => el('label', { class: 'sim-row' }, el('span', {}, l), x);
+    return [
+      this.choice('Picture', [[true, 'Analog'], [false, 'Clean']], s.analog, (v) => { s.analog = v; this.save(); this.drawCard(); }),
+      ...(s.analog ? [
+        el('p', {}, 'The static is worked out from where the pilot stands: distance, buildings, trees and antennas. Move the pilot in Signal, then come back.'),
+        row('Transmitter', this.select(POWERS_MW.map((m) => [m, `${m} mW${m === 25 ? ' (UK limit without a licence)' : ''}`]), s.powerMw, (v) => { s.powerMw = Number(v); this.save(); })),
+        row('Goggle antennas', this.select(Object.entries(ANTENNAS).map(([k, a]) => [k, a.label]), s.antenna, (v) => { s.antenna = v; this.save(); })),
+      ] : []),
+      row('Light', this.select([['summer', 'Summer afternoon'], ['now', 'As in the 3D view']], s.light, (v) => { s.light = v; this.save(); this.applyLight(); })),
+      this.toggle('Numbers on screen (OSD)', 'osd'),
+      this.toggle('Show the gaps, line and power lines', 'guides', () => this.applyGuides()),
+      this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
+      this.toggle('Full screen when flying', 'fullscreen'),
+      this.slider('Sound', Math.round(s.volume * 100), { min: 0, max: 100, step: 5, unit: '%' }, (v) => { s.volume = v / 100; this.sound?.setVolume(s.volume); this.save(); }),
+    ];
+  }
+
+  // ---------- radio
+
+  learn(map, name) {
+    this.map = map;
+    this.teacher = null;
+    this.set.radios[this.padKey] = { name, map };
+    this.save();
+    this.drawCard();
+  }
+
+  keep() {
+    if (!this.pad || !this.map) return;
+    this.set.radios[this.padKey] = { name: this.set.radios[this.padKey]?.name || radioName(this.pad.id), map: this.map };
+    this.save();
+  }
+
+  get radio() { return Boolean(this.pad && this.map); }
+
+  pollPad(dt) {
+    let pad = null;
+    try { pad = pickPad(navigator.getGamepads?.()); } catch { /* blocked by the browser: keyboard only */ }
+    const key = pad ? radioKey(pad.id) : null;
+    this.pad = pad;
+    if (key !== this.padKey) {
+      this.padKey = key;
+      this.teacher = this.finder = null;
+      this.held = {};
+      this.map = pad ? this.set.radios[key]?.map || (pad.mapping === 'standard' ? JSON.parse(JSON.stringify(PAD_MAP)) : null) : null;
+      if (this.state !== 'menu') this.restart = true;            // whatever comes back starts from the ground, disarmed
+      if (this.state === 'fly') this.pause(pad ? 'A different controller took over.' : 'The radio was unplugged.');
+      else if (this.state !== 'fly') { if (pad) this.tab = 'controls'; this.drawCard(); }
+    }
+    if (!pad) return;
+    if (this.teacher) {
+      this.teacher.feed(pad, dt);
+      if (this.teacher.done) this.learn({ ...this.teacher.map, switches: this.map?.switches || {} }, radioName(pad.id));
+      return;
+    }
+    if (this.finder) {
+      const sw = this.finder.feed(pad, dt);
+      if (sw) {
+        this.map.switches[this.finder.for] = sw;
+        this.finder = null;
+        this.keep();
+        this.drawCard();
+      }
+    }
+    if (this.map && !this.map.sprung && widen(this.map, pad)) this.dirty = true;
+    if (this.dirty && this.state !== 'fly') { this.dirty = false; this.keep(); }
+  }
+
+  key_(e, down) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (this.state !== 'fly') {
+      if (down && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (this.finder || this.teacher) { this.finder = this.teacher = null; this.drawCard(); } else this.close(); }
+      return;
+    }
+    e.stopPropagation();
+    if (KEYS[e.code]) { e.preventDefault(); if (down) this.keys.add(e.code); else this.keys.delete(e.code); return; }
+    if (!down || e.repeat) return;
+    if (e.key === 'Escape') this.pause();
+    else if (e.code === 'KeyR') this.respawn();
+    else if (e.code === 'KeyV') this.nextView();
+    else return;
+    e.preventDefault();
+  }
+
+  // ---------- flying
+
+  fly() {
+    if (!this.warm || !this.on) return;
+    this.quad.rates = this.tune.rates;
+    this.quad.infiniteBattery = this.set.endless;
+    if (this.restart) this.respawn();
+    this.restart = false;
+    this.held = {};                // switches moved in the menu don't count as flicked now
+    this.lowFor = this.downFor = 0;
+    this.state = 'fly';
+    this.keys.clear();
+    this.finder = null;
+    this.card.hidden = true;
+    this.hud.hidden = false;
+    this.p.wrap.classList.add('sim-flying');
+    this.save();
+    document.activeElement?.blur?.();
+    if (this.set.fullscreen && !document.fullscreenElement && this.p.wrap.requestFullscreen) {
+      this.p.wrap.requestFullscreen().then(() => { this.wentFull = true; }).catch(() => {});
+    }
+    // sticks don't count as using the computer: without this the screen sleeps mid-flight
+    navigator.wakeLock?.request('screen').then((w) => { this.wake?.release?.().catch(() => {}); this.wake = w; }).catch(() => {});
+    if (!this.sound && this.set.volume > 0) this.sound = new MotorSound(this.spec, this.set.volume);
+    this.sound?.resume();
+    this.goggles.setLens(this.tune.hfov, this.aspect());
+    this.setView(this.view);
+    this.acc = 0;
+    this.lastField = 0;
+    this.last = performance.now();
+  }
+
+  pause(why = null) {
+    if (this.state !== 'fly') return;
+    this.state = 'paused';
+    this.sound?.hush();
+    this.card.hidden = false;
+    this.hud.hidden = true;
+    this.p.wrap.classList.remove('sim-flying');
+    this.linearSky(false);
+    this.drawCard();
+    this.say(why || '');
+  }
+
+  respawn() {
+    const g = this.world.groundAt(this.padX, this.padZ);
+    this.quad.reset(this.padX, g + 0.1, this.padZ, this.padHeading);
+    for (let i = 0; i < 700; i++) this.quad.step(this.world);        // settle on its feet
+    this.quad.hit = null;
+    this.quad.flightT = 0;
+    this.quad.used = 0;
+    this.quad.amps = 0;
+    this.quad.cell = 4.2;
+    this.lowFor = this.downFor = 0;
+    this.chase = null;
+    this.home = [...this.quad.p];
+    this.say('');
+  }
+
+  say(text) {
+    if (this.said === text) return;
+    this.said = text;
+    this.msg.textContent = text;
+    this.msg.hidden = !text;
+  }
+
+  nextView() { this.setView(VIEWS[(VIEWS.indexOf(this.view) + 1) % VIEWS.length]); }
+
+  setView(v) {
+    this.view = v;
+    this.viewBtn.innerHTML = `${svgMarkup('camera')}<span>${VIEW_LABEL[v]}</span>`;
+    this.chase = null;
+    this.linearSky(v === 'goggles');
+  }
+
+  // The sky shader writes screen colours; the goggle picture is drawn in linear light first
+  linearSky(on) { if (this.p.skyUniforms?.uLinear) this.p.skyUniforms.uLinear.value = on ? 1 : 0; }
+
+  aspect() { return this.set.analog ? 4 / 3 : Math.max(1.2, Math.min(2.2, this.viewSize().w / this.viewSize().h)); }
+
+  viewSize() {
+    const c = this.p.canvas;
+    return { w: Math.max(1, c.width || c.clientWidth), h: Math.max(1, c.height || c.clientHeight) };
+  }
+
+  control(dt) {
+    const q = this.quad, c = q.cmd, sw = this.map?.switches || {};
+    const flick = (k) => {                            // true once, as the switch goes on
+      const on = switchOn(sw[k], this.pad), was = this.held?.[k];
+      this.held = { ...this.held, [k]: on };
+      return on && was === false;
+    };
+    if (this.radio && flick('reset')) this.respawn();
+    if (this.radio && !this.map.sprung) {
+      const s = (this.sticks = readSticks(this.map, this.pad));
+      Object.assign(c, s, { climb: null });
+      q.mode = sw.mode ? (switchOn(sw.mode, this.pad) ? 'angle' : 'acro') : this.set.mode;
+      const low = s.throttle < LOW;
+      this.lowFor = low ? (this.lowFor || 0) + dt : 0;
+      if (q.crashed) {
+        this.downFor = (this.downFor || 0) + dt;
+        if (!sw.reset && this.downFor > 1.6 && this.lowFor > 0.35) this.respawn();
+      } else if (sw.arm) {
+        const on = switchOn(sw.arm, this.pad), was = this.held?.arm;
+        this.held = { ...this.held, arm: on };
+        if (!on) q.armed = false;
+        else if (!q.armed && was === false && low) q.armed = true;
+        if (!q.armed) this.say(on ? (low ? 'Flip the arm switch off and on' : 'Throttle down, then flip the arm switch') : low ? 'Flip your arm switch' : 'Throttle down');
+      } else if (!q.armed) {
+        if (this.lowFor > 0.25) q.armed = true; else this.say('Throttle down to start');
+      }
+    } else {
+      let want = { climb: 0, yaw: 0, pitch: 0, roll: 0 };
+      for (const k of this.keys) { const [a, v] = KEYS[k]; want[a] += v; }
+      if (this.radio) {
+        const s = readSticks(this.map, this.pad);
+        want = { climb: want.climb + s.throttle, yaw: want.yaw + s.yaw, pitch: want.pitch + s.pitch, roll: want.roll + s.roll };
+      }
+      const rate = this.radio ? 25 : 9;
+      for (const a of Object.keys(want)) this.ease[a] += (Math.max(-1, Math.min(1, want[a])) - this.ease[a]) * Math.min(1, dt * rate);
+      Object.assign(c, { roll: this.ease.roll * 0.85, pitch: this.ease.pitch * 0.85, yaw: this.ease.yaw * 0.35, throttle: 0, climb: this.ease.climb * 7 });
+      q.mode = 'angle';
+      if (q.crashed) {
+        this.downFor = (this.downFor || 0) + dt;
+        if (this.downFor > 2.2) this.respawn();
+      } else if (!q.armed) {
+        this.say(this.radio ? 'Left stick up to take off' : 'Hold W to take off');
+        if (want.climb > 0.3) q.armed = true;
+      }
+    }
+    if (q.armed && this.said && !this.sticky) this.say('');
+  }
+
+  bounds() {
+    const [x, , z] = this.quad.p, over = Math.max(Math.abs(x), Math.abs(z)) - this.world.half;
+    if (over > 25) { this.respawn(); return; }
+    this.sticky = over > -22;
+    if (this.sticky && !this.quad.crashed) this.say('Turn back: this is the edge of the model');
+  }
+
+  loop(now) {
+    if (!this.on) return;
+    this.raf = requestAnimationFrame((t) => this.loop(t));
+    if (!this.p.renderer || this.p.disposed) return;
+    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+    this.pollPad(dt);
+    if (this.p.waterU) this.p.waterU.uTime.value = now / 1000;
+    if (this.state !== 'fly') { this.menuFrame(now / 1000); return; }
+
+    const q = this.quad;
+    this.control(dt);
+    this.acc = Math.min(0.1, this.acc + dt);
+    while (this.acc >= STEP) { q.step(this.world); this.acc -= STEP; }
+    this.bounds();
+    if (q.hit) { this.sound?.knock(q.hit.speed); q.hit = null; }
+    if (q.crashed && this.crashSaid !== q.crashed) {
+      this.crashSaid = q.crashed;
+      const c = q.crashed, again = this.radio && !this.map.sprung ? (this.map.switches.reset ? 'Flip your reset switch.' : 'Throttle down to go again.') : 'Going again\u2026';
+      this.say(c.how === 'empty' ? `The battery is empty. ${again}` : c.how === 'stuck' ? `Stuck in a tree. ${again}` : `Hit ${HIT_NAME[c.kind]} at ${Math.round(c.speed * 3.6)} km/h. ${again}`);
+    }
+
+    // goggles run at 60 fields a second whatever the monitor does; physics above has already caught up
+    const fast = this.view === 'goggles' && this.set.analog;
+    if (fast && now - this.lastField < 14.5) return;
+    const fdt = Math.min(0.1, (now - (this.lastField || now - 16)) / 1000);
+    this.lastField = now;
+    this.pace(fdt);
+    this.placeModel(fdt);
+    if (this.view === 'goggles') this.goggleFrame(now / 1000, fdt); else this.outsideFrame(fdt);
+    const near = this.view === 'goggles' ? 1 : Math.min(1, 6 / Math.max(3, this.cam.position.distanceTo(this.model.group.position)));
+    this.sound?.update(q.n, q.speed, near);
+  }
+
+  // Slow machine: draw fewer pixels rather than drop frames
+  pace(dt) {
+    this.slow = (this.slow || 0) * 0.98 + (dt > 0.024 ? 1 : 0) * 0.02;
+    if (this.slow > 0.6 && this.goggles.scale > 0.5) { this.goggles.scale -= 0.17; this.slow = 0; }
+  }
+
+  placeModel(dt) {
+    const q = this.quad, g = this.model.group;
+    g.position.set(q.p[0], q.p[1], q.p[2]);
+    g.quaternion.set(q.q[0], q.q[1], q.q[2], q.q[3]);
+    this.model.spin(q.n, dt);
+    g.visible = this.view !== 'goggles';
+  }
+
+  goggleFrame(t, dt) {
+    const { p, quad: q, set: s } = this, cam = this.goggles.cam, a = (this.tune.tilt * Math.PI) / 180;
+    this.goggles.setLens(this.tune.hfov, this.aspect());
+    const [cx, cy, cz] = this.spec.cam.pos, o = q.toWorld([cx, cy, cz]);
+    cam.position.set(q.p[0] + o[0], q.p[1] + o[1], q.p[2] + o[2]);
+    (this.tiltQ ||= new THREE.Quaternion()).setFromAxisAngle(this.axX ||= new THREE.Vector3(1, 0, 0), a);
+    cam.quaternion.set(q.q[0], q.q[1], q.q[2], q.q[3]).multiply(this.tiltQ);
+    cam.updateMatrixWorld();
+    // the camera meters the whole view: more sky, darker ground
+    const look = (this.look ||= new THREE.Vector3()).set(0, 0, -1).applyQuaternion(cam.quaternion);
+    const want = 1.18 - 0.5 * Math.min(1, Math.max(0, look.y * 1.1 + 0.42));
+    this.exposure += (want - this.exposure) * Math.min(1, dt / 0.25);
+    const kit = { antenna: s.antenna, powerMw: s.powerMw, system: 'analog' };
+    let link = null;
+    if (s.analog) {
+      const state = { p: q.p, v: q.v, up: q.up };
+      link = this.link.field(meanLink(kit, this.pilot, state, p.getSignalGrid()), state, { antenna: s.antenna, dt });
+    }
+    const dx = this.home[0] - q.p[0], dz = this.home[2] - q.p[2];
+    const osd = s.osd ? this.osd.draw({
+      t: q.flightT, cell: q.cell, cells: this.spec.cells, mah: q.used, amps: q.amps,
+      throttle: q.cmd.climb == null ? q.cmd.throttle : (q.n[0] + q.n[1] + q.n[2] + q.n[3]) / 4,
+      speed: q.speed, alt: q.p[1] - this.home[1], homeDist: Math.hypot(dx, dz), homeDir: Math.atan2(dx, -dz) - Math.atan2(-q.back[0], q.back[2]),
+      mode: q.mode, armed: q.armed, bars: link ? Math.max(0, Math.min(1, (link.margin + 6) / 26)) : 1,
+      warn: q.crashed || !q.armed ? 'DISARMED' : q.p[1] - this.world.groundAt(q.p[0], q.p[2]) > 120 ? 'OVER 120M' : '',
+    }, t) : null;
+    p.sceneMeshes?.setResolution(1000, 750);
+    this.goggles.render(p.scene, { link, osd, exposure: this.exposure, view: this.viewSize() });
+  }
+
+  outsideFrame(dt) {
+    const { p, quad: q, cam } = this, v = this.viewSize(), at = this.model.group.position;
+    cam.aspect = v.w / v.h;
+    if (this.view === 'pilot') {
+      cam.position.set(this.pilot.x, this.pilot.y, this.pilot.z);
+      cam.fov = Math.max(6, Math.min(50, 260 / Math.max(4, cam.position.distanceTo(at))));
+      this.pilotFig.visible = false;
+      cam.lookAt(at);
+    } else {
+      const size = this.spec.arm[0] * 9;
+      const h = Math.hypot(q.v[0], q.v[2]) > 2 ? [q.v[0], q.v[2]] : [-q.back[0], -q.back[2]], l = Math.hypot(...h) || 1;
+      const want = new THREE.Vector3(at.x - (h[0] / l) * size, at.y + size * 0.36, at.z - (h[1] / l) * size);
+      want.y = Math.max(want.y, this.world.groundAt(want.x, want.z) + 0.15);
+      if (!this.chase) { this.chase = want.clone(); this.chaseAt = null; }
+      // follow by the quad's own movement, then ease round behind: no lag at speed
+      if (this.chaseAt) this.chase.add(at.clone().sub(this.chaseAt));
+      this.chaseAt = at.clone();
+      this.chase.lerp(want, 1 - Math.exp(-dt * 4));
+      cam.position.copy(this.chase);
+      cam.fov = 62;
+      cam.lookAt(at);
+    }
+    cam.updateProjectionMatrix();
+    p.sceneMeshes?.setResolution(v.w, v.h);
+    p.renderer.setRenderTarget(null);
+    p.renderer.render(p.scene, cam);
+    this.pilotFig.visible = true;
+  }
+
+  // Behind the menu: walk round the quad on its pad
+  menuFrame(t) {
+    if (this.live && this.pad) this.live(t);
+    const { p, cam } = this, v = this.viewSize(), g = this.model.group;
+    this.placeModel(0.016);
+    g.visible = true;
+    const r = this.spec.arm[0] * 6.4, a = t * 0.22;
+    cam.aspect = v.w / v.h;
+    cam.fov = 34;
+    const wide = v.w / v.h > 1.1;
+    cam.position.set(g.position.x + Math.sin(a) * r, g.position.y + r * 0.42, g.position.z + Math.cos(a) * r);
+    cam.position.y = Math.max(cam.position.y, this.world.groundAt(cam.position.x, cam.position.z) + 0.05);
+    cam.lookAt(g.position);
+    // keep the quad in the space the card leaves
+    cam.setViewOffset(v.w, v.h, wide ? -v.w * 0.16 : 0, wide ? 0 : v.h * 0.3, v.w, v.h);
+    cam.updateProjectionMatrix();
+    p.renderer.setRenderTarget(null);
+    p.renderer.render(p.scene, cam);
+    cam.clearViewOffset();
+  }
+}
