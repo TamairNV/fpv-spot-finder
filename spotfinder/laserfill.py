@@ -55,20 +55,23 @@ class LaserFill:
         """The survey leaves whole patches of some woods unclassified. Where such hits are scattered like
         leaves, among vegetation and no taller than it, they are vegetation."""
         up = np.flatnonzero(self.hag >= 1.5)
-        one = up[self.c[up] == 1]
-        known = up[np.isin(self.c[up], (3, 4, 5, 6))]
+        classes = self.c[up]
+        one_mask = classes == 1
+        known_mask = (classes >= 3) & (classes <= 6)
+        one, known = up[one_mask], up[known_mask]
         if len(one) < 5 or len(known) < 30:
             return
         P = np.c_[self.x[up] - self.x0, self.y[up] - self.y1, self.hag[up]]
-        self.scatter = scatter(P, P[self.c[up] == 1])
-        d, k = cKDTree(P[np.isin(self.c[up], (3, 4, 5, 6))][:, :2]).query(P[self.c[up] == 1][:, :2], k=20, distance_upper_bound=15)
+        queries = P[one_mask]
+        d, k = cKDTree(P[known_mask, :2]).query(queries[:, :2], k=20, distance_upper_bound=15)
         there = np.isfinite(d)
         k = known[np.where(there, k, 0)]
-        n = np.maximum(there.sum(1), 1)
-        leafy = (np.isin(self.c[k], (3, 4, 5)) & there).sum(1) / n
+        n = there.sum(1)
+        leafy = ((self.c[k] <= 5) & there).sum(1) / np.maximum(n, 1)
         top = np.where(there, self.hag[k], 0).max(1)
-        self.c = self.c.copy()
-        self.c[one[(there.sum(1) >= 8) & (leafy > 0.7) & (self.scatter > SCATTER_M) & (self.hag[one] < top + 3)]] = 5
+        possible = (n >= 8) & (leafy > 0.7) & (self.hag[one] < top + 3)
+        if possible.any():
+            self.c[one[possible][scatter(P, queries[possible]) > SCATTER_M]] = 5
 
     def _count(self, m):
         return np.bincount(self.i[m] * self.n + self.j[m], minlength=self.n ** 2).reshape(self.n, self.n)
@@ -76,9 +79,9 @@ class LaserFill:
     def _near(self, geoms, dist):
         """1 m mask of cells within dist of any of the shapes."""
         from rasterio.features import rasterize
-        gs = [(g.buffer(dist), 1) for g in geoms]
-        if not gs:
+        if not geoms:
             return np.zeros((self.n, self.n), bool)
+        gs = [(g, 1) for g in shapely.buffer(geoms, dist, quad_segs=16)]
         return rasterize(gs, (self.n, self.n), transform=from_origin(self.x0, self.y1, 1, 1), dtype="uint8").astype(bool)
 
     def canopy(self) -> np.ndarray:
@@ -106,7 +109,10 @@ class LaserFill:
             return []
         roof = self._count((self.c == 6) & (self.hag >= ROOF_M))
         seen = ndimage.binary_closing(np.pad(roof > 0, 3), np.ones((3, 3)), iterations=2)[3:-3, 3:-3]
-        seen = ndimage.binary_opening(seen, np.ones((3, 3))) & ~self._near(self.shapes, 1.5)
+        seen = ndimage.binary_opening(seen, np.ones((3, 3)))
+        if not seen.any():
+            return []
+        seen &= ~self._near(self.shapes, 1.5)
         lab, _ = ndimage.label(seen)
         out = []
         for g, v in shapes(lab.astype("int32"), mask=lab > 0, transform=from_origin(self.x0, self.y1, 1, 1)):
@@ -133,14 +139,16 @@ class LaserFill:
         b = self.n // 2
         def two(m):
             return np.bincount(np.minimum(self.i[m] // 2, b - 1) * b + np.minimum(self.j[m] // 2, b - 1), minlength=b * b).reshape(b, b)
-        leaf, hard = two(tall & np.isin(self.c, (3, 4, 5))), two(tall & np.isin(self.c, (1, 6)))
-        top, low = np.zeros((b, b)), np.full((b, b), 99.0)
         m = tall & np.isin(self.c, (1, 6))
+        leaf, hard = two(tall & np.isin(self.c, (3, 4, 5))), two(m)
+        top, low = np.zeros((b, b)), np.full((b, b), 99.0)
         at = (np.minimum(self.i[m] // 2, b - 1), np.minimum(self.j[m] // 2, b - 1))
         np.maximum.at(top, at, self.hag[m])
         np.minimum.at(low, at, self.hag[m])
         # a wire is a few hits all at one height; a wall, tank or mast has many, or hits all the way up
         keep = (top >= LUMP_M) & (top < 60) & (hard > leaf) & ((hard >= 6) | ((hard >= 3) & (top - low > 0.4 * top)))
+        if not keep.any():
+            return []
         keep &= ~self._near(self.shapes + getattr(self, "found", []), ECHO_M)[1::2, 1::2]
         i, j = np.nonzero(keep)
         h = self.frame.half

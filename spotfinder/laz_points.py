@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 # ASPRS classes to drop (Low Noise 7, Overlap 12, High Noise 18)
 _DROPPED = np.zeros(256, dtype=bool)
 _DROPPED[[7, 12, 18]] = True
+_SCENE_FIELDS = (laspy.DecompressionSelection.base() | laspy.DecompressionSelection.Z
+                 | laspy.DecompressionSelection.CLASSIFICATION | laspy.DecompressionSelection.FLAGS)
 
 
 @dataclass
@@ -52,6 +54,25 @@ class PointCloud:
             src=src,
             year=year,
         )
+
+
+class PointCloudIndex:
+    """Select local bounding boxes while preserving point order for roof fitting."""
+
+    def __init__(self, points: PointCloud):
+        self.points = points
+        self.order = np.argsort(points.x)
+        self.x = points.x[self.order]
+
+    def slice(self, bounds, *, pad: float) -> PointCloud:
+        x0, y0, x1, y1 = bounds
+        lo = self.x.searchsorted(x0 - pad, side="left")
+        hi = self.x.searchsorted(x1 + pad, side="right")
+        ids = self.order[lo:hi]
+        points = self.points
+        y = points.y[ids]
+        ids = np.sort(ids[(y >= y0 - pad) & (y <= y1 + pad)])
+        return PointCloud(points.x[ids], points.y[ids], points.z[ids], points.cls[ids], points.src, points.year)
 
 
 def laz_dir(override: Path | str | None = None) -> Path:
@@ -139,7 +160,9 @@ def extract_tile_squares(
     }
     sq_items = list(squares.items())
 
-    with laspy.open(laz_path) as reader:
+    # LAS 1.4 formats 6+ have separate compressed streams. Older formats
+    # still decode all fields, so keep their normal backend fallback.
+    with laspy.open(laz_path, decompression_selection=_SCENE_FIELDS) as reader:
         hdr = reader.header
         dims = set(hdr.point_format.dimension_names)
         has_withheld = "withheld" in dims
@@ -155,7 +178,10 @@ def extract_tile_squares(
         for chunk in reader.chunk_iterator(chunk_size):
             X = chunk.X
             Y = chunk.Y
-            m = (X >= ix0) & (X <= ix1) & (Y >= iy0) & (Y <= iy1)
+            m = (X >= ix0) & (X <= ix1)
+            if not m.any():
+                continue
+            m &= (Y >= iy0) & (Y <= iy1)
             if not m.any():
                 continue
 
@@ -184,12 +210,12 @@ def extract_tile_squares(
                 x = x[mm]
                 y = y[mm]
 
-            cl = np.asarray(chunk.classification, dtype=np.uint8)[idx]
+            cl = np.asarray(chunk.classification[idx], dtype=np.uint8)
             ok = ~_DROPPED[cl]
             if has_withheld:
-                ok &= ~np.asarray(chunk.withheld, dtype=bool)[idx]
+                ok &= ~np.asarray(chunk.withheld[idx], dtype=bool)
             if has_overlap:
-                ok &= ~np.asarray(chunk.overlap, dtype=bool)[idx]
+                ok &= ~np.asarray(chunk.overlap[idx], dtype=bool)
             if not ok.any():
                 continue
 

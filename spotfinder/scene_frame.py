@@ -52,14 +52,24 @@ class Frame:
     def to_bng(self, x, z):
         return np.asarray(x) + self.cx, self.cy - np.asarray(z)
 
-    def ground_at(self, x, z):
-        """Ground (metres above ground_min) at local x, z: the same nearest-cell rule as groundAt() in the app."""
+    def cell_indices(self, x, z):
+        """Preview row and column at local x, z, using the browser's nearest-cell rule."""
         n = self.ground.shape[0]
         j = np.clip(np.floor((np.asarray(x) + self.half) / self.res).astype(int), 0, n - 1)
         i = np.clip(np.floor((np.asarray(z) + self.half) / self.res).astype(int), 0, n - 1)
-        return self.ground[i, j]
+        return i, j
+
+    def ground_at(self, x, z):
+        """Ground (metres above ground_min) at local x, z."""
+        return self.ground[self.cell_indices(x, z)]
 
 
 def cm(v):
     """Metres -> whole centimetres, as plain ints for JSON."""
-    return np.round(np.asarray(v, dtype="float64") * 100).astype("int64").tolist()
+    with np.errstate(over="ignore"):
+        rounded = np.round(np.asarray(v, dtype="float64") * 100)
+    if not np.isfinite(rounded).all():
+        raise ValueError("non-finite centimetre coordinate or height")
+    if ((rounded < -(2 ** 63)) | (rounded >= 2 ** 63)).any():
+        raise ValueError("centimetre coordinate or height outside integer range")
+    return rounded.astype("int64").tolist()

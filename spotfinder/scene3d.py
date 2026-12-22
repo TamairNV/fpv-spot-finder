@@ -19,7 +19,7 @@ import shapely
 from . import hazards3d, treekind
 from .config import WEB_DATA_DIR, Region, load_region, lonlat_to_bng
 from .laserfill import LaserFill
-from .laz_points import PointCloud, iter_spot_points
+from .laz_points import PointCloud, iter_spot_points, laz_dir, tiles_for_bounds
 from .roofs import fit_scene_buildings
 from .scene_frame import Frame
 from .sources import overture
@@ -236,8 +236,12 @@ def run_region(
     force: bool = False,
     laz_root: Path | None = None,
     include_hazards: bool = True,
+    wait_for_tiles: bool = False,
 ) -> dict:
-    """Build scene JSON files for a region (or subset `--spots`), reading each LAZ tile once."""
+    """Build scene JSON files for a region (or subset `--spots`), reading each LAZ tile once.
+
+    A spot that fails is reported under "failed" and doesn't stop the others. `wait_for_tiles`: leave out
+    spots with a laser tile not on disk yet ("waiting"), instead of settling for the 1 m grid."""
     region = load_region(region_key)
     wdir = Path(web_dir) if web_dir is not None else (WEB_DATA_DIR / region.key)
     odir = Path(out_dir) if out_dir is not None else (wdir / "scene")
@@ -262,11 +266,21 @@ def run_region(
             continue
         todo[sid] = spec
 
-    log.info("scene3d %s: %d selected, %d skipped (existing), %d to build",
-             region.key, len(selected), skipped, len(todo))
+    waiting: list[str] = []
+    if wait_for_tiles:
+        root = laz_dir(laz_root)
+        for sid, spec in list(todo.items()):
+            h = float(spec.preview["size"]) * float(spec.preview["res"]) / 2 + 6  # as iter_spot_points pads it, plus rounding
+            box = (spec.cx - h, spec.cy - h, spec.cx + h, spec.cy + h)
+            if not all((root / f"{t}.laz").exists() for t in tiles_for_bounds(box)):
+                waiting.append(sid)
+                del todo[sid]
+
+    log.info("scene3d %s: %d selected, %d skipped (existing), %d waiting for tiles, %d to build",
+             region.key, len(selected), skipped, len(waiting), len(todo))
 
     if not todo:
-        rep = {"region": region.key, "selected": len(selected), "skipped": skipped, "built": 0, "spots": {}}
+        rep = {"region": region.key, "selected": len(selected), "skipped": skipped, "built": 0, "waiting": waiting, "failed": {}, "spots": {}}
         if report_path is not None:
             report_path.parent.mkdir(parents=True, exist_ok=True)
             report_path.write_text(json.dumps(rep, indent=2))
@@ -280,20 +294,30 @@ def run_region(
     _ = b_gdf.sindex
     bando_pts = load_bando_points(wdir)
 
-    frames = {
-        sid: Frame.from_preview(spec.png, spec.preview, spec.cx, spec.cy)
-        for sid, spec in todo.items()
-    }
+    failed: dict[str, str] = {}
+    frames: dict[str, Frame] = {}
+    for sid, spec in todo.items():
+        try:
+            frames[sid] = Frame.from_preview(spec.png, spec.preview, spec.cx, spec.cy)
+        except Exception as e:
+            log.exception("%s/%s: unreadable preview", region.key, sid)
+            failed[sid] = repr(e)
 
     spot_reports: dict[str, dict] = {}
     for sid, points in iter_spot_points(region, frames, laz_root=laz_root):
         frame = frames[sid]
-        scene, stats = build_scene_with_stats(
-            region, frame, points, b_gdf,
-            bando_points=bando_pts,
-            include_hazards=include_hazards,
-        )
-        raw = json.dumps(scene, separators=(",", ":"))
+        try:
+            scene, stats = build_scene_with_stats(
+                region, frame, points, b_gdf,
+                bando_points=bando_pts,
+                include_hazards=include_hazards,
+            )
+            # NaN or infinity isn't JSON: the browser would refuse the whole file
+            raw = json.dumps(scene, separators=(",", ":"), allow_nan=False)
+        except Exception as e:
+            log.exception("%s/%s: scene failed", region.key, sid)
+            failed[sid] = repr(e)
+            continue
         dst = odir / f"{sid}.json"
         tmp = odir / f".{sid}.json.tmp"
         tmp.write_text(raw)
@@ -314,6 +338,8 @@ def run_region(
         "selected": len(selected),
         "skipped": skipped,
         "built": len(spot_reports),
+        "waiting": waiting,
+        "failed": failed,
         "total_seconds": total_s,
         "spots": spot_reports,
     }

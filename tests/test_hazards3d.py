@@ -714,3 +714,211 @@ def test_power_clipped_ndsm_fallback_and_corner_continuity(monkeypatch, tmp_path
     # All 14 endpoints at the corner must pair up into 7 identical (x, y, z) attachment points!
     assert len(set(corner_ends)) == 7
 
+
+
+def test_partial_overture_coverage_keeps_both_osm_line_tails(monkeypatch, tmp_path):
+    y = 560500
+    infra = [{
+        "class": "minor_line",
+        "geometry": shapely.LineString([(425410, y), (425590, y)]),
+        "tags": {"cables": "1"},
+    }]
+    osm_lines = [{
+        "geometry": shapely.LineString([(425375, y), (425625, y)]),
+        "tags": {"power": "minor_line", "cables": "1"},
+    }, {
+        "geometry": shapely.LineString([(425500, y - 50), (425500, y + 50)]),
+        "tags": {"power": "minor_line", "cables": "1"},
+    }]
+    region = _make_region(monkeypatch, tmp_path, infra=infra, osm_lines=osm_lines)
+    cables = hazards3d.build(region, _make_frame())["power"]["cables"]
+    crossing, = [c for c in cables if set(c["p"][::3]) == {0}]
+    assert min(crossing["p"][2::3]) == -5000 and max(crossing["p"][2::3]) == 5000
+    extents = sorted((min(c["p"][::3]), max(c["p"][::3])) for c in cables if c is not crossing)
+    assert extents == [(-12500, -9000), (-9000, 9000), (9000, 12500)]
+
+
+def test_pole_dedup_matches_kind_and_keeps_tallest_mapped_height(monkeypatch, tmp_path):
+    infra = [
+        {"class": "street_lamp", "geometry": shapely.Point(425500, 560500)},
+        {"class": "communication_tower", "geometry": shapely.Point(425504, 560500),
+         "tags": {"height": "25 m"}},
+    ]
+    osm_nodes = [
+        # The lamp is closer, but the Overture mast is the matching feature.
+        {"geometry": shapely.Point(425501, 560500), "tags": {"man_made": "mast", "height": "40 m"}},
+        {"geometry": shapely.Point(425501, 560485), "tags": {"man_made": "mast", "height": "30 m"}},
+        {"geometry": shapely.Point(425501, 560499), "tags": {"man_made": "chimney", "height": "35 m"}},
+    ]
+    region = _make_region(monkeypatch, tmp_path, infra=infra, osm_nodes=osm_nodes)
+    poles = hazards3d.build(region, _make_frame())["poles"]
+    assert sorted((p["k"], p["h"], p["x"]) for p in poles) == [
+        ("chimney", 3500, 100), ("lamp", 600, 0), ("mast", 3000, 100), ("mast", 4000, 400),
+    ]
+
+
+def test_osm_hazard_areas_use_centroids_and_mapped_heights(monkeypatch, tmp_path):
+    region = _make_region(monkeypatch, tmp_path)
+    _write_osm(region.cache_dir / "osm_areas.parquet", [
+        {"geometry": shapely.box(425491, 560501, 425495, 560505),
+         "tags": {"man_made": "mast", "height": "35"}},
+        {"geometry": shapely.box(425501, 560501, 425505, 560505),
+         "tags": {"man_made": "chimney", "height": "45"}},
+        {"geometry": shapely.box(425511, 560501, 425515, 560505),
+         "tags": {"man_made": "tower", "building": "yes", "height": "55"}},
+        {"geometry": shapely.box(425521, 560501, 425525, 560505),
+         "tags": {"power": "tower", "height": "65", "man_made": "tower"}},
+    ])
+    out = hazards3d.build(region, _make_frame())
+    assert sorted((p["k"], p["x"], p["z"], p["h"]) for p in out["poles"]) == [
+        ("chimney", 300, -300, 4500), ("mast", -700, -300, 3500), ("mast", 1300, -300, 5500),
+    ]
+    assert [(p["k"], p["x"], p["z"], p["h"]) for p in out["power"]["towers"]] == [
+        ("tower", 2300, -300, 6500),
+    ]
+
+
+def test_osm_extraction_retains_node_tagged_only_as_power_pole():
+    from spotfinder.sources.osm import _Collector
+
+    collector = _Collector()
+    collector.apply_buffer(b'<osm version="0.6"><node id="1" lat="55" lon="-1">'
+                           b'<tag k="power" v="pole"/></node></osm>', "osm")
+    assert [(osm_id, tags) for osm_id, _, tags in collector.nodes] == [("n1", {"power": "pole"})]
+
+
+@pytest.mark.parametrize(("voltage", "clearance"), [(33000, 5.2), (132000, 6.7), (275000, 7.0), (400000, 7.6)])
+def test_estimated_wire_preserves_voltage_clearance_over_terrain(monkeypatch, tmp_path, voltage, clearance):
+    # A long span with a narrow ridge between the regular wire vertices.
+    y = 560500
+    p0, p1 = (425100, y), (425900, y)
+    dtm = np.full((500, 500), 60.0)
+    dtm[:, 248] = 75.0
+    region = _make_region(monkeypatch, tmp_path, dtm=dtm, infra=[
+        {"class": "power_tower", "geometry": shapely.Point(*p), "tags": {"height": "25"}}
+        for p in (p0, p1)
+    ] + [{
+        "class": "power_line", "geometry": shapely.LineString([p0, p1]),
+        "tags": {"voltage": str(voltage), "cables": "1"},
+    }])
+    frame = _make_frame()
+    frame.ground[:, 81] = 24.0
+    frame.cls[:, 81] = 2
+    cable, = hazards3d.build(region, frame)["power"]["cables"]
+    assert cable["est"] == 1
+    wire = np.asarray(cable["p"]).reshape(-1, 3) / 100
+    xs = np.linspace(-159.9, 159.9, 3200)
+    ys = np.interp(xs, wire[:, 0], wire[:, 1])
+    zs = np.zeros_like(xs)
+    road_clearance = clearance + 0.6 * ((2 <= xs) & (xs < 4)) if voltage == 33000 else clearance
+    terrain = np.maximum(frame.ground_at(xs, zs), np.where((-4 <= xs) & (xs < -2), 25, 10))
+    assert np.min(ys - terrain - road_clearance) >= -1e-6
+
+
+def test_estimated_wire_remains_visible_when_straight_chord_cannot_clear_ridge(monkeypatch, tmp_path):
+    p0, p1 = (425400, 560500), (425600, 560500)
+    region = _make_region(monkeypatch, tmp_path, infra=[
+        {"class": "power_tower", "geometry": shapely.Point(*p)} for p in (p0, p1)
+    ] + [{
+        "class": "power_line", "geometry": shapely.LineString([p0, p1]),
+        "tags": {"voltage": "132000", "cables": "1"},
+    }])
+    frame = _make_frame()
+    frame.ground[:, 81] = 45
+    power = hazards3d.build(region, frame)["power"]
+    wire, = power["cables"]
+    assert wire["est"] == 1
+    pts = np.asarray(wire["p"]).reshape(-1, 3) / 100
+    assert np.interp([2, 3, 4], pts[:, 0], pts[:, 1]).min() >= 51.7
+    assert pts[[0, -1], 1] == pytest.approx([34.84, 34.84])
+
+
+def test_tall_pylons_use_corroborated_returns_or_merged_mapped_height(monkeypatch, tmp_path):
+    xs = [425400, 425450, 425500, 425550]
+    y = 560500
+    region = _make_region(monkeypatch, tmp_path, infra=[
+        {"class": "power_tower", "geometry": shapely.Point(x, y), "tags": {"voltage": "400000"}}
+        for x in xs
+    ], osm_nodes=[
+        {"geometry": shapely.Point(xs[1] + 1, y), "tags": {"power": "tower", "height": "190 m"}},
+        {"geometry": shapely.Point(xs[3], y), "tags": {"power": "pole", "height": "12 m"}},
+    ])
+    points = {
+        "x": [xs[0]] * 3 + [xs[2]] * 3,
+        "y": [y] * 6,
+        "z": [160, 218, 220, 92, 93, 225],
+        "cls": [1] * 6,
+    }
+    towers = hazards3d.build(region, _make_frame(), points=points)["power"]["towers"]
+    assert sorted((t["x"], t["k"], t["h"], t.get("est")) for t in towers) == [
+        (-10000, "tower", 16000, None), (-5000, "tower", 19000, 1),
+        (0, "tower", 3300, None), (5000, "pole", 1200, 1), (5000, "tower", 4600, 1),
+    ]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+def test_cm_rejects_nonfinite_values(value):
+    from spotfinder.scene_frame import cm
+
+    with pytest.raises(ValueError):
+        cm(value)
+    with pytest.raises(ValueError):
+        cm([2, value])
+
+
+def test_invalid_support_does_not_drop_other_hazards(monkeypatch, tmp_path, caplog):
+    y = 560500
+    bad, good, other = (425450, y), (425500, y), (425550, y)
+    region = _make_region(monkeypatch, tmp_path, infra=[
+        {"class": "power_tower", "geometry": shapely.Point(*p)} for p in (bad, good, other)
+    ] + [
+        {"class": "power_line", "geometry": shapely.LineString([p, good]), "tags": {"cables": "1"}}
+        for p in (bad, other)
+    ])
+    frame = _make_frame()
+    frame.ground[80, 55] = np.nan
+    power = hazards3d.build(region, frame)["power"]
+    assert sorted(t["x"] for t in power["towers"]) == [0, 5000]
+    assert len(power["cables"]) == 1
+    assert "support" in caplog.text and "non-finite" in caplog.text
+
+
+def test_hazards_read_parquets_without_tags(monkeypatch, tmp_path):
+    from spotfinder.sources import osm
+
+    region = _make_region(monkeypatch, tmp_path)
+    c = region.cache_dir
+    p = shapely.Point(425500, 560500)
+    gpd.GeoDataFrame({"class": ["power_tower", "street_lamp"]}, geometry=[p, p], crs=config.BNG).to_parquet(
+        c / "overture_infrastructure.parquet")
+    for kind in ("lines", "nodes", "areas"):
+        gpd.GeoDataFrame(geometry=[p], crs=config.BNG).to_parquet(c / f"osm_{kind}.parquet")
+    out = hazards3d.build(region, _make_frame())
+    assert out["power"]["towers"][0]["h"] == 2700
+    assert out["poles"][0]["h"] == 600
+    assert all(part["tags"].tolist() == [{}] for part in osm.extract(region).values())
+
+
+def test_measured_wire_and_tower_use_same_top_at_cliff(monkeypatch, tmp_path):
+    y = 560500
+    p0, p1 = (425400, y), (425600, y)
+    region = _make_region(monkeypatch, tmp_path, dtm=np.full((500, 500), 60.0), infra=[
+        {"class": "power_tower", "geometry": shapely.Point(*p)} for p in (p0, p1)
+    ] + [{
+        "class": "power_line", "geometry": shapely.LineString([p0, p1]),
+        "tags": {"voltage": "400000", "cables": "1"},
+    }])
+    frame = _make_frame()
+    frame.ground[:, :31] = 0
+    u = np.linspace(0.1, 0.9, 50)
+    points = {
+        "x": np.r_[p0[0], p1[0], p0[0] + 200 * u],
+        "y": np.full(len(u) + 2, y),
+        "z": np.r_[104, 104, 100 - 4 * 5 * u * (1 - u)],
+        "cls": np.ones(len(u) + 2),
+    }
+    power = hazards3d.build(region, frame, points=points)["power"]
+    cable, = power["cables"]
+    assert "est" not in cable
+    tower = min(power["towers"], key=lambda t: t["x"])
+    assert cable["p"][1] == pytest.approx(tower["y"] + tower["h"] - 400, abs=50)

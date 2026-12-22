@@ -8,6 +8,7 @@ in local axes (x east, z south, y up from frame.ground_min).
 from __future__ import annotations
 
 import ast
+import logging
 import math
 import os
 import re
@@ -26,6 +27,8 @@ from scipy.spatial import cKDTree
 from .config import Region
 from .scene_frame import Frame, cm
 from .sources.lidar_laz import bng_to_os_tile
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- constants
 
@@ -63,11 +66,13 @@ POLE_DEFAULTS = {
 }
 
 TOWER_H_RANGE = (12.0, 60.0)
+TOWER_TALL_MAX_M = 250.0
 POLE_H_RANGE = (6.0, 14.0)
 
 SUPPORT_SNAP_M = 3.0
 WIRE_STEP_M = 8.0
 MAX_TREES = 1500
+SPIKE_MERGE_CM = 1500  # thin "trees" this close together are one mast
 TREE_MIN_H = 2.0
 TREE_MIN_R = 0.8
 TREE_MAX_R = 9.0
@@ -171,6 +176,14 @@ def _parse_count_tag(tags: dict, key: str) -> int | None:
     if not nums:
         return None
     return sum(nums)
+
+
+def _hazard_cm(values, kind: str) -> list[int] | None:
+    try:
+        return cm(values)
+    except ValueError as exc:
+        log.warning("Skipping %s hazard: %s", kind, exc)
+        return None
 
 
 # ---------------------------------------------------------------- region cache
@@ -282,6 +295,101 @@ def _extract_linestrings(geom: shapely.Geometry) -> list[shapely.LineString]:
     return []
 
 
+def _osm_tagged_features(df, key: str):
+    if df is None or "tags" not in df:
+        return
+    rows = df[df["tags"].astype(str).str.contains(repr(key), regex=False)]
+    for raw, geom in zip(rows["tags"], rows.geometry):
+        if geom is not None and not geom.is_empty:
+            tags = _parse_tags(raw)
+            if key in tags:
+                yield geom, tags
+
+
+def _feature_xy(geom) -> tuple[float, float] | None:
+    pt = geom if geom.geom_type == "Point" else geom.centroid
+    if pt.is_empty or not (math.isfinite(pt.x) and math.isfinite(pt.y)):
+        log.warning("Skipping hazard point with non-finite coordinates")
+        return None
+    return pt.x, pt.y
+
+
+def _append_osm_point(xy, kind, tags, coords, kinds, all_tags, overture, radius):
+    tree, indices = overture.get(kind, (None, None))
+    if tree is not None:
+        distance, idx = tree.query(xy)
+        if distance <= radius:
+            idx = indices[idx]
+            previous = all_tags[idx]
+            merged = {**tags, **previous}
+            for key, parse in (("height", _parse_height_m), ("voltage", _parse_voltage_v)):
+                if (parse(tags) or 0) > (parse(previous) or 0):
+                    merged[key] = tags[key]
+            all_tags[idx] = merged
+            return
+    coords.append(xy)
+    kinds.append(kind)
+    all_tags.append(tags)
+
+
+def _points_by_kind(coords, kinds):
+    by_kind = {}
+    for i, kind in enumerate(kinds):
+        by_kind.setdefault(kind, []).append(i)
+    return {kind: (cKDTree([coords[i] for i in indices]), indices) for kind, indices in by_kind.items()}
+
+
+def _osm_pole_kind(tags: dict, *, area: bool) -> str | None:
+    if tags.get("power") in ("tower", "pole"):
+        return None   # already represented in the power layer
+    man_made = tags.get("man_made")
+    if man_made == "chimney":
+        return "chimney"
+    if man_made not in ("mast", "communications_tower", "tower"):
+        return None
+    tower_type = tags.get("tower:type")
+    if tower_type == "lighting":
+        return "floodlight"
+    if (man_made == "tower" and not area and tower_type != "communication"
+            and (tags.get("building") or tags.get("historic") or tags.get("tourism") == "viewpoint")):
+        return None
+    return "mast"
+
+
+def _power_line_segments(lines):
+    for line in lines:
+        xy = np.asarray(line.coords)[:, :2]
+        for a, b in zip(xy[:-1], xy[1:]):
+            if np.any(a != b):
+                yield shapely.LineString([a, b])
+
+
+def _uncovered_power_line(line, overture, directions, widths):
+    if overture is None:
+        return [line]
+    segments = list(_power_line_segments([line]))
+    osm_idx, ov_idx = overture.query(segments, predicate="dwithin", distance=3.0)
+    if not len(osm_idx):
+        return [line]
+    diffs = shapely.get_point(segments, -1)
+    diffs = shapely.get_coordinates(diffs) - shapely.get_coordinates(shapely.get_point(segments, 0))
+    unit = diffs / np.hypot(diffs[:, 0], diffs[:, 1])[:, None]
+    # Nearby crossings are separate routes. Flat ends keep collinear tails connected.
+    aligned = np.abs(np.sum(unit[osm_idx] * directions[ov_idx], axis=1)) >= math.cos(math.radians(15))
+    if not aligned.any():
+        return [line]
+    masks = {}
+    for oi, vi in zip(osm_idx[aligned], ov_idx[aligned]):
+        masks.setdefault(oi, []).append(widths[vi])
+    pieces = [
+        seg.difference(shapely.union_all(masks[i])) if i in masks else seg
+        for i, seg in enumerate(segments)
+    ]
+    return _extract_linestrings(shapely.line_merge(shapely.MultiLineString([
+        part for piece in pieces for part in _extract_linestrings(piece)
+    ])))
+
+
 def _load_region_cache(region: Region) -> _RegionCache:
     key = (str(region.cache_dir.resolve()), region.bbox)
     cached = _CACHE.get(key)
@@ -310,12 +418,17 @@ def _load_region_cache(region: Region) -> _RegionCache:
     # Load Overture infrastructure once, filtering before parsing tags
     ov_p = cdir / "overture_infrastructure.parquet"
     ov_df = gpd.read_parquet(ov_p) if ov_p.exists() else None
+    if ov_df is not None and "tags" not in ov_df:
+        ov_df["tags"] = None
 
     osm_l_p = cdir / "osm_lines.parquet"
     osm_l_df = gpd.read_parquet(osm_l_p) if osm_l_p.exists() else None
 
     osm_n_p = cdir / "osm_nodes.parquet"
     osm_n_df = gpd.read_parquet(osm_n_p) if osm_n_p.exists() else None
+    osm_a_p = cdir / "osm_areas.parquet"
+    osm_a_df = gpd.read_parquet(osm_a_p) if osm_a_p.exists() else None
+    osm_points = (osm_n_df, osm_a_df)
 
     # ---- Supports (power_tower, power_pole)
     sup_xy: list[tuple[float, float]] = []
@@ -326,33 +439,22 @@ def _load_region_cache(region: Region) -> _RegionCache:
         for cls_v, raw_t, geom in zip(sub["class"], sub["tags"], sub.geometry):
             if geom is None or geom.is_empty:
                 continue
-            pt = geom if geom.geom_type == "Point" else geom.centroid
-            sup_xy.append((float(pt.x), float(pt.y)))
+            xy = _feature_xy(geom)
+            if xy is None:
+                continue
+            sup_xy.append(xy)
             sup_kinds.append("tower" if cls_v == "power_tower" else "pole")
             sup_tags.append(_parse_tags(raw_t))
 
-    ov_sup_kd = cKDTree(np.array(sup_xy, dtype=np.float64)) if sup_xy else None
-    if osm_n_df is not None and len(osm_n_df):
-        raw_series = osm_n_df["tags"].astype(str)
-        m = raw_series.str.contains("'power'", regex=False) & (
-            raw_series.str.contains("'tower'", regex=False) | raw_series.str.contains("'pole'", regex=False)
-        )
-        sub = osm_n_df[m]
-        for raw_t, geom in zip(sub["tags"], sub.geometry):
-            if geom is None or geom.is_empty:
-                continue
-            t = _parse_tags(raw_t)
+    ov_supports = _points_by_kind(sup_xy, sup_kinds)
+    for df in osm_points:
+        for geom, t in _osm_tagged_features(df, "power"):
             pv = t.get("power")
             if pv not in ("tower", "pole"):
                 continue
-            pt = geom if geom.geom_type == "Point" else geom.centroid
-            if ov_sup_kd is not None:
-                d, _ = ov_sup_kd.query([pt.x, pt.y])
-                if d <= SUPPORT_SNAP_M:
-                    continue
-            sup_xy.append((float(pt.x), float(pt.y)))
-            sup_kinds.append(pv)
-            sup_tags.append(t)
+            xy = _feature_xy(geom)
+            if xy is not None:
+                _append_osm_point(xy, pv, t, sup_xy, sup_kinds, sup_tags, ov_supports, SUPPORT_SNAP_M)
 
     sup_coords = np.array(sup_xy, dtype=np.float64) if sup_xy else np.zeros((0, 2), dtype=np.float64)
     rc.supports = _SupportLayer(
@@ -378,40 +480,38 @@ def _load_region_cache(region: Region) -> _RegionCache:
                 continue
             k = "line" if cls_v == "power_line" else "minor_line"
             for ls in _extract_linestrings(geom):
-                if ls.length >= 1.0:
+                if not math.isfinite(ls.length):
+                    log.warning("Skipping Overture power line with non-finite coordinates")
+                elif ls.length >= 1.0:
                     pl_geoms.append(ls)
                     pl_kinds.append(k)
                     pl_tags.append(t)
 
-    ov_pl_tree = shapely.STRtree(pl_geoms) if pl_geoms else None
-    if osm_l_df is not None and len(osm_l_df):
-        raw_series = osm_l_df["tags"].astype(str)
-        m = raw_series.str.contains("'power'", regex=False)
-        sub = osm_l_df[m]
-        for raw_t, geom in zip(sub["tags"], sub.geometry):
-            if geom is None or geom.is_empty:
+    ov_segments = list(_power_line_segments(pl_geoms))
+    ov_pl_tree = shapely.STRtree(ov_segments) if ov_segments else None
+    ov_widths = shapely.buffer(ov_segments, 3.0, cap_style="flat")
+    ov_directions = shapely.get_coordinates(shapely.get_point(ov_segments, -1))
+    ov_directions -= shapely.get_coordinates(shapely.get_point(ov_segments, 0))
+    ov_directions /= np.hypot(ov_directions[:, 0], ov_directions[:, 1])[:, None]
+    for geom, t in _osm_tagged_features(osm_l_df, "power"):
+        pv = t.get("power")
+        if pv not in ("line", "minor_line"):
+            continue
+        if t.get("location") in ("underground", "underwater"):
+            continue
+        if t.get("line") in ("busbar", "bay", "substation"):
+            continue
+        for ls in _extract_linestrings(geom):
+            if not math.isfinite(ls.length):
+                log.warning("Skipping OSM power line with non-finite coordinates")
                 continue
-            t = _parse_tags(raw_t)
-            pv = t.get("power")
-            if pv not in ("line", "minor_line"):
+            if ls.length < 1.0:
                 continue
-            if t.get("location") in ("underground", "underwater"):
-                continue
-            if t.get("line") in ("busbar", "bay", "substation"):
-                continue
-            for ls in _extract_linestrings(geom):
-                if ls.length < 1.0:
-                    continue
-                if ov_pl_tree is not None:
-                    # Skip if largely covered by an Overture power line
-                    cands = ov_pl_tree.query(ls.buffer(3.0), predicate="intersects")
-                    if len(cands):
-                        ov_u = shapely.union_all([pl_geoms[i] for i in cands]).buffer(3.0)
-                        if ls.intersection(ov_u).length >= 0.6 * ls.length:
-                            continue
-                pl_geoms.append(ls)
-                pl_kinds.append("line" if pv == "line" else "minor_line")
-                pl_tags.append(t)
+            for part in _uncovered_power_line(ls, ov_pl_tree, ov_directions, ov_widths):
+                if part.length >= 1.0:
+                    pl_geoms.append(part)
+                    pl_kinds.append(pv)
+                    pl_tags.append(t)
 
     pl_arr = np.array(pl_geoms, dtype=object) if pl_geoms else np.empty(0, dtype=object)
     rc.power_lines = _LineLayer(
@@ -444,21 +544,15 @@ def _load_region_cache(region: Region) -> _RegionCache:
     osm_bg: list[shapely.LineString] = []
     osm_bk: list[str] = []
     osm_bt: list[dict] = []
-    if osm_l_df is not None and len(osm_l_df):
-        raw_series = osm_l_df["tags"].astype(str)
-        sub = osm_l_df[raw_series.str.contains("'barrier'", regex=False)]
-        for raw_t, geom in zip(sub["tags"], sub.geometry):
-            if geom is None or geom.is_empty:
-                continue
-            t = _parse_tags(raw_t)
-            k = BARRIER_CLASSES_OV.get(t.get("barrier"))
-            if k is None:
-                continue
-            for ls in _extract_linestrings(geom):
-                if ls.length >= 1.5:
-                    osm_bg.append(ls)
-                    osm_bk.append(k)
-                    osm_bt.append(t)
+    for geom, t in _osm_tagged_features(osm_l_df, "barrier"):
+        k = BARRIER_CLASSES_OV.get(t.get("barrier"))
+        if k is None:
+            continue
+        for ls in _extract_linestrings(geom):
+            if ls.length >= 1.5:
+                osm_bg.append(ls)
+                osm_bk.append(k)
+                osm_bt.append(t)
     osm_ba = np.array(osm_bg, dtype=object) if osm_bg else np.empty(0, dtype=object)
     rc.osm_barriers = _BarrierLayer(osm_ba, osm_bk, osm_bt, shapely.STRtree(osm_ba) if len(osm_ba) else None)
 
@@ -481,53 +575,24 @@ def _load_region_cache(region: Region) -> _RegionCache:
         for cls_v, raw_t, geom in zip(sub["class"], sub["tags"], sub.geometry):
             if geom is None or geom.is_empty:
                 continue
-            pt = geom if geom.geom_type == "Point" else geom.centroid
+            xy = _feature_xy(geom)
+            if xy is None:
+                continue
             k = POLE_CLASSES_OV[cls_v]
             t = _parse_tags(raw_t) if (isinstance(raw_t, dict) or (isinstance(raw_t, str) and "height" in raw_t)) else {}
-            p_xy.append((float(pt.x), float(pt.y)))
+            p_xy.append(xy)
             p_kinds.append(k)
             p_tags.append(t)
 
-    ov_pole_kd = cKDTree(np.array(p_xy, dtype=np.float64)) if p_xy else None
-    if osm_n_df is not None and len(osm_n_df):
-        raw_series = osm_n_df["tags"].astype(str)
-        m = raw_series.str.contains("'man_made'", regex=False) & (
-            raw_series.str.contains("'chimney'", regex=False)
-            | raw_series.str.contains("'mast'", regex=False)
-            | raw_series.str.contains("'tower'", regex=False)
-            | raw_series.str.contains("'communications_tower'", regex=False)
-        )
-        sub = osm_n_df[m]
-        for raw_t, geom in zip(sub["tags"], sub.geometry):
-            if geom is None or geom.is_empty:
+    ov_poles = _points_by_kind(p_xy, p_kinds)
+    for df in osm_points:
+        for geom, t in _osm_tagged_features(df, "man_made"):
+            k = _osm_pole_kind(t, area=df is osm_a_df)
+            if k is None:
                 continue
-            t = _parse_tags(raw_t)
-            mm = t.get("man_made")
-            if mm == "chimney":
-                k = "chimney"
-            elif mm in ("mast", "communications_tower"):
-                k = "floodlight" if t.get("tower:type") == "lighting" else "mast"
-            elif mm == "tower":
-                # Skip historic/viewpoint/building towers unless explicitly communication/lighting
-                tt = t.get("tower:type")
-                if tt == "lighting":
-                    k = "floodlight"
-                elif tt == "communication":
-                    k = "mast"
-                elif t.get("building") or t.get("historic") or t.get("tourism") == "viewpoint":
-                    continue
-                else:
-                    k = "mast"
-            else:
-                continue
-            pt = geom if geom.geom_type == "Point" else geom.centroid
-            if ov_pole_kd is not None:
-                d, _ = ov_pole_kd.query([pt.x, pt.y])
-                if d <= 5.0:
-                    continue
-            p_xy.append((float(pt.x), float(pt.y)))
-            p_kinds.append(k)
-            p_tags.append(t)
+            xy = _feature_xy(geom)
+            if xy is not None:
+                _append_osm_point(xy, k, t, p_xy, p_kinds, p_tags, ov_poles, 5.0)
 
     p_coords = np.array(p_xy, dtype=np.float64) if p_xy else np.zeros((0, 2), dtype=np.float64)
     p_geoms = np.array([shapely.Point(x, y) for x, y in p_coords], dtype=object) if len(p_coords) else np.empty(0, dtype=object)
@@ -545,12 +610,22 @@ def _load_region_cache(region: Region) -> _RegionCache:
 # ---------------------------------------------------------------- raster helpers
 
 
+def _read_window(ds: rasterio.DatasetReader, win: Window, fill) -> np.ndarray:
+    """Use the dataset's native block cache for in-bounds windows."""
+    nodata = ds.nodata
+    if ((nodata is None or nodata == fill or (math.isnan(nodata) and math.isnan(fill)))
+            and win.col_off >= 0 and win.row_off >= 0
+            and win.col_off + win.width <= ds.width and win.row_off + win.height <= ds.height):
+        return ds.read(1, window=win)
+    return ds.read(1, window=win, boundless=True, fill_value=fill)
+
+
 def _read_1m_grid(ds: rasterio.DatasetReader, x0: float, y0: float, size_m: int, fill) -> np.ndarray:
     """Read an exact `(size_m, size_m)` 1 m window aligned to `[x0, x0+size_m) x [y0, y0+size_m)`."""
     col_off = int(round((x0 - ds.bounds.left) / ds.res[0]))
     row_off = int(round((ds.bounds.top - (y0 + size_m)) / ds.res[1]))
     win = Window(col_off, row_off, size_m, size_m)
-    return ds.read(1, window=win, boundless=True, fill_value=fill)
+    return _read_window(ds, win, fill)
 
 
 def _sample_dtm_asl(rc: _RegionCache, x: np.ndarray, y: np.ndarray, frame: Frame | None = None) -> np.ndarray:
@@ -568,7 +643,7 @@ def _sample_dtm_asl(rc: _RegionCache, x: np.ndarray, y: np.ndarray, frame: Frame
         ds = rc.rasters.get(rkey)
         if ds is None:
             continue
-        need = np.isnan(out)
+        need = ~np.isfinite(out)
         if not need.any():
             break
         xs, ys = x1[need], y1[need]
@@ -586,7 +661,7 @@ def _sample_dtm_asl(rc: _RegionCache, x: np.ndarray, y: np.ndarray, frame: Frame
             vals = np.full(c_in.shape, np.nan, dtype=np.float64)
             for idx_i, (ri, ci) in enumerate(zip(r_in, c_in)):
                 v = float(ds.read(1, window=Window(int(ci), int(ri), 1, 1))[0, 0])
-                if math.isfinite(v):
+                if math.isfinite(v) and v != ds.nodata:
                     vals[idx_i] = v
         else:
             arr = ds.read(1, window=Window(c0, r0, c1 - c0, r1 - r0))
@@ -596,8 +671,8 @@ def _sample_dtm_asl(rc: _RegionCache, x: np.ndarray, y: np.ndarray, frame: Frame
         need_idx = np.flatnonzero(need)
         out[need_idx[inb]] = vals
 
-    if frame is not None and np.isnan(out).any():
-        need = np.isnan(out)
+    if frame is not None and not np.isfinite(out).all():
+        need = ~np.isfinite(out)
         lx, lz = frame.to_local(x1[need], y1[need])
         out[need] = frame.ground_min + frame.ground_at(lx, lz)
     return out.reshape(orig_shape)
@@ -612,7 +687,7 @@ def _sample_ndsm_max(rc: _RegionCache, sx: float, sy: float, rad_m: float, exclu
     r0 = int(math.floor(ds.bounds.top - sy)) - r_px
     side = 2 * r_px + 1
     win = Window(c0, r0, side, side)
-    a = ds.read(1, window=win, boundless=True, fill_value=255)
+    a = _read_window(ds, win, 255)
     ok = a != 255
     if not ok.any():
         return None
@@ -625,7 +700,7 @@ def _sample_ndsm_max(rc: _RegionCache, sx: float, sy: float, rad_m: float, exclu
         vds = rc.rasters["vom"]
         vc0 = int(math.floor(sx - vds.bounds.left)) - r_px
         vr0 = int(math.floor(vds.bounds.top - sy)) - r_px
-        va = vds.read(1, window=Window(vc0, vr0, side, side), boundless=True, fill_value=255)
+        va = _read_window(vds, Window(vc0, vr0, side, side), 255)
         ok &= ~((va != 255) & (va >= 10))  # exclude VOM vegetation >= 2.5 m
     if not ok.any():
         return None
@@ -753,6 +828,7 @@ def _measure_support_height(
     kind: str,
     voltage_v: int | None,
     points: dict | None,
+    mapped_height: float | None = None,
 ) -> tuple[float, bool]:
     """Return `(height_m, is_estimated)` for a tower or pole."""
     h_lo, h_hi = TOWER_H_RANGE if kind == "tower" else POLE_H_RANGE
@@ -775,18 +851,27 @@ def _measure_support_height(
                 valid_cls = np.isin(pc[m], (0, 1, 5, 6, 14))
                 m2 = (d2 <= rad * rad) & valid_cls
                 if m2.any():
-                    hags = np.sort(pz[m][m2] - g_asl)
-                    # Guard against a single stray high bird/noise return > 3 m above next highest
-                    top = float(hags[-2]) if (len(hags) >= 3 and hags[-1] - hags[-2] > 3.0) else float(hags[-1])
-                    if h_lo <= top <= h_hi:
-                        return top, False
+                    hags = pz[m][m2] - g_asl
+                    hags = np.sort(hags[np.isfinite(hags)])
+                    if len(hags):
+                        # Reject an isolated high return. Above the ordinary tower range,
+                        # require a second return near the peak even with a sparse point cloud.
+                        corroborated = np.r_[False, np.diff(hags) <= 3.0]
+                        if kind == "tower":
+                            tall = hags[corroborated & (hags > h_hi) & (hags <= TOWER_TALL_MAX_M)]
+                            if len(tall) and tall[-1] >= (mapped_height or 0):
+                                return float(tall[-1]), False
+                        top = hags[-2] if len(hags) >= 3 and not corroborated[-1] else hags[-1]
+                        if h_lo <= top <= h_hi and top >= (mapped_height or 0):
+                            return float(top), False
 
     # 2. Region 1 m nDSM
     nd_h = _sample_ndsm_max(rc, sx, sy, 4.0, exclude_vom=(kind == "pole"))
-    if nd_h is not None and h_lo <= nd_h <= h_hi:
+    if nd_h is not None and h_lo <= nd_h <= h_hi and nd_h >= (mapped_height or 0):
         return nd_h, False
 
-    # 3. Default by voltage tag
+    if mapped_height is not None:
+        return mapped_height, True
     return _default_support_height(kind, voltage_v), True
 
 
@@ -1082,6 +1167,75 @@ def _extract_span_wire_points(
     return sa[keep] / L, tc[keep], cz[keep]
 
 
+def _wire_clearance(voltage: int | None, is_tower_span: bool) -> float:
+    if voltage is None:
+        return 7.6 if is_tower_span else 5.2
+    for limit, clearance in ((33_000, 5.2), (132_000, 6.7), (275_000, 7.0)):
+        if voltage <= limit:
+            return clearance
+    return 7.6
+
+
+def _grid_crossings(start: float, delta: float, origin: float, step: float, lo: float, hi: float):
+    if delta == 0:
+        return np.empty(0)
+    a, b = sorted(((start + lo * delta - origin) / step, (start + hi * delta - origin) / step))
+    edges = origin + step * np.arange(math.ceil(a), math.floor(b) + 1)
+    return np.clip((edges - start) / delta, lo, hi)
+
+
+def _clear_estimated_wire(
+    rc: _RegionCache, frame: Frame, a: np.ndarray, b: np.ndarray, us: np.ndarray,
+    chord: np.ndarray, sag: float, clearance: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Limit sag against every terrain cell the visible wire crosses."""
+    sag_shape = 4 * us * (1 - us)
+    dx, dy = b - a
+    lo, hi = 0.0, 1.0
+    for start, delta, low, high in zip(a, (dx, dy), frame.bounds[:2], frame.bounds[2:]):
+        if delta == 0:
+            if start < low or start > high:
+                return us, chord - sag * sag_shape
+        else:
+            entry, exit = sorted(((low - start) / delta, (high - start) / delta))
+            lo, hi = max(lo, entry), min(hi, exit)
+    if hi <= lo:
+        return us, chord - sag * sag_shape
+
+    # The wire is rendered as straight segments. Split those at terrain grid edges
+    # to compare the lowest point in each segment-cell intersection with that cell.
+    grids = [(frame.bounds[0], frame.bounds[3], frame.res, frame.res)]
+    grids.extend((ds.bounds.left, ds.bounds.top, *ds.res)
+                 for key in ("dtm", "dtm5") if (ds := rc.rasters.get(key)) is not None)
+    cuts = [[lo, hi], us[(us > lo) & (us < hi)]]
+    for gx, gy, rx, ry in grids:
+        cuts.extend((_grid_crossings(a[0], dx, gx, rx, lo, hi),
+                     _grid_crossings(a[1], dy, gy, ry, lo, hi)))
+    edges = np.unique(np.concatenate(cuts))
+    mids = (edges[:-1] + edges[1:]) * 0.5
+    bx, by = a[0] + mids * dx, a[1] + mids * dy
+    lx, lz = frame.to_local(bx, by)
+    row, col = frame.cell_indices(lx, lz)
+    terrain = np.fmax(frame.ground[row, col], _sample_dtm_asl(rc, bx, by) - frame.ground_min)
+    road_extra = 0.6 * (frame.cls[row, col] == 2) if clearance == 5.2 else 0.0
+    required = terrain + clearance + road_extra + 0.01  # allow for centimetre rounding
+    required = np.where(np.isfinite(required), required, -np.inf)
+    floor = np.maximum(np.r_[-np.inf, required], np.r_[required, -np.inf])
+    chord_at_edges = np.interp(edges, us, chord)
+    if np.any(chord_at_edges < floor):
+        # A straight chord cannot clear this terrain. Keep the warning visible
+        # over the obstruction, with attachments retained wherever they can clear.
+        if (lo == 0.0 and chord_at_edges[0] < floor[0]) or (hi == 1.0 and chord_at_edges[-1] < floor[-1]):
+            log.warning("Estimated wire attachment needs extra terrain clearance near %s", tuple(a))
+        return edges, np.maximum(chord_at_edges, floor)
+
+    sag_at_edges = np.interp(edges, us, sag_shape)
+    interior = sag_at_edges > 0
+    if interior.any():
+        sag = min(sag, np.min((chord_at_edges[interior] - floor[interior]) / sag_at_edges[interior]))
+    return us, chord - sag * sag_shape
+
+
 def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | None:
     pl = rc.power_lines
     sup = rc.supports
@@ -1199,25 +1353,32 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
         lx, lz = float(frame.to_local(sx, sy)[0]), float(frame.to_local(sx, sy)[1])
         in_square = (-half <= lx <= half) and (-half <= lz <= half)
         y_ground = float(frame.ground_at(lx, lz)) if in_square else float(g_asl - frame.ground_min)
+        if not math.isfinite(y_ground):
+            y_ground = float(g_asl - frame.ground_min)
         volts = support_volts.get(skey, [])
         tag_v = _parse_voltage_v(info["tags"])
         if tag_v is not None:
             volts = volts + [tag_v]
         volt_max = max(volts) if volts else None
-        h_m, is_est = _measure_support_height(rc, sx, sy, float(g_asl), info["kind"], volt_max, points)
-        info["lx"] = lx
-        info["lz"] = lz
+        h_m, is_est = _measure_support_height(
+            rc, sx, sy, float(g_asl), info["kind"], volt_max, points, _parse_height_m(info["tags"]),
+        )
+        encoded = _hazard_cm([lx, lz, y_ground, h_m], "power support")
+        if encoded is None:
+            del support_info[skey]
+            continue
+        top = (encoded[2] + encoded[3]) / 100.0
         info["in_square"] = in_square
-        info["g_asl"] = float(g_asl)
-        info["y_ground"] = y_ground
+        info["survey_offset"] = (float(g_asl) + h_m) - (frame.ground_min + top)
+        info["top"] = top
+        info["encoded"] = encoded
         info["h"] = h_m
         info["est"] = is_est
         info["voltage"] = volt_max
 
     # Compute tower orientation angle & cross-arm perpendicular vector for every support
     towers_out: list[dict] = []
-    for skey in skeys:
-        info = support_info[skey]
+    for skey, info in support_info.items():
         dirs = support_dirs.get(skey, [])
         if dirs:
             # Align vectors to same hemisphere before averaging so opposing tangents don't cancel
@@ -1242,12 +1403,13 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
             info["perp_bng"] = None
         if not info["real"] or not info["in_square"]:
             continue
+        x_cm, z_cm, ground_cm, height_cm = info["encoded"]
         rec = {
             "k": info["kind"],
-            "x": int(cm(info["lx"])),
-            "z": int(cm(info["lz"])),
-            "y": int(cm(info["y_ground"])),
-            "h": int(cm(info["h"])),
+            "x": x_cm,
+            "z": z_cm,
+            "y": ground_cm,
+            "h": height_cm,
             "a": round(float(angle), 4),
         }
         if info["est"]:
@@ -1258,6 +1420,8 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
     cables_out: list[dict] = []
     seen_spans: set[tuple] = set()
     for k0, k1, lkind, ltags, p0, p1, L in spans_to_build:
+        if k0 not in support_info or k1 not in support_info:
+            continue
         span_key = (min(k0, k1), max(k0, k1), lkind)
         if span_key in seen_spans:
             continue
@@ -1265,7 +1429,8 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
 
         s0, s1 = support_info[k0], support_info[k1]
         is_tower_span = (s0["kind"] == "tower" or s1["kind"] == "tower")
-        volt = _parse_voltage_v(ltags) or s0["voltage"] or s1["voltage"]
+        volt = _parse_voltage_v(ltags) or max(s0["voltage"] or 0, s1["voltage"] or 0) or None
+        clearance = _wire_clearance(volt, is_tower_span)
         cables_tag = _parse_count_tag(ltags, "cables")
         circuits_tag = _parse_count_tag(ltags, "circuits")
         h_min = min(s0["h"], s1["h"])
@@ -1275,10 +1440,7 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
             is_tower_span, volt, cables_tag, circuits_tag, h_min
         )
         max_dx = max((abs(dx) for dx, _ in phase_specs), default=1.0)
-        z_top0_asl = s0["g_asl"] + s0["h"]
-        z_top1_asl = s1["g_asl"] + s1["h"]
-        y_top0 = s0["y_ground"] + s0["h"]
-        y_top1 = s1["y_ground"] + s1["h"]
+        y_top0, y_top1 = s0["top"], s1["top"]
 
         # Fit sag from LiDAR points when provided
         fitted_phase = None
@@ -1287,8 +1449,11 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
             min_hag = 6.0 if is_tower_span else 4.0
             u_w, t_w, z_w = _extract_span_wire_points(rc, points, p0, p1, L, max_dx + 3.5, min_hag)
             if len(u_w) >= 8:
-                z_chord = (1.0 - u_w) * z_top0_asl + u_w * z_top1_asl
-                w_all = z_w - z_chord
+                # Fit offsets in the survey datum and draw them from the same
+                # scene top as the support, including where the two grounds differ.
+                y_chord = (1.0 - u_w) * y_top0 + u_w * y_top1
+                correction = (1.0 - u_w) * s0["survey_offset"] + u_w * s1["survey_offset"]
+                w_all = z_w - frame.ground_min - correction - y_chord
                 # Separate phase points from earth-wire candidates on double-circuit pylons
                 if has_earth and max_dx >= 3.0:
                     ph_m = np.abs(t_w) >= 2.2
@@ -1310,16 +1475,11 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
             sag_m, raw_deltas, slope_m, _rmse = fitted_phase
             deltas = _align_fitted_deltas(raw_deltas, default_deltas)
             phase_est = False
-            # Anchor fitted wires to ASL minus frame.ground_min so measured returns match exact local y
-            base_y0 = z_top0_asl - frame.ground_min
-            base_y1 = z_top1_asl - frame.ground_min
         else:
             sag_m = (0.03 if is_tower_span else 0.015) * L
             deltas = default_deltas
             slope_m = 0.0
             phase_est = True
-            base_y0 = y_top0
-            base_y1 = y_top1
 
         # Span unit & perpendicular vectors in BNG (east, north); use each tower's bisector
         # cross-arm vector when well-aligned (< 60 deg bend) so wires meet seamlessly at corner pylons
@@ -1342,32 +1502,35 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
         us = np.linspace(0.0, 1.0, n_seg + 1)
         u4 = 4.0 * us * (1.0 - us)
 
-        def _emit_wire(lat_off: float, delta_drop: float, sag_use: float, slope_use: float, y0_b: float, y1_b: float, is_est: bool):
-            ax0, ay0 = p0[0] + lat_off * p0_px, p0[1] + lat_off * p0_py
-            ax1, ay1 = p1[0] + lat_off * p1_px, p1[1] + lat_off * p1_py
-            bx = (1.0 - us) * ax0 + us * ax1
-            by = (1.0 - us) * ay0 + us * ay1
-            lx, lz = frame.to_local(bx, by)
-            ly = (1.0 - us) * y0_b + us * y1_b - delta_drop + slope_use * (us - 0.5) - sag_use * u4
+        def _emit_wire(lat_off: float, delta_drop: float, sag_use: float, slope_use: float, is_est: bool):
+            a = p0 + lat_off * np.array([p0_px, p0_py])
+            b = p1 + lat_off * np.array([p1_px, p1_py])
+            chord = (1.0 - us) * y_top0 + us * y_top1 - delta_drop + slope_use * (us - 0.5)
+            if is_est:
+                u, ly = _clear_estimated_wire(rc, frame, a, b, us, chord, sag_use, clearance)
+            else:
+                u, ly = us, chord - sag_use * u4
+            xy = a + u[:, None] * (b - a)
+            lx, lz = frame.to_local(xy[:, 0], xy[:, 1])
             pts_3d = np.column_stack([lx, ly, lz])
             for chain in _clip_polyline_3d(pts_3d, half):
-                flat = cm(chain.ravel())
-                if len(flat) >= 6:
+                flat = _hazard_cm(chain.ravel(), "wire")
+                if flat is not None and len(flat) >= 6:
                     rec = {"k": lkind, "p": flat}
                     if is_est:
                         rec["est"] = 1
                     cables_out.append(rec)
 
         for lat_off, tier in phase_specs:
-            _emit_wire(lat_off, deltas[tier], sag_m, slope_m, base_y0, base_y1, phase_est)
+            _emit_wire(lat_off, deltas[tier], sag_m, slope_m, phase_est)
 
         if has_earth:
             if fitted_earth is not None:
                 ew_sag, ew_ds, ew_slope, _ = fitted_earth
-                _emit_wire(0.0, ew_ds[0], ew_sag, ew_slope, z_top0_asl - frame.ground_min, z_top1_asl - frame.ground_min, False)
+                _emit_wire(0.0, ew_ds[0], ew_sag, ew_slope, False)
             else:
                 ew_sag = 0.85 * sag_m if not phase_est else 0.025 * L
-                _emit_wire(0.0, 0.0, ew_sag, 0.0, y_top0, y_top1, True)
+                _emit_wire(0.0, 0.0, ew_sag, 0.0, True)
 
     if not towers_out and not cables_out:
         return None
@@ -1453,10 +1616,13 @@ def _build_barriers(rc: _RegionCache, frame: Frame) -> list[dict] | None:
                     ov_clipped.append(ls)
 
     if osm_b is not None and osm_b.tree is not None:
-        ov_buf = shapely.union_all(ov_clipped).buffer(2.0) if ov_clipped else None
-        for idx in osm_b.tree.query(sq_box, predicate="intersects"):
+        osm_hits = osm_b.tree.query(sq_box, predicate="intersects")
+        ov_buf = shapely.union_all(ov_clipped).buffer(2.0) if ov_clipped and len(osm_hits) else None
+        if ov_buf is not None:
+            shapely.prepare(ov_buf)
+        for idx in osm_hits:
             g = shapely.clip_by_rect(osm_b.geoms[idx], x0, y0, x1, y1)
-            if ov_buf is not None and not g.is_empty:
+            if ov_buf is not None and ov_buf.intersects(g):
                 g = g.difference(ov_buf)
             for ls in _extract_linestrings(g):
                 if ls.length >= 2.0:
@@ -1471,6 +1637,7 @@ def _build_barriers(rc: _RegionCache, frame: Frame) -> list[dict] | None:
         b_idx = rc.buildings_tree.query(sq_box, predicate="intersects")
         if len(b_idx):
             bld_union = shapely.union_all(rc.buildings_geoms[b_idx])
+            shapely.prepare(bld_union)
 
     # Load 1 m nDSM, VOM, and building raster for the square once
     ndsm = _read_1m_grid(rc.rasters["ndsm"], x0, y0, size_i, 255) if "ndsm" in rc.rasters else None
@@ -1479,7 +1646,7 @@ def _build_barriers(rc: _RegionCache, frame: Frame) -> list[dict] | None:
 
     out: list[dict] = []
     for ls, kind, tags in candidates:
-        geom = ls.difference(bld_union) if bld_union is not None else ls
+        geom = ls.difference(bld_union) if bld_union is not None and bld_union.intersects(ls) else ls
         for part in _extract_linestrings(geom):
             simp = part.simplify(0.3, preserve_topology=False)
             if simp.is_empty or simp.length < 2.0:
@@ -1492,11 +1659,9 @@ def _build_barriers(rc: _RegionCache, frame: Frame) -> list[dict] | None:
             pts_2d = np.empty(len(lx) * 2, dtype=np.float64)
             pts_2d[0::2] = lx
             pts_2d[1::2] = lz
-            out.append({
-                "k": kind,
-                "h": int(cm(h_m)),
-                "p": cm(pts_2d),
-            })
+            encoded = _hazard_cm(np.r_[h_m, pts_2d], kind)
+            if encoded is not None:
+                out.append({"k": kind, "h": encoded[0], "p": encoded[1:]})
 
     return out if out else None
 
@@ -1525,7 +1690,7 @@ def _load_canopy_base_grid(rc: _RegionCache, x0: float, y0: float, size_i: int) 
         any_found = True
         col_off = int(round((x0 - ds.bounds.left) / ds.res[0]))
         row_off = int(round((ds.bounds.top - y1) / ds.res[1]))
-        part = ds.read(1, window=Window(col_off, row_off, size_i, size_i), boundless=True, fill_value=np.nan)
+        part = _read_window(ds, Window(col_off, row_off, size_i, size_i), np.nan)
         fill = np.isnan(out) & np.isfinite(part)
         if fill.any():
             out[fill] = part[fill]
@@ -1663,13 +1828,14 @@ def _marker_watershed(sm: np.ndarray, markers: np.ndarray, mask: np.ndarray) -> 
         elig = sub_mask & (q >= lvl)
         while True:
             unlab = elig & (lab == 0)
-            if not unlab.any():
+            ur = np.flatnonzero(unlab.any(axis=1))
+            if not len(ur):
                 break
-            ur, uc = np.nonzero(unlab)
-            r0 = max(0, int(ur.min()) - 1)
-            r1 = min(sh, int(ur.max()) + 2)
-            c0 = max(0, int(uc.min()) - 1)
-            c1 = min(sw, int(uc.max()) + 2)
+            uc = np.flatnonzero(unlab.any(axis=0))
+            r0 = max(0, int(ur[0]) - 1)
+            r1 = min(sh, int(ur[-1]) + 2)
+            c0 = max(0, int(uc[0]) - 1)
+            c1 = min(sw, int(uc[-1]) + 2)
             el_b = elig[r0:r1, c0:c1]
             lb_b = lab[r0:r1, c0:c1]
             src = np.where(el_b, lb_b, 0)
@@ -1737,11 +1903,13 @@ def _build_trees(rc: _RegionCache, frame: Frame, extra: np.ndarray | None = None
     sm = ndimage.gaussian_filter(np.where(mask, canopy, 0.0), sigma=0.9)
 
     # 2. Local maxima with height-dependent circular window
-    max_by_r = {r: ndimage.maximum_filter(sm, footprint=fp, mode="constant", cval=0.0) for r, fp in _MAX_FOOTPRINTS.items()}
     req_r = np.clip(np.floor(1.5 + 0.14 * canopy).astype(np.int32), 2, 5)
     is_max = np.zeros((H, W), dtype=bool)
-    for r, mf in max_by_r.items():
-        is_max |= mask & (req_r == r) & (sm >= mf - 1e-5) & (sm >= 1.2)
+    for r, fp in _MAX_FOOTPRINTS.items():
+        eligible = mask & (req_r == r) & (sm >= 1.2)
+        if eligible.any():
+            mf = ndimage.maximum_filter(sm, footprint=fp, mode="constant", cval=0.0)
+            is_max |= eligible & (sm >= mf - 1e-5)
 
     plab, n_p = ndimage.label(is_max, structure=np.ones((3, 3), int))
     markers = np.zeros((H, W), dtype=np.int32)
@@ -1975,15 +2143,17 @@ def _build_trees(rc: _RegionCache, frame: Frame, extra: np.ndarray | None = None
     # Pack flat [x, z, h, r, c, ...] in whole centimetres.
     # Pixel (rc, cc) -> BNG (x0 + cc, y1 - rc) -> local (cc - half, rc - half)
     half = frame.half
-    arr = np.empty(len(trees) * 5, dtype=np.float64)
-    for i, t in enumerate(trees):
-        b = i * 5
-        arr[b] = t[1] - half       # local x (east)
-        arr[b + 1] = t[0] - half   # local z (south)
-        arr[b + 2] = t[2]          # height
-        arr[b + 3] = t[3]          # crown radius
-        arr[b + 4] = t[4]          # crown underside
-    return cm(arr)
+    packed = np.asarray(trees, dtype=np.float64)[:, [1, 0, 2, 3, 4]]
+    packed[:, :2] -= half
+    try:
+        return cm(packed.ravel())
+    except ValueError:
+        out = []
+        for row in packed:
+            encoded = _hazard_cm(row, "tree")
+            if encoded is not None:
+                out.extend(encoded)
+        return out or None
 
 
 # ---------------------------------------------------------------- poles
@@ -2033,25 +2203,41 @@ def _build_poles(rc: _RegionCache, frame: Frame, points: dict | None) -> list[di
             if nd_h is not None and h_lo <= nd_h <= h_hi:
                 h_meas = nd_h
 
-        # Preserve taller mapped height when nDSM hits its 63.5 m uint8 ceiling
-        if h_meas is not None and h_meas >= 63.0 and tag_h is not None and tag_h > h_meas:
-            h_final = min(h_hi, tag_h)
-        elif h_meas is not None:
-            h_final = h_meas
-        elif tag_h is not None:
-            h_final = float(np.clip(tag_h, h_lo, h_hi))
-        else:
+        if h_meas is None and tag_h is None:
             h_final = default_h
-
+        else:
+            h_final = max(h_meas or 0, tag_h or 0)
         lx, lz = frame.to_local(sx, sy)
-        out.append({
-            "k": kind,
-            "x": int(cm(float(lx))),
-            "z": int(cm(float(lz))),
-            "h": int(cm(h_final)),
-        })
+        encoded = _hazard_cm([lx, lz, h_final], kind)
+        if encoded is not None:
+            x_cm, z_cm, height_cm = encoded
+            out.append({"k": kind, "x": x_cm, "z": z_cm, "h": height_cm})
 
     return out if out else None
+
+
+def _spikes_to_masts(trees: list[int], poles: list[dict] | None, towers: list[dict]) -> tuple[list[int], list[dict]]:
+    """Very tall, very thin "trees" are masts or chimneys the survey labelled vegetation: move them to the poles.
+
+    One mast per clump, at its tallest point, unless a mapped pole or pylon already stands there."""
+    t = np.asarray(trees, dtype="int64").reshape(-1, 5)
+    spike = (t[:, 2] >= 3000) & (t[:, 3] * 25 < t[:, 2])
+    poles = list(poles or [])
+    if not spike.any():
+        return trees, poles
+    known = [p for p in poles if p["k"] != "lamp"]  # a lamp post next to a mast isn't the mast
+    taken = [(p["x"], p["z"]) for p in known + towers]
+    for x, z, h, _, _ in sorted(t[spike].tolist(), key=lambda r: -r[2]):
+        near = [i for i, (a, b) in enumerate(taken) if math.hypot(a - x, b - z) < SPIKE_MERGE_CM]
+        if not near:
+            poles.append({"k": "mast", "x": x, "z": z, "h": h})
+            taken.append((x, z))
+        else:
+            # a mapped mast whose height was only a guess must not end up shorter than what the laser hit
+            for i in near:
+                if i < len(known):
+                    known[i]["h"] = max(known[i]["h"], h)
+    return t[~spike].ravel().tolist(), poles
 
 
 # ---------------------------------------------------------------- entry point
@@ -2075,10 +2261,11 @@ def build(region: Region, frame: Frame, points: dict | None = None, canopy: np.n
         out["bar"] = bar
 
     trees = _build_trees(rc, frame, canopy)
+    poles = _build_poles(rc, frame, points=pts_idx)
+    if trees:
+        trees, poles = _spikes_to_masts(trees, poles, (power or {}).get("towers", []))
     if trees:
         out["trees"] = trees
-
-    poles = _build_poles(rc, frame, points=pts_idx)
     if poles:
         out["poles"] = poles
 

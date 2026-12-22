@@ -56,7 +56,7 @@ NODE_TAGS = {
                  "communications_tower"},
     "historic": None,
     "tourism": {"viewpoint", "artwork", "attraction"},
-    "power": {"tower", "generator"},
+    "power": {"tower", "pole", "generator"},
     "amenity": {"parking"},
     "leisure": {"skatepark", "pitch", "playground"},
     "abandoned": None, "disused": None, "ruins": None,
@@ -66,6 +66,7 @@ KEEP_TAG_KEYS = AREA_KEYS | set(LINE_TAGS) | set(NODE_TAGS) | {
     "name", "operator", "owner", "access", "building", "bridge", "layer", "height", "ele", "denotation",
     "leaf_type", "protect_class", "protection_title", "heritage", "listed_status", "generator:source",
     "voltage", "location", "tunnel", "ref", "wikidata", "bridge:name", "building:condition",
+    "tower:type", "line", "cables", "circuits",
 }
 
 
@@ -81,7 +82,7 @@ class _Collector(osmium.SimpleHandler):
 
     def area(self, a):
         tags = a.tags
-        interesting = any(k in tags for k in AREA_KEYS) or tags.get("building") in BUILDING_BANDO or any(
+        interesting = any(k in tags for k in AREA_KEYS) or tags.get("power") in {"tower", "pole"} or tags.get("building") in BUILDING_BANDO or any(
             k.startswith(("abandoned:", "disused:", "ruins:")) for k, _ in tags) or tags.get("building:condition") == "ruinous"
         if not interesting:
             return
@@ -128,7 +129,10 @@ def extract(region: Region, refresh: bool = False) -> dict[str, gpd.GeoDataFrame
         out = {}
         for k, p in paths.items():
             g = gpd.read_parquet(p)
-            g["tags"] = g["tags"].map(lambda s: dict(eval(s)) if s else {})  # written by us below
+            if "tags" in g:
+                g["tags"] = g["tags"].map(lambda s: dict(eval(s)) if s else {})  # written by us below
+            else:
+                g["tags"] = [{} for _ in range(len(g))]
             out[k] = g
         return out
 

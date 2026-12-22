@@ -18,3 +18,9 @@ def test_only_what_the_map_says(tmp_path):
     # conifer wood; the broadleaf stand inside it; mixed: only the narrowest; a mapped fir; no label; open ground
     assert treekind.kinds(region, x, y, [1, 1, 1, 3, 1, 1, 9, 9]) == [1, 0, 0, 1, 0, 1, 0, 0]
     assert treekind.kinds(region, [], [], []) == []
+
+
+def test_parquet_without_tags_is_unlabelled(tmp_path):
+    gpd.GeoDataFrame(geometry=[box(0, 0, 20, 20)], crs=27700).to_parquet(tmp_path / "osm_areas.parquet")
+    region = SimpleNamespace(cache_dir=tmp_path)
+    assert treekind.kinds(region, [10], [10], [1]) == [treekind.BROAD]
