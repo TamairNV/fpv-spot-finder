@@ -7,7 +7,7 @@ export function findCars(cells, res, rgb) {
   const at = new Map(), key = (i, j) => i * 100003 + j, ij = cells.map(([x, z]) => [Math.floor(z / res + 1e-6), Math.floor(x / res + 1e-6)]);
   ij.forEach(([i, j], q) => at.set(key(i, j), q));
   const seen = new Uint8Array(cells.length), cars = [], rest = [];
-  const paved = (x, z) => { const [r, g, b] = rgb(x, z), hi = Math.max(r, g, b), lo = Math.min(r, g, b); return (2 * g - r - b) / (r + g + b + 0.01) < 0.035 && (hi - lo) / (hi + 0.02) < 0.24; };
+  const paved = (x, z) => { const [r, g, b] = rgb(x, z), hi = Math.max(r, g, b), lo = Math.min(r, g, b); return (2 * g - r - b) / (r + g + b + 0.01) < 0.05 && (hi - lo) / (hi + 0.02) < 0.3; };
   for (let s = 0; s < cells.length; s++) {
     if (seen[s]) continue;
     const got = [s]; seen[s] = 1;
@@ -18,7 +18,7 @@ export function findCars(cells, res, rgb) {
       const ring = new Set();
       for (const k of got) for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const v = key(ij[k][0] + a, ij[k][1] + b); if (!at.has(v) && !ring.has(v)) { ring.add(v); all++; if (paved((ij[k][1] + b + 0.5) * res, (ij[k][0] + a + 0.5) * res)) grey++; } }
     }
-    if (!all || grey < all * 0.72) { rest.push(...got); continue; }
+    if (!all || grey < all * 0.6) { rest.push(...got); continue; }
     let mx = 0, mz = 0; for (const k of got) { mx += cells[k][0] / n; mz += cells[k][1] / n; }
     let xx = 0, zz = 0, xz = 0; for (const k of got) { const dx = cells[k][0] - mx, dz = cells[k][1] - mz; xx += dx * dx; zz += dz * dz; xz += dx * dz; }
     const yaw = 0.5 * Math.atan2(2 * xz, xx - zz), c = Math.cos(yaw), d = Math.sin(yaw);

@@ -25,13 +25,14 @@ export function leafyBushes(p) {
   return mesh;
 }
 
-const N = 56, GAP = 0.5, REACH = (N * GAP) / 2;
+const N = 80, GAP = 0.35, REACH = (N * GAP) / 2;
 
 // Tufts on a grid that moves with the camera: the ones left behind come back in front
 export class Grass {
   // clear: [x, z] of the take-off spot, trodden flat
-  constructor(p, clear) {
+  constructor(p, clear, sim = null) {
     this.p = p;
+    this.sim = sim;           // its .country, once there: grass beyond the spot
     this.clear = clear;
     const pos = [], idx = [];
     for (let b = 0; b < 11; b++) {
@@ -69,7 +70,11 @@ export class Grass {
 
   // Bright green ground on the picture (or grass by class, without one)
   tint(x, z) {
-    const { p } = this, k = p.idx(x, z);
+    const { p } = this, k = p.idx(x, z), far = this.sim?.country;
+    if (far && Math.max(Math.abs(x), Math.abs(z)) > far.edge) {
+      const v = far.colour(x, z);
+      return v && v[1] >= v[0] * 0.97 && v[1] >= v[2] * 1.04 ? this.c.setRGB(v[0] * 1.1, v[1] * 1.18, v[2] * 0.95, THREE.SRGBColorSpace) : null;
+    }
     if (k < 0 || (p.waterLevel && p.waterLevel[k] === p.waterLevel[k])) return null;
     const cl = p.cls[k];
     if (cl !== 0 && cl !== 4) return null;
@@ -84,7 +89,8 @@ export class Grass {
   update(eye) {
     const { p, mesh, cell, m } = this;
     this.eye.value.copy(eye);
-    mesh.visible = eye.y - p.groundAt(eye.x, eye.z) < REACH;
+    const w = this.sim?.country?.world, ground = w ? w.groundAt : (x, z) => p.drawnGroundAt(x, z);
+    mesh.visible = eye.y - ground(eye.x, eye.z) < REACH;
     if (!mesh.visible) return;
     const ci = Math.floor(eye.x / GAP), cj = Math.floor(eye.z / GAP);
     let changed = false;
@@ -96,7 +102,7 @@ export class Grass {
       const x = (gx + a) * GAP, z = (gz + b) * GAP, col = Math.hypot(x - this.clear[0], z - this.clear[1]) < 0.55 ? null : this.tint(x, z);
       if (col) {
         const s = 0.8 + c * 0.9, hgt = 0.09 + c * c * 0.17;
-        m.makeRotationY(a * 6.283).scale(V.set(s, hgt, s)).setPosition(x, p.drawnGroundAt(x, z) - 0.01, z);
+        m.makeRotationY(a * 6.283).scale(V.set(s, hgt, s)).setPosition(x, ground(x, z) - 0.01, z);
         mesh.setColorAt(k, col.offsetHSL(0, 0, (b - 0.5) * 0.07));
       } else m.makeScale(0, 0, 0);
       mesh.setMatrixAt(k, m);

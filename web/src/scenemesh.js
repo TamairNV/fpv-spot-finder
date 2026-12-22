@@ -192,6 +192,15 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           { float st = spotWinHash(vec2(floor(u * 1.7), seed)) * 0.6 + sin(u * 0.9 + seed) * 0.4;          // rain stains, damp at the foot
             diffuseColor.rgb *= 1.0 - 0.10 * st * smoothstep(0.35, 1.0, h / max(eaveH, 1.0)) - 0.14 * (1.0 - smoothstep(0.0, 1.1, h + 0.25 * st)); }
 
+          if (wMode < 0.5 && eaveH > 9.0 && wallW > 9.0) {          // floor lines, panel joints and a coping on big blocks
+            float far = 1.0 - smoothstep(0.10, 0.5, fwH), fl = fract((h - 0.15) / 3.3) * 3.3;
+            float lineH = 1.0 - smoothstep(0.05, 0.05 + fwH * 1.5, min(fl, 3.3 - fl)), jx = fract(u / 6.0) * 6.0, lineU = 1.0 - smoothstep(0.02, 0.02 + fwU * 1.5, min(jx, 6.0 - jx));
+            diffuseColor.rgb *= 1.0 - 0.22 * lineH * far - 0.16 * lineU * (1.0 - smoothstep(0.05, 0.25, fwU));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.16 + 0.03, smoothstep(eaveH - 0.55, eaveH - 0.55 + fwH, h) * (1.0 - smoothstep(0.2, 0.8, fwH)));
+          } else if (wMode < 0.5 && wallW > 4.0) {          // a drainpipe by the corner of a house
+            float pipe = 1.0 - smoothstep(0.045, 0.045 + fwU * 1.2, abs(u - 0.35 - 0.2 * fract(seed * 0.71)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), pipe * 0.8 * (1.0 - smoothstep(0.04, 0.15, fwU)) * step(h, eaveH - 0.1));
+          }
           float winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0; vec3 winRoom = vec3(0.0);
           // Windows: none on walls < 3 m wide, none above the eave (gable triangles stay plain)
           if (wMode < 3.5 && wallW >= 3.0 && eaveH >= 2.2 && h >= 0.65 && h <= eaveH - 0.3) {
@@ -217,7 +226,9 @@ export function patchWallMaterial(mat, uniforms, ghost) {
               }
             } else {
               // Storey rows (~2.8 m) from base to eave
-              float storeyH = 2.8;
+              // big blocks: taller floors, and one of four sorts of front for the whole building
+              float big = step(9.0, eaveH) * step(9.0, wallW) * step(wMode, 1.5), sort = fract(seed * 0.377) * 4.0;
+              float storeyH = mix(2.8, 3.3, big);
               float rowF = (h - 0.15) / storeyH;
               float rowIdx = floor(rowF);
               float rowM = fract(rowF) * storeyH;
@@ -235,6 +246,14 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                   float wW = mix(min(1.18, spacing * 0.42), spacing * 0.76, isGlass);
                   float winCY = mix(1.52, 1.44, isGlass);
                   float winHH = mix(0.66, 0.88, isGlass);
+                  float shop = big * step(rowIdx, 0.5) * step(1.0, sort);          // glazed ground floor
+                  if (big > 0.5) {
+                    if (sort < 1.0) { wW = min(1.5, spacing * 0.5); winHH = 0.8; }                 // flats: tall windows
+                    else if (sort < 2.0) { wW = spacing * 0.66; winHH = 0.78; winCY = 1.75; }     // offices: wide ones
+                    else if (sort < 3.0) { wW = spacing * 1.02; winHH = 0.7; winCY = 1.8; }       // bands of glass right along
+                    else { wW = spacing * 0.8; winHH = 1.12; winCY = 1.66; }                      // bays, floor to ceiling
+                    if (shop > 0.5) { wW = spacing * 0.9; winHH = 1.2; winCY = 1.45; }
+                  }
 
                   // Ruin: broken/dark irregular openings, ~35% missing/walled-up
                   float keep = 1.0;

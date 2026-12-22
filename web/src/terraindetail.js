@@ -1,11 +1,19 @@
+import * as THREE from 'three';
+
 // Fine grain on the ground close to the camera. The satellite picture is about half a metre per pixel, which is a blur
 // from a quad skimming the grass, and with nothing to look at there's no feeling of speed. Off (uDetail 0) outside the sim.
 // cut (simulator's country): { uHole: half the side of a square about the middle that isn't drawn, uMask, uMaskAt: a map
 // of the squares that aren't either }.
+const flat = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+flat.needsUpdate = true;
+/** The simulator puts its own picture in here (sim/grain.js) */
+export const uGrain = { value: flat };
+
 export function nearDetail(mat, uDetail, cut = null) {
   mat.customProgramCacheKey = () => `spotter-ground-detail${cut ? (cut.uMask ? '-hills' : '-hole') : ''}`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = uDetail;
+    sh.uniforms.uGrain = uGrain;
     Object.assign(sh.uniforms, cut);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;')
@@ -13,7 +21,7 @@ export function nearDetail(mat, uDetail, cut = null) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos;
-        uniform float uDetail;${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
+        uniform float uDetail; uniform sampler2D uGrain; float gBump = 0.0;${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + 1.0), f.x), f.y); }`)
@@ -23,11 +31,22 @@ export function nearDetail(mat, uDetail, cut = null) {
         if (uDetail > 0.0) {
           float gd = length(vGPos - cameraPosition);
           vec2 gp = vGPos.xz;
+          // green is grass; of the rest, grey is tarmac or concrete and brown is earth
+          float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
           float grassy = smoothstep(-0.02, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92);
-          float n = (gNoise(gp * 0.9) - 0.5) * 0.35 * (1.0 - smoothstep(60.0, 140.0, gd))
-            + (gNoise(gp * 4.7) - 0.5) * 0.55 * (1.0 - smoothstep(18.0, 45.0, gd))
-            + (gNoise(gp * vec2(23.0, 19.0)) - 0.5) * 0.8 * (1.0 - smoothstep(4.0, 12.0, gd));
-          diffuseColor.rgb *= 1.0 + n * uDetail * mix(0.45, 1.0, grassy);
+          float bare = smoothstep(0.16, 0.42, (hi - lo) / (hi + 0.01)) * (1.0 - grassy);
+          vec3 kind = vec3(grassy, (1.0 - grassy) * (1.0 - bare), bare);
+          float a1 = dot(texture2D(uGrain, gp * 0.42).rgb, kind), a2 = dot(texture2D(uGrain, mat2(0.8, -0.6, 0.6, 0.8) * gp * 0.127).rgb, kind);
+          float a3 = dot(texture2D(uGrain, mat2(0.28, 0.96, -0.96, 0.28) * gp * 0.031).rgb, kind);       // no repeats to be seen from higher up
+          float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * 0.8 * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * 0.45 * (1.0 - smoothstep(150.0, 320.0, gd));
+          diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
+          gBump = (a1 + 0.6 * a2) * dot(kind, vec3(0.05, 0.008, 0.035)) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd));
+        }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (gBump > 0.0) {          // light and shade on it
+          vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
+          float det = dot(sx, r1);
+          normal = normalize(abs(det) * normal - sign(det) * (dFdx(gBump) * r1 + dFdy(gBump) * r2));
         }`);
   };
 }

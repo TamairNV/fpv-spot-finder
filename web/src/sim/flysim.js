@@ -12,6 +12,8 @@ import { RATE_TYPES, RATE_LABEL, stickRate, parseBetaflight } from './rates.js';
 import { Quad, STEP } from './physics.js';
 import { worldFrom, clearPad } from './simworld.js';
 import { Country } from './country.js';
+import { grain } from './grain.js';
+import { uGrain } from '../terraindetail.js';
 import { VideoLink, meanLink } from './link.js';
 import { Goggles } from './analog.js';
 import { DroneModel } from './dronemodel.js';
@@ -225,7 +227,8 @@ export class FlySim {
     if (p.skyUniforms) p.skyUniforms.uClouds.value = 1;
     this.bushes = leafyBushes(p);
     if (this.bushes) { p.bushInst.visible = false; p.scene.add(this.bushes); }
-    this.grass = new Grass(p, [this.padX, this.padZ]);
+    uGrain.value = grain();
+    this.grass = new Grass(p, [this.padX, this.padZ], this);
     p.scene.add(this.grass.mesh);
   }
 
@@ -292,7 +295,7 @@ export class FlySim {
       this.dropPilot();
       this.makePilot();
       this.grass.dispose();
-      this.grass = new Grass(p, [this.padX, this.padZ]);
+      this.grass = new Grass(p, [this.padX, this.padZ], this);
       p.scene.add(this.grass.mesh);
     }
     this.applyGuides();

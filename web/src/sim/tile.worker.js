@@ -13,6 +13,7 @@ async function tile({ url, uv, hole, box }, signal) {
   let rgb = null;
   if (sat) { const d = sat.g.getImageData(0, 0, 256, 256).data; rgb = (u, v) => { const k = (Math.min(255, Math.max(0, Math.floor((1 - v) * 256))) * 256 + Math.min(255, Math.max(0, Math.floor(u * 256)))) * 4; return [d[k] / 255, d[k + 1] / 255, d[k + 2] / 255]; }; }
   const t = buildTile(raw, { uv, hole, rgb });
+  if (rgb) { const n = 160, l = (t.land = new Uint8Array(n * n * 3)); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = (j + 0.5) * 2 - 160, z = (i + 0.5) * 2 - 160, c = rgb(uv[0] + uv[1] * x + uv[2] * z, uv[3] + uv[4] * x + uv[5] * z); for (let q = 0; q < 3; q++) l[(i * n + j) * 3 + q] = c[q] * 255; } }
   return [t, [...buffersOf(t)]];
 }
 

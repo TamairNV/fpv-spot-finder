@@ -323,7 +323,7 @@ export class Country {
       t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json`, location.href).href, box: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead) return;
-      t.data = data; t.state = 'built';
+      t.data = data; t.state = 'built'; t.land = data.land;
       this.world.add(t.key, { x: t.x, z: t.z, ...data });
       this.radio.add(t.x, t.z, this.atlas.size, data.radio);
       this.queue.push(() => this.stand(t));
@@ -494,6 +494,14 @@ export class Country {
     t.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); });
     for (const m of Object.values(t.skin)) m?.dispose();
     t.power?.dispose?.();
+  }
+
+  /** Colour of the open ground at (x, z) outside the spot, or null: not there, or water */
+  colour(x, z) {
+    const t = this.tiles.get(this.atlas.keyAt(x, z));
+    if (!t?.land || this.world.water(x, z) === this.world.water(x, z)) return null;
+    const c = (v) => Math.max(0, Math.min(159, Math.floor((v + 160) / 2))), k = (c(z - t.z) * 160 + c(x - t.x)) * 3;
+    return [t.land[k] / 255, t.land[k + 1] / 255, t.land[k + 2] / 255];
   }
 
   /** 'here', 'coming' or 'none': can you fly over (x, z)? */
