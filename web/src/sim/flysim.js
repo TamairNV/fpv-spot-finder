@@ -16,11 +16,19 @@ import { Goggles } from './analog.js';
 import { DroneModel } from './dronemodel.js';
 import { Osd } from './osd.js';
 import { MotorSound } from './sound.js';
+import { StickTrace } from './sticks.js';
+import { Wind, MPH } from './wind.js';
+import { buildCourse, courseId, cleanBests, Run, Tape, lapTime } from './course.js';
+import { leafyBushes, Grass } from './scenery.js';
+import { weather, weatherCredit } from '../conditions.js';
 import { SIM_KEY, cleanSettings } from './settings.js';
 import {
   STICKS, SWITCHES, pickPad, radioKey, radioName, guessMap, readSticks, widen, switchOn, SwitchFinder, Teacher, PAD_MAP,
 } from './radio.js';
 
+const BEST_KEY = 'fpvspots:simbest', BEST_MAX = 8;      // best runs kept, newest first
+const WINDS = { breeze: { mean: 9, gust: 14, from: 240 }, windy: { mean: 18, gust: 29, from: 240 } };
+const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 const LOW = 0.05;                 // throttle counts as down
 const EYE = 1.7;
 const VIEWS = ['goggles', 'chase', 'pilot'];
@@ -46,7 +54,7 @@ export class FlySim {
     this.kit = savedSignalSettings();
     this.set = cleanSettings(store(SIM_KEY, {}), this.kit);
     this.state = 'menu';
-    this.tab = 'controls';
+    this.tab = Object.keys(this.set.radios).length ? 'flight' : 'controls';
     this.view = 'goggles';
     this.keys = new Set();
     this.ease = { climb: 0, yaw: 0, pitch: 0, roll: 0 };
@@ -83,8 +91,12 @@ export class FlySim {
     this.chase = null;
     this.exposure = 1;
     this.msg = el('div', { class: 'sim-msg', role: 'status', hidden: true });
+    this.trace = new StickTrace();
     this.makePilot();
+    this.makeCourse();
     this.makeQuad();
+    this.scenery();
+    this.getWind();
     this.applyGuides();
     this.timeWas = p.time;
     this.applyLight();
@@ -109,6 +121,7 @@ export class FlySim {
     const r = this.p.renderer;
     try {
       this.goggles.setLens(this.tune.hfov, this.aspect());
+      this.showCourse();
       r.setRenderTarget(this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
       const jobs = r.compile(this.p.scene, this.goggles.cam);
       r.setRenderTarget(null);
@@ -134,9 +147,15 @@ export class FlySim {
     document.removeEventListener('fullscreenchange', this.onFull);
     if (this.wentFull && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     this.wake?.release?.().catch(() => {});
+    clearInterval(this.poll);
     this.sound?.dispose();
     this.sound = null;
     this.model?.dispose();
+    this.ghost?.dispose();
+    this.dropCourse();
+    this.grass?.dispose();
+    if (this.bushes) { this.bushes.geometry.dispose(); this.bushes.material.dispose(); this.bushes.dispose(); this.bushes.removeFromParent(); p.bushInst.visible = true; }
+    if (p.skyUniforms) p.skyUniforms.uClouds.value = 0;
     this.pilotFig?.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
     this.pilotFig?.removeFromParent();
     this.goggles?.dispose();
@@ -160,10 +179,136 @@ export class FlySim {
     this.model?.dispose();
     this.sound?.dispose();
     this.sound = null;
+    this.ghost?.dispose();
+    this.ghost = null;
     this.model = new DroneModel(this.key, this.spec, this.p.renderer);
     this.p.scene.add(this.model.group);
     this.quad = new Quad(this.spec, { rates: this.tune.rates, seed: 11, infiniteBattery: this.set.endless });
     this.respawn();
+  }
+
+  // ---------- what's around: clouds, leaves, grass, wind
+
+  scenery() {
+    const { p } = this;
+    if (p.skyUniforms) p.skyUniforms.uClouds.value = 1;
+    this.bushes = leafyBushes(p);
+    if (this.bushes) { p.bushInst.visible = false; p.scene.add(this.bushes); }
+    this.grass = new Grass(p, [this.padX, this.padZ]);
+    p.scene.add(this.grass.mesh);
+  }
+
+  async getWind() {
+    const [lon, lat] = this.p.center || [];
+    try {
+      const d = await weather(lon, lat), h = d.hourly, now = Date.now();
+      let i = h.time.findIndex((t) => new Date(t).getTime() > now - 1800e3);
+      if (i < 0) i = 0;
+      this.today = { mean: h.wind_speed_10m[i], gust: h.wind_gusts_10m[i], from: h.wind_direction_10m?.[i] ?? 240, source: d.source };
+      if (!Number.isFinite(this.today.mean)) this.today = null;
+    } catch { this.today = null; }          // no forecast: still air
+    if (!this.on) return;
+    this.setWind();
+    if (this.state !== 'fly' && this.tab === 'flight') this.drawCard();
+  }
+
+  setWind() {
+    const { p } = this, w = this.set.wind === 'now' ? this.today : WINDS[this.set.wind];
+    const topAt = (x, z) => { const k = p.idx(x, z); return k < 0 ? -1e3 : p.g[k] + p.h[k]; };
+    this.wind = w ? new Wind({ mean: w.mean * MPH, gust: (w.gust ?? w.mean * 1.4) * MPH, from: w.from, groundAt: (x, z) => p.groundAt(x, z), topAt }) : null;
+    if (!w) this.quad?.wind.fill(0);
+  }
+
+  // ---------- the line, against the clock
+
+  makeCourse() {
+    const { p } = this;
+    this.course = p.flightPath && p.linePlan ? buildCourse(p.flightPath, p.linePlan.gates) : null;
+    this.run = this.course ? new Run(this.course) : null;
+    if (!this.course) return;
+    const mat = (c, o) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, fog: false, toneMapped: false, side: THREE.DoubleSide });
+    this.ringMats = [mat(0xc6f432, 0.95), mat(0xff5fa2, 0.95), mat(0xffffff, 0.3)];    // next guide ring, next gap, the one after
+    this.rings = new THREE.Group();
+    for (const r of this.course.rings) {
+      const m = new THREE.Mesh(new THREE.TorusGeometry(r.r, r.gap ? 0.09 : 0.06, 6, 40), this.ringMats[2]);
+      m.position.set(...r.c);
+      m.lookAt(r.c[0] + r.n[0], r.c[1] + r.n[1], r.c[2] + r.n[2]);
+      m.visible = false;
+      this.rings.add(m);
+    }
+    p.scene.add(this.rings);
+  }
+
+  dropCourse() {
+    this.rings?.traverse((o) => o.geometry?.dispose());
+    this.ringMats?.forEach((m) => m.dispose());
+    this.rings?.removeFromParent();
+  }
+
+  get racing() { return this.set.fly === 'line' && Boolean(this.course); }
+
+  showCourse() {
+    if (!this.rings) return;
+    const on = this.racing, { next, done } = this.run;
+    this.rings.children.forEach((m, i) => {
+      m.visible = on && !done && (i === next || i === next + 1);
+      if (m.visible) m.material = i === next ? this.ringMats[this.course.rings[i].gap ? 1 : 0] : this.ringMats[2];
+    });
+  }
+
+  get bestKey() {
+    const { p } = this, l = p.availableLines?.[p.activeLineIdx];
+    return [p.spot?.id || p.center?.map((v) => v.toFixed(4)).join(','), l?.style || 'line', this.course ? courseId(this.course) : '', this.key].join('|');
+  }
+
+  get best() { const k = this.bestKey; return cleanBests(store(BEST_KEY, [])).find((x) => x.k === k) || null; }
+
+  startRun() {
+    this.run?.reset();
+    this.tape = new Tape();
+    this.toBeat = this.racing ? this.best : null;
+    this.makeGhost();
+    this.showCourse();
+  }
+
+  makeGhost() {
+    this.ghostTape = this.toBeat && this.set.ghost ? new Tape(this.toBeat.d) : null;
+    if (this.ghostTape && !this.ghost) {
+      this.ghost = new DroneModel(this.key, this.spec, this.p.renderer);
+      this.ghostMat = new THREE.MeshBasicMaterial({ color: 0x7fe7ff, transparent: true, opacity: 0.42, depthWrite: false, fog: false });
+      this.ghost.group.traverse((o) => { if (o.isMesh) { o.material = this.ghostMat; o.castShadow = false; } });
+      this.ghost.group.scale.setScalar(1.6);        // easier to see from behind
+      this.p.scene.add(this.ghost.group);
+    }
+    if (this.ghost) this.ghost.group.visible = false;
+  }
+
+  // With every step of the physics, so the clock is as fine as the flying
+  stepRun(dt) {
+    const q = this.quad, r = this.run;
+    const off = !r.going && q.armed && (q.p[1] - this.world.groundAt(q.p[0], q.p[2]) > this.rest + 0.25 || Math.hypot(q.p[0] - this.home[0], q.p[2] - this.home[2]) > 1.5);
+    const got = r.step(q.p, off, dt);
+    if (r.going && !r.done) this.tape.add(q, dt);
+    if (got) { this.sound?.ping(got === 'done' ? 3 : got === 'gap' ? 2 : 1); this.showCourse(); }
+    if (got === 'done') {
+      const was = this.best?.t, better = !was || r.t < was;
+      if (better) {
+        const all = cleanBests(store(BEST_KEY, [])).filter((x) => x.k !== this.bestKey);
+        save(BEST_KEY, [{ k: this.bestKey, t: Math.round(r.t * 100) / 100, d: this.tape.d }, ...all].slice(0, BEST_MAX));
+      }
+      const skipped = r.missed ? ` ${r.missed} guide ring${r.missed > 1 ? 's' : ''} skipped.` : '';
+      this.say(`${lapTime(r.t)}. ${!was ? 'That\u2019s the time to beat.' : better ? `New best, ${(was - r.t).toFixed(1)} s quicker.` : `Best is ${lapTime(was)}.`}${skipped} Reset to go again.`);
+      this.sayFor = 7;
+    }
+  }
+
+  placeGhost() {
+    const r = this.run;
+    if (this.ghost && this.ghostTape) {
+      const g = this.ghost.group, o = (this.ghostAt ||= {});
+      g.visible = r.going && !r.done && r.t < this.ghostTape.secs && this.ghostTape.at(r.t, o);
+      if (g.visible) { g.position.set(...o.p); g.quaternion.set(...o.q); }
+    }
   }
 
   // Someone your height where the Signal planner or Where to stand has you, else a few steps behind the pad
@@ -219,11 +364,11 @@ export class FlySim {
   }
 
   drawCard() {
-    const tabs = [['controls', 'Controls'], ['quad', 'Quad'], ['video', 'Video']];
+    const tabs = [['flight', 'Flight'], ['controls', 'Controls'], ['quad', 'Quad'], ['video', 'Video']];
     const flown = this.quad.flightT > 0 || this.state === 'paused';
     this.live = null;
     this.goBtn = el('button', { class: 'sim-go', onclick: () => this.fly() });
-    const body = { controls: () => this.controlsTab(), quad: () => this.quadTab(), video: () => this.videoTab() }[this.tab]();
+    const body = { flight: () => this.flightTab(), controls: () => this.controlsTab(), quad: () => this.quadTab(), video: () => this.videoTab() }[this.tab]();
     this.card.replaceChildren(
       el('div', { class: 'sim-head' },
         el('h2', {}, flown ? 'Paused' : 'Simulator'),
@@ -379,6 +524,27 @@ export class FlySim {
     }, l)));
   }
 
+  flightTab() {
+    const s = this.set, w = this.today, best = this.course && this.best;
+    const row = (l, x) => el('label', { class: 'sim-row' }, el('span', {}, l), x);
+    const say = (v) => `${Math.round(v.mean)} mph, gusts ${Math.round(v.gust)}, from the ${COMPASS[Math.round((v.from % 360) / 45) % 8]}`;
+    const gaps = this.course?.rings.filter((r) => r.gap).length;
+    const name = this.pad && (this.set.radios[this.padKey]?.name || radioName(this.pad.id));
+    return [
+      el('p', { class: 'sim-note sim-ready' }, !this.pad ? 'No radio plugged in. The keyboard works too: see Controls.' : this.map ? `${name} ready.` : `${name} needs setting up: see Controls.`),
+      this.course ? this.choice('What to do', [['free', 'Fly around'], ['line', 'Fly the line']], s.fly, (v) => { s.fly = v; this.restart = true; this.save(); this.startRun(); this.drawCard(); }) : null,
+      s.fly === 'line' && this.course ? el('p', {}, `The line from Watch line${this.course.laps ? `, there and back ${['', 'once', 'twice'][this.course.laps] || `${this.course.laps} times`}` : ''}: ${Math.round(this.course.length)} m, ${gaps ? `${gaps} gap${gaps > 1 ? 's' : ''} to thread` : 'no gaps'}. The clock starts when you leave the ground. `,
+        best ? el('b', {}, `Your best: ${lapTime(best.t)}`) : 'No time set yet.') : el('p', {}, this.course ? 'No clock, no rings. Go anywhere inside the model.' : 'This spot has no line yet. Draw one in the 3D view and it can be flown against the clock.'),
+      s.fly === 'line' && this.course ? this.toggle('Race the ghost of your best run', 'ghost', () => this.makeGhost()) : null,
+      row('Wind', this.select([['now', 'Today\u2019s, here'], ['none', 'None'], ['breeze', 'Breezy'], ['windy', 'Windy']], s.wind, (v) => { s.wind = v; this.save(); this.setWind(); this.drawCard(); })),
+      el('p', { class: 'sim-note' }, s.wind === 'none' ? 'Still air.' : s.wind === 'now' ? (w ? [say(w), '. Calmer behind buildings and trees. ', weatherCredit(w.source)] : 'No forecast right now, so still air.') : [say(WINDS[s.wind]), '.']),
+      row('Light', this.select([['summer', 'Summer afternoon'], ['now', 'As in the 3D view']], s.light, (v) => { s.light = v; this.save(); this.applyLight(); })),
+      this.toggle('After a crash, carry on from where it landed', 'flip'),
+      this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
+      this.toggle('Show every gap, the line and power lines', 'guides', () => this.applyGuides()),
+    ];
+  }
+
   quadTab() {
     const t = this.tune, r = t.rates;
     const rateRow = (axis, l) => {
@@ -441,10 +607,8 @@ export class FlySim {
         row('Transmitter', this.select(POWERS_MW.map((m) => [m, `${m} mW${m === 25 ? ' (UK limit without a licence)' : ''}`]), s.powerMw, (v) => { s.powerMw = Number(v); this.save(); })),
         row('Goggle antennas', this.select(Object.entries(ANTENNAS).map(([k, a]) => [k, a.label]), s.antenna, (v) => { s.antenna = v; this.save(); })),
       ] : []),
-      row('Light', this.select([['summer', 'Summer afternoon'], ['now', 'As in the 3D view']], s.light, (v) => { s.light = v; this.save(); this.applyLight(); })),
+      this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; }),
       this.toggle('Numbers on screen (OSD)', 'osd'),
-      this.toggle('Show the gaps, line and power lines', 'guides', () => this.applyGuides()),
-      this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
       this.toggle('Full screen when flying', 'fullscreen'),
       this.slider('Sound', Math.round(s.volume * 100), { min: 0, max: 100, step: 5, unit: '%' }, (v) => { s.volume = v / 100; this.sound?.setVolume(s.volume); this.save(); }),
     ];
@@ -480,7 +644,7 @@ export class FlySim {
       this.map = pad ? this.set.radios[key]?.map || (pad.mapping === 'standard' ? JSON.parse(JSON.stringify(PAD_MAP)) : null) : null;
       if (this.state !== 'menu') this.restart = true;            // whatever comes back starts from the ground, disarmed
       if (this.state === 'fly') this.pause(pad ? 'A different controller took over.' : 'The radio was unplugged.');
-      else if (this.state !== 'fly') { if (pad) this.tab = 'controls'; this.drawCard(); }
+      else if (this.state !== 'fly') { if (pad && !this.map) this.tab = 'controls'; this.drawCard(); }
     }
     if (!pad) return;
     if (this.teacher) {
@@ -544,6 +708,10 @@ export class FlySim {
     this.sound?.resume();
     this.goggles.setLens(this.tune.hfov, this.aspect());
     this.setView(this.view);
+    if (!this.run?.going) this.startRun();
+    this.trace.clear();
+    clearInterval(this.poll);
+    this.poll = setInterval(() => this.sample(), 4);
     this.acc = 0;
     this.lastField = 0;
     this.last = performance.now();
@@ -556,13 +724,24 @@ export class FlySim {
     this.card.hidden = false;
     this.hud.hidden = true;
     this.p.wrap.classList.remove('sim-flying');
+    clearInterval(this.poll);
     this.linearSky(false);
     this.drawCard();
     this.say(why || '');
   }
 
+  // Between frames: just the sticks
+  sample() {
+    if (this.state !== 'fly' || !this.radio || this.map.sprung) return;
+    try {
+      const pad = navigator.getGamepads()[this.pad.index];
+      if (pad?.connected && pad.id === this.pad.id) this.trace.push(performance.now(), readSticks(this.map, pad));
+    } catch { /* the frame loop notices */ }
+  }
+
   respawn() {
     const g = this.world.groundAt(this.padX, this.padZ);
+    this.quad.wind.fill(0);                                           // settle in still air
     this.quad.reset(this.padX, g + 0.1, this.padZ, this.padHeading);
     for (let i = 0; i < 700; i++) this.quad.step(this.world);        // settle on its feet
     this.quad.hit = null;
@@ -573,10 +752,14 @@ export class FlySim {
     this.lowFor = this.downFor = 0;
     this.chase = null;
     this.home = [...this.quad.p];
+    this.rest = this.quad.p[1] - this.world.groundAt(this.quad.p[0], this.quad.p[2]);
+    this.wind?.calm();
+    this.startRun();
     this.say('');
   }
 
   say(text) {
+    this.sayFor = 0;
     if (this.said === text) return;
     this.said = text;
     this.msg.textContent = text;
@@ -618,7 +801,12 @@ export class FlySim {
       this.lowFor = low ? (this.lowFor || 0) + dt : 0;
       if (q.crashed) {
         this.downFor = (this.downFor || 0) + dt;
-        if (!sw.reset && this.downFor > 1.6 && this.lowFor > 0.35) this.respawn();
+        if (this.downFor > 0.7 && this.lowFor > 0.35) {
+          if (!this.set.flip || !q.pickUp()) { if (!sw.reset && this.downFor > 1.6) this.respawn(); } else if (!q.crashed) {
+            this.crashSaid = null;
+            this.lowFor = this.downFor = 0;
+          } else if (q.turtle) this.say(this.downFor > 12 ? 'Not turning over? Press R to start again' : 'Upside down. Push roll or pitch to flip it over');
+        } else if (q.turtle && low === false) this.say('Throttle down');
       } else if (sw.arm) {
         const on = switchOn(sw.arm, this.pad), was = this.held?.arm;
         this.held = { ...this.held, arm: on };
@@ -647,7 +835,8 @@ export class FlySim {
         if (want.climb > 0.3) q.armed = true;
       }
     }
-    if (q.armed && this.said && !this.sticky) this.say('');
+    this.sayFor = Math.max(0, (this.sayFor || 0) - dt);
+    if (q.armed && this.said && !this.sticky && !this.sayFor) this.say('');
   }
 
   bounds() {
@@ -669,8 +858,19 @@ export class FlySim {
 
     const q = this.quad;
     this.control(dt);
+    if (this.state !== 'fly') return;
     this.acc = Math.min(0.1, this.acc + dt);
-    while (this.acc >= STEP) { q.step(this.world); this.acc -= STEP; }
+    const live = this.radio && !this.map.sprung;
+    if (live) { this.trace.push(performance.now(), this.sticks); q.smooth = this.trace.smooth; } else q.smooth = 0.012;
+    const race = this.racing;
+    while (this.acc >= STEP) {
+      if (live) this.trace.at(now - this.acc * 1000, q.cmd);
+      if (this.wind && (this.windN = (this.windN + 1 || 0) % 5) === 0) { const w = this.wind.step(q.p, q.speed, STEP * 5); q.wind[0] = w[0]; q.wind[1] = w[1]; q.wind[2] = w[2]; }
+      q.step(this.world);
+      if (race) this.stepRun(STEP);
+      this.acc -= STEP;
+    }
+    this.placeGhost();
     this.bounds();
     if (q.hit) { this.sound?.knock(q.hit.speed); q.hit = null; }
     if (q.crashed && this.crashSaid !== q.crashed) {
@@ -686,15 +886,20 @@ export class FlySim {
     this.lastField = now;
     this.pace(fdt);
     this.placeModel(fdt);
+    this.grass.mesh.visible = this.grassy && this.view !== 'pilot';
     if (this.view === 'goggles') this.goggleFrame(now / 1000, fdt); else this.outsideFrame(fdt);
     const near = this.view === 'goggles' ? 1 : Math.min(1, 6 / Math.max(3, this.cam.position.distanceTo(this.model.group.position)));
     this.sound?.update(q.n, q.speed, near);
   }
 
-  // Slow machine: draw fewer pixels rather than drop frames
+  get grassy() { return this.set.grass && !this.lite; }
+
+  // Slow machine: draw fewer pixels rather than drop frames, and do without the grass if that isn't enough
   pace(dt) {
     this.slow = (this.slow || 0) * 0.98 + (dt > 0.024 ? 1 : 0) * 0.02;
-    if (this.slow > 0.6 && this.goggles.scale > 0.5) { this.goggles.scale -= 0.17; this.slow = 0; }
+    if (this.slow < 0.6) return;
+    this.slow = 0;
+    if (this.view === 'goggles' && this.goggles.scale > 0.5) this.goggles.scale -= 0.17; else this.lite = true;
   }
 
   placeModel(dt) {
@@ -713,6 +918,7 @@ export class FlySim {
     (this.tiltQ ||= new THREE.Quaternion()).setFromAxisAngle(this.axX ||= new THREE.Vector3(1, 0, 0), a);
     cam.quaternion.set(q.q[0], q.q[1], q.q[2], q.q[3]).multiply(this.tiltQ);
     cam.updateMatrixWorld();
+    if (this.grassy) this.grass.update(cam.position);
     // the camera meters the whole view: more sky, darker ground
     const look = (this.look ||= new THREE.Vector3()).set(0, 0, -1).applyQuaternion(cam.quaternion);
     const want = 1.18 - 0.5 * Math.min(1, Math.max(0, look.y * 1.1 + 0.42));
@@ -724,7 +930,14 @@ export class FlySim {
       link = this.link.field(meanLink(kit, this.pilot, state, p.getSignalGrid()), state, { antenna: s.antenna, dt });
     }
     const dx = this.home[0] - q.p[0], dz = this.home[2] - q.p[2];
+    const r = this.racing ? this.run : null, target = r && !r.done ? this.course.rings[r.next] : null;
+    let turn = null;
+    if (target) {
+      const d = (this.aim ||= new THREE.Vector3()).set(...target.c).sub(cam.position).applyQuaternion((this.inv ||= new THREE.Quaternion()).copy(cam.quaternion).invert());
+      if (d.z > 0 || Math.hypot(d.x, d.y) > -d.z * 0.75) turn = Math.atan2(d.x, d.y);
+    }
     const osd = s.osd ? this.osd.draw({
+      lap: r ? `${r.next}/${this.course.rings.length}  ${lapTime(r.t)}` : '', next: turn,
       t: q.flightT, cell: q.cell, cells: this.spec.cells, mah: q.used, amps: q.amps,
       throttle: q.cmd.climb == null ? q.cmd.throttle : (q.n[0] + q.n[1] + q.n[2] + q.n[3]) / 4,
       speed: q.speed, alt: q.p[1] - this.home[1], homeDist: Math.hypot(dx, dz), homeDir: Math.atan2(dx, -dz) - Math.atan2(-q.back[0], q.back[2]),
@@ -758,6 +971,7 @@ export class FlySim {
       cam.lookAt(at);
     }
     cam.updateProjectionMatrix();
+    if (this.grassy && this.view === 'chase') this.grass.update(cam.position);
     p.sceneMeshes?.setResolution(v.w, v.h);
     p.renderer.setRenderTarget(null);
     p.renderer.render(p.scene, cam);
@@ -777,6 +991,8 @@ export class FlySim {
     cam.position.set(g.position.x + Math.sin(a) * r, g.position.y + r * 0.42, g.position.z + Math.cos(a) * r);
     cam.position.y = Math.max(cam.position.y, this.world.groundAt(cam.position.x, cam.position.z) + 0.05);
     cam.lookAt(g.position);
+    this.grass.mesh.visible = this.grassy;
+    if (this.grassy) this.grass.update(cam.position);
     // keep the quad in the space the card leaves
     cam.setViewOffset(v.w, v.h, wide ? -v.w * 0.16 : 0, wide ? 0 : v.h * 0.3, v.w, v.h);
     cam.updateProjectionMatrix();

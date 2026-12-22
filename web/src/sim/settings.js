@@ -39,6 +39,11 @@ export function cleanSettings(raw = {}, kit = {}) {
     osd: s.osd !== false,
     volume: num(s.volume, 0, 1, 0.5),
     endless: Boolean(s.endless),
+    wind: pick(s.wind, ['now', 'none', 'breeze', 'windy'], 'now'),
+    fly: pick(s.fly, ['free', 'line'], 'free'),
+    flip: s.flip !== false,
+    ghost: s.ghost !== false,
+    grass: s.grass !== false,
     guides: Boolean(s.guides),
     fullscreen: s.fullscreen !== false,
   };

@@ -7,6 +7,11 @@ import { stickRate, throttleCurve } from './rates.js';
 export const STEP = 0.001;
 const G = 9.81, RHO = 1.22, RAD = Math.PI / 180;
 const ANGLE_LIMIT = 55 * RAD, ANGLE_GAIN = 7;
+// Tuned by feeding recorded sticks of a real 5" into it and matching the gyro (docs/sim-vs-real-flights.md):
+// sp: stick smoothing s; ff: how much of the turn is asked for outright; lead: how far ahead the motors are driven, s;
+// k: how hard a rate error is corrected, against each quad's own `k`
+export const CTRL = { sp: 0.003, ff: 1, lead: 0.012, k: 1.6 };
+export const THROTTLE_POW = 1.45;        // stick -> thrust, measured in flight
 const IDLE = 0.055;                      // motor idle, as a share of full rpm
 const FULL_V = 4.2;                      // volts per cell at which `thrust` is quoted
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -33,6 +38,8 @@ export class Quad {
     this.minR = Math.min(...this.spheres.map((b) => b[3]));
     this.cmd = { roll: 0, pitch: 0, yaw: 0, throttle: 0, climb: null };
     this.mode = 'acro';
+    this.wind = [0, 0, 0];
+    this.smooth = CTRL.sp;       // longer when the radio is only heard from now and then (flysim.js)
     this.reset(0, 0, 0, 0);
   }
 
@@ -45,9 +52,12 @@ export class Quad {
     this.w = [0, 0, 0];
     this.n = [0, 0, 0, 0];
     this.sp = [0, 0, 0];
+    this.acc = [0, 0, 0];
+    this.dacc = [0, 0, 0];
     this.wash = [0, 0, 0];
     this.armed = false;
     this.crashed = null;
+    this.turtle = false;
     this.used = 0;              // mAh
     this.amps = 0;
     this.cell = cellVolts(1);
@@ -85,7 +95,7 @@ export class Quad {
   }
 
   get speed() { return Math.hypot(...this.v); }
-  get hoverStick() { return (this.spec.mass * G / this.spec.thrust) ** (1 / 1.8); }
+  get hoverStick() { return (this.spec.mass * G / this.spec.thrust) ** (1 / THROTTLE_POW); }
 
   // Lean angles from level, radians: [nose down, right]
   tilt() {
@@ -114,7 +124,7 @@ export class Quad {
       const want = clamp(G + (c.climb - this.v[1]) * 3.5, 0, 25);
       return clamp((s.mass * want) / Math.max(0.35, this.up[1]) / s.thrust, 0, 1);
     }
-    return throttleCurve(c.throttle, { mid: this.rates.thrMid, expo: this.rates.thrExpo }) ** 1.8;
+    return throttleCurve(c.throttle, { mid: this.rates.thrMid, expo: this.rates.thrExpo }) ** THROTTLE_POW;
   }
 
   step(world) {
@@ -123,19 +133,25 @@ export class Quad {
     const fMax = (s.thrust / 4) * volts * volts;
 
     // --- controller: smoothed stick, then the torque that turns the rate error into the rate asked for
-    const vb = this.toBody(v);
+    const air = this.wind;
+    const vb = this.toBody([v[0] - air[0], v[1] - air[1], v[2] - air[2]]);     // through the air, not over the ground
     const target = [0, 0, 0, 0];
     const sp = this.setpoint();
     if (this.armed) {
       const tq = [0, 0, 0];
       for (let a = 0; a < 3; a++) {
         const prev = this.sp[a];
-        this.sp[a] += (sp[a] - this.sp[a]) * Math.min(1, dt / 0.008);
-        const ff = ((this.sp[a] - prev) / dt) * 0.35;
-        tq[a] = s.inertia[a] * clamp((this.sp[a] - w[a]) * s.k[a] + ff, -900, 900);
+        this.sp[a] += (sp[a] - this.sp[a]) * Math.min(1, dt / this.smooth);
+        const ff = ((this.sp[a] - prev) / dt) * CTRL.ff;
+        const acc = clamp((this.sp[a] - w[a]) * s.k[a] * CTRL.k + ff, -900, 900);
+        // the motors take a moment: ask for where they should be a little from now
+        this.dacc[a] += ((acc - this.acc[a]) / dt - this.dacc[a]) * Math.min(1, dt / 0.004);
+        this.acc[a] = acc;
+        tq[a] = s.inertia[a] * clamp(acc + this.dacc[a] * CTRL.lead, -1100, 1100);
       }
       const [lx, lz] = s.arm;
-      const base = (this.collective() * s.thrust) / 4 / fMax;
+      // no sag compensation, like Betaflight's default: a tired battery needs more stick. Height hold does its own sums.
+      const base = this.collective() * (this.cmd.climb != null ? s.thrust / 4 / fMax : 1);
       const d = this.motors.map(([mx, mz, dir]) => (-Math.sign(mz) * tq[0]) / (4 * lz) + (Math.sign(mx) * tq[2]) / (4 * lx));
       const yawD = this.motors.map(([, , dir]) => (dir * tq[1]) / (4 * s.cq));
       // yaw gives way first, then everything scales to fit; airmode then slides the lot into range
@@ -148,7 +164,12 @@ export class Quad {
       const lo = Math.min(...mix) * k, hi = Math.max(...mix) * k;
       const mid = clamp(base, IDLE * IDLE - lo, 1 - hi);
       for (let i = 0; i < 4; i++) target[i] = Math.sqrt(clamp(mid + mix[i] * k, IDLE * IDLE, 1));
-    } else this.sp[0] = this.sp[1] = this.sp[2] = 0;
+    } else if (this.turtle) {
+      // upside down on the ground: two props run backwards and lever it over, away from the stick
+      const { roll, pitch } = this.cmd, big = Math.hypot(roll, pitch) > 0.35 && this.up[1] < 0.25;
+      this.motors.forEach(([mx, mz], i) => { if (big && Math.sign(mx) * roll - Math.sign(mz) * pitch > 0.2) target[i] = 0.85; });
+      if (this.up[1] > 0.6 && this.speed < 1.5) { this.turtle = false; this.crashed = null; }
+    } else for (let a = 0; a < 3; a++) this.sp[a] = this.acc[a] = this.dacc[a] = 0;
 
     // --- motors and thrust
     let F = 0, tx = 0, ty = 0, tz = 0, power = 0;
@@ -164,16 +185,16 @@ export class Quad {
       n[i] += dn;
       const vax = vb[1] + w[2] * mx - w[0] * mz;              // air through this prop
       const grip = clamp(1 - vax / (s.pitchV * Math.max(n[i], 0.12)), -0.25, 1.22);
-      const f = fMax * n[i] * n[i] * grip * ge * (1 - 0.16 * sink) * (1 - 0.35 * this.leaves);
+      const f = this.turtle ? -0.55 * fMax * n[i] * n[i] : fMax * n[i] * n[i] * grip * ge * (1 - 0.16 * sink) * (1 - 0.35 * this.leaves);
       F += f;
       tx += -mz * f;
       tz += mx * f;
-      ty += dir * (s.cq * fMax * n[i] * n[i] + (s.cq * fMax * 0.7 * dn) / dt * 0.02);
+      ty += (this.turtle ? -dir : dir) * (s.cq * fMax * n[i] * n[i] + (s.cq * fMax * 0.7 * dn) / dt * 0.02);
       power += Math.max(0, fMax * n[i] * n[i]) ** 1.5;
     }
 
     // --- battery
-    if (this.armed || this.amps > 0) {
+    if (this.armed || this.turtle || this.amps > 0) {
       const watts = power / Math.sqrt(2 * RHO * (this.discA / 4)) / s.eff;
       const pack = this.cell * s.cells;
       const amps = Math.min(watts / Math.max(6, pack), 180) + (this.armed ? 0.4 : 0);
@@ -187,7 +208,7 @@ export class Quad {
     // --- forces, body frame then world
     const sp3 = Math.hypot(...vb);
     const q = 0.5 * RHO * sp3;
-    const rd = s.rotorDrag * Math.sqrt(Math.max(0, F) / (s.mass * G));
+    const rd = s.rotorDrag * Math.sqrt(Math.abs(F) / (s.mass * G));
     const leaf = this.leaves * 5.5 * s.mass;
     const fb = [
       -vb[0] * (q * s.cda[0] + rd + leaf),
@@ -334,6 +355,16 @@ export class Quad {
       // open props don't survive a wire; ducts shrug off a slow one
       if (this.armed && (-vn > this.spec.crash || (kind === 'wire' && (!this.spec.duct || -vn > 2)))) this.crash(kind, Math.max(-vn, vt));
     }
+  }
+
+  // After a knock it could fly on from: true once it lies still. Right way up it's ready at once; if not, turtle mode.
+  pickUp() {
+    const c = this.crashed;
+    if (!c || c.how !== 'hit' || c.kind === 'water' || c.kind === 'wire' || c.speed > this.spec.crash * 2.6) return false;
+    if (this.turtle) return true;
+    if (this.speed > 0.4 || Math.hypot(...this.w) > 1.5) return true;
+    if (this.up[1] > 0.6) this.crashed = null; else this.turtle = true;
+    return true;
   }
 
   crash(kind, speed, how = 'hit') {

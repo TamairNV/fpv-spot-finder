@@ -54,6 +54,9 @@ export class Osd {
     this.arrow(W / 2 - 34, 1.4 * CH, d.homeDir, 11);
     this.text(`${Math.round(d.homeDist)}m`, W / 2 / CW - 0.6, 1);
     this.text(clock(d.t), 28.5, 1, 'right');
+    if (d.lap) this.text(d.lap, 15, 2.1, 'center');
+    // the next ring, when it's out of sight: which way to turn
+    if (d.next != null) this.arrow(W / 2 + Math.sin(d.next) * 88, H / 2 - Math.cos(d.next) * 88, d.next, 13);
     // sides: speed and height
     this.text(`${Math.round(d.speed * 3.6)}`, 5, 7.5, 'right'); this.text('KMH', 5.3, 7.5);
     this.text(`${d.alt.toFixed(d.alt < 10 ? 1 : 0)}M`, 28.5, 7.5, 'right');

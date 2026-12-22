@@ -91,3 +91,8 @@
   .sim-card { top: auto; right: 16px; width: auto; max-height: 66vh; }
 }
 @media (prefers-reduced-motion: reduce) { .sim-wait::before { animation: none; } }
+.sim-note { margin-top: 6px !important; font-size: 13px; color: #b9ad9d !important; }
+.sim-note a { color: inherit; }
+.sim-tabs button { padding: 0 4px; }
+.sim .wx-credit-light { display: none; }
+.sim .wx-credit-dark { display: inline; vertical-align: -1px; }

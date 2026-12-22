@@ -66,5 +66,16 @@ export class MotorSound {
     b.start(t, Math.random()); b.stop(t + 0.2);
   }
 
+  // a ring passed: one, two or three rising notes
+  ping(n) {
+    if (!this.ac) return;
+    for (let i = 0; i < n; i++) {
+      const t = this.ac.currentTime + i * 0.09, o = this.ac.createOscillator(), g = this.ac.createGain();
+      o.frequency.value = [880, 1174, 1568][i];
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      o.connect(g).connect(this.out); o.start(t); o.stop(t + 0.18);
+    }
+  }
+
   dispose() { this.ac?.close?.().catch(() => {}); this.ac = null; }
 }

@@ -47,7 +47,7 @@ import { buildSceneMeshes } from './scenemesh.js';
 import { buildSignalGrid } from './signalgrid.js';
 import { nearDetail } from './terraindetail.js';
 
-const CLASS_COLOUR = {
+export const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
   1: new THREE.Color('#1d5e82'),
   2: new THREE.Color('#44484d'),
@@ -605,6 +605,7 @@ export class Preview3D {
       uHorizon: { value: new THREE.Color(0xaed3ee) },
       uSunColor: { value: new THREE.Color(0xfff1c9) },
       uLinear: { value: 0 },        // 1 while the simulator draws into its own linear-light picture
+      uClouds: { value: 0 },
     };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.skyUniforms,
@@ -623,8 +624,11 @@ export class Preview3D {
         uniform vec3 uZenith;
         uniform vec3 uHorizon;
         uniform vec3 uSunColor;
-        uniform float uLinear;
+        uniform float uLinear, uClouds;
         varying vec3 vDir;
+        float cHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+        float cNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(cHash(i), cHash(i + vec2(1.0, 0.0)), f.x), mix(cHash(i + vec2(0.0, 1.0)), cHash(i + 1.0), f.x), f.y); }
         void main() {
           vec3 d = normalize(vDir);
           float h = clamp(d.y, 0.0, 1.0);
@@ -632,6 +636,12 @@ export class Preview3D {
           float sdot = max(dot(d, normalize(uSunDir)), 0.0);
           sky += uSunColor * pow(sdot, 12.0) * 0.42;
           sky += uSunColor * smoothstep(0.9991, 0.9997, sdot) * 1.45;
+          if (uClouds > 0.0 && d.y > 0.0) {      // fair-weather clouds, simulator only: something to judge the horizon by
+            vec2 q = d.xz / (d.y + 0.16) * 1.15; float n = 0.0, a = 0.5;
+            for (int i = 0; i < 5; i++) { n += a * cNoise(q); q = q * 2.13 + 17.3; a *= 0.5; }
+            float c = smoothstep(0.5, 0.74, n) * uClouds * smoothstep(0.0, 0.14, d.y);
+            sky = mix(sky, mix(vec3(0.97), uHorizon * 0.86, smoothstep(0.6, 0.95, n) * 0.8) * (0.55 + 0.45 * smoothstep(0.0, 0.3, uSunDir.y)), c * 0.88);
+          }
           if (uLinear > 0.5) sky = pow(max(sky, 0.0), vec3(2.2)) * 1.6;
           gl_FragColor = vec4(sky, 1.0);
         }

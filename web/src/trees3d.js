@@ -260,6 +260,8 @@ const BARK = new THREE.Color('#5a4a3c'), PALE = new THREE.Color('#8d8576'), PINE
 const GREENS = ['#7fae4e', '#6da047', '#8fb557', '#9ab85e'].map((c) => new THREE.Color(c));
 const DEEP = new THREE.Color('#4f8340'), FIR = new THREE.Color('#4b8055');
 
+export const leafTexture = () => (sharedAtlas ||= leafAtlas(512));
+
 let sharedAtlas = null;   // drawn once per visit; a disposed texture goes back to the GPU when it's next used
 
 /**
