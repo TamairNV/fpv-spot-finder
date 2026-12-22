@@ -903,6 +903,35 @@ def test_owner_of_picks_nearest_centre_of_boxes_holding_the_point():
     assert owner_of(regions, 5, 1) is None
 
 
+def test_owner_of_and_regions_index_use_bng_boxes_and_hand_priority(monkeypatch, tmp_path):
+    from spotfinder import config, export
+
+    # Explicit bbox_bng + hand matches seams.owner (hand beats grid even nearer grid's centre).
+    shef = {"key": "sheffield", "bbox": [-1.77677, 53.22421, -1.1707, 53.58637], "center": [-1.475, 53.40566],
+            "bbox_bng": [415000, 370000, 455000, 410000], "hand": True}
+    grid = {"key": "gse20", "bbox": [-1.92633, 53.35997, -1.31957, 53.72138], "center": [-1.62423, 53.54105],
+            "bbox_bng": [405000, 385000, 445000, 425000], "hand": False}
+    assert export.owner_of([grid, shef], -1.7000, 53.5680) == 1  # inside both: hand beats grid
+    assert export.owner_of([shef, grid], -1.7755, 53.5685) == 1  # outside Sheffield's BNG box, inside its lon/lat bbox
+    assert export.owner_of([shef], -1.7755, 53.5685) is None     # outside the only BNG box -> None
+
+    # write_regions_index writes bbox_bng and hand to regions.json
+    hand_reg = config.Region("sheffield", "Sheffield", (415000, 370000, 455000, 410000))
+    grid_reg = config.Region("gse20", "Grid SE20", (405000, 385000, 445000, 425000))
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path / "cfg")
+    monkeypatch.setattr(export, "WEB_DATA_DIR", tmp_path / "web")
+    monkeypatch.setattr(config, "load_regions", lambda grid=True: {"sheffield": hand_reg, "gse20": grid_reg} if grid else {"sheffield": hand_reg})
+    for k in ("sheffield", "gse20"):
+        (tmp_path / "web" / k).mkdir(parents=True)
+        (tmp_path / "web" / k / "meta.json").write_text('{"profiles":{}}')
+    out = export.write_regions_index()
+    by_key = {r["key"]: r for r in out}
+    assert by_key["sheffield"]["bbox_bng"] == [415000, 370000, 455000, 410000] and by_key["sheffield"]["hand"] is True
+    assert by_key["gse20"]["bbox_bng"] == [405000, 385000, 445000, 425000] and by_key["gse20"]["hand"] is False
+    saved = json.loads((tmp_path / "web" / "regions.json").read_text())
+    assert saved == out
+
+
 def _comps(p, v=0.0, **kw):
     out = {k: np.array(v) for k in p.weights}
     out.update(hazard_core=np.array(0.0), road_core=np.array(0.0))
