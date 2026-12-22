@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Matrix4, Raycaster, Vector3 } from 'three';
 import { treeTriangleBudget } from '../src/detailbudget.js';
-import { buildTrees, cheapCrownGeometry, crownGeometry, CROWN_RINGS, trunkGeometry, shapeOf, SHAPES } from '../src/trees3d.js';
+import { buildTrees, cheapCrownGeometry, crownGeometry, CROWN_RINGS, trunkGeometry, shapeOf, SHAPES, leafLight } from '../src/trees3d.js';
 
 // The atlas needs a canvas during mesh construction. These tests inspect the meshes on the CPU.
 const originalDocument = globalThis.document;
@@ -160,4 +160,24 @@ test('cheap trees return the same line-of-sight intersections as the original me
     totalHits += full.length;
   }
   assert.ok(totalHits > 0);
+});
+
+
+test('leaf lighting uses the atlas dimensions and leaves instance alpha after the cutout', () => {
+  const fade = 'diffuseColor.a *= vOccAlpha;';
+  for (const size of [256, 512]) {
+    const mat = {
+      map: { image: { width: size, height: size } },
+      onBeforeCompile(shader) {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>', `#include <alphatest_fragment>\n${fade}`);
+      },
+    };
+    leafLight(mat);
+    const shader = { fragmentShader: '#include <normal_fragment_begin>\n#include <alphatest_fragment>' };
+    mat.onBeforeCompile(shader);
+    assert.ok(shader.fragmentShader.includes(`vec2(${size}.0, ${size}.0)`));
+    assert.ok(shader.fragmentShader.includes('log2(max(1.0, max(px.x, px.y)))'));
+    assert.ok(shader.fragmentShader.indexOf('discard;') < shader.fragmentShader.indexOf('diffuseColor.a = opacity;'));
+    assert.ok(shader.fragmentShader.indexOf('diffuseColor.a = opacity;') < shader.fragmentShader.indexOf(fade));
+  }
 });

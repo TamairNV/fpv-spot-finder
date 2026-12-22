@@ -100,18 +100,50 @@ test('parseScene treats missing keys as absent (old way)', () => {
   assert.equal(res.scene.hasPoles, false);
 });
 
-test('parseScene rejects wrong version, NaN, out-of-range face index, bad tuples', () => {
+test('parseScene rejects an invalid scene header', () => {
   assert.equal(parseScene({ v: 2, size: 32000 }).ok, false);
   assert.equal(parseScene({ v: 1, size: NaN }).ok, false);
-  assert.equal(parseScene({ v: 1, size: 32000, trees: [1, 2, 3, 4] }).ok, false);
-  assert.equal(parseScene({ v: 1, size: 32000, trees: [1, 2, 1000, NaN, 200] }).ok, false);
-  const badIdx = makeFlatBuilding();
-  badIdx.f = [0, 1, 99];
-  assert.equal(parseScene({ v: 1, size: 32000, b: [badIdx] }).ok, false);
-  const badRing = makeFlatBuilding();
-  badRing.w = [[0, 0, 100, 100, 0, 100]]; // only 2 points
-  assert.equal(parseScene({ v: 1, size: 32000, b: [badRing] }).ok, false);
-  assert.equal(parseScene({ v: 1, size: 32000, power: { towers: [{ k: 'tower', x: 0, z: 0, y: 0, h: -5, a: 0 }] } }).ok, false);
+});
+
+test('parseScene warns once per bad record and keeps the valid records in every section', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const good = makeFlatBuilding();
+  const badIdx = { ...good, f: [0, 1, 99] };
+  const badRing = { ...good, w: [[0, 0, 100, 100, 0, 100]] };
+  const tower = { k: 'tower', x: 0, z: 0, y: 0, h: 1500, a: 0 };
+  const wire = { k: 'line', p: [0, 1500, 0, 500, 1400, 0] };
+  const { ok, scene } = parseScene({
+    v: 1, size: 32000, b: [badIdx, good, badRing],
+    power: { towers: [{ ...tower, h: -5 }, tower], cables: [{ p: [0] }, wire] },
+    trees: [1, 2, 1000, NaN, 200, 100, 200, 800, 200, 300, 42], tk: [0, 1],
+    bar: [null, { k: 'wall', h: 200, p: [0, 0, 0, 500] }],
+    poles: [{ h: 0 }, { k: 'chimney', x: 0, z: 800, h: 1000 }],
+    blk: [0, 0, null, 100, 100, 300],
+  });
+  assert.equal(ok, true);
+  assert.equal(warn.mock.callCount(), 9);
+  assert.equal(scene.b.length, 1);
+  assert.equal(scene.power.towers.length, 1);
+  assert.equal(scene.power.cables.length, 1);
+  assert.equal(scene.hasPower, true);
+  assert.equal(scene.trees.length, 1);
+  assert.equal(scene.trees[0].kind, 1);
+  assert.equal(scene.bar.length, 1);
+  assert.equal(scene.poles.length, 1);
+  assert.deepEqual([...scene.blk], [1, 1, 3]);
+});
+
+test('a malformed section leaves valid power records intact and falls back to preview objects', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const { scene } = parseScene({
+    v: 1, size: 32000, b: 'bad', trees: [null],
+    power: { towers: 'bad', cables: [{ p: [0, 1500, 0, 500, 1400, 0] }] },
+  });
+  assert.equal(warn.mock.callCount(), 3);
+  assert.equal(scene.hasBuildings, false);
+  assert.equal(scene.hasTrees, false);
+  assert.equal(scene.hasPower, true);
+  assert.equal(scene.power.cables.length, 1);
 });
 
 test('worldToTerrainUv matches buildTerrain() exact vertex UVs', () => {
