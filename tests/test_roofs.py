@@ -634,23 +634,28 @@ def test_material_classification():
     assert classify_material("", area_m2=1500, height_m=15) in {"render", "concrete"}
 
 
-def test_laz_streaming_and_filtering(tmp_path: Path):
+@pytest.mark.parametrize("point_format,version", [(3, "1.2"), (6, "1.4")])
+def test_laz_streaming_and_filtering(tmp_path: Path, point_format: int, version: str):
     """Stream a synthetic LAZ tile into multiple squares, dropping noise/overlap/withheld."""
     laz_path = tmp_path / "NZ2565.laz"
     (tmp_path / "NZ2565.json").write_text(json.dumps({"year": "2021", "tile_id": "NZ2565"}))
 
-    hdr = laspy.LasHeader(point_format=6, version="1.4")
+    hdr = laspy.LasHeader(point_format=point_format, version=version)
     hdr.scales = np.array([0.01, 0.01, 0.01])
     hdr.offsets = np.array([425000.0, 565000.0, 0.0])
     las = laspy.LasData(hdr)
-    # 7 points: 4 valid in sq1, 1 noise (7), 1 overlap (12), 1 withheld, 1 in sq2
-    las.x = np.array([425100, 425101, 425102, 425103, 425104, 425105, 425106, 426500], dtype=np.float64)
-    las.y = np.array([565100, 565101, 565102, 565103, 565104, 565105, 565106, 566500], dtype=np.float64)
-    las.z = np.array([15.0, 16.0, 17.0, 18.0, 99.0, 16.0, 16.0, 20.0], dtype=np.float64)
-    las.classification = np.array([2, 6, 1, 5, 7, 12, 6, 6], dtype=np.uint8)
-    withheld = np.zeros(8, dtype=bool)
+    # Four valid in sq1, one in sq2, and covers noise, overlap class and flags.
+    las.x = np.array([425100, 425101, 425102, 425103, 425104, 425105, 425106, 425107, 426500], dtype=np.float64)
+    las.y = np.array([565100, 565101, 565102, 565103, 565104, 565105, 565106, 565107, 566500], dtype=np.float64)
+    las.z = np.array([15.0, 16.0, 17.0, 18.0, 99.0, 16.0, 16.0, 17.0, 20.0], dtype=np.float64)
+    las.classification = np.array([2, 6, 1, 5, 7, 12, 6, 6 if point_format == 6 else 18, 6], dtype=np.uint8)
+    withheld = np.zeros(9, dtype=bool)
     withheld[6] = True
     las.withheld = withheld
+    if point_format == 6:
+        overlap = np.zeros(9, dtype=bool)
+        overlap[7] = True
+        las.overlap = overlap
     las.write(laz_path)
 
     squares = {

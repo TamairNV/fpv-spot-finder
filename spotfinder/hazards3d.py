@@ -610,12 +610,22 @@ def _load_region_cache(region: Region) -> _RegionCache:
 # ---------------------------------------------------------------- raster helpers
 
 
+def _read_window(ds: rasterio.DatasetReader, win: Window, fill) -> np.ndarray:
+    """Use the dataset's native block cache for in-bounds windows."""
+    nodata = ds.nodata
+    if ((nodata is None or nodata == fill or (math.isnan(nodata) and math.isnan(fill)))
+            and win.col_off >= 0 and win.row_off >= 0
+            and win.col_off + win.width <= ds.width and win.row_off + win.height <= ds.height):
+        return ds.read(1, window=win)
+    return ds.read(1, window=win, boundless=True, fill_value=fill)
+
+
 def _read_1m_grid(ds: rasterio.DatasetReader, x0: float, y0: float, size_m: int, fill) -> np.ndarray:
     """Read an exact `(size_m, size_m)` 1 m window aligned to `[x0, x0+size_m) x [y0, y0+size_m)`."""
     col_off = int(round((x0 - ds.bounds.left) / ds.res[0]))
     row_off = int(round((ds.bounds.top - (y0 + size_m)) / ds.res[1]))
     win = Window(col_off, row_off, size_m, size_m)
-    return ds.read(1, window=win, boundless=True, fill_value=fill)
+    return _read_window(ds, win, fill)
 
 
 def _sample_dtm_asl(rc: _RegionCache, x: np.ndarray, y: np.ndarray, frame: Frame | None = None) -> np.ndarray:
@@ -677,7 +687,7 @@ def _sample_ndsm_max(rc: _RegionCache, sx: float, sy: float, rad_m: float, exclu
     r0 = int(math.floor(ds.bounds.top - sy)) - r_px
     side = 2 * r_px + 1
     win = Window(c0, r0, side, side)
-    a = ds.read(1, window=win, boundless=True, fill_value=255)
+    a = _read_window(ds, win, 255)
     ok = a != 255
     if not ok.any():
         return None
@@ -690,7 +700,7 @@ def _sample_ndsm_max(rc: _RegionCache, sx: float, sy: float, rad_m: float, exclu
         vds = rc.rasters["vom"]
         vc0 = int(math.floor(sx - vds.bounds.left)) - r_px
         vr0 = int(math.floor(vds.bounds.top - sy)) - r_px
-        va = vds.read(1, window=Window(vc0, vr0, side, side), boundless=True, fill_value=255)
+        va = _read_window(vds, Window(vc0, vr0, side, side), 255)
         ok &= ~((va != 255) & (va >= 10))  # exclude VOM vegetation >= 2.5 m
     if not ok.any():
         return None
@@ -1606,10 +1616,13 @@ def _build_barriers(rc: _RegionCache, frame: Frame) -> list[dict] | None:
                     ov_clipped.append(ls)
 
     if osm_b is not None and osm_b.tree is not None:
-        ov_buf = shapely.union_all(ov_clipped).buffer(2.0) if ov_clipped else None
-        for idx in osm_b.tree.query(sq_box, predicate="intersects"):
+        osm_hits = osm_b.tree.query(sq_box, predicate="intersects")
+        ov_buf = shapely.union_all(ov_clipped).buffer(2.0) if ov_clipped and len(osm_hits) else None
+        if ov_buf is not None:
+            shapely.prepare(ov_buf)
+        for idx in osm_hits:
             g = shapely.clip_by_rect(osm_b.geoms[idx], x0, y0, x1, y1)
-            if ov_buf is not None and not g.is_empty:
+            if ov_buf is not None and ov_buf.intersects(g):
                 g = g.difference(ov_buf)
             for ls in _extract_linestrings(g):
                 if ls.length >= 2.0:
@@ -1624,6 +1637,7 @@ def _build_barriers(rc: _RegionCache, frame: Frame) -> list[dict] | None:
         b_idx = rc.buildings_tree.query(sq_box, predicate="intersects")
         if len(b_idx):
             bld_union = shapely.union_all(rc.buildings_geoms[b_idx])
+            shapely.prepare(bld_union)
 
     # Load 1 m nDSM, VOM, and building raster for the square once
     ndsm = _read_1m_grid(rc.rasters["ndsm"], x0, y0, size_i, 255) if "ndsm" in rc.rasters else None
@@ -1632,7 +1646,7 @@ def _build_barriers(rc: _RegionCache, frame: Frame) -> list[dict] | None:
 
     out: list[dict] = []
     for ls, kind, tags in candidates:
-        geom = ls.difference(bld_union) if bld_union is not None else ls
+        geom = ls.difference(bld_union) if bld_union is not None and bld_union.intersects(ls) else ls
         for part in _extract_linestrings(geom):
             simp = part.simplify(0.3, preserve_topology=False)
             if simp.is_empty or simp.length < 2.0:
@@ -1676,7 +1690,7 @@ def _load_canopy_base_grid(rc: _RegionCache, x0: float, y0: float, size_i: int) 
         any_found = True
         col_off = int(round((x0 - ds.bounds.left) / ds.res[0]))
         row_off = int(round((ds.bounds.top - y1) / ds.res[1]))
-        part = ds.read(1, window=Window(col_off, row_off, size_i, size_i), boundless=True, fill_value=np.nan)
+        part = _read_window(ds, Window(col_off, row_off, size_i, size_i), np.nan)
         fill = np.isnan(out) & np.isfinite(part)
         if fill.any():
             out[fill] = part[fill]
@@ -1814,13 +1828,14 @@ def _marker_watershed(sm: np.ndarray, markers: np.ndarray, mask: np.ndarray) -> 
         elig = sub_mask & (q >= lvl)
         while True:
             unlab = elig & (lab == 0)
-            if not unlab.any():
+            ur = np.flatnonzero(unlab.any(axis=1))
+            if not len(ur):
                 break
-            ur, uc = np.nonzero(unlab)
-            r0 = max(0, int(ur.min()) - 1)
-            r1 = min(sh, int(ur.max()) + 2)
-            c0 = max(0, int(uc.min()) - 1)
-            c1 = min(sw, int(uc.max()) + 2)
+            uc = np.flatnonzero(unlab.any(axis=0))
+            r0 = max(0, int(ur[0]) - 1)
+            r1 = min(sh, int(ur[-1]) + 2)
+            c0 = max(0, int(uc[0]) - 1)
+            c1 = min(sw, int(uc[-1]) + 2)
             el_b = elig[r0:r1, c0:c1]
             lb_b = lab[r0:r1, c0:c1]
             src = np.where(el_b, lb_b, 0)
@@ -1888,11 +1903,13 @@ def _build_trees(rc: _RegionCache, frame: Frame, extra: np.ndarray | None = None
     sm = ndimage.gaussian_filter(np.where(mask, canopy, 0.0), sigma=0.9)
 
     # 2. Local maxima with height-dependent circular window
-    max_by_r = {r: ndimage.maximum_filter(sm, footprint=fp, mode="constant", cval=0.0) for r, fp in _MAX_FOOTPRINTS.items()}
     req_r = np.clip(np.floor(1.5 + 0.14 * canopy).astype(np.int32), 2, 5)
     is_max = np.zeros((H, W), dtype=bool)
-    for r, mf in max_by_r.items():
-        is_max |= mask & (req_r == r) & (sm >= mf - 1e-5) & (sm >= 1.2)
+    for r, fp in _MAX_FOOTPRINTS.items():
+        eligible = mask & (req_r == r) & (sm >= 1.2)
+        if eligible.any():
+            mf = ndimage.maximum_filter(sm, footprint=fp, mode="constant", cval=0.0)
+            is_max |= eligible & (sm >= mf - 1e-5)
 
     plab, n_p = ndimage.label(is_max, structure=np.ones((3, 3), int))
     markers = np.zeros((H, W), dtype=np.int32)

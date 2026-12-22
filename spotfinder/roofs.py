@@ -17,13 +17,14 @@ import pandas as pd
 import rasterio.features
 import shapely
 from rasterio.transform import from_origin
+from scipy.fft import irfft2, next_fast_len, rfft2
 from scipy.ndimage import distance_transform_edt, label as cc_label
 from scipy.spatial import Delaunay, cKDTree
 from shapely.geometry import MultiPolygon, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from .laz_points import PointCloud
+from .laz_points import PointCloud, PointCloudIndex
 from .rasterize import CLASS_HEIGHT
 from .scene_frame import Frame
 
@@ -238,13 +239,13 @@ def estimate_registration_shift(
         P -= 0.35 * G
 
     max_pix = int(math.ceil(max_shift / res))
-    fh = 1 << (h + 2 * max_pix - 1).bit_length()
-    fw = 1 << (w + 2 * max_pix - 1).bit_length()
+    fh = next_fast_len(h + 2 * max_pix, real=True)
+    fw = next_fast_len(w + 2 * max_pix, real=True)
 
     # Cross-correlation S[dy, dx] = sum F[y, x] * P[y + dy, x + dx]
-    f_hat = np.fft.rfft2(F, s=(fh, fw))
-    p_hat = np.fft.rfft2(P, s=(fh, fw))
-    corr = np.fft.irfft2(np.conj(f_hat) * p_hat, s=(fh, fw))
+    f_hat = rfft2(F.astype(np.float64), s=(fh, fw))
+    p_hat = rfft2(P.astype(np.float64), s=(fh, fw))
+    corr = irfft2(np.conj(f_hat) * p_hat, s=(fh, fw))
 
     # Extract [-max_pix, +max_pix] window
     offs = np.arange(-max_pix, max_pix + 1)
@@ -402,6 +403,22 @@ def _plane_from_uv(au: float, av: float, c: float, x0: float, y0: float, phi: fl
 # ------------------------------------------------------------------ point filtering & outliers
 
 
+class _RoofOutliers:
+    """Reuse neighbour filtering when the raw and simplified outline select the same points."""
+
+    def __init__(self):
+        self.previous = None
+
+    def keep(self, x, y, z, is_ruin):
+        if self.previous is not None:
+            last_x, last_y, last_z, mask = self.previous
+            if np.array_equal(x, last_x) and np.array_equal(y, last_y) and np.array_equal(z, last_z):
+                return mask
+        mask = _reject_local_outliers(x, y, z, is_ruin=is_ruin)
+        self.previous = x, y, z, mask
+        return mask
+
+
 def _select_roof_points(
     poly: Polygon,
     points: PointCloud,
@@ -409,15 +426,15 @@ def _select_roof_points(
     shift: tuple[float, float],
     *,
     is_ruin: bool = False,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int, float]:
+    outliers: _RoofOutliers | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, np.ndarray]:
     """Select registration-adjusted roof points `(x, y, z, cls)` inside shrunk footprint + metadata.
 
-    Returns `(x, y, z, cls, n_c6, g_local)` where `x, y` are shifted back into footprint BNG coords.
+    Returns shifted BNG x/y, z, the class-6 count and heights above ground.
     """
-    g_local = _footprint_ground_masl(poly, frame)
+    empty = np.empty(0, dtype=np.float64)
     if len(points) == 0:
-        empty = np.empty(0, dtype=np.float64)
-        return empty, empty, empty, np.empty(0, dtype=np.uint8), 0, g_local
+        return empty, empty, empty, 0, empty
 
     # Shrink footprint 0.5 m to keep off walls; relax for tiny sheds
     inner = poly.buffer(-0.5)
@@ -433,15 +450,13 @@ def _select_roof_points(
         & (points.y >= by0 + dy_s) & (points.y <= by1 + dy_s)
     )
     if not in_bb.any():
-        empty = np.empty(0, dtype=np.float64)
-        return empty, empty, empty, np.empty(0, dtype=np.uint8), 0, g_local
+        return empty, empty, empty, 0, empty
 
     cls_sub = points.cls[in_bb]
     # Keep class 6 + class 1; strictly reject vegetation (3-5) and ground (2) for simple roof fitting
     valid_cls = (cls_sub == 6) | (cls_sub == 1)
     if not valid_cls.any():
-        empty = np.empty(0, dtype=np.float64)
-        return empty, empty, empty, np.empty(0, dtype=np.uint8), 0, g_local
+        return empty, empty, empty, 0, empty
 
     px = points.x[in_bb][valid_cls] - dx_s
     py = points.y[in_bb][valid_cls] - dy_s
@@ -450,8 +465,7 @@ def _select_roof_points(
 
     inside = shapely.contains_xy(inner, px, py)
     if not inside.any():
-        empty = np.empty(0, dtype=np.float64)
-        return empty, empty, empty, np.empty(0, dtype=np.uint8), 0, g_local
+        return empty, empty, empty, 0, empty
 
     px, py, pz, pc = px[inside], py[inside], pz[inside], pc[inside]
 
@@ -462,9 +476,9 @@ def _select_roof_points(
     hag = pz - g_pts
     h_ok = (hag >= min_h) & (hag <= 250.0)
     px, py, pz, pc = px[h_ok], py[h_ok], pz[h_ok], pc[h_ok]
+    hag = hag[h_ok]
     if len(px) == 0:
-        empty = np.empty(0, dtype=np.float64)
-        return empty, empty, empty, np.empty(0, dtype=np.uint8), 0, g_local
+        return empty, empty, empty, 0, empty
 
     # When class 6 is abundant on a normal building, drop class-1 points far outside the class-6
     # elevation envelope (backyard fences, facade/window hits, cars, aerials).
@@ -477,21 +491,28 @@ def _select_roof_points(
             hi6 = float(np.percentile(z6, 95)) + 0.8
             c1_ok = m6 | ((pz >= lo6) & (pz <= hi6))
             px, py, pz, pc = px[c1_ok], py[c1_ok], pz[c1_ok], pc[c1_ok]
+            hag = hag[c1_ok]
 
     # Local spatial outlier rejection (drops vertical facade hits, chimneys/aerials, and isolated spikes
     # while preserving true multi-level towers and steep roofs)
     if len(px) >= 8:
-        keep = _reject_local_outliers(px, py, pz, is_ruin=is_ruin)
+        if outliers is None:
+            keep = _reject_local_outliers(px, py, pz, is_ruin=is_ruin)
+        else:
+            keep = outliers.keep(px, py, pz, is_ruin)
         px, py, pz, pc = px[keep], py[keep], pz[keep], pc[keep]
+        hag = hag[keep]
 
     n_c6 = int((pc == 6).sum())
-    return px, py, pz, pc, n_c6, g_local
+    return px, py, pz, n_c6, hag
 
 
 def _reject_local_outliers(x: np.ndarray, y: np.ndarray, z: np.ndarray, *, is_ruin: bool = False) -> np.ndarray:
     """Vectorized outlier filter: drops vertical facade/under-eave returns and small chimney/aerial spikes."""
     n = len(x)
-    if n < 6:
+    # If the total Z range fits within the smallest rejection threshold,
+    # neither a local maximum nor a neighbouring percentile can reject a point.
+    if n < 6 or np.ptp(z) <= (2.8 if is_ruin else 1.35):
         return np.ones(n, dtype=bool)
     coords = np.column_stack((x, y))
     tree = cKDTree(coords)
@@ -529,14 +550,6 @@ def _reject_local_outliers(x: np.ndarray, y: np.ndarray, z: np.ndarray, *, is_ru
     return keep
 
 
-def _footprint_ground_masl(poly: Polygon, frame: Frame) -> float:
-    """Median ground elevation (m above sea level) along the building outline."""
-    coords = np.asarray(poly.exterior.coords, dtype=np.float64)
-    lx, lz = frame.to_local(coords[:, 0], coords[:, 1])
-    g = frame.ground_at(lx, lz).astype(np.float64) + float(frame.ground_min)
-    return float(np.median(g))
-
-
 def _wall_base_y(poly: Polygon, frame: Frame) -> float:
     """Lowest ground y (m above ground_min) at the footprint walls."""
     pts = [np.asarray(poly.exterior.coords, dtype=np.float64)]
@@ -567,25 +580,98 @@ def _huber_line_1d(t: np.ndarray, z: np.ndarray, delta: float = 0.20, n_iter: in
     """Robust Huber IRLS fit of z = s * t + c."""
     if len(t) < 2 or float(np.ptp(t)) < 1e-4:
         return 0.0, _huber_location(z, delta)
+    t_mean, z_mean = t.mean(), z.mean()
+    dt, dz = t - t_mean, z - z_mean
+    scale = 1e-12 * max(1.0, t_mean * t_mean)
+    var = np.dot(dt, dt)
+    if var <= len(t) * scale:
+        return _huber_line_lstsq(t, z, delta, n_iter)
+    s = np.dot(dt, dz) / var
+    c = z_mean - s * t_mean
+    tt, tz = dt * dt, dt * dz
+    previous_weights = None
+    for _ in range(n_iter):
+        ar = np.abs(z - (s * t + c))
+        if previous_weights is None and np.all(ar <= delta):
+            break
+        # The least-squares objective squares the weights applied to each row.
+        weights = np.square(delta / np.maximum(ar, delta))
+        if previous_weights is not None and np.array_equal(weights, previous_weights):
+            break
+        total = weights.sum()
+        mt = np.dot(weights, dt) / total
+        mz = np.dot(weights, dz) / total
+        var = np.dot(weights, tt) - total * mt * mt
+        if var <= total * scale:
+            return _huber_line_lstsq(t, z, delta, n_iter)
+        s = (np.dot(weights, tz) - total * mt * mz) / var
+        c = (z_mean + mz) - s * (t_mean + mt)
+        previous_weights = weights
+    return float(s), float(c)
+
+
+def _huber_line_lstsq(t, z, delta, n_iter):
+    """Keep the rank-aware fit for nearly constant coordinates or weights."""
     A = np.column_stack((t, np.ones_like(t)))
-    w = np.ones(len(t), dtype=np.float64)
-    # Initialize from median-like quartiles to resist outliers
-    s, c = 0.0, float(np.median(z))
     try:
         coef, *_ = np.linalg.lstsq(A, z, rcond=None)
         s, c = float(coef[0]), float(coef[1])
     except np.linalg.LinAlgError:
         return 0.0, float(np.median(z))
     for _ in range(n_iter):
-        r = z - (s * t + c)
-        ar = np.abs(r)
+        ar = np.abs(z - (s * t + c))
         w = np.where(ar <= delta, 1.0, delta / np.maximum(ar, 1e-9))
-        Aw = A * w[:, None]
         try:
-            coef, *_ = np.linalg.lstsq(Aw, z * w, rcond=None)
+            coef, *_ = np.linalg.lstsq(A * w[:, None], z * w, rcond=None)
             s, c = float(coef[0]), float(coef[1])
         except np.linalg.LinAlgError:
             break
+    return s, c
+
+
+def _fit_split_sides(t, z, masks):
+    """Fit all distinct supported sides of candidate ridges in one batch."""
+    counts = masks.sum(axis=1)
+    if counts.sum() > 300_000:
+        # Keep large roofs from multiplying the fitting workspace by the
+        # number of candidate ridges.
+        fits = [_huber_line_1d(t[mask], z[mask]) for mask in masks]
+        return np.asarray(fits).T
+    offsets = np.r_[0, np.cumsum(counts[:-1])]
+    group, point = np.nonzero(masks)
+    tv, zv = t[point], z[point]
+
+    def sum_side(values):
+        return np.add.reduceat(values, offsets)
+
+    tm, zm = sum_side(tv) / counts, sum_side(zv) / counts
+    dt, dz = tv - tm[group], zv - zm[group]
+    tt, tz = dt * dt, dt * dz
+    scale = 1e-12 * np.maximum(1, tm * tm)
+    var = sum_side(tt)
+    span = np.maximum.reduceat(tv, offsets) - np.minimum.reduceat(tv, offsets)
+    fallback = (var <= counts * scale) | (span < 1e-4)
+    s = sum_side(tz) / np.where(fallback, 1.0, var)
+    c = zm - s * tm
+    previous_weights = np.ones(len(tv))
+    active = ~fallback
+    for _ in range(5):
+        weights = np.square(0.20 / np.maximum(np.abs(zv - (s[group] * tv + c[group])), 0.20))
+        active &= np.logical_or.reduceat(weights != previous_weights, offsets)
+        if not active.any():
+            break
+        total = sum_side(weights)
+        mt = sum_side(weights * dt) / total
+        mz = sum_side(weights * dz) / total
+        var = sum_side(weights * tt) - total * mt * mt
+        fallback |= var <= total * scale
+        active &= ~fallback
+        updated = (sum_side(weights * tz) - total * mt * mz) / np.where(active, var, 1.0)
+        s[active] = updated[active]
+        c[active] = (zm + mz - updated * (tm + mt))[active]
+        previous_weights = weights
+    for i in np.flatnonzero(fallback):
+        s[i], c[i] = _huber_line_1d(t[masks[i]], z[masks[i]])
     return s, c
 
 
@@ -632,29 +718,32 @@ def _ransac_plane(
 
     best_score = -1.0
     best_abc = (0.0, 0.0, float(np.median(z)))
-    for _ in range(n_iter):
-        idx = rng.choice(n, size=3, replace=False)
-        x1, y1, z1 = dx[idx[0]], dy[idx[0]], z[idx[0]]
-        x2, y2, z2 = dx[idx[1]], dy[idx[1]], z[idx[1]]
-        x3, y3, z3 = dx[idx[2]], dy[idx[2]], z[idx[2]]
-        ux, uy, uz = x2 - x1, y2 - y1, z2 - z1
-        vx, vy, vz = x3 - x1, y3 - y1, z3 - z1
-        nz_comp = ux * vy - uy * vx
-        if abs(nz_comp) < 0.25:
-            continue
-        nx_comp = uy * vz - uz * vy
-        ny_comp = uz * vx - ux * vz
-        a = -nx_comp / nz_comp
-        b = -ny_comp / nz_comp
-        if math.hypot(a, b) > max_slope:
-            continue
-        c = z1 - a * x1 - b * y1
-        r = np.abs(z - (a * dx + b * dy + c))
-        # MSAC score (truncated quadratic) is smoother than hard inlier count
-        score = float(np.sum(np.maximum(0.0, thresh * thresh - r * r)))
-        if score > best_score:
-            best_score = score
-            best_abc = (float(a), float(b), float(c))
+    if n_iter > 0:
+        # Keep the seeded draws and their order, then score several planes at once.
+        ids = np.stack([rng.choice(n, size=3, replace=False) for _ in range(n_iter)], axis=1)
+        x, y, zz = dx[ids], dy[ids], z[ids]
+        ux, uy, uz = x[1] - x[0], y[1] - y[0], zz[1] - zz[0]
+        vx, vy, vz = x[2] - x[0], y[2] - y[0], zz[2] - zz[0]
+        nz = ux * vy - uy * vx
+        valid = np.flatnonzero(np.abs(nz) >= 0.25)
+        a = -(uy[valid] * vz[valid] - uz[valid] * vy[valid]) / nz[valid]
+        b = -(uz[valid] * vx[valid] - ux[valid] * vz[valid]) / nz[valid]
+        good = np.fromiter((math.hypot(ai, bi) <= max_slope for ai, bi in zip(a, b)), bool, count=len(a))
+        valid, a, b = valid[good], a[good], b[good]
+        c = zz[0, valid] - a * x[0, valid] - b * y[0, valid]
+
+        # Bound temporary storage for large footprints.
+        batch_size = max(1, 131_072 // n)
+        for start in range(0, len(a), batch_size):
+            batch = slice(start, start + batch_size)
+            r = np.abs(z - (a[batch, None] * dx + b[batch, None] * dy + c[batch, None]))
+            scores = np.sum(np.maximum(0.0, thresh * thresh - r * r), axis=1)
+            scores = np.where(np.isnan(scores), -1.0, scores)
+            i = start + int(np.argmax(scores))
+            score = float(scores[i - start])
+            if score > best_score:
+                best_score = score
+                best_abc = (float(a[i]), float(b[i]), float(c[i]))
 
     a, b, c = best_abc
     inl = np.abs(z - (a * dx + b * dy + c)) <= max(thresh, 0.30)
@@ -725,9 +814,11 @@ def _fit_shed(
             best = cand
 
     # 1. Wall-normal 1D slopes (strong prior)
+    wall_fits = {}
     for wa in wall_angles:
         _, v = _project_uv(x, y, x0, y0, wa)
         s, c = _huber_line_1d(v, z)
+        wall_fits[wa] = (s, c)
         if min_s <= abs(s) <= max_s:
             _consider(_plane_from_uv(0.0, s, c, x0, y0, wa), k=2)
 
@@ -743,8 +834,7 @@ def _fit_shed(
             norm_ang = (wa + math.pi / 2) % math.pi
             diff = abs(((grad_ang - norm_ang + math.pi / 2) % math.pi) - math.pi / 2)
             if diff <= math.radians(12.0):
-                _, v = _project_uv(x, y, x0, y0, wa)
-                s_snap, c_snap = _huber_line_1d(v, z)
+                s_snap, c_snap = wall_fits[wa]
                 if min_s <= abs(s_snap) <= max_s:
                     _consider(_plane_from_uv(0.0, s_snap, c_snap, x0, y0, wa), k=2)
 
@@ -784,20 +874,26 @@ def _fit_gable_along_axis(
     if vmin + 0.15 * span <= top_v <= vmax - 0.15 * span:
         splits.append(top_v)
 
+    min_side = max(3, int(0.12 * len(z)))
+    splits = np.asarray(splits)
+    left, right = v <= splits[:, None], v >= splits[:, None]
+    nleft, nright = left.sum(axis=1), right.sum(axis=1)
+    supported = (nleft >= min_side) & (nright >= min_side)
+    if not supported.any():
+        return None
+    left, right = left[supported], right[supported]
+    # Nested sides with equal point counts have identical membership.
+    _, left_ids, left_lookup = np.unique(nleft[supported], return_index=True, return_inverse=True)
+    _, right_ids, right_lookup = np.unique(nright[supported], return_index=True, return_inverse=True)
+    masks = np.concatenate([left[left_ids], right[right_ids]])
+    slopes, intercepts = _fit_split_sides(v, z, masks)
+    s1s, c1s = slopes[left_lookup], intercepts[left_lookup]
+    s2s, c2s = -slopes[len(left_ids) + right_lookup], intercepts[len(left_ids) + right_lookup]
+
     best_params = None
     best_err = float("inf")
-    min_side = max(3, int(0.12 * len(z)))
-
-    for vr in splits:
-        m1 = v <= vr
-        m2 = v >= vr
-        if int(m1.sum()) < min_side or int(m2.sum()) < min_side:
-            continue
-        s1, c1 = _huber_line_1d(v[m1], z[m1])
-        s2_raw, c2 = _huber_line_1d(v[m2], z[m2])
-        s2 = -s2_raw
-        if not (min_s <= s1 <= max_s and min_s <= s2 <= max_s):
-            continue
+    pitched = (s1s >= min_s) & (s1s <= max_s) & (s2s >= min_s) & (s2s <= max_s)
+    for s1, c1, s2, c2 in zip(s1s[pitched], c1s[pitched], s2s[pitched], c2s[pitched]):
         z_hat = np.minimum(s1 * v + c1, -s2 * v + c2)
         _, trim = _robust_rmse(z - z_hat)
         if trim < best_err:
@@ -809,6 +905,7 @@ def _fit_gable_along_axis(
 
     s1, c1, s2, c2 = best_params
     # EM alternating assignment & Huber refit
+    previous = None
     for _ in range(5):
         z1 = s1 * v + c1
         z2 = -s2 * v + c2
@@ -816,12 +913,15 @@ def _fit_gable_along_axis(
         m2 = ~m1
         if int(m1.sum()) < min_side or int(m2.sum()) < min_side:
             break
+        if previous is not None and np.array_equal(m1, previous):
+            break
         ns1, nc1 = _huber_line_1d(v[m1], z[m1])
         ns2_raw, nc2 = _huber_line_1d(v[m2], z[m2])
         ns2 = -ns2_raw
         if not (min_s <= ns1 <= max_s and min_s <= ns2 <= max_s):
             break
         s1, c1, s2, c2 = ns1, nc1, ns2, nc2
+        previous = m1
 
     v_ridge = (c2 - c1) / (s1 + s2)
     if not (vmin + 0.10 * span <= v_ridge <= vmax - 0.10 * span):
@@ -929,17 +1029,15 @@ def _fit_hip_from_gable(
 
     best_hip: RoofCandidate | None = None
 
+    w_init, e_init = _init_hip_end(True), _init_hip_end(False)
     for use_w, use_e in ((True, True), (True, False), (False, True)):
-        w_init = _init_hip_end(True) if use_w else None
-        e_init = _init_hip_end(False) if use_e else None
-        if (use_w and w_init is None) or (use_e and e_init is None):
-            continue
 
         cs1, cc1, cs2, cc2 = s1, c1, s2, c2
-        sw, cw = w_init if w_init is not None else (0.0, 1e9)
-        se, ce = e_init if e_init is not None else (0.0, 1e9)
+        sw, cw = w_init if use_w else (0.0, 1e9)
+        se, ce = e_init if use_e else (0.0, 1e9)
 
         valid = True
+        previous = None
         for _ in range(6):
             zs = [cs1 * v + cc1, -cs2 * v + cc2]
             if use_w:
@@ -948,6 +1046,8 @@ def _fit_hip_from_gable(
                 zs.append(-se * u + ce)
             stack = np.vstack(zs)
             owner = np.argmin(stack, axis=0)
+            if previous is not None and np.array_equal(owner, previous):
+                break
 
             # Check support of every plane
             counts = [int(np.sum(owner == i)) for i in range(len(zs))]
@@ -981,6 +1081,7 @@ def _fit_hip_from_gable(
                     valid = False
                     break
                 se, ce = nse, nce
+            previous = owner
 
         if not valid:
             continue
@@ -1068,24 +1169,55 @@ def _fit_simple_candidates(
     """Fit flat, shed, gable, and hip candidates for a single convex/simple footprint."""
     c_pt = poly.centroid
     x0, y0 = float(c_pt.x), float(c_pt.y)
-    phi, wall_angles = _dominant_wall_angles(poly)
+    flat = _fit_flat(x, y, z, x0, y0)
+    n = len(z)
+    flat_score = _bic_score(n, flat.inlier_rmse, 1)
+    if flat_score <= _bic_score(n, 0.0, 2):
+        # Higher-parameter models cannot beat the score floor. Still advance the
+        # generator as the shed fit would, for subsequent wings or split parts.
+        if n >= 3:
+            for _ in range(120):
+                rng.choice(n, size=3, replace=False)
+        return [flat]
 
-    cands: list[RoofCandidate] = [_fit_flat(x, y, z, x0, y0)]
+    _, wall_angles = _dominant_wall_angles(poly)
+
+    cands: list[RoofCandidate] = [flat]
 
     shed = _fit_shed(x, y, z, x0, y0, wall_angles, rng)
     if shed is not None:
         cands.append(shed)
 
+    if flat_score <= _bic_score(n, 0.0, 3):
+        return cands
+    z10, z90 = np.percentile(z, (10, 90)) if n >= 5 else (0.0, 0.0)
+    flat_spread = z90 - z10 < 0.45
+
+    def eligible_score(candidate):
+        if flat_spread and candidate.inlier_rmse >= flat.inlier_rmse - 0.05:
+            return math.inf
+        return _bic_score(n, candidate.inlier_rmse, candidate.k_params)
+
+    best_score = min(flat_score, eligible_score(shed)) if shed is not None else flat_score
+    gable_floor = _bic_score(n, 0.0, 3)
+    hip_floor = _bic_score(n, 0.0, 4)
+
     # Test gables along primary long axis, secondary short axis, and any extra wall axis
     for ang in wall_angles:
+        if best_score <= gable_floor:
+            break
         res = _fit_gable_along_axis(x, y, z, poly, x0, y0, ang)
         if res is None:
             continue
         gable_cand, gable_params = res
         cands.append(gable_cand)
+        best_score = min(best_score, eligible_score(gable_cand))
+        if best_score <= hip_floor:
+            continue
         hip_cand = _fit_hip_from_gable(x, y, z, poly, x0, y0, ang, gable_params)
         if hip_cand is not None:
             cands.append(hip_cand)
+            best_score = min(best_score, eligible_score(hip_cand))
 
     return cands
 
@@ -1248,7 +1380,7 @@ def _fit_lt_shape(
     total_k = 0
 
     for i, rect in enumerate(rects):
-        others = unary_union([r for j, r in enumerate(rects) if j != i])
+        others = rects[1 - i] if len(rects) == 2 else unary_union([r for j, r in enumerate(rects) if j != i])
         exclusive = rect.difference(others)
         # Prefer points strictly in this wing's non-overlap arm so the valley doesn't skew the slope
         m_ex = shapely.contains_xy(exclusive, x, y) if not exclusive.is_empty else np.zeros(len(x), dtype=bool)
@@ -1315,6 +1447,19 @@ def _best_exact_1d_cut(axis_vals: np.ndarray, is_hi: np.ndarray, lo_b: float, hi
     return float(best_acc_arr[bi]), float(mids[bi])
 
 
+def _fill_cell_medians(grid: np.ndarray, cells: np.ndarray, z: np.ndarray) -> None:
+    """Write each occupied cell's median, leaving empty cells untouched."""
+    order = np.lexsort((z, cells))
+    ordered_z = z[order]
+    ids, starts, counts = np.unique(cells[order], return_index=True, return_counts=True)
+    mid = starts + counts // 2
+    medians = ordered_z[mid]
+    even = counts % 2 == 0
+    medians[even] = (medians[even] + ordered_z[mid[even] - 1]) / 2.0
+    medians[np.isnan(ordered_z[starts + counts - 1])] = np.nan
+    grid.ravel()[ids] = medians
+
+
 def _try_multilevel_split(
     x: np.ndarray,
     y: np.ndarray,
@@ -1343,15 +1488,7 @@ def _try_multilevel_split(
     grid_z = np.full((ny, nx), np.nan, dtype=np.float64)
     ci = np.clip(np.floor((x - x0) / step).astype(np.int32), 0, nx - 1)
     ri = np.clip(np.floor((y - y0) / step).astype(np.int32), 0, ny - 1)
-    cell_id = ri * nx + ci
-    order = np.argsort(cell_id)
-    sc = cell_id[order]
-    sz = z[order]
-    uniq, starts = np.unique(sc, return_index=True)
-    for k_idx, cid in enumerate(uniq):
-        s0 = starts[k_idx]
-        s1 = starts[k_idx + 1] if k_idx + 1 < len(starts) else len(sz)
-        grid_z[cid // nx, cid % nx] = float(np.median(sz[s0:s1]))
+    _fill_cell_medians(grid_z, ri * nx + ci, z)
 
     valid = np.isfinite(grid_z)
     if int(valid.sum()) < 12:
@@ -1483,7 +1620,7 @@ def _try_multilevel_split(
                 break
             # Determine whether this part is high or low and drop vertical-step bleed points right on the cut
             part_is_hi = float(np.mean(is_hi[pm])) >= 0.5
-            others = unary_union([parts[j] for j in range(len(parts)) if j != pi_idx])
+            others = parts[1 - pi_idx] if len(parts) == 2 else unary_union([p for j, p in enumerate(parts) if j != pi_idx])
             near_cut = shapely.dwithin(shapely.points(x[pm], y[pm]), others, 0.50)
             wrong_side = (is_hi[pm] != part_is_hi)
             clean_local = ~(near_cut & wrong_side)
@@ -1719,9 +1856,10 @@ def _boundary_conforming_triangulate(
 
     def _to_cm_ring(coords) -> list[tuple[int, int]]:
         pts = []
-        for ex, ny in list(coords)[:-1]:
-            xi = int(np.clip(round((ex - frame.cx) * 100.0), -half_cm, half_cm))
-            zi = int(np.clip(round((frame.cy - ny) * 100.0), -half_cm, half_cm))
+        xy = np.asarray(coords)[:-1]
+        local = (xy - [frame.cx, frame.cy]) * [100.0, -100.0]
+        snapped = np.clip(np.rint(local), -half_cm, half_cm).astype(np.int64)
+        for xi, zi in snapped.tolist():
             if not pts or pts[-1] != (xi, zi):
                 pts.append((xi, zi))
         while len(pts) > 1 and pts[-1] == pts[0]:
@@ -1885,8 +2023,8 @@ def _mesh_from_plane_faces(
     tris_raw: list[tuple[int, int, int]] = []
 
     def _get_vi(ex: float, ny: float) -> int:
-        xi = int(np.clip(round((ex - frame.cx) * 100.0), -half_cm, half_cm))
-        zi = int(np.clip(round((frame.cy - ny) * 100.0), -half_cm, half_cm))
+        xi = min(half_cm, max(-half_cm, round((ex - frame.cx) * 100.0)))
+        zi = min(half_cm, max(-half_cm, round((frame.cy - ny) * 100.0)))
         key = (xi, zi)
         if key not in vert_map:
             vert_map[key] = len(verts_xz)
@@ -1903,10 +2041,8 @@ def _mesh_from_plane_faces(
             cdt = shapely.constrained_delaunay_triangles(fp_conf)
         except Exception:
             cdt = shapely.constrained_delaunay_triangles(fp)
-        for tri_g in cdt.geoms:
-            coords = list(tri_g.exterior.coords)[:-1]
-            if len(coords) != 3:
-                continue
+        triangle_coords = shapely.get_coordinates(cdt).reshape(-1, 4, 2)
+        for coords in triangle_coords[:, :3].tolist():
             ia = _get_vi(coords[0][0], coords[0][1])
             ib = _get_vi(coords[1][0], coords[1][1])
             ic = _get_vi(coords[2][0], coords[2][1])
@@ -1943,12 +2079,8 @@ def _mesh_from_plane_faces(
 
     # Rare cm-snapping degeneracy fallback: collect interior crease vertices and run boundary-conforming Delaunay
     poly_bnd = poly_clip.boundary
-    int_pts = [
-        (p[0], p[1]) for p in uniq_xy
-        if poly_bnd.distance(shapely.Point(p[0], p[1])) > 0.15
-        and shapely.contains_xy(poly_clip, p[0], p[1])
-    ]
-    int_arr = np.array(int_pts, dtype=np.float64) if int_pts else np.empty((0, 2), dtype=np.float64)
+    well_inside = shapely.distance(poly_bnd, shapely.points(uniq_xy)) > 0.15
+    int_arr = uniq_xy[well_inside & shapely.contains_xy(poly_clip, uniq_xy[:, 0], uniq_xy[:, 1])]
     return _boundary_conforming_triangulate(poly_clip, int_arr, z_eval_fn, frame)
 
 
@@ -2015,26 +2147,12 @@ def _build_complex_mesh(
     ci = np.clip(np.floor((px - x0) / step).astype(np.int32), 0, nx - 1)
     ri = np.clip(np.floor((py - y0) / step).astype(np.int32), 0, ny - 1)
     cid = ri * nx + ci
-    order = np.argsort(cid)
-    sc, sz, scl = cid[order], pz[order], pc[order]
-    uniq, starts = np.unique(sc, return_index=True)
-
-    lx_p, lz_p = frame.to_local(px[order], py[order])
+    lx_p, lz_p = frame.to_local(px, py)
     g_p = frame.ground_at(lx_p, lz_p).astype(np.float64) + float(frame.ground_min)
-
-    for k_i, cell_k in enumerate(uniq):
-        s0 = starts[k_i]
-        s1 = starts[k_i + 1] if k_i + 1 < len(starts) else len(sz)
-        zs_c = sz[s0:s1]
-        cs_c = scl[s0:s1]
-        gs_c = g_p[s0:s1]
-        # Roof points = class 6 or class 1 above ground
-        roof_m = (cs_c == 6) | ((cs_c == 1) & (zs_c >= gs_c + 0.5))
-        if int(roof_m.sum()) >= 2 or (int(roof_m.sum()) >= 1 and not is_ruin):
-            val = float(np.median(zs_c[roof_m]))
-        else:
-            val = float(np.median(zs_c))
-        grid_z[cell_k // nx, cell_k % nx] = val
+    roof = (pc == 6) | ((pc == 1) & (pz >= g_p + 0.5))
+    roof_counts = np.bincount(cid[roof], minlength=nx * ny)
+    keep = roof | (roof_counts[cid] < (2 if is_ruin else 1))
+    _fill_cell_medians(grid_z, cid[keep], pz[keep])
 
     valid = np.isfinite(grid_z)
     if int(valid.sum()) < 2:
@@ -2150,26 +2268,19 @@ def _build_complex_mesh(
             # Insert up to batch_k spatially separated top-error points
             batch_k = min(24, max_int_verts - len(selected_idx))
             order_e = np.argsort(errs)[::-1]
+            # Remove neighbours of each accepted high-error point in one pass.
+            candidates = rem_ok[order_e[errs[order_e] >= err_tol]]
             added: list[int] = []
-            added_xy: list[np.ndarray] = []
             min_sep2 = (step * 1.4) ** 2
-            for oi in order_e:
-                if errs[oi] < err_tol:
-                    break
-                pt_i = int(rem_ok[oi])
-                pt = cand_xy[pt_i]
-                if any(float(np.sum((pt - prev) ** 2)) < min_sep2 for prev in added_xy):
-                    continue
+            while len(candidates) and len(added) < batch_k:
+                pt_i = int(candidates[0])
                 added.append(pt_i)
-                added_xy.append(pt)
-                used_mask[pt_i] = True
-                if len(added) >= batch_k:
-                    break
+                candidates = candidates[1:]
+                dist2 = np.sum((cand_xy[candidates] - cand_xy[pt_i]) ** 2, axis=1)
+                candidates = candidates[dist2 >= min_sep2]
             if not added:
-                # If all high-error points were close together, still take the single worst point
-                worst = int(rem_ok[order_e[0]])
-                used_mask[worst] = True
-                added.append(worst)
+                added.append(int(rem_ok[order_e[0]]))
+            used_mask[added] = True
             selected_idx.extend(added)
 
     int_final = cand_xy[selected_idx] if selected_idx else np.empty((0, 2), dtype=np.float64)
@@ -2322,12 +2433,9 @@ def _deterministic_seed(poly: Polygon, base_seed: int) -> int:
 
 
 def _has_usable_points(
-    px: np.ndarray,
-    py: np.ndarray,
-    pz: np.ndarray,
+    hag: np.ndarray,
     n_c6: int,
     poly_fit: Polygon,
-    frame: Frame,
     src: str,
     *,
     cls: str,
@@ -2336,14 +2444,12 @@ def _has_usable_points(
     is_ruin: bool,
 ) -> bool:
     """True when footprint has enough valid class-6/1 LiDAR points to measure instead of estimating."""
-    if src == "none" or len(px) < MIN_POINTS:
+    if src == "none" or len(hag) < MIN_POINTS:
         return False
-    if not (n_c6 >= MIN_C6_POINTS or (n_c6 >= 2 and n_c6 / max(1, len(px)) >= MIN_C6_SHARE)):
+    if not (n_c6 >= MIN_C6_POINTS or (n_c6 >= 2 and n_c6 / len(hag) >= MIN_C6_SHARE)):
         return False
     if not is_ruin:
-        lx_u, lz_u = frame.to_local(px, py)
-        g_u = frame.ground_at(lx_u, lz_u).astype(np.float64) + float(frame.ground_min)
-        p90_h = float(np.percentile(pz - g_u, 90))
+        p90_h = float(np.percentile(hag, 90))
         est_h = estimate_building_height(poly_fit, cls=cls, height=height, num_floors=num_floors)
         mapped = float(height) if height is not None and not pd.isna(height) else np.nan
         if p90_h < 1.5 or (
@@ -2367,6 +2473,7 @@ def _fit_single_polygon(
     is_ruin: bool,
     shift: tuple[float, float],
     seed: int,
+    outliers: _RoofOutliers | None,
 ) -> list[dict]:
     sq_box = box(*frame.bounds)
     # Fit on padded footprint so border-crossing roofs keep their true ridge/eave geometry
@@ -2388,10 +2495,10 @@ def _fit_single_polygon(
         poly_fit = clip_parts[0]
 
     # Select roof points inside footprint
-    px, py, pz, pc, n_c6, g_local = _select_roof_points(poly_fit, points, frame, shift, is_ruin=is_ruin)
+    px, py, pz, n_c6, hag = _select_roof_points(poly_fit, points, frame, shift, is_ruin=is_ruin, outliers=outliers)
 
     usable = _has_usable_points(
-        px, py, pz, n_c6, poly_fit, frame, points.src,
+        hag, n_c6, poly_fit, points.src,
         cls=cls, height=height, num_floors=num_floors, is_ruin=is_ruin,
     )
 
@@ -2506,6 +2613,7 @@ def fit_building(
     is_ruin: bool = False,
     shift: tuple[float, float] | None = None,
     seed: int = 0,
+    _outliers: _RoofOutliers | None = None,
 ) -> list[dict]:
     """Fit one building footprint (Polygon or MultiPolygon) and return 0+ scene3d 'b' dicts."""
     if footprint is None or footprint.is_empty:
@@ -2523,7 +2631,7 @@ def fit_building(
         out.extend(
             _fit_single_polygon(
                 p, points, frame, cls=cls_str, subtype=sub_str, name=name_str,
-                height=height, num_floors=num_floors, is_ruin=is_ruin, shift=shift, seed=seed,
+                height=height, num_floors=num_floors, is_ruin=is_ruin, shift=shift, seed=seed, outliers=_outliers,
             )
         )
     return [b for b in out if b is not None]
@@ -2535,16 +2643,17 @@ def fit_building(
 def _mark_ruin_indices(
     sub_gdf: gpd.GeoDataFrame,
     bando_points: list[tuple[float, float, dict]] | None,
+    classes: np.ndarray,
+    names: np.ndarray,
 ) -> set[int]:
     """Identify which rows in `sub_gdf` correspond to ruins/bandos from `bandos.geojson`."""
     ruins: set[int] = set()
     if len(sub_gdf) == 0:
         return ruins
     # Direct class/name tags
-    for pos in range(len(sub_gdf)):
-        row = sub_gdf.iloc[pos]
-        c = str(row.get("class") or "").lower()
-        nm = str(row.get("name") or "")
+    for pos, (cls, name) in enumerate(zip(classes, names)):
+        c = str(cls or "").lower()
+        nm = str(name or "")
         if c in _RUIN_CLASSES or (nm and _RUIN_NAME_RE.search(nm)):
             ruins.add(pos)
 
@@ -2552,14 +2661,13 @@ def _mark_ruin_indices(
         return ruins
 
     geoms = sub_gdf.geometry.values
+    index = sub_gdf.sindex
     for bx, by, props in bando_points:
         pt = shapely.Point(bx, by)
-        dists = shapely.distance(geoms, pt)
-        if len(dists) == 0:
+        near = np.sort(index.query(pt, predicate="dwithin", distance=6.0))
+        if not len(near):
             continue
-        nearest = int(np.argmin(dists))
-        if dists[nearest] > 6.0:
-            continue
+        nearest = int(near[np.argmin(shapely.distance(geoms[near], pt))])
         ruins.add(nearest)
         # If bandos.geojson marks a multi-building ruin cluster (`b > 1`), expand within 20 m
         b_cnt = props.get("b") if isinstance(props, dict) else None
@@ -2569,15 +2677,14 @@ def _mark_ruin_indices(
             while frontier and len(cluster) < int(b_cnt) + 2:
                 cur = frontier.pop()
                 g_cur = geoms[cur]
-                for j in range(len(geoms)):
+                for j in np.sort(index.query(g_cur, predicate="dwithin", distance=22.0)):
                     if j in cluster:
                         continue
-                    c_j = str(sub_gdf.iloc[j].get("class") or "").lower()
+                    c_j = str(classes[j] or "").lower()
                     if c_j in _HOUSE_CLASSES:
                         continue
-                    if g_cur.distance(geoms[j]) <= 22.0:
-                        cluster.add(j)
-                        frontier.append(j)
+                    cluster.add(j)
+                    frontier.append(j)
             ruins |= cluster
     return ruins
 
@@ -2633,7 +2740,15 @@ def fit_scene_buildings(
 
     # Neighbourhood registration shift across all buildings in the square
     shift = estimate_registration_shift(sub.geometry.values, fit_pts) if use_registration else (0.0, 0.0)
-    ruin_rows = _mark_ruin_indices(sub, bando_points)
+    def column(key, default):
+        return sub[key].to_numpy() if key in sub else np.full(len(sub), default, dtype=object)
+
+    classes, names = column("class", ""), column("name", "")
+    ruin_rows = _mark_ruin_indices(sub, bando_points, classes, names)
+    fit_index = PointCloudIndex(fit_pts)
+    eval_index = PointCloudIndex(eval_pts) if eval_pts is not None else None
+    # Include the 4 m detailed-mesh neighbourhood and shifted roof lookups.
+    point_pad = 5.0 + max(abs(shift[0]), abs(shift[1]))
 
     buildings: list[dict] = []
     n_with_pts = 0
@@ -2641,30 +2756,30 @@ def fit_scene_buildings(
     hold_sq_err_roof = []
     hold_sq_err_box = []
 
-    for pos in range(len(sub)):
-        row = sub.iloc[pos]
-        geom = row.geometry
+    records = zip(sub.geometry.values, classes, column("subtype", ""), names, column("height", None),
+                  column("num_floors", None))
+    for pos, (geom, cls, subtype, name, height, num_floors) in enumerate(records):
         if geom is None or geom.is_empty:
             continue
         is_ruin = pos in ruin_rows
-        cls = row["class"] if "class" in sub.columns else ""
-        subtype = row["subtype"] if "subtype" in sub.columns else ""
-        name = row["name"] if "name" in sub.columns else ""
-        height = row["height"] if "height" in sub.columns else None
-        num_floors = row["num_floors"] if "num_floors" in sub.columns else None
 
         # Track whether this footprint actually has usable LiDAR points (for >=90% measured metric)
         clipped = geom.intersection(sq_box)
         if clipped.is_empty or clipped.area < MIN_PART_AREA_M2:
             continue
+        bounds = geom.bounds
+        local_points = fit_index.slice(bounds, pad=point_pad)
+        outliers = _RoofOutliers()
 
         # Check raw point availability inside the footprint (shifted)
         p_check = max(shapely.get_parts(geom), key=lambda g: g.area) if isinstance(geom, MultiPolygon) else geom
         cls_s = "" if cls is None or (isinstance(cls, float) and math.isnan(cls)) else str(cls)
         if isinstance(p_check, Polygon):
-            px_c, py_c, pz_c, _, nc6_c, _ = _select_roof_points(p_check, fit_pts, frame, shift, is_ruin=is_ruin)
+            _, _, fz, nc6_c, hag = _select_roof_points(
+                p_check, local_points, frame, shift, is_ruin=is_ruin, outliers=outliers,
+            )
             has_pts = _has_usable_points(
-                px_c, py_c, pz_c, nc6_c, p_check, frame, fit_pts.src,
+                hag, nc6_c, p_check, local_points.src,
                 cls=cls_s, height=height, num_floors=num_floors, is_ruin=is_ruin,
             )
         else:
@@ -2673,35 +2788,34 @@ def fit_scene_buildings(
             n_with_pts += 1
 
         bs = fit_building(
-            geom, fit_pts, frame, cls=cls, subtype=subtype, name=name,
-            height=height, num_floors=num_floors, is_ruin=is_ruin, shift=shift, seed=seed,
+            geom, local_points, frame, cls=cls, subtype=subtype, name=name,
+            height=height, num_floors=num_floors, is_ruin=is_ruin, shift=shift, seed=seed, _outliers=outliers,
         )
         if not bs:
             continue
-        bs = _detail_if_better(bs, geom, fit_pts, frame, shift, is_ruin, seed)
+        bs = _detail_if_better(bs, geom, clipped, local_points, frame, shift, is_ruin)
         if any("est" not in b for b in bs):
             n_measured_fp += 1
         buildings.extend(bs)
 
         # Independent held-out evaluation vs flat box (p90 height)
-        if eval_pts is not None and any("est" not in b for b in bs) and isinstance(p_check, Polygon):
-            ex, ey, ez, _, _, _ = _select_roof_points(p_check, eval_pts, frame, shift, is_ruin=is_ruin)
+        if eval_index is not None and any("est" not in b for b in bs) and isinstance(p_check, Polygon) and len(fz) >= 4:
+            local_eval = eval_index.slice(bounds, pad=point_pad)
+            ex, ey, ez, _, _ = _select_roof_points(p_check, local_eval, frame, shift, is_ruin=is_ruin)
             if len(ex) >= 2:
                 # Fit-set p90 flat box height (what the old flat box draws)
-                fx, _, fz, _, _, _ = _select_roof_points(p_check, fit_pts, frame, shift, is_ruin=is_ruin)
-                if len(fx) >= 4:
-                    p90_y = float(np.percentile(fz, 90)) - float(frame.ground_min)
-                    lx, lz = frame.to_local(ex, ey)
-                    y_true = ez - float(frame.ground_min)
-                    y_roof = np.full(len(ex), np.nan, dtype=np.float64)
-                    for b in bs:
-                        yp = evaluate_building_roof_y(b, lx, lz)
-                        m = np.isfinite(yp)
-                        y_roof[m] = np.where(np.isnan(y_roof[m]), yp[m], np.maximum(y_roof[m], yp[m]))
-                    ok = np.isfinite(y_roof)
-                    if ok.any():
-                        hold_sq_err_roof.append((y_true[ok] - y_roof[ok]) ** 2)
-                        hold_sq_err_box.append((y_true[ok] - p90_y) ** 2)
+                p90_y = float(np.percentile(fz, 90)) - float(frame.ground_min)
+                lx, lz = frame.to_local(ex, ey)
+                y_true = ez - float(frame.ground_min)
+                y_roof = np.full(len(ex), np.nan, dtype=np.float64)
+                for b in bs:
+                    yp = evaluate_building_roof_y(b, lx, lz)
+                    m = np.isfinite(yp)
+                    y_roof[m] = np.where(np.isnan(y_roof[m]), yp[m], np.maximum(y_roof[m], yp[m]))
+                ok = np.isfinite(y_roof)
+                if ok.any():
+                    hold_sq_err_roof.append((y_true[ok] - y_roof[ok]) ** 2)
+                    hold_sq_err_box.append((y_true[ok] - p90_y) ** 2)
 
     # Summary stats
     type_counts: dict[str, int] = {}
@@ -2742,7 +2856,7 @@ HOUSE_M2 = 220.0        # a house: a clean roof reads better than many small pie
 HOUSE_ERR_CM, HOUSE_GAIN = 75, 0.65
 
 
-def _detail_if_better(bs, geom, points, frame, shift, is_ruin, seed):
+def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
     """Swap a standard roof for the building's real surfaces (pointmesh.py) where that measures better:
     ruins, industry, churches, anything the standard shapes don't fit."""
     if points.src != "laz" or "est" in bs[0] or geom.area < DETAIL_AREA_M2:
@@ -2751,19 +2865,14 @@ def _detail_if_better(bs, geom, points, frame, shift, is_ruin, seed):
     worst = max(b.get("err", 0) for b in bs)
     if not (is_ruin or worst > (HOUSE_ERR_CM if small else DETAIL_ERR_CM) or (not small and any(b["t"] == "complex" for b in bs))):
         return bs
-    from . import pointmesh
-
-    pts = {"x": points.x, "y": points.y, "z": points.z, "cls": points.cls}
-    # pointmesh moves the points onto the outline, roofs.py moves the outline onto the points
-    alt = pointmesh.mesh_building(pts, geom, frame, bs[0]["k"], bs[0]["m"], shift=(-shift[0], -shift[1]))
-    if not alt:
-        return bs
     x0, y0, x1, y1 = geom.bounds
     m = (points.cls == 6) & (points.x > x0 - 3) & (points.x < x1 + 3) & (points.y > y0 - 3) & (points.y < y1 + 3)
     x, y, z = points.x[m] - shift[0], points.y[m] - shift[1], points.z[m]
-    m = shapely.contains_xy(geom.intersection(box(*frame.bounds)).buffer(-0.5), x, y)
+    m = shapely.contains_xy(clipped.buffer(-0.5), x, y)
     if m.sum() < 12:
         return bs
+    from . import pointmesh
+
     lx, lz = frame.to_local(x[m], y[m])
     y_true = z[m] - frame.ground_min
 
@@ -2774,7 +2883,12 @@ def _detail_if_better(bs, geom, points, frame, shift, is_ruin, seed):
         # a roof point with no roof under it is a miss too, not a free pass
         return float(np.sqrt(np.mean(np.where(np.isfinite(top), np.clip(top - y_true, -3, 3), 2.0) ** 2)))
 
-    return alt if off(alt) < (HOUSE_GAIN if small else DETAIL_GAIN) * off(bs) else bs
+    gain = HOUSE_GAIN if small else DETAIL_GAIN
+    pts = {"x": points.x, "y": points.y, "z": points.z, "cls": points.cls}
+    # pointmesh moves the points onto the outline, roofs.py moves the outline onto the points
+    alt = pointmesh.mesh_building(pts, geom, frame, bs[0]["k"], bs[0]["m"], shift=(-shift[0], -shift[1]),
+                                  accept=lambda parts: off(parts) < gain * off(bs))
+    return alt or bs
 
 
 def evaluate_building_roof_y(b: dict, lx_m: np.ndarray, lz_m: np.ndarray) -> np.ndarray:
@@ -2797,25 +2911,59 @@ def evaluate_building_roof_y(b: dict, lx_m: np.ndarray, lz_m: np.ndarray) -> np.
     q_idx = np.flatnonzero(in_bb)
     qx, qz = lx[q_idx], lz[q_idx]
 
+    triangle = verts[tris]
+    lower, upper = triangle.min(axis=1), triangle.max(axis=1)
+    overlaps = ((lower[:, 0] - 1e-4 <= qx.max()) & (upper[:, 0] + 1e-4 >= qx.min())
+                & (lower[:, 2] - 1e-4 <= qz.max()) & (upper[:, 2] + 1e-4 >= qz.min()))
+    a, b, c = triangle[overlaps].transpose(1, 0, 2)
+    lower, upper = lower[overlaps], upper[overlaps]
+    u, w = b - a, c - a
+    denom = u[:, 0] * w[:, 2] - w[:, 0] * u[:, 2]
     eps = -1e-6
-    for ia, ib, ic in tris:
-        ax, ay, az = verts[ia]
-        bx, by, bz = verts[ib]
-        cx, cy, cz = verts[ic]
-        if (qx.max() < min(ax, bx, cx) - 1e-4 or qx.min() > max(ax, bx, cx) + 1e-4
-                or qz.max() < min(az, bz, cz) - 1e-4 or qz.min() > max(az, bz, cz) + 1e-4):
-            continue
-        v0x, v0z = bx - ax, bz - az
-        v1x, v1z = cx - ax, cz - az
-        denom = v0x * v1z - v1x * v0z
-        if abs(denom) < 1e-10:
-            continue
-        dx = qx - ax
-        dz = qz - az
-        u = (dx * v1z - v1x * dz) / denom
-        w = (v0x * dz - dx * v0z) / denom
-        inside = (u >= eps) & (w >= eps) & (u + w <= 1.0 - eps)
-        if inside.any():
-            y_val = ay + u[inside] * (by - ay) + w[inside] * (cy - ay)
-            out[q_idx[inside]] = y_val
+    # Include the fringe admitted by the barycentric tolerance, plus rounding slack.
+    pad = (upper - lower) * (-2 * eps) + 1e-4
+    lower, upper = lower - pad, upper + pad
+    for ti, qi in _triangle_queries(qx, qz, lower, upper, np.abs(denom) >= 1e-10):
+        dx, dz = qx[qi] - a[ti, 0], qz[qi] - a[ti, 2]
+        s = (dx * w[ti, 2] - w[ti, 0] * dz) / denom[ti]
+        t = (u[ti, 0] * dz - dx * u[ti, 2]) / denom[ti]
+        inside = (s >= eps) & (t >= eps) & (s + t <= 1.0 - eps)
+        # At shared edges the original loop uses the last covering triangle.
+        covered, last = np.unique(qi[inside][::-1], return_index=True)
+        selected = np.flatnonzero(inside)[::-1][last]
+        ti = ti[selected]
+        out[q_idx[covered]] = a[ti, 1] + s[selected] * u[ti, 1] + t[selected] * w[ti, 1]
     return out
+
+
+def _triangle_queries(qx, qz, lower, upper, valid):
+    """Yield overlapping triangle/point pairs in triangle order and bounded batches."""
+    if len(lower) <= 32:
+        batch_size = max(1, 262_144 // len(qx))
+        for start in range(0, len(lower), batch_size):
+            batch = slice(start, start + batch_size)
+            lo, hi = lower[batch], upper[batch]
+            ti, qi = np.nonzero(
+                valid[batch, None]
+                & (qx >= lo[:, 0, None]) & (qx <= hi[:, 0, None])
+                & (qz >= lo[:, 2, None]) & (qz <= hi[:, 2, None])
+            )
+            yield ti + start, qi
+        return
+
+    order = np.argsort(qx)
+    sorted_x = qx[order]
+    lo = sorted_x.searchsorted(lower[:, 0], side="left")
+    hi = sorted_x.searchsorted(upper[:, 0], side="right")
+    counts = np.where(valid, hi - lo, 0)
+    ends = np.r_[0, np.cumsum(counts)]
+    start = 0
+    while start < len(lower):
+        stop = max(start + 1, ends.searchsorted(ends[start] + 131_072, side="right") - 1)
+        batch = slice(start, stop)
+        ti = np.repeat(np.arange(start, stop), counts[batch])
+        offsets = np.repeat(lo[batch] - ends[start:stop], counts[batch])
+        qi = order[np.arange(ends[start], ends[stop]) + offsets]
+        inside = (qz[qi] >= lower[ti, 2]) & (qz[qi] <= upper[ti, 2])
+        yield ti[inside], qi[inside]
+        start = stop
