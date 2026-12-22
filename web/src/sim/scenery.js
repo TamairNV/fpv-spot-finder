@@ -1,6 +1,6 @@
 // Things worth drawing only when you're a hand's width off the ground: leafy bushes and grass around the camera.
 import * as THREE from 'three';
-import { crownGeometry, leafLight, leafTexture } from '../trees3d.js';
+import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
 import { CLASS_COLOUR } from '../preview3d.js';
 
 const BUSH = [0x6f8f45, 0x5f8440, 0x7c9a50, 0x587a3e].map((c) => new THREE.Color(c));
@@ -9,8 +9,8 @@ const BUSH = [0x6f8f45, 0x5f8440, 0x7c9a50, 0x587a3e].map((c) => new THREE.Color
 export function leafyBushes(p) {
   const src = p.bushInst;
   if (!src?.count) return null;
-  const mat = leafLight(new THREE.MeshStandardMaterial({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 }));
-  const mesh = new THREE.InstancedMesh(crownGeometry(0, { cards: 16, seed: 5 }), mat, src.count);
+  const mat = boughMaterial(sprayTexture(512));
+  const mesh = new THREE.InstancedMesh(boughGeometry(0, { sprays: 44, seed: 5 }), mat, src.count);
   const m = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), c = new THREE.Color();
   for (let i = 0; i < src.count; i++) {
     src.getMatrixAt(i, m); m.decompose(at, q, s);

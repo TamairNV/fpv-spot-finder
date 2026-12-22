@@ -202,7 +202,7 @@ export class Goggles {
     lens(this.split, 16000);
     r.setRenderTarget(this.farRT);
     r.render(scene, cam);
-    lens(near, this.split * 1.01);
+    lens(near, this.split * 1.2);
     if (this.sky) this.sky.visible = false;
     scene.background = this.farRT.texture;
     r.setRenderTarget(rt);

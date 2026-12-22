@@ -130,6 +130,8 @@ export class FlySim {
     this.cam.near = 0.04;
     p.skyMesh.scale.setScalar(7);
     this.setWind();
+    this.applyLight();
+    c.parkHome(this.bushes);
     c.rush = true;
     const until = performance.now() + 9000;
     while (this.on && !c.settled && performance.now() < until) await new Promise((ok) => setTimeout(ok, 50));
@@ -181,7 +183,7 @@ export class FlySim {
     this.ghost?.dispose();
     this.dropCourse();
     this.grass?.dispose();
-    if (this.bushes) { this.bushes.geometry.dispose(); this.bushes.material.dispose(); this.bushes.dispose(); this.bushes.removeFromParent(); p.bushInst.visible = true; }
+    if (this.bushes) { this.bushes.geometry.dispose(); this.bushes.material.map?.dispose(); this.bushes.material.dispose(); this.bushes.dispose(); this.bushes.removeFromParent(); p.bushInst.visible = true; }
     if (p.skyUniforms) p.skyUniforms.uClouds.value = 0;
     this.dropPilot();
     this.goggles?.dispose();
@@ -404,6 +406,7 @@ export class FlySim {
       t = new Date(+SunCalc.getTimes(june, p.center[1], p.center[0]).solarNoon + 2.5 * 3600e3);
     }
     if (t) { p.setTime(t); p.markShadowsDirty(); }
+    if (this.country) p.hemi.intensity *= 1.6;           // the open sky fills the shade
   }
 
   applyGuides() {
@@ -1036,7 +1039,7 @@ export class FlySim {
     let link = null;
     if (s.analog) {
       const state = { p: q.p, v: q.v, up: q.up };
-      link = this.link.field(meanLink(kit, this.pilot, state, p.getSignalGrid()), state, { antenna: s.antenna, dt });
+      link = this.link.field(meanLink(kit, this.pilot, state, this.country?.radio || p.getSignalGrid()), state, { antenna: s.antenna, dt });
     }
     const dx = this.home[0] - q.p[0], dz = this.home[2] - q.p[2];
     const r = this.racing ? this.run : null, target = r && !r.done ? this.course.rings[r.next] : null;

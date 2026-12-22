@@ -102,7 +102,10 @@ export function boughMaterial(map) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
       .replace('#include <alphatest_fragment>', `{ vec2 px = fwidth(vMapUv) * 1024.0; float far = clamp(log2(max(1.0, max(px.x, px.y))) * 0.085, 0.0, 0.34);
-          float al = (diffuseColor.a - 0.5 + far) / max(fwidth(diffuseColor.a), 0.001) + 0.5; if (al < 0.1) discard; diffuseColor.a = min(al, 1.0); }`)
+          float al = (diffuseColor.a - 0.5 + far) / max(fwidth(diffuseColor.a), 0.001) + 0.5;
+          // a spray seen edge-on is a streak: leave it out, there are others behind it
+          al = min(al, 1.0) * smoothstep(0.1, 0.32, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))));
+          if (al < 0.1) discard; diffuseColor.a = min(al, 1.0); }`)
       .replace('#include <opaque_fragment>', `#if NUM_DIR_LIGHTS > 0
           { float through = pow(max(dot(-normalize(vViewPosition), directionalLights[0].direction), 0.0), 3.0);      // sun behind the leaf
             outgoingLight += diffuseColor.rgb * vec3(1.0, 1.05, 0.55) * directionalLights[0].color * (0.05 + 0.22 * through); }

@@ -1,6 +1,8 @@
 // One square of the world (docs/world-contract.md) -> everything the page needs, as plain arrays: ground, roofs, walls,
 // fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
 // Axes: metres from the square's middle, y above sea level.
+import { findCars } from './cars.js';
+import { radioCells } from './wideradio.js';
 import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid } from '../scene3d.js';
 import { waterLevels, waterArrays } from '../waterarrays.js';
 import { SimWorld } from './world.js';
@@ -13,7 +15,7 @@ const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
  * raw: the square's file; uv: Atlas.picture().uv; hole: the spot's own square in this one's axes [x0, z0, x1, z1] or
  * null: what stands in there is drawn from the spot's scene.
  */
-export function buildTile(raw, { uv, hole = null }) {
+export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const got = parseScene(raw);
   if (!got.ok) throw new Error(got.error);
   const s = got.scene, size = s.sizeM, half = size / 2, n = Math.round(size / RES), gn = Math.round(Math.sqrt(raw.g.length));
@@ -90,11 +92,14 @@ export function buildTile(raw, { uv, hole = null }) {
     trees.push(t.x, y, t.z, h, r, under, t.kind ? 1 : 0);
     hits.push({ x: t.x, z: t.z, g: y, r, y0: y + under, y1: y + h, thick: Math.max(0.07, h / 56) });
   }
-  const bushes = [], boxes = [];
+  const bushes = [], boxes = [], lumps = [], parked = [];
   for (let q = 0; q + 2 < (raw.bush?.length || 0); q += 3) {
     const x = (raw.bush[q] + 0.5) * RES - half, z = (raw.bush[q + 1] + 0.5) * RES - half;
-    if (!inHole(x, z)) bushes.push(x, groundAt(x, z), z, raw.bush[q + 2] / 10);
+    if (!inHole(x, z)) lumps.push([x, z, raw.bush[q + 2] / 10]);
   }
+  const found = rgb ? findCars(lumps, RES, (x, z) => rgb(U(x, z), V(x, z))) : { cars: [], rest: lumps.keys() }, cars = [];
+  for (const k of found.rest) { const [x, z, h] = lumps[k]; bushes.push(x, groundAt(x, z), z, h); }
+  for (const [x, z, yaw, l, w, h] of found.cars) { const y = groundAt(x, z), c = Math.cos(yaw), d = Math.sin(yaw), slope = Math.atan2(groundAt(x + c * 1.4, z + d * 1.4) - groundAt(x - c * 1.4, z - d * 1.4), 2.8); cars.push(x, y, z, yaw, l, w, h, slope); for (const k of [-0.24, 0.24]) parked.push(x + c * l * k, y, z + d * l * k, h); }
   for (let q = 0; q + 2 < (s.blk?.length || 0); q += 3) {
     const [x, z, h] = [s.blk[q], s.blk[q + 1], s.blk[q + 2]];
     if (!inHole(x, z)) boxes.push(x, groundAt(x, z), z, h);
@@ -105,8 +110,9 @@ export function buildTile(raw, { uv, hole = null }) {
   const poles = s.poles.filter(out3).map((p) => ({ ...p, y: groundAt(p.x, p.z) }));
 
   return { ground, g, gn, size, roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
-    bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), power, poles,
-    hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, half }), level: level ? { n, wl: level } : null };
+    bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,
+    radio: radioCells({ roofs, trees, size, heightAt: groundAt }),
+    hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes: boxes.concat(parked), half }), level: level ? { n, wl: level } : null };
 }
 
 const strip = ({ bBoxes, triRanges, wallMeta, ...a }) => a;

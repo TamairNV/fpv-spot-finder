@@ -33,6 +33,7 @@ const small = new WeakMap();
 // Per cell, for small hard things (posts, bins, stumps, thickets the laser couldn't see into): half their width in
 // metres, or -1 among trees, where they are undergrowth. 0 = not one of them. Worked out once per spot.
 export function smallThings(grid) {
+  if (grid.small) return grid.small;
   let out = small.get(grid);
   if (out) return out;
   const w = grid.w ?? grid.n, { cls, h, res } = grid;
@@ -95,7 +96,7 @@ export function wayLoss(grid, from, at) {
 // Average margin (dB), and how much of the loss is solid things and how much is trees
 export function meanLink(settings, pilot, quad, grid) {
   const at = { x: quad.p[0], y: quad.p[1], z: quad.p[2] };
-  const open = linkMargin(settings, pilot, at, []).margin, { solid, trees } = wayLoss(grid, pilot, at);
+  const open = linkMargin(settings, pilot, at, []).margin, { solid, trees } = grid?.loss ? grid.loss(pilot, at) : wayLoss(grid, pilot, at);
   const d = [pilot.x - at.x, pilot.y - at.y, pilot.z - at.z], l = Math.hypot(...d) || 1;
   return { margin: open - solid - trees + quadAntennaDb(quad.up, d.map((v) => v / l)), blocked: solid, trees, dir: d.map((v) => v / l), dist: l };
 }

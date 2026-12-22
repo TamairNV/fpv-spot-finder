@@ -5,15 +5,19 @@ import { mapTiles } from './atlas.js';
 const SAT = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
 const stop = new Map();
 
-async function tile({ url, uv, hole }, signal) {
+async function tile({ url, uv, hole, box }, signal) {
   const r = await fetch(url, { signal });
   if (!r.ok) throw new Error(`${r.status} ${url}`);
-  const t = buildTile(await r.json(), { uv, hole });
+  // the colour of the ground tells a parked car from a bush
+  const [raw, sat] = await Promise.all([r.json(), box ? stitch({ box, z: 17, px: 256, py: 256 }, signal).catch(() => null) : null]);
+  let rgb = null;
+  if (sat) { const d = sat.g.getImageData(0, 0, 256, 256).data; rgb = (u, v) => { const k = (Math.min(255, Math.max(0, Math.floor((1 - v) * 256))) * 256 + Math.min(255, Math.max(0, Math.floor(u * 256)))) * 4; return [d[k] / 255, d[k + 1] / 255, d[k + 2] / 255]; }; }
+  const t = buildTile(raw, { uv, hole, rgb });
   return [t, [...buffersOf(t)]];
 }
 
 // A satellite picture over a box of the web map. A map tile that won't load leaves its place to the coarser picture before it.
-async function picture({ box, z, px, py, under }, signal) {
+async function stitch({ box, z, px, py, under }, signal) {
   const c = new OffscreenCanvas(px, py), g = c.getContext('2d', { alpha: false });
   g.fillStyle = '#5b6650';
   g.fillRect(0, 0, px, py);
@@ -31,9 +35,14 @@ async function picture({ box, z, px, py, under }, signal) {
     } catch { /* counted below */ }
   }));
   if (signal.aborted || !got) throw new Error('no picture');
+  return { c, g, whole: got === list.length };
+}
+
+async function picture(job, signal) {
+  const { c, whole } = await stitch(job, signal);
   // flipped here: three.js can't flip a bitmap on its way to the card
   const im = await createImageBitmap(c, { imageOrientation: 'flipY' });
-  return [{ im, whole: got === list.length }, [im]];
+  return [{ im, whole }, [im]];
 }
 
 self.onmessage = async ({ data }) => {

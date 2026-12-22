@@ -4,9 +4,11 @@
 import * as THREE from 'three';
 import { Atlas } from './atlas.js';
 import { WideWorld, COLLAR } from './wideworld.js';
+import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, GREENS, DEEP, FIR, BARK, PALE, PINE } from '../trees3d.js';
 import { patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
+import { carGeometry, findCars, PAINT } from './cars.js';
 import { nearDetail } from '../terraindetail.js';
 import { shimmer } from '../preview3d.js';
 
@@ -46,6 +48,7 @@ export class Country {
     a.setHome(p.center[0], p.center[1], p.n * p.res);
     this.drop = -p.preview.ground_min;
     this.world = new WideWorld(this.base, { edge: this.edge, drop: this.drop, keyAt: (x, z) => a.keyAt(x, z) });
+    this.radio = new WideRadio(this.p.getSignalGrid(), this.edge, this.world);
     const n = this.small ? 1 : 2;
     this.workers = Array.from({ length: n }, () => {
       const w = new Worker(new URL('./tile.worker.js', import.meta.url), { type: 'module' });
@@ -57,7 +60,9 @@ export class Country {
     p.scene.add(this.group);
     this.fogWas = p.scene.fog;
     p.scene.fog = new THREE.FogExp2(p.scene.fog.color.clone(), 2.3e-4);
-    this.sunWas = { size: p.sun.shadow.mapSize.x, far: p.sun.shadow.camera.far };
+    this.sunWas = { size: p.sun.shadow.mapSize.x, bias: p.sun.shadow.normalBias, under: p.hemi.groundColor.clone() };
+    p.sun.shadow.normalBias = 0.3;
+    p.hemi.groundColor.set(0x8b8f78);          // light off the ground: shade you can see into
     this.shadowSize(this.small ? 2048 : 4096);
     this.baseMesh = p.scene.children.filter((o) => o.userData.plinth);
     this.baseMesh.forEach((o) => { o.visible = false; });
@@ -96,6 +101,8 @@ export class Country {
       trunk: std({ roughness: 0.95, side: THREE.DoubleSide }),
       leaf: leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })),
       block: std({ roughness: 0.8, color: 0x8f8678 }),
+      car: std({ vertexColors: true, roughness: 0.32, metalness: 0.25 }),
+      wire: new THREE.LineBasicMaterial({ color: 0x23282c, transparent: true, opacity: 0.7 }),
       pole: std({ roughness: 0.65, metalness: 0.3, color: 0x6b737b }),
       ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, std({ ...look, side: THREE.DoubleSide })])),
     };
@@ -105,10 +112,29 @@ export class Country {
     this.spray = sprayTexture(this.small ? 512 : 1024);
     this.m.bough = boughMaterial(this.spray);
     this.trunks = [trunkGeometry(), trunkGeometry({ cheap: true })];
-    this.bushGeo = [crownGeometry(0, { cards: 16, seed: 5 }), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
+    this.bushGeo = [boughGeometry(0, { sprays: 44, seed: 5 }), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
+    this.carGeo = carGeometry();
     this.blockGeo = new THREE.BoxGeometry(1.8, 1, 1.8).translate(0, 0.5, 0);
     this.poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 1, 6).translate(0, 0.5, 0);
     this.flatTrees();
+    this.swatch();
+  }
+
+  // One small thing of every material and make, kept out of sight, so that every shader is ready before take-off and none is
+  // made in mid-air when the first bridge or river comes along
+  swatch() {
+    const g = (this.sample = new THREE.Group()), { m } = this, px = new THREE.DataTexture(new Uint8Array([90, 100, 80, 255]), 1, 1); px.needsUpdate = true; px.colorSpace = THREE.SRGBColorSpace;
+    const bit = (names) => { const o = new THREE.BufferGeometry(), size = { uv: 2, aRoofKind: 1, aRibCoord: 1, aWallUV: 4, aWallStyle: 4 }; for (const k of ['position', 'normal', ...names]) o.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * (size[k] || 3)), size[k] || 3)); return o; };
+    const put = (names, mat) => { const o = new THREE.Mesh(bit(names), mat); o.receiveShadow = true; g.add(o); }, many = (geo, mat, tint) => { const o = new THREE.InstancedMesh(geo, mat, 1); if (tint) o.setColorAt(0, new THREE.Color(1, 1, 1)); o.receiveShadow = true; g.add(o); };
+    const roof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, map: px }), deck = new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide, map: px }), land = this.ground(), cut = this.ground();
+    patchRoofMaterial(roof, this.fades, false); cut.map = px;
+    put(['uv'], land); put(['uv'], cut); put(['uv', 'aRoofKind', 'aRibCoord'], roof); put(['uv'], deck); put(['color', 'aWallUV', 'aWallStyle'], m.wall);
+    for (const k of ['stone', 'fence', 'hedge', 'water']) put(['color'], m[k]);
+    for (const k of Object.keys(m)) if (k.startsWith('br_')) put([], m[k]);
+    many(this.crowns[0][0], m.bough, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeo, m.car, true); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
+    g.add(new THREE.LineSegments(bit([]), m.wire));
+    g.visible = false; g.userData.own = [roof, deck, land, cut, px];
+    this.p.scene.add(g);
   }
 
   ground(hole = true) {
@@ -126,6 +152,24 @@ export class Country {
       this.wore.push([o, o.geometry, o.material]);
       o.geometry = this.crowns[shape][0]; o.material = this.m.bough;
     }
+  }
+
+  // ... its lumps on tarmac as cars, and its wires as wires (dashes and thick lines are for the hazard view)
+  parkHome(bushes) {
+    const { p } = this, src = p.bushInst;
+    if (src?.count && p.sat?.sampleRGB && bushes) {
+      const M = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), cells = [], E = this.edge;
+      for (let i = 0; i < src.count; i++) { src.getMatrixAt(i, M); M.decompose(at, q, s); cells.push([(Math.floor(at.x / p.res) + 0.5) * p.res, (Math.floor(at.z / p.res) + 0.5) * p.res, s.y]); }
+      const { cars, rest } = findCars(cells, p.res, (x, z) => p.sat.sampleRGB((x + E) / (2 * E), (E - z) / (2 * E)));
+      if (cars.length) {
+        const keep = new Set(rest), none = new THREE.Matrix4().makeScale(0, 0, 0);
+        for (let i = 0; i < src.count; i++) if (!keep.has(i)) bushes.setMatrixAt(i, none);
+        bushes.instanceMatrix.needsUpdate = true;
+        this.park(new Float32Array(cars.flatMap(([x, z, yaw, l, w, h]) => { const c = Math.cos(yaw) * 1.4, d = Math.sin(yaw) * 1.4, g = (a, b) => this.world.groundAt(a, b); return [x, g(x, z), z, yaw, l, w, h, Math.atan2(g(x + c, z + d) - g(x - c, z - d), 2.8)]; })), this.group);
+      }
+    }
+    this.wires = [];
+    p.sceneMeshes?.group.traverse((o) => { if (!o.material?.isLineMaterial || !o.visible) return; const m = o.material; this.wires.push([m, m.dashed, m.linewidth]); m.dashed = false; m.linewidth = 1; m.needsUpdate = true; });
   }
 
   // Trees too far off to show a leaf: three crossed pictures of the real crown, lit as if it were round
@@ -187,13 +231,13 @@ export class Country {
   // Ten metres round the spot that lead from its ground to the country's. Needs the squares it crosses.
   buildCollar() {
     if (this.collar) return;
-    const { edge: E, world } = this, R = [0, 1.5, 4, 7, COLLAR], step = 2, pts = [];
+    const { edge: E, world } = this, R = [-2, 0.02, 1.5, 4, 7, COLLAR], step = 2, pts = [];
     for (let a = -E; a < E; a += step) pts.push([a, -E, 0, -1]);
     for (let a = -E; a < E; a += step) pts.push([E, a, 1, 0]);
     for (let a = E; a > -E; a -= step) pts.push([a, E, 0, 1]);
     for (let a = E; a > -E; a -= step) pts.push([-E, a, -1, 0]);
     const pos = [], tex = [], ix = [], n = pts.length;
-    for (const r of R) for (const [x, z] of pts) { const k = (E + r) / E, X = x * k, Z = z * k; pos.push(X, world.groundAt(X, Z), Z); tex.push((X + E) / (2 * E), (E - Z) / (2 * E)); }
+    for (const r of R) for (const [x, z] of pts) { const k = (E + r) / E, X = x * k, Z = z * k; pos.push(X, world.groundAt(X, Z) - (r < 0 ? 0.35 : 0), Z); tex.push((X + E) / (2 * E), (E - Z) / (2 * E)); }
     for (let q = 0; q + 1 < R.length; q++) for (let i = 0; i < n; i++) { const j = (i + 1) % n, a = q * n + i, b = q * n + j; ix.push(a, b, a + n, b, b + n, a + n); }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(tex, 2)); geo.setIndex(ix); geo.computeVertexNormals();
@@ -263,11 +307,12 @@ export class Country {
     t.state = 'build';
     const E = this.edge + 1, s = this.atlas.size / 2, out = Math.abs(t.x) > s + E + COLLAR || Math.abs(t.z) > s + E + COLLAR;
     try {
-      t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json`, location.href).href, uv: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
+      t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json`, location.href).href, box: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead) return;
       t.data = data; t.state = 'built';
       this.world.add(t.key, { x: t.x, z: t.z, ...data });
+      this.radio.add(t.x, t.z, this.atlas.size, data.radio);
       this.queue.push(() => this.stand(t));
     } catch { t.state = 'bad'; t.bad = true; }
   }
@@ -299,7 +344,9 @@ export class Country {
     for (const m of [t.skin.ground, t.skin.roof, t.skin.deck]) if (m) { const fresh = !m.map; m.map = best; m.color.set(0xffffff); m.vertexColors = false; if (fresh) m.needsUpdate = true; }
   }
 
+  // In small steps, one a frame's spare time: a whole square at once is a stutter
   stand(t) {
+    const todo = [], step = (f) => todo.push(f);
     const d = t.data, g = (t.group = new THREE.Group()), { m } = this;
     g.position.set(t.x, this.drop, t.z);
     const mesh = (arrays, mat, extra = {}, cast = true) => {
@@ -317,27 +364,48 @@ export class Country {
     };
     t.skin = { ground: this.ground(), roof: new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, vertexColors: true }) };
     patchRoofMaterial(t.skin.roof, this.fades, false);
-    mesh(d.ground, t.skin.ground, { uv: true }, false);
-    mesh(d.roofs, t.skin.roof, { uv: true, color: true, more: { aRoofKind: 1, aRibCoord: 1 } });
-    mesh(d.walls, m.wall, { color: true, more: { aWallUV: 4, aWallStyle: 4 } });
-    for (const k of ['stone', 'fence', 'hedge']) mesh(d.bars[k], m[k], { color: true });
-    for (const [k, a] of Object.entries(d.bridges)) { if (k === 'deck') t.skin.deck = new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide }); mesh(a, k === 'deck' ? t.skin.deck : m[`br_${k}`], { uv: k === 'deck' }); }
-    const w = mesh(d.water, m.water, { color: true }, false); if (w) w.renderOrder = 1;
-    if (d.power.towers.length || d.power.cables.length) {
-      const s = (t.power = buildSceneMeshes({ hasPower: true, power: d.power, b: [], bar: [], br: [], poles: [] }, { n: 160, res: 2, half: 160, groundAt: () => 0, groundMinAlongWall: () => 0, resolution: { x: 1000, y: 750 } }));
+    step(() => mesh(d.ground, t.skin.ground, { uv: true }, false));
+    step(() => mesh(d.roofs, t.skin.roof, { uv: true, color: true, more: { aRoofKind: 1, aRibCoord: 1 } }));
+    step(() => mesh(d.walls, m.wall, { color: true, more: { aWallUV: 4, aWallStyle: 4 } }));
+    for (const k of ['stone', 'fence', 'hedge']) step(() => mesh(d.bars[k], m[k], { color: true }));
+    for (const [k, a] of Object.entries(d.bridges)) { if (k === 'deck') t.skin.deck = new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide }); step(() => mesh(a, k === 'deck' ? t.skin.deck : m[`br_${k}`], { uv: k === 'deck' })); }
+    step(() => { const w = mesh(d.water, m.water, { color: true }, false); if (w) w.renderOrder = 1; });
+    if (d.power.towers.length || d.power.cables.length) step(() => {
+      const s = (t.power = buildSceneMeshes({ hasPower: true, power: { towers: d.power.towers, cables: [] }, b: [], bar: [], br: [], poles: [] }, { n: 160, res: 2, half: 160, groundAt: () => 0, groundMinAlongWall: () => 0, resolution: { x: 1000, y: 750 } }));
       s.setHazards(false); g.add(s.group);
-    }
+      const v = []; for (const { p } of d.power.cables) for (let q = 0; q + 5 < p.length; q += 3) v.push(p[q], p[q + 1], p[q + 2], p[q + 3], p[q + 4], p[q + 5]);
+      if (v.length) { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.add(new THREE.LineSegments(geo, m.wire)); }
+    });
     const M = new THREE.Matrix4();
     const many = (geo, mat, n, set) => { if (!n) return; const o = new THREE.InstancedMesh(geo, mat, n); for (let i = 0; i < n; i++) { set(i); o.setMatrixAt(i, M); } o.castShadow = o.receiveShadow = true; o.computeBoundingSphere(); g.add(o); return o; };
-    many(this.blockGeo, m.block, d.boxes.length / 4, (i) => { const [x, y, z, h] = d.boxes.subarray(i * 4, i * 4 + 4); M.makeScale(1, h, 1).setPosition(x, y, z); });
-    many(this.poleGeo, m.pole, d.poles.length, (i) => { const q = d.poles[i]; M.makeScale(1, q.h, 1).setPosition(q.x, q.y, q.z); });
-    this.plant(t, g);
-    g.updateMatrixWorld(true);
-    g.traverse((o) => { o.matrixAutoUpdate = false; });
-    t.data = null;
-    this.wear(t);
+    step(() => many(this.blockGeo, m.block, d.boxes.length / 4, (i) => { const [x, y, z, h] = d.boxes.subarray(i * 4, i * 4 + 4); M.makeScale(1, h, 1).setPosition(x, y, z); }));
+    step(() => many(this.poleGeo, m.pole, d.poles.length, (i) => { const q = d.poles[i]; M.makeScale(1, q.h, 1).setPosition(q.x, q.y, q.z); }));
+    step(() => this.park(d.cars, g, t));
+    this.plant(t, g, step);
+    step(() => {
+      g.updateMatrixWorld(true);
+      g.traverse((o) => { o.matrixAutoUpdate = false; });
+      t.data = null;
+      this.wear(t);
+    });
     // it shows once it has a picture (or there's none to be had): no flash of bare ground
-    this.queue.unshift(() => this.show(t));
+    step(() => this.show(t));
+    const run = () => { if (this.tiles.get(t.key) !== t) return; todo.shift()(); if (todo.length) this.queue.unshift(run); };
+    this.queue.unshift(run);
+  }
+
+  park(cars, g, t) {
+    const n = cars.length / 8;
+    if (!n) return;
+    const o = new THREE.InstancedMesh(this.carGeo, this.m.car, n), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), c = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const [x, y, z, yaw, l, w, h, slope] = cars.subarray(i * 8, i * 8 + 8), R = rng(Math.round(x * 10) * 73856093 ^ Math.round(z * 10) * 19349663), turn = R() < 0.5;
+      o.setMatrixAt(i, M.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e.set(0, -yaw + (turn ? Math.PI : 0), turn ? -slope : slope)), new THREE.Vector3(l, h, w)));
+      o.setColorAt(i, c.set(PAINT[Math.floor(R() ** 1.3 * PAINT.length)]));
+    }
+    o.castShadow = o.receiveShadow = true; o.computeBoundingSphere(); g.add(o);
+    if (t) t.cars = o;
+    return o;
   }
 
   show(t) {
@@ -352,7 +420,7 @@ export class Country {
     this.onNews();
   }
 
-  plant(t, g) {
+  plant(t, g, step) {
     const T = t.data.trees, n = T.length / 7, by = SHAPES.map(() => []), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
     for (let i = 0; i < n; i++) {
       const [x, y, z, h, r, c, kind] = T.subarray(i * 7, i * 7 + 7), R = rng(Math.round(x * 10) * 73856093 ^ Math.round(z * 10) * 19349663);
@@ -361,8 +429,7 @@ export class Country {
     t.crowns = []; t.trunks = null;
     const trunks = n ? new THREE.InstancedMesh(this.trunks[1], this.m.trunk, n) : null;
     let k = 0;
-    by.forEach((list, shape) => {
-      if (!list.length) return;
+    by.forEach((list, shape) => list.length && step(() => {
       const o = new THREE.InstancedMesh(this.crowns[shape][1], this.m.leaf, list.length);
       list.forEach((a, i) => {
         const { R } = a, yaw = R() * 6.283, squash = 0.93 + R() * 0.07;
@@ -375,18 +442,18 @@ export class Country {
       });
       o.receiveShadow = true; o.computeBoundingSphere(); o.userData.shape = shape; o.userData.lod = 1;
       g.add(o); t.crowns.push(o);
-    });
-    if (trunks) { trunks.receiveShadow = true; trunks.computeBoundingSphere(); g.add(trunks); t.trunks = trunks; }
-    const B = t.data.bushes, nb = B.length / 4, step = Math.max(1, nb / BUSH_MOST), m = Math.floor(nb / step);
-    if (m) {
+    }));
+    if (trunks) step(() => { trunks.receiveShadow = true; trunks.computeBoundingSphere(); g.add(trunks); t.trunks = trunks; });
+    const B = t.data.bushes, nb = B.length / 4, skip = Math.max(1, nb / BUSH_MOST), m = Math.floor(nb / skip);
+    if (m) step(() => {
       const o = (t.bushes = new THREE.InstancedMesh(this.bushGeo[1], this.m.leaf, m)), c = new THREE.Color();
       for (let i = 0; i < m; i++) {
-        const a = Math.floor(i * step) * 4, R = rng(Math.round(B[a] * 10) * 73856093 ^ Math.round(B[a + 2] * 10) * 19349663), h = Math.max(0.9, B[a + 3]), w = (1.3 + R() * 0.55) * Math.min(1.5, Math.sqrt(step));
+        const a = Math.floor(i * skip) * 4, R = rng(Math.round(B[a] * 10) * 73856093 ^ Math.round(B[a + 2] * 10) * 19349663), h = Math.max(0.9, B[a + 3]), w = (1.3 + R() * 0.55) * Math.min(1.5, Math.sqrt(skip));
         o.setMatrixAt(i, M.compose(p.set(B[a], B[a + 1] - 0.15 - h * 0.1, B[a + 2]), q.setFromEuler(e.set(0, R() * 6.28, 0)), s.set(w, h * 1.12, w * (0.9 + R() * 0.2))));
         o.setColorAt(i, c.set([0x6f8f45, 0x5f8440, 0x7c9a50, 0x587a3e][i & 3]).offsetHSL(0, 0, R() * 0.08 - 0.04));
       }
       o.receiveShadow = true; o.computeBoundingSphere(); g.add(o);
-    }
+    });
   }
 
   // How closely a square's trees are drawn, by how far off it is
@@ -397,7 +464,7 @@ export class Country {
       if (o.userData.lod !== lod) { o.userData.lod = lod; o.geometry = this.crowns[o.userData.shape][lod]; o.material = [this.m.bough, this.m.leaf, this.m.flat][lod]; }
     }
     if (t.trunks) { t.trunks.visible = lod < 2; t.trunks.castShadow = near; t.trunks.geometry = this.trunks[lod ? 1 : 0]; }
-    if (t.bushes) { t.bushes.visible = t.d < BUSH_FAR; t.bushes.castShadow = near && lod === 0; t.bushes.geometry = this.bushGeo[lod ? 1 : 0]; }
+    if (t.bushes) { t.bushes.visible = t.d < BUSH_FAR; t.bushes.castShadow = near && lod === 0; t.bushes.geometry = this.bushGeo[lod ? 1 : 0]; t.bushes.material = lod ? this.m.leaf : this.m.bough; }
   }
 
   drop_(t) {
@@ -407,7 +474,7 @@ export class Country {
     for (const x of Object.values(t.pics)) x.dispose();
     if (!t.group) return;
     t.group.removeFromParent();
-    const shared = new Set([...this.crowns.flat(), ...this.trunks, ...this.bushGeo, this.blockGeo, this.poleGeo]);
+    const shared = new Set([...this.crowns.flat(), ...this.trunks, ...this.bushGeo, this.blockGeo, this.poleGeo, this.carGeo]);
     t.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); });
     for (const m of Object.values(t.skin)) m?.dispose();
     t.power?.dispose?.();
@@ -440,7 +507,6 @@ export class Country {
     p.markShadowsDirty();
   }
 
-  /** How the ground and everything on it looks from the air to the Signal model, or null while the squares aren't there */
   dispose() {
     this.dead = true;
     const { p } = this;
@@ -448,17 +514,19 @@ export class Country {
     this.tiles.forEach((t) => this.drop_(t));
     this.tiles.clear();
     this.group.removeFromParent();
+    for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }
     if (!this.atlas) return;
+    this.sample?.removeFromParent(); this.sample?.userData.own.forEach((x) => x.dispose()); this.sample?.children.forEach((o) => { if (o.isInstancedMesh) o.dispose(); });
     this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
     this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose();
     for (const m of Object.values(this.m || {})) m.dispose();
-    for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo]) g?.dispose();
+    for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo, this.carGeo]) g?.dispose();
     if (p.disposed || !p.scene) return;
     if (this.fogWas) { this.fogWas.color.copy(p.scene.fog.color); p.scene.fog = this.fogWas; }
     this.baseMesh?.forEach((o) => { o.visible = true; });
     p.sun.target.position.set(0, 0, 0); p.sun.target.updateMatrixWorld();
-    if (this.sunWas) this.shadowSize(this.sunWas.size);
+    if (this.sunWas) { this.shadowSize(this.sunWas.size); p.sun.shadow.normalBias = this.sunWas.bias; p.hemi.groundColor.copy(this.sunWas.under); }
     if (this.homeTex) p.setSatMode?.(p.satMode && !!p.sat);
   }
 }
