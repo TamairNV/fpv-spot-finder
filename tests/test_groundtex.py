@@ -49,6 +49,13 @@ class GroundTexture(unittest.TestCase):
         rgb = G.texture(fr, x, y, np.where(strip == 1, v * 3, v), strip).astype(int)
         self.assertLess(np.abs(rgb[20:80, 20:80].mean((0, 1)) - rgb[20:80, -80:-20].mean((0, 1))).max(), 6)
 
+    def test_surveys_that_only_meet_along_a_line_leave_no_seam(self):
+        cls = np.zeros((60, 60), "uint8"); cls[28:32] = G.ROAD
+        fr, lx, x, y, v = field(cls, lambda a, z: 50 if 56 <= z <= 64 else 200, n=90_000)
+        strip = (lx > 60).astype(int) * 100_000
+        rgb = G.texture(fr, x, y, np.where(strip > 0, v * 4, v), strip).astype(int)
+        self.assertLess(np.abs(rgb[20:80, 20:100].mean((0, 1)) - rgb[20:80, -100:-20].mean((0, 1))).max(), 6)
+
     def test_nothing_is_painted_without_usable_brightness(self):
         fr, _, x, y, v = field(road_cls(), lambda a, b: 100)          # tarmac and grass look the same
         self.assertIsNone(G.texture(fr, x, y, v, np.zeros(len(x))))
