@@ -588,6 +588,11 @@ export class FlySim {
       this.select(POWERS_MW.map((m) => [m, `${m} mW${m === 25 ? ' (UK limit)' : ''}`]), this.set.powerMw, (v) => { this.set.powerMw = Number(v); this.save(); }));
   }
 
+  rangeRow() {
+    return el('label', { class: 'sim-row' }, el('span', {}, 'Range'),
+      this.select([['real', 'Real: fly too far and you lose the picture'], ['free', 'Free: the picture never drops']], this.set.range, (v) => { this.set.range = v; this.save(); }));
+  }
+
   select(options, value, on) {
     const s = el('select', { onchange: () => on(s.value) }, options.map(([v, l]) => el('option', { value: v, selected: String(v) === String(value) }, l)));
     return s;
@@ -628,6 +633,7 @@ export class FlySim {
       row('Wind', this.select([['now', 'Today\u2019s, here'], ['none', 'None'], ['breeze', 'Breezy'], ['windy', 'Windy']], s.wind, (v) => { s.wind = v; this.save(); this.setWind(); this.drawCard(); })),
       el('p', { class: 'sim-note' }, s.wind === 'none' ? 'Still air.' : s.wind === 'now' ? (w ? [say(w), '. Calmer behind buildings and trees. ', weatherCredit(w.source)] : 'No forecast right now, so still air.') : [say(WINDS[s.wind]), '.']),
       s.analog ? this.powerRow() : null,
+      s.analog ? this.rangeRow() : null,
       row('Light', this.select([['summer', 'Summer afternoon'], ['now', 'As in the 3D view']], s.light, (v) => { s.light = v; this.save(); this.applyLight(); })),
       this.toggle('After a crash, carry on from where it landed', 'flip'),
       this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
@@ -695,6 +701,7 @@ export class FlySim {
       ...(s.analog ? [
         el('p', {}, 'The static is worked out from where the pilot stands: distance, buildings, trees and antennas. Move the pilot in Signal, then come back.'),
         this.powerRow(),
+        this.rangeRow(),
         row('Goggle antennas', this.select(Object.entries(ANTENNAS).map(([k, a]) => [k, a.label]), s.antenna, (v) => { s.antenna = v; this.save(); })),
       ] : []),
       this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; }),
@@ -1040,7 +1047,9 @@ export class FlySim {
     let link = null;
     if (s.analog) {
       const state = { p: q.p, v: q.v, up: q.up };
-      link = this.link.field(meanLink(kit, this.pilot, state, this.country?.radio || p.getSignalGrid()), state, { antenna: s.antenna, dt });
+      const mean = meanLink(kit, this.pilot, state, this.country?.radio || p.getSignalGrid());
+      if (s.range === 'free' && mean.margin < 16) Object.assign(mean, { margin: 16, blocked: 0, trees: 0 });      // a little snow, no more
+      link = this.link.field(mean, state, { antenna: s.antenna, dt });
     }
     const dx = this.home[0] - q.p[0], dz = this.home[2] - q.p[2];
     const r = this.racing ? this.run : null, target = r && !r.done ? this.course.rings[r.next] : null;

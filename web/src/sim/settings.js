@@ -34,6 +34,7 @@ export function cleanSettings(raw = {}, kit = {}) {
     radios,
     stickMode: pick(s.stickMode, [1, 2, 3, 4], 2),
     analog: s.analog !== false,
+    range: pick(s.range, ['real', 'free'], 'real'),
     powerMw: pick(s.powerMw, [25, 200, 400, 600, 1000], kit.powerMw || 25),
     antenna: pick(s.antenna, ['stubby', 'pagoda', 'patch', 'combo'], kit.antenna || 'pagoda'),
     light: pick(s.light, ['summer', 'now'], 'summer'),
