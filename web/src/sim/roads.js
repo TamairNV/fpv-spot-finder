@@ -52,11 +52,14 @@ export function dryRoads(list, wet) {
     const end = () => { if (p.length > 3) out.push({ ...r, p }); p = []; };
     for (let q = 0; q + 3 < r.p.length; q += 2) {
       const [ax, az, bx, bz] = [r.p[q], r.p[q + 1], r.p[q + 2], r.p[q + 3]], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4));
-      let dry = true;
-      for (let i = 0; i <= n && dry; i++) dry = !wet(ax + (bx - ax) * i / n, az + (bz - az) * i / n);
-      if (!dry) { end(); continue; }
-      if (!p.length) p.push(ax, az);
-      p.push(bx, bz);
+      const at = (i) => [ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n];
+      let last = -1;                                  // the dry stretch so far ends here
+      for (let i = 0; i <= n; i++) {
+        if (!wet(...at(i))) { if (!p.length) p.push(...at(i)); last = i; continue; }
+        if (last > 0) p.push(...at(last));
+        end(); last = -1;
+      }
+      if (last > 0) p.push(bx, bz);
     }
     end();
   }
@@ -65,6 +68,7 @@ export function dryRoads(list, wet) {
 
 /** (x, z) -> could a car be parked here, by the map? On a road, along its kerb or in a car park of a size-metre square round 0, 0 */
 export function carRoom(list, size) {
+  if (!list.length) return () => true;             // no roads known here: the laser and the picture decide
   const n = Math.ceil(size / 2), grid = hardCells(list.filter((r) => r.kind < WALK || r.kind === PARK).map((r) => ({ ...r, pave: false, w: r.w + 5 })), n, size);
   return (x, z) => { const i = Math.floor((z / size + 0.5) * n), j = Math.floor((x / size + 0.5) * n); return i >= 0 && j >= 0 && i < n && j < n && grid[i * n + j] === 1; };
 }

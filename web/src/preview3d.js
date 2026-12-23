@@ -419,7 +419,7 @@ export class Preview3D {
     this.g = px.g;
     this.sceneData = loaded?.scene ?? null;
     this.spans = bridgeSpans(this.sceneData, this.n, this.res, this.half);        // what the bridges fill
-    this.cls = fillWater(this.cls, this.sceneData, n, this.spans);
+    this.wet = fillWater(this.cls, this.sceneData, n, this.spans);           // for the water and its banks only: what stands there stays in cls
     // In slices, so the page can paint and take taps in between; nothing is drawn until it's all there.
     this.building = true;
     for (const part of [
@@ -833,7 +833,7 @@ export class Preview3D {
     const pos = new Float32Array(m * m * 3);
     const col = new Float32Array(m * m * 3);
     const uv = new Float32Array(m * m * 2);
-    const wl = this.waterLevel = waterLevels(this.cls, this.g, n);
+    const wl = this.waterLevel = waterLevels(this.wet, this.g, n);
     const c = new THREE.Color();
     for (let ri = 0; ri < m; ri++) {
       const i = idxs[ri];
@@ -858,7 +858,7 @@ export class Preview3D {
         pos[vk * 3 + 2] = (i + 0.5) * res - half;
         uv[vk * 2] = j / Math.max(1, n - 1);
         uv[vk * 2 + 1] = 1 - i / Math.max(1, n - 1);
-        c.copy(CLASS_COLOUR[this.cls[k]] || CLASS_COLOUR[0]);
+        c.copy(CLASS_COLOUR[this.wet[k]] || CLASS_COLOUR[0]);
         c.offsetHSL(0, 0, ((k * 2654435761) % 1000) / 1000 * 0.04 - 0.02);
         col[vk * 3] = c.r;
         col[vk * 3 + 1] = c.g;
@@ -926,7 +926,7 @@ export class Preview3D {
     const { n, res, half } = this;
     const wl = this.waterLevel;
     if (!wl) return;
-    const geo = waterGeometry(this.cls, wl, n, res, half);
+    const geo = waterGeometry(this.wet, wl, n, res, half);
     if (!geo) return;
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
@@ -3632,7 +3632,7 @@ export class Preview3D {
     this.renderer = null;
     this.sceneMeshes = this.sceneData = this.sigGrid = this.terrainVertsY = null;
     this.hazBtn = this.hazTag = null;
-    this.cls = this.h = this.g = this.treeData = this.gates = this.gateHits = this.quad = this.losRing = null;
+    this.cls = this.wet = this.h = this.g = this.treeData = this.gates = this.gateHits = this.quad = this.losRing = null;
     this.trunkInsts = this.crownInsts = null;
     this._occGroupByMesh.clear();
     this.occluders = this.occMeshes = this.losMeshes = this.lineMoves = null;

@@ -19,21 +19,21 @@ def river(x, z):
 def test_piers_and_shops_under_a_deck():
     s = {"br": [deck(-100, -5, 100, 5, 30)], "b": [
         box(30, -4, 40, 4, 5, 29, "commercial", o=[1]), box(50, -4, 60, 4, 5, 29),       # towers, mapped or not
-        box(60, -4, 70, 4, 5, 9, "retail"),                                              # a shop
+        box(60, -4, 70, 4, 5, 9, "retail"), box(85, -4, 95, 4, 5, 10), box(82, -1, 84, 1, 5, 7),                                              # a shop, a workshop nobody mapped, a lump
         box(70, -4, 80, 4, 5, 60, "apartments"),                                         # a block the deck runs into
         box(30, 20, 40, 30, 5, 29), box(-5, 30, 5, 40, 1, 6), box(-5, 50, 5, 60, 1, 6, "commercial")]}
-    got = W.clear(s, river)
-    assert [b["k"] for b in s["b"]] == ["pier", "pier", "retail", "apartments", "", "pier", "commercial"]
-    assert got["piers"] == 2 and got["in water"] == 1 and "o" not in s["b"][0]
+    got = W.clear(s, river, lambda x, z: np.full(np.shape(x), 5.0))
+    assert [b["k"] for b in s["b"]] == ["pier", "pier", "retail", "", "pier", "apartments", "", "pier", "commercial"]
+    assert got["piers"] == 3 and got["in water"] == 1 and "o" not in s["b"][0]
 
 
 def test_trees_in_water_and_at_decks():
-    trees = [0, 40, 12, 4, 3,  18.5, 40, 12, 5, 3,  18.5, 60, 20, 1, 3,  50, 0, 25, 1, 3,  50, 2, 10, 4, 3,  50, 40, 25, 1, 3]
-    s = {"br": [deck(-100, -5, 100, 5, 30)], "trees": [int(v * 100) for v in trees], "tk": [0, 1, 0, 0, 1, 0]}
-    assert W.clear(s, river)["trees"] == 3                    # mid-river; a mast at the bank; a cable at the deck
-    assert np.array(s["trees"]).reshape(-1, 5)[:, 2].tolist() == [1200, 1000, 2500] and s["tk"] == [1, 1, 0]
+    trees = [0, 40, 12, 4, 3,  18.5, 40, 12, 5, 3,  18.5, 60, 20, 1, 3,  50, 0, 25, 1, 3,  50, 2, 10, 4, 3,  50, 40, 25, 1, 3,  60, 7, 15, 3, 3,  60, 7, 9, 1, 3]
+    s = {"br": [deck(-100, -5, 100, 5, 30)], "trees": [int(v * 100) for v in trees], "tk": [0, 1, 0, 0, 1, 0, 1, 0]}
+    assert W.clear(s, river, lambda x, z: np.full(np.shape(x), 5.0))["trees"] == 3                    # mid-river; a mast at the bank; a cable at the deck
+    assert np.array(s["trees"]).reshape(-1, 5)[:, 2].tolist() == [1200, 1000, 2500, 1500, 900] and s["tk"] == [1, 1, 0, 1, 0]
 
 
 def test_nothing_to_do():
     s = {"b": [box(50, 0, 60, 9, 0, 6)]}
-    assert not any(W.clear(s, river).values()) and s["b"][0]["k"] == ""
+    assert not any(W.clear(s, river, lambda x, z: np.full(np.shape(x), 5.0)).values()) and s["b"][0]["k"] == ""

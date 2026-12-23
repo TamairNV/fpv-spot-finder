@@ -273,7 +273,7 @@ export class FlySim {
     simPicture(false);
     this.root?.remove();
     p.wrap.classList.remove('simming', 'sim-flying');
-    if (p.padMesh) { const { x, z } = p.padMesh.position; p.padMesh.scale.set(1, 1, 1); p.padMesh.quaternion.identity(); p.padMesh.position.y = p.groundAt(x, z) + 0.08; }
+    if (p.padMesh && p.takeoff) { p.padMesh.scale.set(1, 1, 1); p.padMesh.quaternion.identity(); p.placeTakeoffPad(p.takeoff.x, p.takeoff.z); }
     p.sim = null;
     if (p.disposed || !p.renderer) return;
     p.renderer.setRenderTarget(null);
@@ -297,9 +297,10 @@ export class FlySim {
     this.quad = new Quad(this.spec, { rates: this.tune.rates, seed: 11, infiniteBattery: this.set.endless });
     this.respawn();
     if (!old) return;
+    if (this.restart) old.armed = false;            // it had to start again anyway: not back in the air
     const there = this.quad.takeOver(old, this.world);
     // a time belongs to one quad, and from the water or a wreck you start again
-    this.restart = !there || this.racing || this.touring || (Boolean(old.crashed) && !this.set.flip);
+    this.restart ||= !there || this.racing || this.touring || (Boolean(old.crashed) && !this.set.flip);
     this.crashSaid = null;
   }
 
@@ -1043,10 +1044,10 @@ export class FlySim {
   // The page's take-off mark is a thick disc a quad would stand inside: here it's a mat on the ground
   layPad() {
     const m = this.p.padMesh; if (!m) return;
-    const { x, z } = m.position, g = (a, b) => this.world.groundAt(x + a, z + b), n = new THREE.Vector3(g(-0.7, 0) - g(0.7, 0), 1.4, g(0, -0.7) - g(0, 0.7)).normalize();
+    const x = this.padX, z = this.padZ, g = (a, b) => this.world.groundAt(x + a, z + b), n = new THREE.Vector3(g(-0.7, 0) - g(0.7, 0), 1.4, g(0, -0.7) - g(0, 0.7)).normalize();
     m.scale.set(0.4, 0.1, 0.4);
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
-    m.position.y = g(0, 0) + 0.004;
+    m.position.set(x, g(0, 0) + 0.004, z);
   }
 
   respawn() {

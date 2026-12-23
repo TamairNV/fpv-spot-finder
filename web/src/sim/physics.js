@@ -264,6 +264,7 @@ export class Quad {
       for (let a = 0; a < 3; a++) { v[a] *= 1 - 6 * dt; w[a] *= 1 - 6 * dt; }
       v[1] += (wl - p[1] < 0.3 ? 4 : 9) * dt;
       if (this.armed) this.crash('water', this.speed);
+      else if (this.crashed && this.crashed.kind !== 'water') { this.crashed.kind = 'water'; this.turtle = false; }       // rolled in after the knock
     }
     if (this.armed) this.flightT += dt;
   }

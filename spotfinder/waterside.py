@@ -21,7 +21,9 @@ BESIDE_M = 3.0         # a pier is a little wider than its deck
 SHARE = 0.6            # this much of a part is under the deck, or in the water
 REACH_M = 4.0          # a mapped "building" is a pier when it ends this near the deck: shops under a viaduct stay shops
 FOOT_M = 4.0           # and starts at least this far below it
-THIN = 0.28            # a tree this slim for its height, in water or at a deck, isn't one
+THIN = 0.14            # crown radius for its height: on land beside a deck only a pole this slim that reaches up to it goes
+THIN_WET = 0.28        # with its foot in the water
+LUMP_M2 = 40.0         # nobody's mapped it, it's under a deck and smaller than this: not a workshop
 KEYS = ("piers", "in water", "trees")
 
 
@@ -39,6 +41,8 @@ class Decks:
             poly += list(p[ok])
             y += list(t[ok, :, 1].max(axis=1))
         self.tree, self.y = shapely.STRtree(poly), np.array(y)
+        self.over = shapely.union_all(shapely.buffer(np.array(poly, dtype=object), 0.05, quad_segs=1)) if poly else shapely.Polygon()
+        shapely.prepare(self.over)
         self.near = shapely.union_all(shapely.buffer(np.array(poly, dtype=object), BESIDE_M, quad_segs=2)) if poly else shapely.Polygon()
         shapely.prepare(self.near)
 
@@ -54,8 +58,8 @@ def outline(p: dict):
     return shapely.convex_hull(shapely.multipoints(v))
 
 
-def clear(scene: dict, wet) -> dict:
-    """wet(x, z) -> which points lie in water by the map."""
+def clear(scene: dict, wet, ground) -> dict:
+    """wet(x, z) -> which points lie in water by the map; ground(x, z) -> metres above the sea."""
     got, decks = dict.fromkeys(KEYS, 0), Decks(scene.get("br"))
     for p in scene.get("b") or []:
         if not p["v"] or p["k"] in ("stadium", "pier"):
@@ -65,10 +69,10 @@ def clear(scene: dict, wet) -> dict:
             key = "in water"
         else:
             g = outline(p)
-            if g.area < 0.5 or not decks.near.intersects(g) or g.intersection(decks.near).area < SHARE * g.area:
+            if g.area < 0.5 or not decks.near.intersects(g) or g.intersection(decks.near).area < SHARE * g.area or not decks.over.intersects(g):
                 continue
             level, top, foot = decks.level(g), max(p["eave"], p["ridge"]) / 100, p["base"] / 100
-            if not foot < level - FOOT_M or top > level + REACH_M or (p["k"] and top < level - REACH_M):
+            if not foot < level - FOOT_M or top > level + REACH_M or (top < level - REACH_M and (p["k"] or g.area > LUMP_M2)):
                 continue
             key = "piers"
         p["k"], p["m"] = "pier", "stone"
@@ -76,9 +80,12 @@ def clear(scene: dict, wet) -> dict:
         got[key] += 1
     t = np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
     if len(t):
-        slim, x, z = t[:, 3] < THIN * t[:, 2], t[:, 0], t[:, 1]
+        slim, x, z = t[:, 3] / t[:, 2], t[:, 0], t[:, 1]
+        level = np.full(len(t), np.inf)
+        for i in np.flatnonzero((slim < THIN) & shapely.contains_xy(decks.near, x, z)):
+            level[i] = decks.level(shapely.Point(x[i], z[i]))
         deep = np.all([wet(x + a, z + b) for a, b in ((0, 0), (3, 0), (-3, 0), (0, 3), (0, -3))], axis=0)
-        out = deep | (slim & (wet(x, z) | shapely.contains_xy(decks.near, x, z)))
+        out = deep | ((slim < THIN_WET) & wet(x, z)) | (ground(x, z) + t[:, 2] > level - 2 * REACH_M)
         got["trees"] = int(out.sum())
         if out.any():
             scene["trees"] = [q for q, o in zip(scene["trees"], np.repeat(out, 5)) if not o]
@@ -93,6 +100,17 @@ def water_grid(ds, frame) -> np.ndarray:
     r, c = ds.index(frame.bounds[0] + 0.5, frame.bounds[3] - 0.5)
     a = ds.read(1, window=Window(c, r, m, m), boundless=True, fill_value=0) > 0
     return a.reshape(m // step, step, m // step, step).mean(axis=(1, 3)) > 0.5
+
+
+def ground_in(frame, g: list | None):
+    """From a square's `g` (65 x 65 heights in cm), or a spot's own preview."""
+    a = np.asarray(g, dtype="float64").reshape(65, 65) / 100 if g else frame.ground + frame.ground_min
+    n = len(a) - 1 if g else len(a)
+
+    def ground(x, z):
+        i, j = (np.clip(np.floor((np.asarray(v) + frame.half) / frame.size_m * n).astype(int), 0, len(a) - 1) for v in (z, x))
+        return a[i, j]
+    return ground
 
 
 def wet_in(frame, grid: np.ndarray):
@@ -129,13 +147,13 @@ def main(argv=None) -> None:
             continue
         s = json.loads(f.read_text())
         grid = water_grid(ds, frame)
-        if not grid.any() and not s.get("br"):
+        if not grid.any() and not s.get("br") and not s.get("water"):
             continue
-        got, had = clear(s, wet_in(frame, grid)), s.get("water") or []
+        got, had = clear(s, wet_in(frame, grid), ground_in(frame, None if a.web else s["g"])), s.get("water") or []
         got["water cells"] = int(grid.sum() - (sum(had[2::3]) if had or not a.web else (frame.cls == 1).sum()))
-        if grid.any():
+        if not np.array_equal(grid, frame.cls == 1) if a.web else runs(grid) != had:
             s["water"] = runs(grid)
-        if not any(got.values()):
+        elif not any(got.values()):
             continue
         files += 1
         for key in total:

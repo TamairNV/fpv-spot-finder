@@ -84,7 +84,7 @@ export class Grass {
       return v && v[1] >= v[0] * 0.97 && v[1] >= v[2] * 1.04 ? this.c.setRGB(v[0] * 1.1, v[1] * 1.18, v[2] * 0.95, THREE.SRGBColorSpace) : null;
     }
     if (k < 0 || (p.waterLevel && p.waterLevel[k] === p.waterLevel[k])) return null;
-    const cl = p.cls[k];
+    const cl = (p.wet || p.cls)[k];
     if (cl !== 0 && cl !== 4) return null;
     if (p.sat && p.satMode !== false) {
       const [r, g, b] = p.sat.sampleRGB((x + p.half) / (2 * p.half), 1 - (z + p.half) / (2 * p.half));

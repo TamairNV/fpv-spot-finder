@@ -213,3 +213,10 @@ test('another quad takes the place of the one you had', async () => {
   assert.ok(ground.up[1] > 0.95 && !ground.crashed && !ground.armed && Math.hypot(ground.p[0] - 20, ground.p[2] + 30) < 0.5);
   old.crash('water', 3); assert.equal(new Quad(b, { seed: 1 }).takeOver(old, flat), false);
 });
+
+test('knocked into the river it is lost', () => {
+  const river = new SimWorld({ half: 200, groundAt: () => 0, waterAt: () => 2 }), q = new Quad(QUADS.freestyle5, { seed: 1 });
+  q.reset(0, 6, 0, 0); q.crash('building', 3); assert.ok(q.canGoOn);
+  for (let i = 0; i < 3000; i++) q.step(river);
+  assert.equal(q.crashed.kind, 'water'); assert.ok(!q.canGoOn);
+});
