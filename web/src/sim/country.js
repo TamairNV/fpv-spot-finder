@@ -58,8 +58,10 @@ export class Country {
   // Resolves true once there's a map here, false if this spot has none
   async open() {
     this.stopIndex = new AbortController();
-    const index = await fetch(`${this.url}index.json`, { signal: this.stopIndex.signal }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    // always asked for: `rev` says whether the squares the browser kept from last time still count
+    const index = await fetch(`${this.url}index.json`, { signal: this.stopIndex.signal, cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (!index?.tiles?.length || this.dead || !this.p.center || !Number.isFinite(this.p.preview?.ground_min)) return false;
+    this.rev = index.rev ? `?v=${index.rev}` : '';
     const { p } = this, a = (this.atlas = new Atlas(index));
     a.setHome(p.center[0], p.center[1], p.n * p.res);
     this.drop = -p.preview.ground_min;
@@ -320,7 +322,7 @@ export class Country {
 
   async hills() {
     const { atlas: a } = this, f = a.far, n = Math.floor(FAR_SPAN / f.step) + 1, [hx, hy] = a.home;
-    const im = await createImageBitmap(await (await fetch(this.url + f.file)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const im = await createImageBitmap(await (await fetch(this.url + f.file + this.rev)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const c = new OffscreenCanvas(f.w, f.h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
     const px = g.getImageData(0, 0, f.w, f.h).data;
     const span = (n - 1) * f.step, { box, uv } = a.picture(0, 0, span), pos = new Float32Array(n * n * 3), tex = new Float32Array(n * n * 2), ix = [];
@@ -379,7 +381,7 @@ export class Country {
     t.state = 'build';
     const E = this.edge + 1, s = this.atlas.size / 2, out = Math.abs(t.x) > s + E + COLLAR || Math.abs(t.z) > s + E + COLLAR;
     try {
-      t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json`, location.href).href, box: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
+      t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json${this.rev}`, location.href).href, box: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead) return;
       t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.hard = data.hard; t.shut = data.shut;

@@ -3,7 +3,7 @@
 Used by the simulator only, switched on by `sources.world` in the region's `meta.json`. Built by `python -m spotfinder.world`
 (`~/apps/fpv-spotter-wt/r3d/run-world.sh <region>`, two workers at most: each holds 2-3 GB).
 
-- `index.json`: `{ v, size: 320, gn: 65, bng: { o, e, n, lon, lat }, far, tiles: ["tx_ty", ...] }`. Square `tx_ty` covers
+- `index.json`: `{ v, size: 320, gn: 65, bng: { o, e, n, lon, lat }, far, rev, tiles: ["tx_ty", ...] }` (`rev`: changes with every install; browsers keep squares for a week and ask again when it does). Square `tx_ty` covers
   `tx*size .. +size` east and `ty*size .. +size` north on the British National Grid. `bng` holds the cubic fits between
   longitude/latitude and grid metres (good to a millimetre inside the region).
 - `<tx>_<ty>.json`: a scene file (docs/scene3d-contract.md) for that square: cm, x east, z south from its middle, but **y is
