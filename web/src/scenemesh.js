@@ -59,6 +59,41 @@ float spotBldFade(float id) {
 }
 `;
 
+/** 1 in the simulator: slates, ribs and felt on roofs near you, where the satellite picture is a blur (0: the picture as it is) */
+export const uRoofNear = { value: 0 };
+const ROOF_NEAR = /* glsl */`
+float rfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float rfNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(rfHash(i), rfHash(i + vec2(1.0, 0.0)), f.x), mix(rfHash(i + vec2(0.0, 1.0)), rfHash(i + 1.0), f.x), f.y); }
+// photo: the picture here, near and wide: averaged over about a metre and about five
+vec3 roofNear(vec3 photo, vec3 near, vec3 wide, vec3 p, vec3 n, float kind, float d, vec2 wx, vec2 wy) {
+  float k = 1.0 - smoothstep(50.0, 130.0, d);
+  if (k <= 0.0) return photo;
+  if (n.y < 0.0) n = -n;
+  float lum = dot(near, vec3(0.3, 0.55, 0.15)), broad = dot(wide, vec3(0.3, 0.55, 0.15)), slope = length(n.xz);
+  // the picture leans: a tree or a lawn next door ends up on the roof. No roof is green
+  vec3 hue = wide / max(0.02, broad); hue = mix(hue, vec3(1.04, 1.0, 0.95), smoothstep(-0.02, 0.10, hue.g - max(hue.r, hue.b)));
+  vec3 base = hue * clamp(mix(broad, lum, 0.55), 0.045, 0.55);
+  float shade = 0.9 + 0.2 * rfNoise(p.xz * 0.7 + p.y);
+  if (kind > 1.5) shade *= 0.75 + 0.5 * rfNoise(p.xz * 2.3 + p.y * 1.7);                          // a ruin: rubble and stain
+  else if (slope < 0.12) shade *= mix(1.0, 0.93 + 0.14 * rfNoise(p.xz * 9.0), 1.0 - smoothstep(10.0, 40.0, d));       // felt and chippings
+  else {
+    vec2 down = n.xz / slope, side = vec2(-down.y, down.x);
+    float u = dot(p.xz, side), v = dot(p.xz, down) / max(0.2, n.y), fu = abs(dot(wx, side)) + abs(dot(wy, side)), fv = (abs(dot(wx, down)) + abs(dot(wy, down))) / max(0.2, n.y);
+    if (kind > 0.5) {          // ribbed metal, ribs down the slope
+      float rib = abs(fract(u / 0.33) - 0.5) * 2.0;
+      shade *= mix(1.0, 0.84 + 0.26 * smoothstep(0.25, 0.75, rib), 1.0 - smoothstep(0.08, 0.2, fu));
+    } else {                   // slates or tiles: rows down the slope, every other one half a tile along
+      float row = floor(v / 0.24), a = u / 0.3 + 0.5 * mod(row, 2.0), col = floor(a), fine = 1.0 - smoothstep(0.05, 0.16, max(fu, fv));
+      float lip = smoothstep(0.0, 0.12 + fv * 4.0, fract(v / 0.24)), gap = smoothstep(0.0, 0.05 + fu * 3.0, min(fract(a), 1.0 - fract(a)));
+      shade *= mix(1.0, (0.92 + 0.16 * rfHash(vec2(col, row))) * (0.62 + 0.38 * lip) * (0.8 + 0.2 * gap), fine);
+      shade *= mix(1.0, 0.95 + 0.1 * rfHash(vec2(row, 7.0)), 1.0 - smoothstep(0.12, 0.3, fv));
+    }
+  }
+  return mix(photo, base * shade, k);
+}
+`;
+
 export function patchRoofMaterial(mat, uniforms, ghost) {
   mat.customProgramCacheKey = () => (ghost ? 'spotter-roof-ghost' : 'spotter-roof-opaque');
   mat.onBeforeCompile = (sh) => {
@@ -66,6 +101,7 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
     sh.uniforms.uFadeAlphas = uniforms.uFadeAlphas;
     sh.uniforms.uHasFades = uniforms.uHasFades;
     sh.uniforms.uSatMode = uniforms.uSatMode;
+    sh.uniforms.uRoofNear = uRoofNear;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute float aBldId;
@@ -91,11 +127,26 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
         uniform float uSatMode;
         varying float vRoofKind;
         varying float vRibCoord;
-        varying vec3 vWPos;`)
+        varying vec3 vWPos;
+        uniform float uRoofNear;
+        ${ROOF_NEAR}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        ${fadeCheck}
         float spotRibPh = vRibCoord / 0.60;
         float spotRibFw = fwidth(spotRibPh);
+        // every derivative before the discard: after it they may be anything
+        #ifdef USE_MAP
+          if (uRoofNear > 0.5) {
+            vec3 rwx = dFdx(vWPos), rwy = dFdy(vWPos); vec2 rmx = dFdx(vMapUv), rmy = dFdy(vMapUv);
+            vec3 rn = cross(rwx, rwy); float rl = length(rn), far = distance(vWPos, cameraPosition);
+            if (rl > 1e-12 && far < 130.0) {
+              // about a metre and about five, whatever the angle and distance: the picture's own scale over the ground
+              vec2 tex = vec2(textureSize(map, 0)); float per = max(length(rwx), length(rwy)), grow = max(length(rmx * tex), length(rmy * tex)) / max(1e-5, per);       // dots a metre
+              vec2 one = vec2(grow, 0.0) / tex.x, two = vec2(0.0, grow) / tex.y;
+              diffuseColor.rgb = roofNear(diffuseColor.rgb, textureGrad(map, vMapUv, one, two).rgb, textureGrad(map, vMapUv, one * 5.0, two * 5.0).rgb, vWPos, rn / rl, vRoofKind, far, rwx.xz, rwy.xz);
+            }
+          }
+        #endif
+        ${fadeCheck}
         if (uSatMode < 0.5) {
           if (vRoofKind > 0.5 && vRoofKind < 1.5) {
             float ribFade = 1.0 - smoothstep(0.28, 0.78, spotRibFw);

@@ -17,6 +17,7 @@ import { Pace } from './pace.js';
 import { pickTour, tourKey, about, TourRun, Beacons } from './tour.js';
 import { grain } from './grain.js';
 import { uGrain } from '../terraindetail.js';
+import { uRoofNear } from '../scenemesh.js';
 import { VideoLink, meanLink } from './link.js';
 import { Goggles } from './analog.js';
 import { DroneModel } from './dronemodel.js';
@@ -95,6 +96,7 @@ export class FlySim {
     p.sim = this;
     p.resetOccluders();
     if (p.detailU) p.detailU.value = 1;
+    uRoofNear.value = 1;
     this.world = worldFrom(p);
     this.hidden = [];
     this.findPad();
@@ -213,6 +215,7 @@ export class FlySim {
     this.hidden?.forEach((o) => { o.visible = true; });
     this.linearSky(false);
     if (p.detailU) p.detailU.value = 0;
+    uRoofNear.value = 0;
     this.root?.remove();
     p.wrap.classList.remove('simming', 'sim-flying');
     p.sim = null;
