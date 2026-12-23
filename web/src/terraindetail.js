@@ -44,7 +44,7 @@ export function nearDetail(mat, uDetail, cut = null) {
           if (gd < 320.0) a3 = dot(textureGrad(uGrain, t3 * gp, t3 * gdx, t3 * gdy).rgb, kind);       // no repeats to be seen from higher up
           float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * 0.8 * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * 0.45 * (1.0 - smoothstep(150.0, 320.0, gd));
           diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
-          gBump = (a1 + 0.6 * a2) * dot(kind, vec3(0.05, 0.008, 0.035)) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd));
+          gBump = (a1 + 0.6 * a2) * dot(kind, vec3(0.05, 0.008, 0.035)) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd)) * smoothstep(0.2, 0.9, length(gdx) * 215.0);      // not where one dot of the picture fills many on screen
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {          // light and shade on it

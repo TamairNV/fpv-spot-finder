@@ -2050,3 +2050,6 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 .la-card-go { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--heat-3, #c6f432); color: #1a1a1a; font-size: 18px; flex: none; }
 .la-card-open:hover .la-card-go { filter: brightness(1.08); }
 @media (prefers-reduced-motion: reduce) { .la-card { transition: none; } }
+.sim-going { position: fixed; inset: 0; z-index: 9999; display: grid; place-content: center; justify-items: center; gap: 6px; background: #201d1a; color: #fbf3e4; text-align: center; padding: 24px; }
+.sim-going b { font: 800 clamp(26px, 5vw, 44px)/1.1 var(--font-display, sans-serif); }
+.sim-going span { color: #b9ad9d; }

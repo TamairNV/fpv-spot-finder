@@ -1,0 +1,31 @@
+// Where else to fly: the page's spots for the simulator's Places tab. main.js fills in `host`; the rest is pure.
+export const host = { list: null, go: null };
+
+const c = (p, k) => p.components?.[k] || 0, s = (p, k, no = 1e9) => p.stats?.[k] ?? no;
+export const KINDS = [
+  ['all', 'All', () => true],
+  ['bridge', 'Bridges', (p) => c(p, 'bridge') > 0.6 && s(p, 'bridge_m') < 120],
+  ['ruin', 'Abandoned', (p) => s(p, 'bando_m') < 120],
+  ['hero', 'Landmarks', (p) => s(p, 'hero_m') < 150 || s(p, 'landmark_m') < 80],
+  ['water', 'Water', (p) => s(p, 'water_m') < 60 || s(p, 'beach_m') < 150],
+  ['wood', 'Woods', (p) => s(p, 'tree_pct', 0) >= 45],
+  ['line', 'Has a line', (p) => s(p, 'line_moves', 0) >= 2],
+];
+
+/** features: a region's spots; returns cards, best first */
+export function cards(features, { kind = 'all', find = '', not = null } = {}) {
+  const ok = (KINDS.find((k) => k[0] === kind) || KINDS[0])[2], want = find.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return features.filter((f) => {
+    const p = f.properties, hay = `${p.title || ''} ${p.locality || ''}`.toLowerCase();
+    return p.preview?.file && p.id !== not && ok(p) && want.every((w) => hay.includes(w));
+  }).map(({ properties: p, geometry: g }) => ({ at: g?.coordinates || null, id: p.id, title: p.title || 'Unnamed place', where: p.locality || '', score: p.score, file: p.preview.file, note: p.drivers?.find((d) => !/permission|public|open space to|owner|quiet|sunset/i.test(d)) || '' }))
+    .sort((a, b) => b.score - a.score || String(a.id).localeCompare(String(b.id)));
+}
+
+const SAT = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+/** Satellite tiles that fill w x h pixels round a point: [{ url, x, y }], x and y where each goes. Streamed, never kept. */
+export function satTiles([lon, lat], w, h, z = 16) {
+  const n = 2 ** z * 256, X = ((lon + 180) / 360) * n - w / 2, r = (lat * Math.PI) / 180, Y = ((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2) * n - h / 2, out = [];
+  for (let y = Math.floor(Y / 256); y * 256 < Y + h; y++) for (let x = Math.floor(X / 256); x * 256 < X + w; x++) out.push({ url: SAT(z, x, y), x: Math.round(x * 256 - X), y: Math.round(y * 256 - Y) });
+  return out;
+}

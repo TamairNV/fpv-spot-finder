@@ -1,4 +1,5 @@
 import { nudge } from './nudge.js';
+import { host as simHost } from './simplaces.js';
 import { mapSettled, markMapSettled, pfetch, slowNet, whenForegroundIdle } from './settle.js';
 // MapLibre (~215 KB gzipped) loads alongside, not ahead of, the first screen: on a slow phone link the
 // spot list renders from the head-prefetched data seconds before the map engine has arrived.
@@ -2114,6 +2115,26 @@ function select(id, fromList, push = true, opts = {}) {
   flyToSpot(f, fromList ? 15.5 : Math.max(map.getZoom(), 14.5));
 }
 
+// The simulator's Places tab, and links that open straight into it (?fly=1#freestyle5.440-264)
+simHost.list = () => ({ features: state.spots?.[state.profile]?.features || [], base: BASE, now: state.selected });
+simHost.go = async (id) => {
+  const f = feature(id), was = $('.p3d-wrap')?._p3d;
+  if (!f || (matchMedia('(pointer: coarse)').matches && !navigator.getGamepads?.()?.[0])) return false;       // touch only: no simulator, the page is as far as it goes
+  const cover = el('div', { class: 'sim-going', role: 'status' }, el('b', {}, f.properties.title || 'On the way'), el('span', {}, 'Building the place\u2026'));
+  document.body.append(cover);
+  const same = state.selected === id;
+  if (!same || !was) select(id, true);
+  const t0 = performance.now();
+  let done = false;
+  while (performance.now() - t0 < 25000 && state.selected === id) {
+    const p = [...document.querySelectorAll('.p3d-wrap')].map((w) => w._p3d).find((x) => x && !x.disposed && (x !== was || same));      // full screen moves it out of the page
+    if (p && !p.building && p.flyBtn) { p.flyIt(); await p.simLoading; done = Boolean(p.sim); break; }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  cover.remove();
+  return done;
+};
+
 function flyToSpot(f, zoom) {
   const H = sheetHeights();
   map.flyTo({
@@ -2297,6 +2318,7 @@ async function openFromHash() {
     params.delete('line');             // once: coming back to this spot shows your own line
     if (!line) forgetSharedLink();
     select(f.properties.id, true, false, line ? { sharedLine: line, explore: true, autoPlay: true } : undefined);
+    if (params.get('fly')) { params.delete('fly'); simHost.go?.(f.properties.id); }          // once, not on every step back
   } else {
     // an old link: the spot isn't in this ranking any more (or a built spot that's no longer shared)
     setHash('', false);

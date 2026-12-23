@@ -12,6 +12,7 @@ import { RATE_TYPES, RATE_LABEL, stickRate, parseBetaflight } from './rates.js';
 import { Quad, STEP } from './physics.js';
 import { worldFrom, clearPad } from './simworld.js';
 import { Country } from './country.js';
+import { host as places, cards, KINDS, satTiles } from '../simplaces.js';
 import { pickTour, tourKey, about, TourRun, Beacons } from './tour.js';
 import { grain } from './grain.js';
 import { uGrain } from '../terraindetail.js';
@@ -61,6 +62,8 @@ export class FlySim {
     this.set = cleanSettings(store(SIM_KEY, {}), this.kit);
     this.state = 'menu';
     this.tab = Object.keys(this.set.radios).length ? 'flight' : 'controls';
+    if (places.jumped) this.tab = 'flight';
+    places.jumped = false;
     this.view = 'goggles';
     this.keys = new Set();
     this.ease = { climb: 0, yaw: 0, pitch: 0, roll: 0 };
@@ -183,6 +186,7 @@ export class FlySim {
     if (this.wentFull && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     this.wake?.release?.().catch(() => {});
     clearInterval(this.poll);
+    this.seen?.disconnect();
     this.leaving?.();
     this.beacons?.dispose();
     if (this.country) { this.country = null; p.skyMesh?.scale.setScalar(1); p.skyMesh?.position.set(0, 0, 0); }
@@ -482,11 +486,11 @@ export class FlySim {
   }
 
   drawCard() {
-    const tabs = [['flight', 'Flight'], ['controls', 'Controls'], ['quad', 'Quad'], ['video', 'Video']];
+    const tabs = [['flight', 'Flight'], ...(places.list ? [['places', 'Places']] : []), ['controls', 'Controls'], ['quad', 'Quad'], ['video', 'Video']];
     const flown = this.quad.flightT > 0 || this.state === 'paused';
     this.live = null;
     this.goBtn = el('button', { class: 'sim-go', onclick: () => this.fly() });
-    const body = { flight: () => this.flightTab(), controls: () => this.controlsTab(), quad: () => this.quadTab(), video: () => this.videoTab() }[this.tab]();
+    const body = { flight: () => this.flightTab(), places: () => this.placesTab(), controls: () => this.controlsTab(), quad: () => this.quadTab(), video: () => this.videoTab() }[this.tab]();
     this.card.replaceChildren(
       el('div', { class: 'sim-head' },
         el('h2', {}, flown ? 'Paused' : 'Simulator'),
@@ -638,6 +642,45 @@ export class FlySim {
       this.select(POWERS_MW.map((m) => [m, `${m} mW${m === 25 ? ' (UK limit)' : ''}`]), this.set.powerMw, (v) => { this.set.powerMw = Number(v); this.save(); }));
   }
 
+  // A photo from above, fetched when it scrolls into view
+  satPic(at) {
+    const box = el('i', { class: 'sim-sat' });
+    if (!at) return box;
+    this.seen ||= new IntersectionObserver((l) => l.forEach((e) => {
+      if (!e.isIntersecting) return;
+      this.seen.unobserve(e.target);
+      const t = satTiles(e.target._at, e.target.clientWidth, e.target.clientHeight);
+      e.target.style.backgroundImage = t.map((q) => `url("${q.url}")`).join(',');
+      e.target.style.backgroundPosition = t.map((q) => `${q.x}px ${q.y}px`).join(',');
+    }), { rootMargin: '200px' });
+    box._at = at;
+    this.seen.observe(box);
+    return box;
+  }
+
+  placesTab() {
+    const { features, now } = places.list(), q = (this.looking ||= { kind: 'all', find: '', most: 24 });
+    const grid = el('div', { class: 'sim-places' }), note = el('p', { class: 'sim-note', 'aria-live': 'polite' });
+    const go = (id) => { places.jumped = true; this.close(); places.go(id); };
+    const draw = () => {
+      const got = cards(features, { ...q, not: now });
+      note.textContent = got.length ? `${got.length} real place${got.length > 1 ? 's' : ''} to fly, best first. Pictures \u00a9 Esri, Maxar, Earthstar Geographics.` : 'Nothing matches. Try another word or kind.';
+      grid.replaceChildren(...got.slice(0, q.most).map((x) => el('button', { class: 'sim-place', onclick: () => go(x.id) },
+        this.satPic(x.at), el('b', {}, x.title), el('span', {}, [x.where, x.note].filter(Boolean).join(' \u00b7 ')))),
+      ...(got.length > q.most ? [el('button', { class: 'sim-more', onclick: () => { q.most += 24; draw(); } }, 'Show more')] : []));
+    };
+    const chips = el('div', { class: 'sim-kinds', role: 'group', 'aria-label': 'Kind of place' });
+    const paint = () => chips.replaceChildren(...KINDS.map(([k, l]) => el('button', { 'aria-pressed': String(q.kind === k), onclick: () => { q.kind = k; q.most = 24; paint(); draw(); } }, l)));
+    paint();
+    setTimeout(draw);            // once the card holds it: the pictures load as they scroll into view
+    return [
+      el('div', { class: 'sim-find' },
+        el('input', { type: 'search', placeholder: 'Search places', 'aria-label': 'Search places', value: q.find, oninput: (e) => { q.find = e.target.value; q.most = 24; draw(); } }),
+        el('button', { onclick: () => { const got = cards(features, { ...q, not: now }).slice(0, 80); if (got.length) go(got[Math.floor(Math.random() * got.length)].id); } }, 'Surprise me')),
+      chips, note, grid,
+    ];
+  }
+
   tourNote() {
     if (this.tour === undefined) return el('p', { class: 'sim-wait' }, 'Looking for places to visit nearby');
     if (!this.tour) return el('p', {}, 'Nothing that stands out near this spot. Fly around instead.');
@@ -698,6 +741,7 @@ export class FlySim {
       this.toggle('After a crash, carry on from where it landed', 'flip'),
       this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
       this.toggle('Show every gap and power lines', 'guides', () => this.applyGuides()),
+      el('button', { class: 'sim-link', onclick: (e) => { const u = new URL(location.href), b = e.currentTarget; u.searchParams.set('fly', '1'); navigator.clipboard?.writeText(u.href).then(() => { b.textContent = 'Link copied. It opens straight into the simulator'; }, () => { b.textContent = u.href; }); } }, 'Copy a link to fly here'),
     ];
   }
 
@@ -846,6 +890,7 @@ export class FlySim {
     this.quad.infiniteBattery = this.set.endless;
     if (this.restart) this.respawn();
     this.restart = false;
+    this.menuEye = null;
     this.held = {};                // switches moved in the menu don't count as flicked now
     this.lowFor = this.downFor = 0;
     this.state = 'fly';
@@ -1183,13 +1228,29 @@ export class FlySim {
     const { p, cam } = this, v = this.viewSize(), g = this.model.group;
     this.placeModel(0.016);
     g.visible = true;
-    const r = this.spec.arm[0] * 6.4, a = t * 0.22;
     cam.aspect = v.w / v.h;
-    cam.fov = 34;
-    const wide = v.w / v.h > 1.1;
-    cam.position.set(g.position.x + Math.sin(a) * r, g.position.y + r * 0.42, g.position.z + Math.cos(a) * r);
-    cam.position.y = Math.max(cam.position.y, this.world.groundAt(cam.position.x, cam.position.z) + 0.05);
-    cam.lookAt(g.position);
+    const wide = v.w / v.h > 1.1, still = matchMedia('(prefers-reduced-motion: reduce)').matches, dt = Math.min(0.1, Math.max(0, t - (this.menuT ?? t)));
+    this.menuT = t;
+    // before a flight: round the place from above. Once you've flown, and to choose a quad or set up sticks: the quad itself
+    const tour = this.state === 'menu' && (this.tab === 'flight' || this.tab === 'places'), a = still ? 0.6 : t * (tour ? 0.07 : 0.22), at = g.position;
+    const eye = (this.eyeWant ||= new THREE.Vector3()), look = (this.lookWant ||= new THREE.Vector3()).copy(at);
+    if (tour) {
+      const R = 120;
+      eye.set(at.x + Math.sin(a) * R, 0, at.z + Math.cos(a) * R);
+      eye.y = Math.max(at.y, this.world.groundAt(eye.x, eye.z)) + 62;
+      for (let k = 0; k < 8 && this.world.touch(eye.x, eye.y, eye.z, 9); k++) eye.y += 12;         // over a tower, not through it
+      look.y += 6;
+    } else {
+      const r = this.spec.arm[0] * 6.4;
+      eye.set(at.x + Math.sin(a) * r, at.y + r * 0.42, at.z + Math.cos(a) * r);
+      eye.y = Math.max(eye.y, this.world.groundAt(eye.x, eye.z) + 0.05);
+    }
+    const jump = still || !this.menuEye || dt === 0, k = jump ? 1 : 1 - Math.exp(-dt * 2.6);
+    if (!this.menuEye) { this.menuEye = eye.clone(); this.menuLook = look.clone(); this.menuFov = tour ? 52 : 34; }
+    this.menuEye.lerp(eye, k); this.menuLook.lerp(look, k); this.menuFov += ((tour ? 52 : 34) - this.menuFov) * k;
+    cam.position.copy(this.menuEye);
+    cam.fov = this.menuFov;
+    cam.lookAt(this.menuLook);
     this.grass.mesh.visible = this.grassy;
     if (this.grassy) this.grass.update(cam.position);
     this.followLine(cam);
