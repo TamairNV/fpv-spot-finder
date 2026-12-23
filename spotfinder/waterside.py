@@ -69,9 +69,11 @@ def clear(scene: dict, wet, ground) -> dict:
             key = "in water"
         else:
             g = outline(p)
-            if g.area < 0.5 or not decks.near.intersects(g) or g.intersection(decks.near).area < SHARE * g.area or not decks.over.intersects(g):
+            if g.area < 0.5 or not decks.near.intersects(g) or g.intersection(decks.near).area < SHARE * g.area:
                 continue
             level, top, foot = decks.level(g), max(p["eave"], p["ridge"]) / 100, p["base"] / 100
+            if abs(top - level) > REACH_M and not decks.over.intersects(g):      # beside the deck only towers that end where it does
+                continue
             if not foot < level - FOOT_M or top > level + REACH_M or (top < level - REACH_M and (p["k"] or g.area > LUMP_M2)):
                 continue
             key = "piers"

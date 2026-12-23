@@ -18,13 +18,13 @@ def river(x, z):
 
 def test_piers_and_shops_under_a_deck():
     s = {"br": [deck(-100, -5, 100, 5, 30)], "b": [
-        box(30, -4, 40, 4, 5, 29, "commercial", o=[1]), box(50, -4, 60, 4, 5, 29),       # towers, mapped or not
+        box(30, -4, 40, 4, 5, 29, "commercial", o=[1]), box(50, -4, 60, 4, 5, 29), box(20, 5, 25, 7.5, 5, 31), box(20, -8, 25, -5.5, 5, 12),       # towers, mapped or not, and one beside it; a shed beside it
         box(60, -4, 70, 4, 5, 9, "retail"), box(85, -4, 95, 4, 5, 10), box(82, -1, 84, 1, 5, 7),                                              # a shop, a workshop nobody mapped, a lump
         box(70, -4, 80, 4, 5, 60, "apartments"),                                         # a block the deck runs into
         box(30, 20, 40, 30, 5, 29), box(-5, 30, 5, 40, 1, 6), box(-5, 50, 5, 60, 1, 6, "commercial")]}
     got = W.clear(s, river, lambda x, z: np.full(np.shape(x), 5.0))
-    assert [b["k"] for b in s["b"]] == ["pier", "pier", "retail", "", "pier", "apartments", "", "pier", "commercial"]
-    assert got["piers"] == 3 and got["in water"] == 1 and "o" not in s["b"][0]
+    assert [b["k"] for b in s["b"]] == ["pier", "pier", "pier", "", "retail", "", "pier", "apartments", "", "pier", "commercial"]
+    assert got["piers"] == 4 and got["in water"] == 1 and "o" not in s["b"][0]
 
 
 def test_trees_in_water_and_at_decks():

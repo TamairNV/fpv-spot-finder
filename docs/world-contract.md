@@ -44,3 +44,9 @@ cuts it along the borders and hands every square its piece, so nothing in a publ
 building runs into a spot's own square it draws what's left outside (`web/src/sim/cutout.js`).
 
 ORDER: world -> nottrees -> roads -> rooftops -> borders. Keep `<built>`: a rebuilt square goes in there, then borders runs again.
+
+## Water, piers
+
+`python -m spotfinder.waterside <region> <dir> [--web <web data dir>] --write`, after stands and before borders. `water` becomes the map's
+whole water, also under decks, crowns and piers (a grid cell has one class); spot files get the same key on the preview's grid. Building
+parts that hold a deck up, and unmapped ones in the water, get kind `pier`: plain masonry, no windows. Poles taken for trees there go.
