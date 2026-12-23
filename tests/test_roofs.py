@@ -782,7 +782,7 @@ def test_ndsm_fallback_roof(tmp_path: Path, monkeypatch):
 
 
 
-def _swap(tower, yard=False, turret=False, box=0.0):
+def _swap(tower, yard=False, turret=False, box=0.0, narrow=False):
     """A draped 30 x 12 m roof (with a 5 m tower or not, round an open yard or not) offered a clean flat one: is it taken?
     turret: 20 returns 9 m above the wing beside the yard, which the flat one leaves out."""
     from unittest import mock
@@ -794,13 +794,13 @@ def _swap(tower, yard=False, turret=False, box=0.0):
     rng = np.random.default_rng(2)
     z0 = np.zeros((160, 160), "float32")
     fr = Frame(425000.0, 564000.0, 320, 2, 0.0, z0, z0, z0.astype("uint8"))
-    n = 4400 if yard else 1100
+    n = 4400 if yard else 5500 if narrow else 1100        # so narrow a thing only shows where the points are dense
     x, y = rng.uniform(-15, 15, n), rng.uniform(-6, 6, n)
     z = 8 + rng.normal(0, 0.25, n)
     if tower:
         z[(x > 9) & (y > 0)] += 9
     if box:                                          # about 16 points
-        z[(np.abs(x - 5) < 1.2) & (np.abs(y) < 1.1)] += box
+        z[(np.abs(x - 5) < 1.2) & (np.abs(y) < (0.4 if narrow else 1.1))] += box
 
     def court(x, y):
         return yard & (np.abs(x) < 11) & (np.abs(y) < 4)
@@ -842,6 +842,7 @@ def test_draped_roof_gives_way_to_a_clean_one_but_not_a_tower():
 def test_a_box_that_is_put_back_later_does_not_keep_the_sheet():
     assert _swap(tower=False, box=3.0) == "flat"          # rooftops.py measures these
     assert _swap(tower=False, box=8.0) == "complex"       # a turret isn't one of them
+    assert _swap(tower=False, box=3.3) == "flat" and _swap(tower=False, box=3.3, narrow=True) == "complex"      # a narrow stack this tall would not be put back
 
 
 def test_a_sheet_over_an_open_yard_gives_way_even_if_a_few_stray_points_are_lost():

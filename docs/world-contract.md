@@ -40,7 +40,7 @@ them; the radio link looks through them (its grid is 2 m). Added to finished fil
 
 `world.py` builds a building whole, in the square its middle is in. The last step, `python -m spotfinder.borders <built> <publish>`,
 cuts it along the borders and hands every square its piece, so nothing in a published square reaches out of it. Pieces have `s`,
-`[x, z, height]`: the seed for the wall colours, the same for all of them. The page draws no wall along a cut (`b.cut`), and where a
+`[x, z, height]`: the seed for the wall colours, the same for all of them. `x: 1` says it was cut (parts of the same building that weren't get `s` alone). The page draws no wall along a cut (`b.cut`), and where a
 building runs into a spot's own square it draws what's left outside (`web/src/sim/cutout.js`).
 
 ORDER: world -> nottrees -> roads -> rooftops -> borders. Keep `<built>`: a rebuilt square goes in there, then borders runs again.

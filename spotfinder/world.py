@@ -208,7 +208,7 @@ def _start(region_key, web):
 def _job(tiles, out):
     frames = {key_of(*t): _B.frame(*t) for t in tiles}
     done, failed = [], {}
-    also = {key_of(*t): tuple(o.buffer(8).total_bounds) for t in tiles if len(o := _B.own(*t))}
+    also = {key_of(*t): tuple(o.buffer(stands.BEYOND_M + 6).total_bounds) for t in tiles if len(o := _B.own(*t))}
     for k, pts in iter_spot_points(_B.region, frames, pad_m=PAD_M, also=also):
         try:
             raw = json.dumps(_B.tile(*map(int, k.split("_")), frames[k], pts), separators=(",", ":"), allow_nan=False)

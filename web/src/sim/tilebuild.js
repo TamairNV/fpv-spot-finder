@@ -65,8 +65,8 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
 
   // buildings: the spot draws what stands in its square, this one the rest
   const reaches = (b) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let q = 0; q < b.v.length; q += 3) { x0 = Math.min(x0, b.v[q]); x1 = Math.max(x1, b.v[q]); z0 = Math.min(z0, b.v[q + 2]); z1 = Math.max(z1, b.v[q + 2]); } return x1 > hole[0] && x0 < hole[2] && z1 > hole[1] && z0 < hole[3]; };
-  if (hole) { const all = buildingAnchors(s.b).map((a) => [...a]); s.b.forEach((b, k) => { b.part = !!b.seed; b.seed = all[k]; }); }      // what's cut off keeps its colours
-  for (const b of s.b) if (hole ? b.part : b.seed) b.cut = { x: [-half, half], z: [-half, half] };       // the neighbours have the other pieces
+  if (hole) { const all = buildingAnchors(s.b).map((a) => [...a]); s.b.forEach((b, k) => { b.seed = all[k]; }); }      // what's cut off keeps its colours
+  for (const b of s.b) if (b.piece) b.cut = { x: [-half, half], z: [-half, half] };       // the neighbours have the other pieces
   if (hole) s.b = s.b.flatMap((b) => (reaches(b) ? outside(b, hole) : [b]));
   const at = { n, res: RES, half }, roofs = buildRoofArrays(s.b, at), walls = buildWallArrays(s.b, lowAlong, at);
   for (let k = 0; k < roofs.vertexCount; k++) { const x = roofs.position[k * 3], z = roofs.position[k * 3 + 2]; roofs.uv[k * 2] = U(x, z); roofs.uv[k * 2 + 1] = V(x, z); }

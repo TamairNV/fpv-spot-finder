@@ -57,7 +57,8 @@ def test_a_stand_that_reaches_past_its_outline_is_drawn_whole():
     assert -63 < min(np.asarray(p["v"], float).reshape(-1, 3)[:, 2].min() for p in b) / 100 < -60
     piece = {"v": [0, 3900, -5900, 300, 3900, -5900, 300, 3900, -5600], "base": 0}
     low = {"v": [0, 900, -5900, 300, 900, -5900, 300, 900, -5600], "base": 0}
-    assert S.within(piece, small, fr) and not S.within(low, small, fr)    # a shed behind the stand stays
+    mid = {**piece, "v": [e if i % 3 != 1 else 1700 for i, e in enumerate(piece["v"])]}
+    assert S.within(piece, small, fr, pts) and not S.within(low, small, fr, pts) and not S.within(mid, small, fr, pts)    # sheds behind the stand stay
     whole = shapely.Polygon(geom.exterior)
     assert S.grown(whole, pts, 20.0).area < whole.area * 1.02
 

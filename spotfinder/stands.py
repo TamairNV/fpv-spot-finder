@@ -246,11 +246,17 @@ def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict]
     return (b, br) if b and br else None
 
 
-def within(part: dict, geom, frame: Frame) -> bool:
-    """Is this "unmapped building" the edge of a stand's roof?"""
+def within(part: dict, geom, frame: Frame, points=None) -> bool:
+    """Is this "unmapped building" the edge of a stand's roof? Then it's about as high as the roof next to it."""
     v = np.asarray(part["v"], dtype="float64").reshape(-1, 3) / 100
-    near = BEYOND_M if v[:, 1].max() - part.get("base", 0) / 100 > BEYOND_UP_M else 2.0        # see grown()
-    v = v[:, [0, 2]].mean(0)
+    top, v, near = v[:, 1].max(), v[:, [0, 2]].mean(0), 2.0
+    if points is not None and top - part.get("base", 0) / 100 > BEYOND_UP_M:                   # see grown()
+        x, y = frame.to_bng(*v)
+        m = (np.abs(points.x - x) < 25) & (np.abs(points.y - y) < 25) & np.isin(points.cls, (1, 6))
+        m[m] = shapely.contains_xy(geom, points.x[m], points.y[m])
+        up = part.get("base", 0) / 100
+        if m.sum() > 50 and top - up > BEYOND_SHARE * (np.percentile(points.z[m], 90) - frame.ground_min - up):
+            near = BEYOND_M
     whole = shapely.union_all([shapely.Polygon(p.exterior) for p in shapely.get_parts(geom) if p.geom_type == "Polygon"])
     return bool(whole.buffer(near).contains(shapely.Point(*frame.to_bng(*v))))
 

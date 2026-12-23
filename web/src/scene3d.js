@@ -182,7 +182,7 @@ export function parseScene(raw) {
         f: faces,
         w: rings,
         tops: roofTops(rb.o),
-        ...(checkNumArray(rb.s, 3, 3) ? { seed: rb.s.map((q) => q * CM) } : {}),      // a piece of a building cut at a square's border: what the whole is coloured by
+        ...(checkNumArray(rb.s, 3, 3) ? { seed: rb.s.map((q) => q * CM), piece: rb.x === 1 } : {}),      // a piece of a building cut at a square's border: what the whole is coloured by
       });
     }
     scene.hasBuildings = raw.b.length === 0 || scene.b.length > 0;
@@ -255,7 +255,7 @@ export function parseScene(raw) {
         c: Math.min(c, Math.max(0, h - 0.3)),
       });
     }
-    lowerCrowns(scene.trees);
+    lowerCrowns(scene.trees, (raw.size * CM) / 2 || undefined);
     scene.hasTrees = raw.trees.length === 0 || scene.trees.length > 0;
   } else if (raw.trees !== undefined) warn('trees');
 
@@ -432,9 +432,9 @@ export function pointInWallRings(px, pz, rings) {
 }
 
 const WOOD_M = 8, WOOD_N = 3;
-/** The laser flew in winter and often caught only the top of a crown: a tuft on a bare pole. A tree on its own has
+/** half: the scene's own; next to its edge the wood may go on out of sight. The laser flew in winter and often caught only the top of a crown: a tuft on a bare pole. A tree on its own has
  *  leaves much further down than that; one among others of its height is bare for longer. Changes c, never upwards. */
-export function lowerCrowns(trees) {
+export function lowerCrowns(trees, half = Infinity) {
   const at = new Map(), key = (i, j) => i * 4099 + j, cell = (v) => Math.floor(v / WOOD_M);
   trees.forEach((t) => { const k = key(cell(t.x), cell(t.z)); if (at.has(k)) at.get(k).push(t); else at.set(k, [t]); });
   for (const t of trees) {
@@ -444,7 +444,7 @@ export function lowerCrowns(trees) {
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of at.get(key(cell(t.x) + i, cell(t.z) + j)) || []) {
       if (o !== t && o.h > t.h * 0.6 && Math.hypot(o.x - t.x, o.z - t.z) < WOOD_M) n++;
     }
-    t.c = Math.min(t.c, n >= WOOD_N ? t.h * 0.6 : lone);
+    t.c = Math.min(t.c, n >= (Math.max(Math.abs(t.x), Math.abs(t.z)) > half - WOOD_M ? 1 : WOOD_N) ? t.h * 0.6 : lone);
   }
   return trees;
 }

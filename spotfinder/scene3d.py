@@ -212,7 +212,7 @@ def build_scene_with_stats(
                 b_stats["bridges"] = len(spans)
             fill = LaserFill(pts, frame, near.geometry.values, spans)
         if fill and fill.ok:
-            more = [p for p in fill.buildings() if not any(stands.within(p, g, frame) for g in grounds)]
+            more = [p for p in fill.buildings() if not any(stands.within(p, g, frame, roof_points) for g in grounds)]
             b_stats["unmapped"] = len(fill.found)
             buildings.extend(more)
             scene["blk"] = fill.lumps()
@@ -345,7 +345,7 @@ def run_region(
 
     # a stadium is made from all of it, also where only a corner shows
     grounds = [g for g in b_gdf.geometry[b_gdf["class"] == "stadium"] if stands.is_stadium(g, "stadium")] if "class" in b_gdf else []
-    also = {sid: shapely.union_all(near).buffer(8).bounds for sid, f in frames.items() if (near := [g for g in grounds if g.intersects(shapely.box(*f.bounds))])}
+    also = {sid: shapely.union_all(near).buffer(stands.BEYOND_M + 6).bounds for sid, f in frames.items() if (near := [g for g in grounds if g.intersects(shapely.box(*f.bounds))])}
     spot_reports: dict[str, dict] = {}
     for sid, points in iter_spot_points(region, frames, laz_root=laz_root, also=also):
         frame = frames[sid]

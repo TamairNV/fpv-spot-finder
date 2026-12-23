@@ -197,7 +197,7 @@ def share(b: list[dict]) -> tuple[list[dict], dict[tuple[int, int], list[dict]]]
             stay.append(p)
             continue
         seeds = seeds or anchors(b)
-        p = {**p, "s": seeds[n]}
+        p = {**p, "s": seeds[n], "x": 1}
         i0, j0 = ((lo + HALF) // (2 * HALF)).tolist()
         i1, j1 = ((hi + HALF - 1) // (2 * HALF)).tolist()
         for i in range(i0, i1 + 1):

@@ -28,7 +28,7 @@ def test_a_building_over_the_border_comes_out_in_matching_pieces():
     v, u = np.reshape(here["v"], (-1, 3)), np.reshape(there["v"], (-1, 3))
     assert v[:, 0].max() == 16000 and u[:, 0].min() == -16000
     assert set(v[v[:, 0] == 16000][:, 1]) == set(u[u[:, 0] == -16000][:, 1]) == {1100}        # the same height on both sides
-    assert here["s"] == there["s"] and "o" not in here and there["o"] == [[1, -14000, 500, 0, 200, 200, 1300, 1500]]
+    assert here["s"] == there["s"] and here["x"] == there["x"] == 1 and "o" not in here and there["o"] == [[1, -14000, 500, 0, 200, 200, 1300, 1500]]
     for q in (here, there):                                                                   # walls still face out
         r = np.reshape(q["w"][0], (-1, 3))
         assert shapely.is_ccw(shapely.LinearRing(r[:, :2])) == shapely.is_ccw(shapely.LinearRing(np.reshape(p["w"][0], (-1, 3))[:, :2]))

@@ -364,6 +364,7 @@ test('a tuft on a pole gets its lower branches back: alone further down than in 
   assert.equal(street.c, 4.5, 'cars pass under a street tree');
   assert.equal(low.c, 3);
   assert.equal(wood[0].c, 12);
+  assert.equal(lowerCrowns([T(159, 0, 20, 16), T(155, 3, 20, 9)], 160)[0].c, 12, 'the rest of the wood is in the next square');
   const { scene } = parseScene({ v: 1, size: 32000, trees: [0, 0, 2000, 200, 1600] });
   assert.equal(scene.trees[0].c, 7.6, 'done for everyone who reads a scene');
 });

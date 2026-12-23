@@ -288,6 +288,18 @@ def ndsm_points(region: Region | None, frame: Frame, pad_m: float = 5.0) -> Poin
 
     lx, lz = frame.to_local(xs, ys)
     g_masl = frame.ground_at(lx, lz).astype(np.float32) + np.float32(frame.ground_min)
+    out = (xs < x0) | (xs > x1) | (ys < y0) | (ys > y1)
+    dtm = lp["ndsm"].parent / "lidar_dtm_2m.tif"
+    if out.any() and dtm.exists():               # the frame's ground stops at its edge
+        with rasterio.open(dtm) as d:
+            win = from_bounds(bx0, by0, bx1, by1, d.transform).round_offsets().round_lengths()
+            g = d.read(1, window=win, boundless=True, fill_value=np.nan if d.nodata is None else d.nodata).astype(np.float32)
+            t, nodata = d.window_transform(win), d.nodata
+        r = np.clip(((ys - t.f) / t.e).astype(int), 0, g.shape[0] - 1)
+        c = np.clip(((xs - t.c) / t.a).astype(int), 0, g.shape[1] - 1)
+        q = g[r, c]
+        ok = out & np.isfinite(q) & (q > -100) & (q < 2000) & ((q != nodata) if nodata is not None else True)
+        g_masl[ok] = q[ok]
     zs = (hm + g_masl).astype(np.float32)
 
     is_tree = np.zeros(len(hm), dtype=bool)

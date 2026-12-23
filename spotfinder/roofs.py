@@ -2869,7 +2869,7 @@ DRAPE_SLACK, DRAPE_OK_M, DRAPE_MORE_M = 1.6, 0.5, 0.35
 LOST_M, LOST_POINTS = 2.5, 8      # ...but never at the price of a tower, a spire or a missing piece...
 FLOOR_SHARE = 0.01      # ...unless the sheet roofs over open ground (a yard, a pitch): then a little may go there, by how much ground opens up
 LOW_SHARE = 0.015       # a corner this small may come out too high: nobody sees it next to a crumpled roof
-PLANT_M, PLANT_POINTS = 4.0, 40   # a box no taller or bigger than this on a flat roof isn't lost: rooftops.py measures it and puts it back
+PLANT_M, PLANT_THIN_M, PLANT_POINTS = 4.0, 3.4, 40   # a box (or a narrow stack) no taller or bigger than this on a flat roof isn't lost: rooftops.py measures it and puts it back
 FLOOR_NEAR_M = 1.5      # points with bare ground this close by are strays over the yard: the laser can't reach the ground under a tower
 
 
@@ -2946,7 +2946,9 @@ def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
         n, high = np.bincount(piece), np.bincount(piece, tower)
         proud = np.where(gone, np.inf, y_true[clump] - top[clump])
         for k in np.flatnonzero(high >= LOST_POINTS):
-            if n[k] <= PLANT_POINTS and np.percentile(proud[piece == k], 90) <= PLANT_M:
+            at = np.c_[lx, lz][clump[piece == k]]
+            wide = min(np.ptp(at @ np.linalg.svd(at - at.mean(0), full_matrices=False)[2].T, axis=0)) > 0.8        # its outermost points aren't in the clump
+            if n[k] <= PLANT_POINTS and np.percentile(proud[piece == k], 90) <= (PLANT_M if wide else PLANT_THIN_M):
                 n[k] = high[k] = 0
         return n.max() < spare and high.max() < LOST_POINTS
 
