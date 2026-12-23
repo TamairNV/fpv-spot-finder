@@ -18,6 +18,9 @@ import shapely.affinity
 WALL_M = 10.0        # buildings lower than this keep what stands at them: hedges and small conifers do
 TOWER_M = 18.0
 TOUCH_M = 1.5
+BESIDE_M = 6.0       # cranes, gantries and the tops of big sheds stand a little off the mapped wall...
+BESIDE_THIN = 0.13   # ...and are poles: a street tree of 24 m has a crown over 4 m in radius
+BESIDE_TALL = 24.0
 LONE_M = 32.0        # a real tree this tall in England stands among others nearly as tall
 LONE_THIN = 0.15     # crown radius over height: a parkland giant is broader
 LONE_NEAR_M = 50.0
@@ -42,15 +45,17 @@ def outlines(b: list[dict]) -> tuple[list, np.ndarray]:
 
 
 def at_walls(trees: np.ndarray, shapes: list, tall: np.ndarray) -> np.ndarray:
-    """Thin "trees" that touch a tall building and end about where it does. trees: x, z, height, radius, underside, metres."""
+    """Thin "trees" that touch a tall building and end about where it does, and tall poles right beside one. trees: x, z, height, radius, underside, metres."""
     bad = np.zeros(len(trees), bool)
     if not len(shapes) or not len(trees):
         return bad
-    i, j = shapely.STRtree(shapes).query(shapely.points(trees[:, 0], trees[:, 1]), predicate="dwithin", distance=TOUCH_M)
+    i, j = shapely.STRtree(shapes).query(shapely.points(trees[:, 0], trees[:, 1]), predicate="dwithin", distance=BESIDE_M)
+    touch = shapely.dwithin(shapely.points(trees[i, 0], trees[i, 1]), np.asarray(shapes, dtype=object)[j], TOUCH_M)
     h, thin, top = trees[i, 2], trees[i, 3] / np.maximum(trees[i, 2], 0.1), np.asarray(tall)[j]
     tower = top > TOWER_M
     hit = (h > 0.5 * top) & (h < np.where(tower, 1.3, 1.1) * top) & (thin < np.where(tower, 0.2, 0.12))
-    bad[i[hit]] = True
+    beside = tower & (h > np.maximum(BESIDE_TALL, 0.8 * top)) & (h < 1.7 * top) & (thin < BESIDE_THIN)
+    bad[i[(hit & touch) | beside]] = True
     return bad
 
 
