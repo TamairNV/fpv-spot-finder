@@ -1,6 +1,7 @@
 // Crowns to fly right up to (simulator only): sprays of leaves at their true size, whatever the tree's proportions, with
 // sky showing through and light coming through the leaves. The 3D view's own crowns (trees3d.js) are for looking at from
 // further off: they stretch with the tree, which up close reads as spikes, and have a solid middle.
+import { sway } from './sway.js';
 import * as THREE from 'three';
 import { rng, SHAPES } from '../trees3d.js';
 
@@ -99,6 +100,10 @@ export function boughMaterial(map) {
           vec3 bs = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
           transformed += aLean * (clamp(mix(bs.x, bs.y * 0.5, 0.3), 0.8, 5.5) / bs - 1.0);
         #endif`);
+    // the crown leans, each spray nods on its own twig
+    sway(sh, '(0.05 + 0.6 * position.y * position.y) * gust * min(1.0, bs.y / 9.0)', `
+          float own = dot(position - aLean, vec3(17.0, 9.0, 23.0)) + at.x;
+          mvPosition.xyz += vec3(sin(t * 5.1 + own), sin(t * 6.3 + own * 1.7), cos(t * 4.4 + own)) * uWind.z * (0.35 + 0.65 * gust) * 0.055 * min(1.0, length(aLean) * 5.0);`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
       .replace('#include <alphatest_fragment>', `{ vec2 px = fwidth(vMapUv) * 1024.0; float far = clamp(log2(max(1.0, max(px.x, px.y))) * 0.085, 0.0, 0.34);

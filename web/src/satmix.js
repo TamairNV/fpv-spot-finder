@@ -9,8 +9,12 @@ const none = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
 none.needsUpdate = true;
 
 export const uSat = { value: 1 };
+/** Simulator only: how much of it is left right in front of you (the rest is painted), and how far the photo's own shadows are lifted */
+export const uSatNear = { value: 1 };
+export const uLift = { value: 0 };
+export function simPicture(on, near = true) { uSatNear.value = on && near ? 0.15 : 1; uLift.value = on ? 1 : 0; }
 let made = none;          // handed to the card only once some of it shows
-export const uPaint = { get value() { return uSat.value < 0.995 ? made : none; } };
+export const uPaint = { get value() { return uSat.value * uSatNear.value < 0.995 ? made : none; } };
 export const uPaintAt = { value: new THREE.Vector2(0, 0) };      // half the painted square's side; 1 = there is one
 
 export const cleanMix = (v) => (v === null || v === '' || !Number.isFinite(Number(v)) ? 1 : Math.min(1, Math.max(0, Number(v))));
@@ -24,7 +28,7 @@ try { uSat.value = cleanMix(localStorage.getItem(KEY)); } catch { /* all of it *
 export function setPaint(tex, half) { made = tex || none; uPaintAt.value.set(half || 0, tex ? 1 : 0); }
 export function dropPaint(tex) { if (made === tex) setPaint(null); }
 /** For the ground: where the material wears the painted picture itself (the plain view), the dial has no say */
-export const satUniforms = (sh, mat) => Object.assign(sh.uniforms, { uSat: { get value() { return mat.map?.userData?.painted ? 1 : uSat.value; } }, uPaint, uPaintAt });
+export const satUniforms = (sh, mat) => Object.assign(sh.uniforms, { uSat: { get value() { return mat.map?.userData?.painted ? 1 : uSat.value; } }, uSatNear, uLift, uPaint, uPaintAt });
 
 /** The picture averaged over some metres, whatever the angle and distance. mapUv, pos: a varying each, with their derivatives. */
 const WIDE = /* glsl */`
@@ -34,9 +38,18 @@ vec3 satWide(sampler2D m, vec2 uv, vec2 ux, vec2 uy, vec3 px, vec3 py, float met
   return textureGrad(m, uv, vec2(grow / tex.x, 0.0), vec2(0.0, grow / tex.y)).rgb;
 }
 `;
+const LIFT = /* glsl */`
+// The photo has its own shadows, cast by another sun at another hour, and ours fall on top of them: bring its darkest
+// parts back up and take the sky's blue out. l: how dark it is over a metre or two, so that what's drawn there stays sharp
+vec3 satLift(vec3 c, float l) {
+  float dark = (1.0 - smoothstep(0.028, 0.085, l)) * uLift;
+  c *= mix(vec3(1.0), vec3(1.10, 1.03, 0.80) * clamp(0.082 / max(l, 0.01), 1.0, 3.4), dark);
+  return c / (1.0 + uLift * 1.5 * max(0.0, l - 0.26));          // and the burnt-out parts back down
+}
+`;
 export const SAT_GROUND = /* glsl */`
-uniform float uSat; uniform sampler2D uPaint; uniform vec2 uPaintAt;
-${WIDE}
+uniform float uSat, uSatNear, uLift; uniform sampler2D uPaint; uniform vec2 uPaintAt;
+${WIDE}${LIFT}
 vec3 satGround(vec3 a, vec2 p, vec2 px, vec2 py) {
   float l = max(0.004, dot(a, vec3(0.3, 0.55, 0.15))), hi = max(a.r, max(a.g, a.b)), lo = min(a.r, min(a.g, a.b));
   float green = smoothstep(0.03, 0.2, (a.g - max(a.r, a.b) * 0.92) / l), dry = smoothstep(0.2, 0.45, (hi - lo) / (hi + 0.01)) * (1.0 - green);
@@ -54,8 +67,8 @@ vec3 satGround(vec3 a, vec2 p, vec2 px, vec2 py) {
 }
 `;
 export const SAT_ROOF = /* glsl */`
-uniform float uSat;
-${WIDE}
+uniform float uSat, uSatNear, uLift;
+${WIDE}${LIFT}
 vec3 satRoof(vec3 a, float kind, float slope) {
   float l = max(0.004, dot(a, vec3(0.3, 0.55, 0.15))), warm = smoothstep(1.2, 1.7, a.r / max(0.004, a.b));
   vec3 c = slope < 0.12 ? vec3(0.225, 0.225, 0.22) : mix(vec3(0.105, 0.112, 0.124), vec3(0.215, 0.095, 0.062), warm);

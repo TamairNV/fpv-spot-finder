@@ -1,4 +1,5 @@
 // Things worth drawing only when you're a hand's width off the ground: leafy bushes and grass around the camera.
+import { sway } from './sway.js';
 import * as THREE from 'three';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
 import { CLASS_COLOUR } from '../preview3d.js';
@@ -54,6 +55,7 @@ export class Grass {
         .replace('#include <begin_vertex>', `vec3 transformed = position;
           vTip = clamp(position.y, 0.0, 1.0);
           transformed *= 1.0 - smoothstep(${(REACH * 0.55).toFixed(1)}, ${(REACH * 0.96).toFixed(1)}, distance(instanceMatrix[3].xyz, uEye));`);
+      sway(sh, '0.32 * gust * position.y * position.y * length(instanceMatrix[1].xyz)');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTip;')
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')     // lit like the ground it grows on, both sides
         .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.72 + 0.62 * vTip;');

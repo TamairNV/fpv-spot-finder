@@ -13,13 +13,15 @@ const none = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 none.needsUpdate = true;
 /** The roads round you (sim/roads.js, painted by sim/country.js): the picture, its middle [x, z], its width; how much of it shows */
 export const uRoad = { value: none }, uRoadAt = { value: new THREE.Vector4(0, 0, 1, 0) };
-export function noRoads() { uRoad.value = none; uRoadAt.value.w = 0; }
+/** What's open to the sky round you (sim/shadeground.js): dark along walls and under trees. Same layout */
+export const uShut = { value: none }, uShutAt = { value: new THREE.Vector4(0, 0, 1, 0) };
+export function noRoads() { uRoad.value = uShut.value = none; uRoadAt.value.w = uShutAt.value.w = 0; }
 
 export function nearDetail(mat, uDetail, cut = null) {
   mat.customProgramCacheKey = () => `spotter-ground-detail${cut ? (cut.uMask ? '-hills' : '-hole') : ''}`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = uDetail;
-    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt;
+    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt;
     satUniforms(sh, mat); Object.assign(sh.uniforms, cut);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;')
@@ -27,7 +29,7 @@ export function nearDetail(mat, uDetail, cut = null) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos;
-        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; float gBump = 0.0;${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
+        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; float gBump = 0.0;${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
         ${SAT_GROUND}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -40,9 +42,12 @@ export function nearDetail(mat, uDetail, cut = null) {
         ${/* after the derivatives: past a discard they may be anything */ cut ? 'if (max(abs(vGPos.x), abs(vGPos.z)) < uHole) discard;' : ''}
         ${cut?.uMask ? 'if (texture2D(uMask, (uMaskAt.xy + vec2(vGPos.x, -vGPos.z) / uMaskAt.z) / 64.0).r > 0.5) discard;' : ''}
         #ifdef USE_MAP
-          if (uSat < 0.995) {
+          float shown = uSat * mix(uSatNear, 1.0, smoothstep(14.0, 120.0, length(vGPos - cameraPosition)));
+          if (shown < 0.995 || uLift > 0.0) {
             vec3 wide = satWide(map, vMapUv, mdx / 32.0, mdy / 32.0, vec3(gdx, 0.0), vec3(gdy, 0.0), 3.0);
-            diffuseColor.rgb = mix(satGround(wide, vGPos.xz, gdx, gdy), diffuseColor.rgb, uSat);
+            float wl = dot(wide, vec3(0.3, 0.55, 0.15));
+            diffuseColor.rgb = satLift(diffuseColor.rgb, wl);
+            if (shown < 0.995) diffuseColor.rgb = mix(satGround(satLift(wide, wl), vGPos.xz, gdx, gdy), diffuseColor.rgb, shown);
           }
         #endif
         if (uDetail > 0.0) {
@@ -79,6 +84,11 @@ export function nearDetail(mat, uDetail, cut = null) {
           float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * 0.8 * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * 0.45 * (1.0 - smoothstep(150.0, 320.0, gd));
           diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
           gBump = (a1 + 0.6 * a2) * dot(kind, vec3(0.05, 0.008, 0.035)) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd)) * smoothstep(0.2, 0.9, length(gdx) * 215.0);      // not where one dot of the picture fills many on screen
+        }`)
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        if (uShutAt.w > 0.0) {          // light from the sky only: the sun casts its own shadows
+          vec2 su = (vGPos.xz - uShutAt.xy) / uShutAt.z;
+          reflectedLight.indirectDiffuse *= 1.0 - uShutAt.w * (1.0 - smoothstep(0.36, 0.48, length(su))) * textureGrad(uShut, su + 0.5, gdx / uShutAt.z, gdy / uShutAt.z).r;
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {          // light and shade on it

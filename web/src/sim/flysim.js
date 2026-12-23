@@ -17,7 +17,8 @@ import { Pace } from './pace.js';
 import { pickTour, tourKey, about, TourRun, Beacons } from './tour.js';
 import { grain } from './grain.js';
 import { uGrain } from '../terraindetail.js';
-import { uSat, setSatMix } from '../satmix.js';
+import { uSat, setSatMix, simPicture } from '../satmix.js';
+import { windNow } from './sway.js';
 import { uRoofNear } from '../scenemesh.js';
 import { VideoLink, meanLink } from './link.js';
 import { Goggles } from './analog.js';
@@ -98,6 +99,7 @@ export class FlySim {
     p.resetOccluders();
     if (p.detailU) p.detailU.value = 1;
     uRoofNear.value = 1;
+    simPicture(true, this.set.nearPaint);
     this.world = worldFrom(p);
     this.hidden = [];
     this.findPad();
@@ -217,6 +219,7 @@ export class FlySim {
     this.linearSky(false);
     if (p.detailU) p.detailU.value = 0;
     uRoofNear.value = 0;
+    simPicture(false);
     this.root?.remove();
     p.wrap.classList.remove('simming', 'sim-flying');
     p.sim = null;
@@ -824,6 +827,7 @@ export class FlySim {
       ] : []),
       this.slider('Satellite picture', Math.round(uSat.value * 100), { min: 0, max: 100, step: 5, unit: '%' }, (v) => setSatMix(v / 100)),
       el('p', { class: 'sim-note' }, 'All of it is the photo, none of it is a painted version. The [ and ] keys change it while you fly.'),
+      this.toggle('Paint the ground close to you', 'nearPaint', () => simPicture(true, s.nearPaint)),
       this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; this.pace.giveBack('grass'); }),
       this.toggle('Numbers on screen (OSD)', 'osd'),
       this.toggle('Full screen when flying', 'fullscreen'),
@@ -1104,6 +1108,7 @@ export class FlySim {
     this.last = now;
     this.pollPad(dt);
     if (this.p.waterU) this.p.waterU.uTime.value = now / 1000;
+    windNow(this.wind, now / 1000);
     if (this.country) {
       const at = this.state === 'fly' || this.state === 'paused' ? this.quad.p : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
       this.country.update(eye);

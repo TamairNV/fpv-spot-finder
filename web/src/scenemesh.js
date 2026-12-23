@@ -5,7 +5,7 @@
 // - Instanced lattice pylons, wood power poles, fat LineSegments2 wires with hazard glow & dashed est
 // - Ground-following stone walls, post+rail fences, lumpy flat-shaded hedges, and instanced poles
 import * as THREE from 'three';
-import { uSat, SAT_ROOF } from './satmix.js';
+import { uSat, uSatNear, uLift, SAT_ROOF } from './satmix.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -146,18 +146,18 @@ export function patchBridgeMaterial(mat, kind) {
   mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3 }[kind] || 0 };
   mat.customProgramCacheKey = () => 'spotter-bridge';
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uSat = uSat; sh.uniforms.uRoofNear = uRoofNear;
+    sh.uniforms.uSat = uSat; sh.uniforms.uSatNear = uSatNear; sh.uniforms.uRoofNear = uRoofNear;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNor;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
         varying vec3 vWPos, vWNor;
-        uniform float uRoofNear, uSat;
+        uniform float uRoofNear, uSat, uSatNear;
         ${NOISE}${BRIDGE_NEAR}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         { vec3 bx = dFdx(vWPos), by = dFdy(vWPos), bn = vWNor; float bl = length(bn);
           if (dot(bn, cross(bx, by)) < 0.0) bn = -bn;          // towards us
           #ifdef USE_MAP
-            diffuseColor.rgb = mix(vec3(0.17, 0.17, 0.173), diffuseColor.rgb, uSat);
+            diffuseColor.rgb = mix(vec3(0.17, 0.17, 0.173), diffuseColor.rgb, uSat * mix(uSatNear, 1.0, smoothstep(14.0, 120.0, distance(vWPos, cameraPosition))));
           #endif
           if (uRoofNear > 0.5 && bl > 1e-6) {
             #ifdef USE_MAP
@@ -179,6 +179,7 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
     sh.uniforms.uHasFades = uniforms.uHasFades;
     sh.uniforms.uSatMode = uniforms.uSatMode;
     sh.uniforms.uSat = uSat;
+    sh.uniforms.uSatNear = uSatNear; sh.uniforms.uLift = uLift;
     sh.uniforms.uRoofNear = uRoofNear;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
@@ -216,10 +217,13 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
         #ifdef USE_MAP
           vec3 rwx = dFdx(vWPos), rwy = dFdy(vWPos); vec2 rmx = dFdx(vMapUv), rmy = dFdy(vMapUv);
           vec3 plain = vec3(0.0);
-          if (uSat < 0.995) {
+          float shown = uSat * mix(0.4 + 0.6 * uSatNear, 1.0, smoothstep(90.0, 320.0, distance(vWPos, cameraPosition)));
+          if (shown < 0.995 || uLift > 0.0) {
             float pl = length(vWNor);
-            plain = satRoof(satWide(map, vMapUv, rmx, rmy, rwx, rwy, 6.0), vRoofKind, pl > 1e-6 ? length(vWNor.xz) / pl : 0.0);
-            diffuseColor.rgb = mix(plain, diffuseColor.rgb, uSat);
+            vec3 wide = satWide(map, vMapUv, rmx, rmy, rwx, rwy, 6.0); float wl = dot(wide, vec3(0.3, 0.55, 0.15));
+            diffuseColor.rgb = satLift(diffuseColor.rgb, wl);
+            plain = satRoof(satLift(wide, wl), vRoofKind, pl > 1e-6 ? length(vWNor.xz) / pl : 0.0);
+            diffuseColor.rgb = mix(plain, diffuseColor.rgb, shown);
           }
           if (uRoofNear > 0.5) {
             vec3 rn = vWNor; float rl = length(rn), far = distance(vWPos, cameraPosition);
@@ -227,7 +231,7 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
               // about a metre and about five, whatever the angle and distance: the picture's own scale over the ground
               vec2 tex = vec2(textureSize(map, 0)); float per = max(length(rwx), length(rwy)), grow = max(length(rmx * tex), length(rmy * tex)) / max(1e-5, per);       // dots a metre
               vec2 one = vec2(grow, 0.0) / tex.x, two = vec2(0.0, grow) / tex.y;
-              diffuseColor.rgb = roofNear(diffuseColor.rgb, mix(plain, textureGrad(map, vMapUv, one, two).rgb, uSat), mix(plain, textureGrad(map, vMapUv, one * 5.0, two * 5.0).rgb, uSat), vWPos, rn / rl, vRoofKind, far, rwx.xz, rwy.xz);
+              diffuseColor.rgb = roofNear(diffuseColor.rgb, mix(plain, textureGrad(map, vMapUv, one, two).rgb, shown), mix(plain, textureGrad(map, vMapUv, one * 5.0, two * 5.0).rgb, shown), vWPos, rn / rl, vRoofKind, far, rwx.xz, rwy.xz);
             }
           }
         #endif
@@ -255,6 +259,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
     sh.uniforms.uFadeIds = uniforms.uFadeIds;
     sh.uniforms.uFadeAlphas = uniforms.uFadeAlphas;
     sh.uniforms.uHasFades = uniforms.uHasFades;
+    sh.uniforms.uRoofNear = uRoofNear;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute float aBldId;
@@ -280,9 +285,12 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         varying vec4 vWallUV;
         varying vec4 vWallStyle;
         varying vec3 vWPos;
+        uniform float uRoofNear;
         float spotWinHash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
         }`)
+      // a street sees less of the sky at the bottom than at the top
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nif (uRoofNear > 0.5) reflectedLight.indirectDiffuse *= 0.6 + 0.4 * smoothstep(-0.5, 7.0, vWallUV.z);')
       .replace('#include <color_fragment>', `#include <color_fragment>
         ${fadeCheck}
         float spotWinGlass = 0.0;

@@ -1,6 +1,7 @@
 // One square of the world (docs/world-contract.md) -> everything the page needs, as plain arrays: ground, roofs, walls,
 // fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
 // Axes: metres from the square's middle, y above sea level.
+import { blockers } from './shadeground.js';
 import { findCars, isSurf, byWater } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
@@ -122,7 +123,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
   return { ground, g, gn, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
     bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,
-    radio, roads, hard,
+    radio, roads, hard, shut: blockers(s),
     hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes: boxes.concat(parked), half }), level: level ? { n, wl: level } : null };
 }
 

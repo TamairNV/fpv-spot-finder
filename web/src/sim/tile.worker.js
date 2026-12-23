@@ -2,6 +2,7 @@
 import { buildTile, buffersOf } from './tilebuild.js';
 import { mapTiles } from './atlas.js';
 import { paint } from './roads.js';
+import { paintShut, SHUT_PX } from './shadeground.js';
 
 const SAT = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
 const stop = new Map();
@@ -49,12 +50,15 @@ async function picture(job, signal) {
 }
 
 // The roads round a place, as a picture
-let road = null;
-async function roads({ list, x, z, px, span }) {
+let road = null, dim = null;
+async function roads({ list, shut, x, z, px, span }) {
   if (road?.canvas.width !== px) road = new OffscreenCanvas(px, px).getContext('2d', { alpha: false });
   paint(road, list, x, z, px, span);
   const im = await createImageBitmap(road.canvas);
-  return [{ im }, [im]];
+  dim ||= new OffscreenCanvas(SHUT_PX, SHUT_PX).getContext('2d', { alpha: false });
+  paintShut(dim, shut, x, z);
+  const sh = await createImageBitmap(dim.canvas);
+  return [{ im, sh }, [im, sh]];
 }
 
 const JOBS = { tile, picture, roads };
