@@ -27,6 +27,7 @@ services:
     container_name: fpv-spotter-us-api
     restart: unless-stopped
     user: "1000:1000"
+    environment: { SPOTTER_TZ: America/Denver, SPOTTER_COUNTRY: US }
     volumes:
       - /home/tnv/data/fpv-spotter-us-data:/data
       - /mnt/fpv2tb/spotter-us/web:/data/web_data:ro

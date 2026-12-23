@@ -6,6 +6,7 @@ times), cached for an hour per ~2 km point. The app's own wind strip reads it th
 The limits match web/src/conditions.js: a judgement call, not a rule.
 """
 import logging
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -18,7 +19,8 @@ from . import apple
 
 log = logging.getLogger("spotter.forecast")
 
-TZ = ZoneInfo("Europe/London")
+TZ = ZoneInfo(os.environ.get("SPOTTER_TZ", "Europe/London"))  # where the spots are
+COUNTRY_CODE = os.environ.get("SPOTTER_COUNTRY", "GB")
 LIMITS = {
     "freestyle5": {"gust": 28, "wind": 20},
     "cine5": {"gust": 28, "wind": 20},
@@ -72,7 +74,7 @@ def _weatherkit(k: tuple) -> dict:
     z = lambda d: d.strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
     r = httpx.get(f"https://weatherkit.apple.com/api/v1/weather/en/{lat:.4f}/{lon:.4f}", timeout=15,
                   headers={"Authorization": f"Bearer {apple.weatherkit_token()}"},
-                  params={"dataSets": "forecastHourly,forecastDaily", "timezone": "Europe/London", "countryCode": "GB",
+                  params={"dataSets": "forecastHourly,forecastDaily", "timezone": TZ.key, "countryCode": COUNTRY_CODE,
                           "hourlyStart": z(start), "hourlyEnd": z(start + timedelta(days=7))})
     r.raise_for_status()
     fc = from_weatherkit(r.json())
@@ -87,7 +89,7 @@ def _open_meteo(batch: list[tuple]) -> list[dict]:
         "longitude": ",".join(f"{k[0]:.3f}" for k in batch),
         "hourly": ",".join(HOURLY),
         "daily": "sunrise,sunset",
-        "wind_speed_unit": "mph", "timezone": "Europe/London", "forecast_days": 7,
+        "wind_speed_unit": "mph", "timezone": TZ.key, "forecast_days": 7,
     })
     r.raise_for_status()
     js = r.json()

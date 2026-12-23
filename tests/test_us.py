@@ -132,3 +132,11 @@ def test_heights_come_out_north_up_and_in_metres(survey):
     assert abs(h[100, 50]) <= 1 and h[100, 110] == 40      # quarter metres
     alone = U.grids([s, s], (460000, 4420000, 460200, 4420200), "EPSG:32613", 0)
     np.testing.assert_allclose(alone[0], first)             # a second survey never blends into the first
+
+
+def test_lines_keep_off_banned_land():
+    from spotfinder import lines, rasterize
+
+    land = np.zeros((4, 4), "uint8")
+    land[1, 2] = rasterize.BANNED_CODE
+    assert lines.keep_out(land, None, None, lines.FREESTYLE).sum() == 1

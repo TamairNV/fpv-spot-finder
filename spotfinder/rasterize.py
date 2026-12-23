@@ -17,7 +17,7 @@ import shapely
 from shapely.geometry import box
 from tqdm import tqdm
 
-from .config import BNG, Region
+from .config import COUNTRY, BNG, Region
 from .sources import overture
 
 log = logging.getLogger(__name__)
@@ -54,7 +54,9 @@ RAILWAY_CODE = 5  # a working railway and RAIL_CLEAR_M either side of it: trains
 PLAYGROUND_CODE = 6  # a children's playground and PLAY_CLEAR_M round it
 PYLON_CODE = 7  # a power line and PYLON_CLEAR_M either side (POLE_CLEAR_M on wooden poles): the wires hang
                 # well out from the pylons, and a pole line's are low
-KEEP_OFF = (HOMES_CODE, PARKING_CODE, INSTITUTION_CODE, RAILWAY_CODE, PLAYGROUND_CODE, PYLON_CODE)
+BANNED_CODE = 8  # US only: land where drones are banned (config/us/us_land_rules.toml) and BAN_CLEAR_M round it
+KEEP_OFF = (HOMES_CODE, PARKING_CODE, INSTITUTION_CODE, RAILWAY_CODE, PLAYGROUND_CODE, PYLON_CODE, BANNED_CODE)
+BAN_CLEAR_M = 10.0
 RAIL_CLEAR_M = 8.0
 PLAY_CLEAR_M = 10.0
 PLAY_NODE_M = 20.0  # a playground mapped as a point: assume one 20 m across, plus the clearance
@@ -216,6 +218,12 @@ def build_land_raster(region: Region, tile_m: int = 2000, refresh: bool = False)
     # burned last, over anything: no line goes near these whatever the land under them is
     over = [(gpd.GeoDataFrame(geometry=list(g), crs=BNG), code) for g, code in
             ((railways, RAILWAY_CODE), (play, PLAYGROUND_CODE), (pylons, PYLON_CODE))]
+    if COUNTRY == "us":
+        from . import legal_us
+
+        g = legal_us.land(region)
+        ban = shapely.make_valid(g.geometry[g["verdict"] == "banned"].values)
+        over.append((gpd.GeoDataFrame(geometry=list(shapely.buffer(ban, BAN_CLEAR_M)), crs=region.crs), BANNED_CODE))
     for g, _ in layers + over:
         g.sindex
     green.sindex

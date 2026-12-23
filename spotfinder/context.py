@@ -126,7 +126,7 @@ def load_tile_dtm(region: Region) -> tuple[np.ndarray, str]:
     from .sources import terrain
 
     with rasterio.open(terrain.build_dtm(region)) as src:
-        return src.read(1).astype("float32"), "AWS terrain tiles (EA 2 m LiDAR DTM in England)"
+        return src.read(1).astype("float32"), "AWS terrain tiles" + ("" if COUNTRY == "us" else " (EA 2 m LiDAR DTM in England)")
 
 
 def terrain_features(dtm: np.ndarray) -> dict[str, np.ndarray]:
