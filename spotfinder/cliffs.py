@@ -25,6 +25,7 @@ RISE_M = 5.0           # and at least this much higher
 OVER_M, OVER = 2.0, 0.6     # the thing reaches no further above it than this, plus this share of the climb: the model has cliff tops too low as well
 THIN = 0.25            # crown radius for its height: among removed rubble (within BY_M) such a tree is rock too; woods on a slope stay
 BY_M = 12.0
+POST_M = 12.0          # a lump is one 2 m cell: this high on steep ground it's rock, however high the cliff is in the model
 LUMP_M = 6.0           # a lump this high that ends where the cliff does is rock wherever it stands
 PIECE_M2 = 25.0        # rubble comes in small pieces, a roof nobody mapped in a few big ones
 SMALL_M2 = 60.0        # one or two pieces no bigger than this don't have to prove it
@@ -86,7 +87,8 @@ def clear(scene: dict, ground: Ground, to_bng, known=None) -> dict:
         r = np.asarray(scene.get(key) or [], dtype="float64").reshape(-1, n)
         if not len(r):
             continue
-        out = rock(r[:, 2] / 100, ground.rise(*at(r[:, 0] / 100, r[:, 1] / 100)))
+        rise = ground.rise(*at(r[:, 0] / 100, r[:, 1] / 100))
+        out = rock(r[:, 2] / 100, rise)
         if key == "trees":
             out &= r[:, 3] < THIN * r[:, 2]
         by = np.zeros(len(r), bool)
@@ -94,6 +96,7 @@ def clear(scene: dict, ground: Ground, to_bng, known=None) -> dict:
             by[rubble.query(shapely.points(r[:, 0] / 100, r[:, 1] / 100), predicate="dwithin", distance=BY_M)[0]] = True
         if key == "blk":
             by |= r[:, 2] / 100 > LUMP_M
+            out |= (r[:, 2] / 100 > POST_M) & (rise >= RISE_M)
         out &= by
         got[key] = int(out.sum())
         if out.any():
