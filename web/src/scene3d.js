@@ -68,6 +68,14 @@ function checkNumArray(arr, multiple, minLen = 0) {
   return true;
 }
 
+// What the laser found standing on a roof: stacks, dormers, plant (spotfinder/rooftops.py)
+export const TOP = { CHIMNEY: 0, BOX: 1, DORMER: 2 };
+function roofTops(o) {
+  if (!Array.isArray(o)) return [];
+  return o.filter((r) => Array.isArray(r) && r.length >= 8 && r.every(isFin) && r[4] > 0 && r[5] > 0 && r[7] > r[6])
+    .map(([kind, x, z, deg, l, w, y0, y1, front, sill]) => ({ kind: kind === TOP.DORMER && front === undefined ? TOP.BOX : kind, x: x * CM, z: z * CM, yaw: deg * Math.PI / 180, l: l * CM, w: w * CM, y0: y0 * CM, y1: y1 * CM, front: (front || 0) * Math.PI / 180, sill: (sill || 0) * CM }));
+}
+
 export function parseScene(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, error: 'root is not an object' };
@@ -173,6 +181,7 @@ export function parseScene(raw) {
         v: verts,
         f: faces,
         w: rings,
+        tops: roofTops(rb.o),
       });
     }
     scene.hasBuildings = raw.b.length === 0 || scene.b.length > 0;
@@ -817,9 +826,44 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       }
     }
 
-    const endVert = pos.length / 3;
+    const endVert = pos.length / 3;          // (what follows keeps its own colours: not part of wallMeta)
+    if (b.tops?.length) {
+      const brick = BRICKS[Math.min(4, Math.floor(hash2(Math.floor(cx / 110) + 0.37, Math.floor(cz / 110) - 0.61) * 5))], stack = srgbTripletToLinear(b.m === 'stone' ? baseSrgb : shiftSrgb(brick[Math.floor(h0 * brick.length)], -0.03));
+      const side = (P, y0, y1, c, seedAt) => {        // a prism with a lid; P runs so that the outside is to its right
+        let u = 0;
+        for (let q = 0; q < P.length; q++) {
+          const [ax, az] = P[q], [bx, bz] = P[(q + 1) % P.length], len = Math.hypot(bx - ax, bz - az) || 1e-6;
+          pushQuad([ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az], -(bz - az) / len, 0, (bx - ax) / len, ...c, u, u + len, 0, b.base, eaveH, WIN_MODE.NONE, spacing, seedAt, bi);
+          growBox(ax, y0, az); growBox(ax, y1, az); u += len;
+        }
+        for (let q = 1; q + 1 < P.length; q++) for (const [x, z] of [P[0], P[q], P[q + 1]]) pushVert(x, y1, z, 0, 1, 0, ...c, 0, 0, y1 - b.base, eaveH, WIN_MODE.NONE, spacing, seedAt, bi);
+      };
+      for (const t of b.tops) {
+        const c = Math.cos(t.yaw), d = Math.sin(t.yaw), at = (a, e) => [t.x + a * c - e * d, t.z + a * d + e * c];
+        const box = (l, w) => [at(-l / 2, w / 2), at(l / 2, w / 2), at(l / 2, -w / 2), at(-l / 2, -w / 2)];
+        if (t.kind === TOP.CHIMNEY) {
+          const pots = t.y1 - t.y0 > 1.3 ? 0.32 : 0, top = t.y1 - pots;          // the laser's highest hit is a pot's
+          side(box(t.l, t.w), t.y0, top - 0.16, stack, seed); side(box(t.l + 0.1, t.w + 0.1), top - 0.16, top, stack.map((q) => q * 0.8), seed);
+          if (pots) {
+            const n = Math.max(1, Math.min(6, Math.round(t.l / 0.55))), clay = srgbTripletToLinear(hash2(t.x, t.z) < 0.7 ? [0.66, 0.40, 0.28] : [0.76, 0.67, 0.50]);
+            for (let q = 0; q < n; q++) { const [x, z] = at((q + 0.5 - n / 2) * t.l / n, 0); side([0, 1, 2, 3, 4, 5].map((k) => [x + 0.13 * Math.cos(k * Math.PI / 3), z - 0.13 * Math.sin(k * Math.PI / 3)]), top, t.y1, clay, seed); }
+          }
+        } else {
+          const lead = srgbTripletToLinear(t.kind === TOP.DORMER ? [0.40, 0.41, 0.43] : [0.58, 0.59, 0.60]);
+          side(box(t.l, t.w), t.y0, t.y1 - 0.12, lead, seed); side(box(t.l + 0.16, t.w + 0.16), t.y1 - 0.12, t.y1, lead.map((q) => q * 0.75), seed);
+          if (t.kind === TOP.DORMER) {          // windows down the slope
+            const fx = Math.cos(t.front), fz = Math.sin(t.front), along = Math.abs(fx * c + fz * d) > 0.7, deep = (along ? t.l : t.w) / 2, wide = along ? t.w : t.l;
+            const hi = t.y1 - 0.22, lo = Math.max(t.sill + 0.12, hi - 1.25), n = Math.max(1, Math.min(8, Math.round((wide - 0.3) / 1.1))), step = (wide - 0.3) / n;
+            if (hi - lo > 0.35) for (let q = 0; q < n; q++) for (const [edge, out, col] of [[0.05, 0.02, [0.82, 0.82, 0.80]], [0.13, 0.035, [0.035, 0.045, 0.055]]]) {
+              const m = (q + 0.5 - n / 2) * step, r = step / 2 - edge, p = (s) => [t.x + fx * (deep + out) - fz * (m + s), t.z + fz * (deep + out) + fx * (m + s)], [ax, az] = p(r), [bx, bz] = p(-r);
+              if (r > 0.1) pushQuad([ax, lo + edge, az], [bx, lo + edge, bz], [bx, hi - edge, bz], [ax, hi - edge, az], fx, 0, fz, ...col, 0, 0, 0, b.base, eaveH, WIN_MODE.METAL, spacing, seed, bi);
+            }
+          }
+        }
+      }
+    }
     triRanges[bi * 2] = startTri;
-    triRanges[bi * 2 + 1] = endVert / 3;
+    triRanges[bi * 2 + 1] = pos.length / 9;
     bBoxes[bi] = minX <= maxX ? [minX, minY, minZ, maxX, maxY, maxZ] : null;
     if (endVert > startVert) {
       const [u, v] = worldToTerrainUv(cx, cz, n, res, half);

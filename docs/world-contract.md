@@ -26,3 +26,12 @@ houses along it, so it has pavements. Widths are typical British ones, the map h
 its own model). Written by `spotfinder/roads.py`, from the map alone: `python -m spotfinder.roads <region> <dir>` gives finished
 squares theirs. A square without `rd` just shows the satellite picture. Painted by `web/src/sim/roads.js` (worker) into one picture
 of 256 m that follows the camera, laid over the satellite picture in `terraindetail.js`; no grass grows on it, no car parks on rails.
+
+## `o` on a building part: what stands on its roof
+
+Rows of `[kind, x, z, turn, length, width, bottom, top]`, centimetres (same axes and heights as the part's `v`) and whole degrees
+(length runs along `turn`, from x towards z). kind: 0 chimney stack, 1 box (plant, lift housing), 2 dormer, with two more numbers: the
+direction its windows look and the roof's height there. All measured from laser points (`spotfinder/rooftops.py`), in spot scenes and
+squares alike; a stack the laser missed isn't there. Pots, coping and windows are drawn by `buildWallArrays` in `scene3d.js`. You can hit
+them; the radio link looks through them (its grid is 2 m). Added to finished files by `python -m spotfinder.rooftops <region> <dir>
+[--web <web data dir>]` (needs the raw laser files), after `nottrees` and `roads`; a rebuilt square loses it until that is run again.
