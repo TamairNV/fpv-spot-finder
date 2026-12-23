@@ -826,7 +826,7 @@ def _swap(tower, yard=False, turret=False, box=0.0):
     def top(b, lx, lz):
         if b["t"] == "flat":
             return np.where(court(lx, lz), np.nan, 8.0)
-        return z + 0.3 * yard if len(lx) == len(z) else np.full(len(lx), 8.0)      # a sheet over a yard fits its edges badly
+        return z + 0.3 * (yard or box > 0) if len(lx) == len(z) else np.full(len(lx), 8.0)      # a sheet over a yard fits its edges badly
 
     def mesh(*a, accept, **k):
         return new if accept(new) else []
