@@ -3,6 +3,7 @@ import geopandas as gpd
 import shapely
 
 from spotfinder import roads
+from spotfinder.sources import overture
 
 
 def net(*rows):
@@ -33,3 +34,26 @@ def test_an_island_in_a_car_park_stays_open():
     assert all(not p.interiors for p in parts)
     assert abs(sum(p.area for p in parts) - g.area) < 1e-6
     assert not shapely.union_all(parts).buffer(-0.01).contains(shapely.Point(15, 15))
+
+
+def test_a_line_in_a_tunnel_is_not_painted_on_the_street_above():
+    metro = shapely.LineString([(0, 0), (1000, 0)])
+    under = shapely.LineString([(300, 0.4), (700, 0.4)])                      # another release of the map: not to the millimetre
+    over = shapely.LineString([(500, -100), (500, 100)])                      # a railway that only crosses above
+    a, b = roads.on_ground([metro, over], [under])
+    assert abs(a.length - 600) < 1 and a.distance(shapely.Point(500, 0)) > 199
+    assert b.equals(over)
+    subway = shapely.LineString([(496, 50), (504, 50)])                       # a short one: the path through it goes, the road over it stays
+    path = shapely.LineString([(450, 50), (550, 50)])
+    a, b = roads.on_ground([path, over], [subway])
+    assert abs(a.length - 92) < 1 and b.equals(over)
+    assert roads.on_ground([metro], []) == [metro]
+
+
+def test_only_the_flagged_part_of_a_line_is_off_the_ground():
+    g = shapely.LineString([(0, 0), (100, 0)])
+    flags = [{"values": ["is_tunnel"], "between": [0.2, 0.5]}, {"values": ["is_link"], "between": None}]
+    cut = overture.off_ground(g, flags, overture.OFF_ROAD)
+    assert [c.bounds for c in cut] == [(20, 0, 50, 0)]
+    assert overture.off_ground(g, None, overture.OFF_ROAD) == []
+    assert overture.off_ground(g, [{"values": ["is_tunnel"], "between": None}], overture.OFF_RAIL)[0].equals(g)

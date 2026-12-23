@@ -28,10 +28,29 @@ TOWN = {"primary", "secondary", "tertiary", "residential", "unclassified", "livi
 HOUSE_M = 28.0         # a house this near the middle of the road, along
 HOUSE_SHARE = 0.4      # this much of it: it has pavements
 PARK_MIN_M2 = 60.0
+OFF_M, OFF_RUN_M = 1.5, 10.0      # this close to a tunnel for this long: it is the tunnel
+
+
+def on_ground(lines, off) -> list:
+    """The lines without the stretches that run in tunnels and the like. By place, not by id: the two may come from different
+    releases of the map. Something that only crosses over a tunnel shares a few metres with it and stays whole."""
+    lines = list(lines)
+    if not len(off) or not lines:
+        return lines
+    near: dict[int, list] = {}
+    for i, j in zip(*shapely.STRtree(off).query(np.array(lines, dtype=object), predicate="dwithin", distance=OFF_M)):
+        near.setdefault(int(i), []).append(off[j])
+    for i, o in near.items():
+        for t in o:
+            zone = shapely.buffer(t, OFF_M, cap_style="flat")
+            same = [g for g in shapely.get_parts(shapely.intersection(lines[i], zone)) if g.geom_type == "LineString" and g.length > max(4.0, min(OFF_RUN_M, 0.6 * t.length))]
+            if same:
+                lines[i] = shapely.difference(lines[i], shapely.union_all([shapely.buffer(g, 0.05, cap_style="flat") for g in same]))
+    return lines
 
 
 def load(region) -> gpd.GeoDataFrame:
-    """Every line and car park: kind, width, pave, geometry. Bridges have their own decks."""
+    """Every line and car park: kind, width, pave, geometry. Bridges have their own decks, tunnels nothing."""
     seg = overture.load_layer(region, "segments")
     seg = seg[~seg["is_bridge"].fillna(False).astype(bool)]
     road = seg[(seg["subtype"] == "road") & seg["class"].isin(list(ROADS))].reset_index(drop=True)
@@ -46,10 +65,11 @@ def load(region) -> gpd.GeoDataFrame:
         hit = np.zeros(len(pts), bool)
         hit[shapely.STRtree(b).query(pts, predicate="dwithin", distance=HOUSE_M)[0]] = True
         share = np.bincount(i, hit, len(road)) / np.maximum(1, np.bincount(i, minlength=len(road)))
+    off = overture.load_off_ground(region)
     kind, width = zip(*(ROADS[c] for c in road["class"])) if len(road) else ((), ())
-    out = [gpd.GeoDataFrame({"kind": kind, "width": width, "pave": share >= HOUSE_SHARE}, geometry=list(lines), crs=road.crs)]
+    out = [gpd.GeoDataFrame({"kind": kind, "width": width, "pave": share >= HOUSE_SHARE}, geometry=on_ground(lines, off.geometry.values[off["subtype"] == "road"]), crs=road.crs)]
     rail = seg[(seg["subtype"] == "rail") & seg["class"].isin(["standard_gauge", "light_rail", "tram"])]
-    out.append(gpd.GeoDataFrame({"kind": [RAIL] * len(rail), "width": 3.4, "pave": False}, geometry=list(rail.geometry), crs=out[0].crs))
+    out.append(gpd.GeoDataFrame({"kind": [RAIL] * len(rail), "width": 3.4, "pave": False}, geometry=on_ground(rail.geometry.values, off.geometry.values[off["subtype"] == "rail"]), crs=out[0].crs))
     a = osm.extract(region)["areas"]
     # our extract doesn't keep whether one is multi-storey or grass: a building stands on the first, tilebuild.js looks at the colour
     p = a[a["tags"].map(lambda t: t.get("amenity") == "parking").astype(bool)]
@@ -60,7 +80,7 @@ def load(region) -> gpd.GeoDataFrame:
         p = p[built < 0.4 * shapely.area(p)]
     p = list(p)
     out.append(gpd.GeoDataFrame({"kind": [PARK] * len(p), "width": 0.0, "pave": False}, geometry=p, crs=out[0].crs))
-    full = [o for o in out if len(o)]
+    full = [o for o in (o[~o.geometry.is_empty] for o in out) if len(o)]
     return pd.concat(full, ignore_index=True) if full else out[0]
 
 

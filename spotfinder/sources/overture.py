@@ -15,12 +15,13 @@ import pandas as pd
 import pyarrow.dataset as ds
 import pyarrow.fs as pafs
 import shapely
+import shapely.ops
 
 from ..config import BNG, Region
 
 log = logging.getLogger(__name__)
 
-RELEASE = os.environ.get("OVERTURE_RELEASE", "2026-10-21.0")
+RELEASE = os.environ.get("OVERTURE_RELEASE", "")       # empty: the newest there is (they delete old ones after ~2 months)
 BUCKET = "overturemaps-us-west-2"
 
 # theme, type, columns to keep (besides id/geometry)
@@ -44,6 +45,25 @@ def _filesystem() -> pafs.S3FileSystem:
     if ca:
         kwargs["tls_ca_file_path"] = ca
     return pafs.S3FileSystem(**kwargs)
+
+
+def _release(fs) -> str:
+    if RELEASE:
+        return RELEASE
+    return max(f.base_name for f in fs.get_file_info(pafs.FileSelector(f"{BUCKET}/release")) if f.type == pafs.FileType.Directory)
+
+
+def _read(region: Region, theme: str, typ: str, cols: list[str]) -> pd.DataFrame:
+    west, south, east, north = region.lonlat_bbox(pad_m=1000)
+    fs = _filesystem()
+    dataset = ds.dataset(f"{BUCKET}/release/{_release(fs)}/theme={theme}/type={typ}/", filesystem=fs, format="parquet")
+    bbox_filter = (
+        (ds.field("bbox", "xmin") <= east)
+        & (ds.field("bbox", "xmax") >= west)
+        & (ds.field("bbox", "ymin") <= north)
+        & (ds.field("bbox", "ymax") >= south)
+    )
+    return dataset.to_table(filter=bbox_filter, columns=["id", "geometry", *cols]).to_pandas()
 
 
 def _flatten(df: pd.DataFrame) -> pd.DataFrame:
@@ -75,19 +95,8 @@ def fetch_layer(region: Region, layer: str, refresh: bool = False) -> gpd.GeoDat
         return gpd.read_parquet(cache)
 
     theme, typ, cols = LAYERS[layer]
-    west, south, east, north = region.lonlat_bbox(pad_m=1000)
-    dataset = ds.dataset(
-        f"{BUCKET}/release/{RELEASE}/theme={theme}/type={typ}/", filesystem=_filesystem(), format="parquet"
-    )
-    bbox_filter = (
-        (ds.field("bbox", "xmin") <= east)
-        & (ds.field("bbox", "xmax") >= west)
-        & (ds.field("bbox", "ymin") <= north)
-        & (ds.field("bbox", "ymax") >= south)
-    )
     log.info("Overture %s: fetching %s/%s", layer, theme, typ)
-    table = dataset.to_table(filter=bbox_filter, columns=["id", "geometry", *cols])
-    df = _flatten(table.to_pandas())
+    df = _flatten(_read(region, theme, typ, cols))
     gdf = gpd.GeoDataFrame(df, geometry=shapely.from_wkb(df.pop("geometry")), crs="EPSG:4326").to_crs(BNG)
     gdf = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty].reset_index(drop=True)
     # Parquet can't store dict columns with mixed keys well; keep tags as JSON-ish strings on disk.
@@ -112,6 +121,37 @@ def load_layer(region: Region, layer: str) -> gpd.GeoDataFrame:
     if "tags" in gdf and len(gdf) and isinstance(gdf["tags"].iloc[0], str):
         gdf = _restore_tags(gdf)
     return gdf
+
+
+# stretches of road and railway that aren't on the ground there: in a tunnel, inside a building, on a railway bridge, lifted
+OFF_ROAD, OFF_RAIL = {"is_tunnel", "is_indoor"}, {"is_tunnel", "is_bridge", "is_abandoned", "is_under_construction"}
+
+
+def off_ground(geometry, flags, which: set[str]) -> list:
+    """The stretches of a line that carry one of these flags; `between` is a share of its length, none is all of it."""
+    out = []
+    for f in flags if flags is not None else []:
+        if which & set(f["values"] if f.get("values") is not None else ()):
+            a, b = f["between"] if f.get("between") is not None else (0.0, 1.0)
+            out.append(shapely.ops.substring(geometry, a, b, normalized=True))
+    return out
+
+
+def load_off_ground(region: Region) -> gpd.GeoDataFrame:
+    """subtype + geometry of every such stretch, cached like a layer."""
+    cache = region.cache_dir / "overture_offground.parquet"
+    if cache.exists():
+        return gpd.read_parquet(cache)
+    df = _read(region, "transportation", "segment", ["subtype", "road_flags", "rail_flags"])
+    kind, geom = [], []
+    for sub, g, road, rail in zip(df["subtype"], shapely.from_wkb(df["geometry"]), df["road_flags"], df["rail_flags"]):
+        parts = off_ground(g, rail, OFF_RAIL) if sub == "rail" else off_ground(g, road, OFF_ROAD) if sub == "road" else []
+        kind += [sub] * len(parts)
+        geom += parts
+    out = gpd.GeoDataFrame({"subtype": kind}, geometry=geom, crs="EPSG:4326").to_crs(BNG)
+    out.to_parquet(cache)
+    log.info("Overture: %d stretches off the ground", len(out))
+    return out
 
 
 def fetch_all(region: Region, refresh: bool = False) -> None:

@@ -55,7 +55,7 @@ def compute_cells(region: Region, use_lidar: bool = True, workers: int = 4) -> d
         "lidar_coverage": float(cells["lidar_frac"].mean()) if lp else 0.0,
         "terrain": dtm_src,
         "airspace": g.airspace_label,
-        "overture_release": overture.RELEASE,
+        "overture_release": overture.RELEASE or "newest",
         "osm": [p.name for p in osm.pbf_paths(region)],
     }
     (out / "cells_meta.json").write_text(json.dumps(meta, indent=2))
