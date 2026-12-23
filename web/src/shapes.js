@@ -1,11 +1,12 @@
 // Spotter design system SVG shapes, quad mark, cover race-gates, and OSD battery cells.
 import { el } from './util.js';
+import { words } from './country.js';
 
 export const LEGAL_LABEL = {
-  clear: 'A3 clear',
-  partly: 'Partly A3',
-  sub250: 'Sub-250 g only',
-  nofly: 'No-fly zone',
+  get clear() { return words().label.clear; },
+  get partly() { return words().label.partly; },
+  get sub250() { return words().label.sub250; },
+  get nofly() { return words().label.nofly; },
 };
 
 /**

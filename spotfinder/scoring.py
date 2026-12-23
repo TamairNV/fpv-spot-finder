@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+
+from .config import COUNTRY
 from scipy import ndimage
 
 CELL = 50
@@ -81,10 +83,7 @@ def permission(flags, r):
     beside Penshaw Monument (National Trust) or Tynemouth Priory (English Heritage), not on a golf course."""
     from . import legal
 
-    bits = (legal.FLAG_NATIONAL_TRUST | legal.FLAG_ENGLISH_HERITAGE | legal.FLAG_FORESTRY | legal.FLAG_WOODLAND_TRUST
-            | legal.FLAG_NATURE_RESERVE | legal.FLAG_CEMETERY | legal.FLAG_GOLF | legal.FLAG_QUARRY
-            | legal.FLAG_COUNCIL_BAN | legal.FLAG_COUNCIL_LICENCE)
-    return np.clip(2 * win_mean(((flags.astype("int64") & bits) > 0).astype("float64"), r), 0, 1)
+    return np.clip(2 * win_mean(((flags.astype("int64") & legal.PERMISSION_BITS) > 0).astype("float64"), r), 0, 1)
 
 
 @dataclass
@@ -170,6 +169,10 @@ PROFILES = {
         flow_overlap={"gaps": 0.5},
     ),
 }
+
+if COUNTRY == "us":     # no A3 or A1 there: the map's grey is land that isn't confirmed open (legal_us.py), for every drone
+    for _p in PROFILES.values():
+        _p.category = "Open land"
 
 COMPONENT_TEXT = {
     "flow": "a run you can chain: gaps, orbits, dives and skims with clear air between",

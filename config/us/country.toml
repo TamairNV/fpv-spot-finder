@@ -1,0 +1,5 @@
+# This folder is a config of its own: run with SPOTFINDER_CONFIG=config/us (and a data folder of its own).
+# Everything is worked out in metres on one grid per run, so one UTM zone at a time: zone 13 is Colorado and round it.
+code = "us"
+name = "United States"
+crs = "EPSG:32613"

@@ -6,6 +6,7 @@
 // - Signal planner (signal3d.js): pilot, heading and antennas -> where you keep video; movable take-off pad
 // - Watch line flythrough (quad-like attitude, smoothed chase camera), saved as a vertical video (linevideo.js)
 //   or, for a cine shot, a WebM clip
+import { words } from './country.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import SunCalc from 'suncalc';
@@ -512,7 +513,7 @@ export class Preview3D {
 
   updateTag(extra = '') {
     if (!this.tag) return;
-    const base = `${this.satMode ? 'Sat + ' : ''}${this.preview.lidar ? `EA LiDAR ${this.res}m` : 'Tree + building model'} · ${this.n * this.res}m`;
+    const base = `${this.satMode ? 'Sat + ' : ''}${this.preview.lidar ? `${words().laser} ${this.res}m` : 'Tree + building model'} · ${this.n * this.res}m`;
     this.tag.textContent = extra ? `${base} · ${extra}` : base;
   }
 

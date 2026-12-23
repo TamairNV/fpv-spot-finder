@@ -15,7 +15,7 @@ import shapely
 from shapely.geometry import box
 
 from . import bandos, legal, rasterize
-from .config import Region
+from .config import COUNTRY, Region
 from .heights import LIDAR_DIRS
 from .sources import osm, overture
 
@@ -118,7 +118,7 @@ def load_dtm(region: Region) -> tuple[np.ndarray, str]:
                 dtm = src.read(1, out_shape=shape_, resampling=Resampling.average)
             fallback, _ = load_tile_dtm(region)
             dtm = np.where(np.isfinite(dtm), dtm, fallback)
-            return dtm.astype("float32"), "EA LiDAR DTM (2 m, averaged to 5 m)"
+            return dtm.astype("float32"), f"{'EA LiDAR' if COUNTRY == 'gb' else 'USGS 3DEP'} DTM (2 m, averaged to 5 m)"
     return load_tile_dtm(region)
 
 

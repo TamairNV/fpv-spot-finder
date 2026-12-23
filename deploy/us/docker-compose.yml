@@ -1,0 +1,28 @@
+# The US test area as a site of its own: https://spotter-us.isotopicstudios.co.uk (behind Access, through caddy-proxy).
+# Runs from this worktree; region data and pipeline files are on the USB disk. No secrets, no accounts, no builds.
+#   cd deploy/us && docker compose up -d --build
+name: fpv-spotter-us
+services:
+  web:
+    build: { context: ../.., dockerfile: deploy/Dockerfile.web }
+    container_name: fpv-spotter-us-web
+    restart: unless-stopped
+    ports: ["127.0.0.1:8121:80"]
+    depends_on: [api]
+    networks: [default, web]
+    labels:
+      caddy: http://spotter-us.isotopicstudios.co.uk
+      caddy.reverse_proxy: "{{upstreams 80}}"
+    volumes:
+      - /home/tnv/data/fpv-spotter-us-data/mine:/srv/mine:ro
+      - /mnt/fpv2tb/spotter-us/web:/usr/share/nginx/html/data:ro
+  api:
+    build: { context: ../.., dockerfile: server/Dockerfile }
+    container_name: fpv-spotter-us-api
+    restart: unless-stopped
+    user: "1000:1000"
+    volumes:
+      - /home/tnv/data/fpv-spotter-us-data:/data
+      - /mnt/fpv2tb/spotter-us/web:/data/web_data:ro
+networks:
+  web: { external: true }

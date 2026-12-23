@@ -1,4 +1,5 @@
 import { nudge } from './nudge.js';
+import { dressPage, isUS, landRule, setCountry, words } from './country.js';
 import { host as simHost } from './simplaces.js';
 import { mapSettled, markMapSettled, pfetch, slowNet, whenForegroundIdle } from './settle.js';
 // MapLibre (~215 KB gzipped) loads alongside, not ahead of, the first screen: on a slow phone link the
@@ -248,7 +249,8 @@ function regionBounds() {
 }
 
 const profiles = () => Object.keys(state.meta.profiles);
-const isA3 = (key = state.profile) => /A3/.test(state.meta.profiles[key]?.category || '');
+const isA3 = (key = state.profile) => landRule(state.meta.profiles[key]?.category);  // the land rule: country.js
+const isWhoop = (key = state.profile) => key === 'cine85';
 
 // Spot types to filter the list by: the reasons worth 2+ points of a spot's score (kinds, from the
 // pipeline). A type nearly every spot has, or only one or two do, isn't worth a chip.
@@ -272,7 +274,7 @@ const starred = (f) => ratings.isSaved(state.profile, f.properties.id);
 
 // Filters on the numbers behind each spot. Distances are fixed steps; counts follow the drone's own
 // spread (25 gaps is a lot for a whoop spot and few for a 5" one), from the middle up to the top quarter.
-const gapsOf = (s) => (isA3() ? s.gaps : s.gaps_whoop);
+const gapsOf = (s) => (isWhoop() ? s.gaps_whoop : s.gaps);
 const near = [100, 300, 1000];
 const dist = (v) => (v >= 1000 ? `${v / 1000} km` : `${v} m`);
 function upper(get, step) {
@@ -379,6 +381,8 @@ function useRegion(entry) {
   if (activeEntry?.lookup && activeEntry !== entry) activeEntry.lookup.clear();
   activeEntry = entry;
   state.meta = entry.meta;
+  setCountry(entry.meta);
+  dressPage();
   state.spots = entry.spots;
   detailsLoad = entry.detailsLoad;
   detailsDone = entry.detailsDone;
@@ -1107,7 +1111,7 @@ function addOverlays() {
   if (has3D()) {
     map.addSource('b3d', {
       type: 'vector', tiles: [`${abs(`${BASE}/buildings/`)}{z}/{x}/{y}.pbf`], minzoom: B3D_ZOOM, maxzoom: B3D_ZOOM,
-      bounds: regionBounds(), attribution: 'Buildings © Overture Maps, heights © Environment Agency',
+      bounds: regionBounds(), attribution: `Buildings © Overture Maps, heights © ${isUS() ? 'USGS' : 'Environment Agency'}`,
     });
     map.addLayer({
       id: 'b3d', type: 'fill-extrusion', source: 'b3d', 'source-layer': 'b', minzoom: B3D_FROM,
@@ -1362,12 +1366,12 @@ function renderMapLegend() {
   if (isA3() && $('#lyr-legal')?.checked) {
     items.push(el('li', {},
       el('span', { class: 'sp-key' }, el('span', { class: 'sp-key-notclear' })),
-      el('span', {}, 'Not A3-clear')));
+      el('span', {}, words().legend)));
   }
   if ($('#lyr-zones')?.checked) {
     items.push(el('li', {},
       el('span', { class: 'sp-key' }, el('span', { class: 'sp-key-zone' })),
-      el('span', {}, 'Flight restriction zone')));
+      el('span', {}, words().legendZone)));
   }
   if (!items.length) {
     box.hidden = true;
@@ -1499,7 +1503,7 @@ function orderedSpots() {
 function subline(p) {
   const s = p.stats;
   if (!s) return '';
-  if (!isA3()) return `${s.gaps_whoop} whoop gaps · ${s.bld_pct}% buildings`;
+  if (isWhoop()) return `${s.gaps_whoop} whoop gaps · ${s.bld_pct}% buildings`;
   return `${s.gaps} gaps · ${s.lone_trees} lone trees`;
 }
 
@@ -1582,7 +1586,7 @@ function renderFilters() {
   more.classList.add('more');
   box.replaceChildren(...[
     more,
-    isA3() ? chip('a3', state.a3only, 'Only spots that are mostly 150 m clear of houses and parks', 'A3 clear') : null,
+    isA3() ? chip('a3', state.a3only, words().chip[1], words().chip[0]) : null,
     nStarred ? chip('starred', state.starred, 'Only your saved spots and places (all of them are on the Saved page)', 'Saved', nStarred) : null,
     saved ? chip('saved', state.saved, 'Spots you rated Good', 'Good spots', saved) : null,
     ...kindsFor(state.profile).map(([k, n]) => chip(`kind:${k}`, state.kind === k, `Spots with ${KINDS[k].toLowerCase()}`, KINDS[k], n)),
@@ -1758,7 +1762,7 @@ function clearFilters() {
 
 function renderFoot() {
   $('#list-foot').replaceChildren(...[
-    SANDBOXED ? null : el('a', { href: './spots/' }, 'All 123 England regions'),
+    SANDBOXED ? null : isUS() ? null : el('a', { href: './spots/' }, 'All 123 England regions'),
     SANDBOXED ? null : el('a', { href: './welcome/' }, 'Product tour'),
     hasServer() ? el('button', { class: 'linklike', onclick: openFeedbackModal }, 'Feedback') : null,
     SANDBOXED ? null : el('a', { href: `${BASE}/spots_${state.profile}.gpx`, download: `fpv-spots-${REGION}-${state.profile}.gpx` }, 'Spots as GPX'),
@@ -2665,8 +2669,8 @@ function renderRegionHits() {
     class: 'region-hit uk-lookup',
     onclick: () => geocodeUK(q),
   }, svgIcon('pin', 'rh-ico'), el('div', { class: 'sp-row-main' },
-    el('span', { class: 'sp-row-name' }, `Search UK postcodes / towns for “${q}”`),
-    el('span', { class: 'sp-row-meta-txt muted' }, 'Press Enter to jump anywhere in England'))));
+    el('span', { class: 'sp-row-name' }, words().lookup(q)),
+    el('span', { class: 'sp-row-meta-txt muted' }, words().lookupSub))));
 
   box.replaceChildren(
     el('div', { class: 'section-label' }, 'Places & regions'),
@@ -2719,7 +2723,7 @@ async function jumpToCoords(lon, lat, label, sortNear = true) {
   map.flyTo({ center: [lon, lat], zoom: 11, essential: true, duration: 1000 });
   const note = $('#taste-note');
   note.hidden = false;
-  note.textContent = `Moved map to ${label || 'that location'} — 1 m LiDAR spot coverage currently covers England.`;
+  note.textContent = `Moved map to ${label || 'that location'} — ${words().covers}`;
   return false;
 }
 
@@ -2736,7 +2740,7 @@ async function geocodeUK(raw) {
   const isFullPc = /^[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}$/.test(compact);
   const isOutPc = /^[A-Z]{1,2}\d[A-Z\d]?$/.test(compact);
   try {
-    if (isFullPc || isOutPc) {
+    if (!isUS() && (isFullPc || isOutPc)) {
       const ep = isFullPc ? `postcodes/${encodeURIComponent(compact)}` : `outcodes/${encodeURIComponent(compact)}`;
       const res = await fetch(`https://api.postcodes.io/${ep}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (res?.result) {
@@ -2744,7 +2748,7 @@ async function geocodeUK(raw) {
         return true;
       }
     }
-    const nom = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=gb&limit=1&q=${encodeURIComponent(q)}`)
+    const nom = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=${words().code}&limit=1&q=${encodeURIComponent(q)}`)
       .then((r) => (r.ok ? r.json() : [])).catch(() => []);
     if (nom?.[0]) {
       const lon = parseFloat(nom[0].lon), lat = parseFloat(nom[0].lat);
@@ -2754,7 +2758,7 @@ async function geocodeUK(raw) {
   } catch { /* offline or blocked */ }
   const note = $('#taste-note');
   note.hidden = false;
-  note.textContent = `Couldn’t find a UK postcode or place matching “${q}”.`;
+  note.textContent = words().lookupNone(q);
   return false;
 }
 
@@ -2768,7 +2772,7 @@ function showOnboard() {
   };
   const cards = profiles().map((k) => {
     const p = state.meta.profiles[k];
-    const sub = k === 'freestyle5' ? 'Open A3 · Gaps & trees' : k === 'cine5' ? 'Open A3 · Landmarks & coast' : 'Open A1 · Sub-250 g';
+    const sub = words().onboard[k] || '';
     return el('button', {
       type: 'button',
       class: `ob-drone${state.profile === k ? ' on' : ''}`,
@@ -2798,12 +2802,12 @@ function showOnboard() {
         locBtn.disabled = false;
         locBtn.lastChild.textContent = 'Use my location';
         locErr.hidden = false;
-        locErr.textContent = 'Location permission denied — enter a UK postcode or town below.';
+        locErr.textContent = words().lookupDenied;
       }, { timeout: 8000 });
     },
   }, svgIcon('locate', 'ob-ico'), el('span', {}, 'Use my location'));
 
-  const pcInput = el('input', { class: 'ob-input', placeholder: 'UK postcode or town (e.g. M1 1AE, Bristol)', autocomplete: 'off' });
+  const pcInput = el('input', { class: 'ob-input', placeholder: words().lookupHint, autocomplete: 'off' });
   const pcGo = el('button', { type: 'submit', class: 'sp-btn sp-btn-sm' }, 'Go');
   const pcForm = el('form', { class: 'ob-form' }, pcInput, pcGo);
   pcForm.addEventListener('submit', async (e) => {
@@ -2818,7 +2822,7 @@ function showOnboard() {
     if (ok) dismiss();
     else {
       locErr.hidden = false;
-      locErr.textContent = `Couldn’t find “${val}” in the UK.`;
+      locErr.textContent = words().lookupNoneShort(val);
     }
   });
 
@@ -3178,7 +3182,7 @@ function closePage() {
   state.page = null;
   $('#page').hidden = true;
   $('#page-body').classList.remove('prose');
-  document.title = 'Spotter — FPV Spot Finder UK';
+  document.title = isUS() ? 'Spotter — US test area' : 'Spotter — FPV Spot Finder UK';
   setTab('map');
   map?.resize();
   if (wasOpen && !$('#view-spot').hidden && state.selected) {
@@ -3321,6 +3325,21 @@ async function importRatings(e) {
   renderList();
 }
 
+const GB_RULES = `<h3>Places worth a look, not permission</h3>
+  <p>Spots are suggestions to go and check. Each one says how it sits with the rules: the 800 g 5" flies Open <b>A3</b>
+  (150 m from houses, businesses, schools and parks; 50 m from buildings and busy roads), so parks show up but are marked
+  <b>sub-250 g only</b> unless they're A3-clear; the 85 mm flies <b>A1</b>. Airport and prison flight restriction zones and
+  MOD land are left out. Land-owner rules (National Trust, English Heritage, Forestry England, Woodland Trust, nature reserves) show as warnings, and so do parks and beaches in North Tyneside, where the council bans drones on its land, and County Durham, where you need its licence. Other councils may have rules we don't know about.
+  Use <b>Can I fly here?</b>, right-click or long-press the map to check any point.</p>`;
+const US_RULES = `<h3>Places worth a look, not permission</h3>
+  <p>This is a test area, and spots are suggestions to go and check. Flying for fun in the US you stay under 400 ft and in sight, pass the free
+  TRUST test, and register any drone over 250 g, which also needs Remote ID. What matters most for a spot is <b>whose land you stand on</b>:
+  national parks, wildlife refuges, wilderness, and many cities and counties ban take-off, so those are left out. <b>Open land</b> is public land whose
+  manager allows hobby flying as far as we know; everywhere else the map is hatched, and you need the owner’s OK.</p>
+  <p>Near an airport you need <b>LAANC</b> approval first: free in an app, usually at once. Spots there say so. Where the FAA’s limit is 0 ft we leave them out.</p>
+  <p>It doesn’t know <b>temporary flight restrictions</b> (wildfires, stadiums, VIP visits). Check those before every flight.
+  Use <b>Can I fly here?</b>, right-click or long-press the map to check any point.</p>`;
+
 function aboutHtml() {
   const s = state.meta.sources || {};
   return `
@@ -3335,27 +3354,21 @@ function aboutHtml() {
     <li><b>Shots</b> (5" cine): a spot named after a lighthouse, castle, monument or ruin, or by a sea stack, gets an orbit round it, and a bridge or viaduct a pass along it at deck height, and cliffs a pass along them level with the top, kept off houses and roads and clear of anything in the way, with where the golden-hour sun lights it from.</li>
     <li><b>Your taste</b>: each square is compared with your favourite spots (the ★ ones), and with your 👍 / 👎 ratings in “My taste”.</li>
     <li><b>Parks</b>: every public park or common of 4 ha or more gets a spot at its best place, even if it doesn't make the top 250. Tap “Parks” above the list to see them.</li>
-    <li><b>3D buildings</b>: zoom in to street level and tilt the map (right-drag, or two fingers on a phone) to see every building at the height the EA LiDAR measured it. Where the LiDAR missed a roof (or the building is newer), the height is an estimate from its floors and size. Turn them off under Layers.</li>
+    <li><b>3D buildings</b>: zoom in to street level and tilt the map (right-drag, or two fingers on a phone) to see every building at the height the ${words().laser} measured it. Where the LiDAR missed a roof (or the building is newer), the height is an estimate from its floors and size. Turn them off under Layers.</li>
     <li><b>Bandos</b>: derelict, abandoned and disused buildings mapped on OpenStreetMap, still standing at least 4 m tall in the LiDAR. Ruins in parks, monuments, old pit sites and capped shafts aren't bandos, so they're left out. Tap the “Bandos” chip to list them biggest first, tap one for its card and a 3D close-up, or use Filters › Bando within for spots near one.</li>
   </ul>
-  <h3>Places worth a look, not permission</h3>
-  <p>Spots are suggestions to go and check. Each one says how it sits with the rules: the 800 g 5" flies Open <b>A3</b>
-  (150 m from houses, businesses, schools and parks; 50 m from buildings and busy roads), so parks show up but are marked
-  <b>sub-250 g only</b> unless they're A3-clear; the 85 mm flies <b>A1</b>. Airport and prison flight restriction zones and
-  MOD land are left out. Land-owner rules (National Trust, English Heritage, Forestry England, Woodland Trust, nature reserves) show as warnings, and so do parks and beaches in North Tyneside, where the council bans drones on its land, and County Durham, where you need its licence. Other councils may have rules we don't know about.
-  Use <b>Can I fly here?</b>, right-click or long-press the map to check any point.</p>
+  ${isUS() ? US_RULES : GB_RULES}
   <h3>Be real about it</h3>
   <ul>
     <li>Heights: ${esc(s.heights || '')}. ${s.lidar_coverage ? `LiDAR covers ${Math.round(s.lidar_coverage * 100)}% of the region.` : 'Without LiDAR, small trees and gaps under 4 m get missed and building heights are estimates.'}</li>
-    <li>Land use and owners come from OpenStreetMap: if a park or a National Trust boundary isn't mapped, it isn't known here.</li>
+    <li>${isUS() ? 'Public land comes from the USGS list of protected areas (PAD-US), land use from OpenStreetMap. Private land isn’t marked with its owner.' : "Land use and owners come from OpenStreetMap: if a park or a National Trust boundary isn't mapped, it isn't known here."}</li>
     <li>It can't see fences, “no drones” signs, livestock, nesting birds or people. Go and look first; take a spotter.</li>
     <li>Airspace: ${esc(s.airspace || '')}.</li>
   </ul>
   <h3>Your ratings</h3>
   <p>Kept in this browser only. <a href="#" data-export>${SANDBOXED ? 'Copy them' : 'Download them'}</a> to keep or feed back into the pipeline, or
   load a file: <input type="file" accept="application/json" data-import /></p>
-  <p class="muted">Data: OpenStreetMap contributors (ODbL), Overture Maps, Meta/WRI canopy height, Environment Agency LiDAR (OGL), ONS council boundaries (OGL, contains OS data © Crown copyright),
-  NATS UAS restriction zones, Open-Meteo. Base map © OpenFreeMap, OpenMapTiles. Built ${esc(state.meta.generated_at || '')}.</p>`;
+  <p class="muted">Data: OpenStreetMap contributors (ODbL), Overture Maps, Meta/WRI canopy height, ${isUS() ? 'USGS 3DEP laser points, USGS PAD-US, FAA open data' : 'Environment Agency LiDAR (OGL), ONS council boundaries (OGL, contains OS data © Crown copyright), NATS UAS restriction zones'}, Open-Meteo. Base map © OpenFreeMap, OpenMapTiles. Built ${esc(state.meta.generated_at || '')}.</p>`;
 }
 
 boot();

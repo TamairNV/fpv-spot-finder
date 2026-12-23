@@ -1,5 +1,6 @@
 // Sun times (computed locally) and wind/rain: from our API (/api/weather: Apple WeatherKit, or Open-Meteo
 // when WeatherKit isn't set up), else straight from Open-Meteo when the API can't be reached.
+import { isUS } from './country.js';
 import SunCalc from 'suncalc';
 import { el, SANDBOXED } from './util.js';
 
@@ -98,7 +99,7 @@ export async function weather(lon, lat) {
   const direct = 'https://api.open-meteo.com/v1/forecast'
     + `?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}`
     + '&hourly=wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation_probability,precipitation'
-    + '&wind_speed_unit=mph&timezone=Europe%2FLondon&forecast_days=3';
+    + `&wind_speed_unit=mph&timezone=${isUS() ? 'auto' : 'Europe%2FLondon'}&forecast_days=3`;
   const get = (url) => fetch(url).then((r) => {
     if (!r.ok) throw new Error(`weather ${r.status}`);
     return r.json();
@@ -106,7 +107,7 @@ export async function weather(lon, lat) {
     if (!data?.hourly?.time?.length) throw new Error('weather: empty');
     return data;
   });
-  const ours = SANDBOXED ? Promise.reject(new Error('no API'))
+  const ours = SANDBOXED || isUS() ? Promise.reject(new Error('no API'))
     : get(`/api/weather?lon=${lon.toFixed(4)}&lat=${lat.toFixed(4)}`);
   const p = ours.catch(() => get(direct).then((d) => ({ ...d, source: 'open-meteo' }))).then((data) => {
     if (!SANDBOXED) writeWxStorage(key, data);

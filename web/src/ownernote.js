@@ -11,6 +11,11 @@ const OWNERS = [
   ['Woodland Trust', 'Woodland Trust land: ask them first'],
   ['Golf course', 'Golf course: private land'],
   ['Quarry', 'Quarry: private site'],
+  ['Military or closed government', 'Military or closed government land: keep out'],
+  ['Not mapped as public', 'Ask the owner: it isn’t mapped as public land'],
+  ['Public land whose drone', 'Public land, drone rules not checked: ask first'],
+  ['Near an airport', 'Near an airport: get LAANC approval first'],
+  ['National forest', 'National forest: check its own orders'],
 ];
 
 /** The strictest owner rule touching this spot, and how many more there are. Null when there's none. */

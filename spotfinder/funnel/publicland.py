@@ -2,7 +2,7 @@
 
 Source: USGS PAD-US 4.1 (public domain), the official inventory of protected and public land, read through its map
 service a box at a time. OSM won't do: it tags one national forest as a nature reserve and leaves its neighbours out.
-What each land manager says about drones is in config/us_land_rules.toml, each with the page it was read on."""
+What each land manager says about drones is in config/us/us_land_rules.toml, each with the page it was read on."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import requests
 import shapely
 from shapely.geometry import shape
 
-from ..config import CONFIG_DIR, Region
+from ..config import ROOT, Region
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ def _get(params: dict) -> dict:
 
 
 def load_rules() -> list[dict]:
-    with open(CONFIG_DIR / "us_land_rules.toml", "rb") as f:
+    with open(ROOT / "config" / "us" / "us_land_rules.toml", "rb") as f:
         rules = tomllib.load(f)["rule"]
     for r in rules:
         r["pattern"] = re.compile(r.get("name", ""), re.I)

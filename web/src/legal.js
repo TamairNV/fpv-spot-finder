@@ -1,5 +1,6 @@
 // "Can I fly here?" for any point: reads the legal lookup image the pipeline wrote.
 // Pixel = 20 m. Blue = most restrictive reason code, red + green = flag bits (land owners, hazards).
+import { usVerdicts } from './country.js';
 import { merc } from './util.js';
 
 export class LegalLookup {
@@ -53,6 +54,7 @@ const CODE = { CLEAR: 0, FRZ: 1, RESTRICTED: 2 };
 // Plain-English verdicts for one point, for both drones.
 export function verdicts(meta, hit, zoneNames = []) {
   if (!hit) return null;
+  if (meta.country === 'us') return usVerdicts(meta, hit, zoneNames);
   const codes = meta.legal_codes;
   const flagText = Object.entries(meta.flag_bits)
     .filter(([bit]) => hit.flags & Number(bit))

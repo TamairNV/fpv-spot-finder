@@ -1,6 +1,7 @@
 // Signal planner inside the 3D preview: a pilot you can stand anywhere, facing a way you choose, with
 // goggle antennas and VTX power; the ground is painted green (fly freely), amber (watch out) or red
 // (video likely lost) from the link estimate in signal.js. A see-through wedge shows a patch's 90° beam.
+import { words } from './country.js';
 import * as THREE from 'three';
 import { el, store, save } from './util.js';
 import { svgMarkup } from './icons.js';
@@ -377,7 +378,7 @@ export class SignalPlanner {
     this.faceRow = el('div', { class: 'p3d-sig-row' }, el('span', { class: 'p3d-sig-lab' }, 'Face'),
       turnBtn('rotl', -15, 'Turn left 15°'), this.faceOut, turnBtn('rotr', 15, 'Turn right 15°'));
     this.omniNote = el('p', { class: 'p3d-sig-note' }, 'Omni antennas hear all round, so the way you face doesn\u2019t matter.');
-    this.licence = el('p', { class: 'p3d-sig-note warn' }, 'Over 25 mW on 5.8 GHz needs a UK amateur radio licence.');
+    this.licence = el('p', { class: 'p3d-sig-note warn' }, words().licence);
     this.panel = el('div', { class: 'p3d-signal', hidden: true },
       el('div', { class: 'p3d-sig-row' }, el('span', { class: 'p3d-sig-lab' }, 'Stand'), this.placeBtn, home),
       this.faceRow,

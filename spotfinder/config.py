@@ -16,7 +16,22 @@ DATA_DIR = Path(os.environ.get("SPOTFINDER_DATA") or ROOT / "data")
 STATIC_DIR = DATA_DIR / "static"
 WEB_DATA_DIR = Path(os.environ.get("SPOTFINDER_WEB_DATA") or ROOT / "web" / "public" / "data")
 
-BNG = "EPSG:27700"
+
+
+def _country() -> dict:
+    """The config folder's country.toml; Britain's folder has none."""
+    path = CONFIG_DIR / "country.toml"
+    if not path.exists():
+        return {}
+    with open(path, "rb") as f:
+        return tomllib.load(f)
+
+
+_C = _country()
+COUNTRY = _C.get("code", "gb")
+# The metre grid everything is worked out on. The name is British because it was only ever Britain's: with another
+# country's config folder it's that country's UTM zone.
+BNG = _C.get("crs", "EPSG:27700")
 WGS84 = "EPSG:4326"
 
 _to_wgs84 = Transformer.from_crs(BNG, WGS84, always_xy=True)

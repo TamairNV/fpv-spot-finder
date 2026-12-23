@@ -29,7 +29,7 @@ from rasterio.transform import from_origin
 from scipy import ndimage
 from shapely.geometry import box
 
-from .config import BNG, Region
+from .config import BNG, COUNTRY, Region
 try:
     import edt as _edt
 except ImportError:  # optional: falls back to scipy's (slower) transform
@@ -107,6 +107,30 @@ FLAG_TEXT = {
     FLAG_COUNCIL_LICENCE: "County Durham open space: if it's council land, you need a drone licence from the council first",
 }
 
+# Land that needs somebody's OK: what scoring.permission looks at.
+PERMISSION_BITS = (FLAG_NATIONAL_TRUST | FLAG_ENGLISH_HERITAGE | FLAG_FORESTRY | FLAG_WOODLAND_TRUST | FLAG_NATURE_RESERVE
+                   | FLAG_CEMETERY | FLAG_GOLF | FLAG_QUARRY | FLAG_COUNCIL_BAN | FLAG_COUNCIL_LICENCE)
+
+# The United States (legal_us.py) uses the bits British owners leave free there.
+US_ASK, US_FOREST, US_UNREAD, US_LAANC = FLAG_NATIONAL_TRUST, FLAG_FORESTRY, FLAG_WOODLAND_TRUST, FLAG_ENGLISH_HERITAGE
+if COUNTRY == "us":
+    FLAG_TEXT = {
+        US_ASK: "Not mapped as public land: ask the owner before you take off",
+        US_UNREAD: "Public land whose drone rules we haven't checked: ask whoever runs it",
+        US_FOREST: "National forest: hobby flying is allowed in many places, but check this forest's own orders and stay out of wilderness",
+        US_LAANC: "Near an airport: get LAANC approval first (free in an app, usually at once)",
+        FLAG_MILITARY: "Military or closed government land: keep out",
+        FLAG_NATURE_RESERVE: "Nature reserve or protected area: many ban drones; watch for nesting birds",
+        FLAG_CEMETERY: "Cemetery or churchyard: not a place to fly",
+        FLAG_GOLF: "Golf course: private land, and flying golf balls",
+        FLAG_RAILWAY: "Railway within 30 m: stay well clear of the line",
+        FLAG_POWER_LINE: "Power lines within 30 m",
+        FLAG_DANGER_AREA: "Inside a warning or alert area: check it isn't active",
+        FLAG_CROWDS: "Busy pedestrian area: never fly over people",
+        FLAG_QUARRY: "Quarry or mine: private site with workers and vehicles; needs the operator's OK",
+    }
+    PERMISSION_BITS = US_ASK | US_UNREAD | FLAG_NATURE_RESERVE | FLAG_CEMETERY | FLAG_GOLF | FLAG_QUARRY
+
 # Public open space that is usually the council's. The map hardly ever records the owner, hence "most" and "if" above.
 COUNCIL_LEISURE = {"park", "common", "recreation_ground", "nature_reserve", "dog_park"}
 COUNCIL_RULE_FLAG = {"ban": FLAG_COUNCIL_BAN, "licence": FLAG_COUNCIL_LICENCE}
@@ -118,6 +142,9 @@ NOFLY_PROHIBITED = 2
 NOFLY_RESTRICTED = 3
 NOFLY_TEXT = {NOFLY_FRZ: "Flight Restriction Zone", NOFLY_PROHIBITED: "Prohibited area",
               NOFLY_RESTRICTED: "Restricted area"}
+if COUNTRY == "us":
+    NOFLY_TEXT = {NOFLY_FRZ: "Airport airspace without automatic approval", NOFLY_PROHIBITED: "Drones not allowed here",
+                  NOFLY_RESTRICTED: "Restricted area"}
 
 
 @dataclass
@@ -134,6 +161,7 @@ class LegalGrids:
     dist_road: np.ndarray    # metres to busy roads
     flags: np.ndarray        # uint16 bitmask
     transform: object
+    land: np.ndarray | None = None  # US only: legal_us.LAND_* (0 = confirmed open)
 
 
 def parse_lower_ft(text: str | None) -> float:
@@ -153,6 +181,11 @@ def parse_lower_ft(text: str | None) -> float:
 
 
 def load_airspace(region: Region) -> tuple[gpd.GeoDataFrame, str]:
+    if COUNTRY == "us":
+        from . import legal_us
+
+        return legal_us.load_airspace(region, {"airport": NOFLY_FRZ, "prohibited": NOFLY_PROHIBITED,
+                                               "restricted": NOFLY_RESTRICTED})
     zones, label = airspace.load()
     rows = []
     for _, z in zones.iterrows():
@@ -327,19 +360,29 @@ def build_legal(region: Region) -> LegalGrids:
         if row["danger"]:
             flags[m] |= FLAG_DANGER_AREA
             continue
+        if row.get("laanc"):
+            flags[m] |= US_LAANC
+            continue
         names.append(row["name"])
         upd = m & ((nofly == 0) | (row["code"] < nofly))
         nofly[upd] = row["code"]
         nofly_id[upd] = len(names) - 1
 
-    for bit, col in [
+    owners = [
         (FLAG_NATIONAL_TRUST, "national_trust"), (FLAG_MILITARY, "military"), (FLAG_NATURE_RESERVE, "nature"),
         (FLAG_FORESTRY, "forestry"), (FLAG_WOODLAND_TRUST, "woodland_trust"), (FLAG_CEMETERY, "cemetery"),
         (FLAG_GOLF, "golf"), (FLAG_CROWDS, "crowds"), (FLAG_QUARRY, "quarry"), (FLAG_COMMON, "common"),
         (FLAG_ENGLISH_HERITAGE, "english_heritage"),
-    ]:
+    ]
+    if COUNTRY == "us":
+        owners = [(b, c) for b, c in owners if c in ("military", "nature", "cemetery", "golf", "crowds", "quarry")]
+    for bit, col in owners:
         flags[burn(areas[cls[col]].geometry, shape_, transform).astype(bool)] |= bit
-    flags |= council_flags(areas, shape_, transform)
+    land = None
+    if COUNTRY == "us":
+        land, air = _us_land(region, shape_, transform, nofly, nofly_id, names, flags, air)
+    else:
+        flags |= council_flags(areas, shape_, transform)
     pedestrian = lu[lu["subtype"] == "pedestrian"]
     flags[burn(pedestrian.geometry, shape_, transform).astype(bool)] |= FLAG_CROWDS
 
@@ -356,10 +399,43 @@ def build_legal(region: Region) -> LegalGrids:
         nofly=c(nofly), nofly_id=c(nofly_id), nofly_name=names, airspace_label=air_label, zones=air,
         dist_res=c(dist(res_mask)), dist_com=c(dist(com_mask)), dist_rec=c(dist(rec_mask)),
         dist_bld=c(dist(bld_mask)), dist_road=c(dist(road_mask)), flags=c(flags), transform=grid(region)[1],
+        land=None if land is None else c(land),
     )
 
 
+def _us_land(region: Region, shape_, transform, nofly, nofly_id, names, flags, air):
+    """Whose land it is, on the padded grid: banned land joins the no-fly grid and the zones, the rest gets its flag."""
+    from . import legal_us
+
+    g = legal_us.land(region)
+    on = lambda m: burn(g.geometry[m], shape_, transform, all_touched=False).astype(bool)
+    banned = g["verdict"] == "banned"
+    is_open, unread = on(g["verdict"] == "open"), on((g["verdict"] == "unknown") & (g["Pub_Access"] == "OA"))
+    rows = []
+    for (name, why), part in g[banned].groupby(["shown", "why"]):
+        m = burn(part.geometry, shape_, transform).astype(bool)      # every touched pixel: a ban wins
+        if not m.any():
+            continue
+        names.append(name)
+        upd = m & (nofly == 0)
+        nofly[upd], nofly_id[upd] = NOFLY_PROHIBITED, len(names) - 1
+        rows.append({"name": name, "code": NOFLY_PROHIBITED, "danger": False, "laanc": False, "lower_ft": 0.0, "upper": "",
+                     "text": why, "geometry": part.geometry.union_all()})
+    land = np.full(shape_, legal_us.LAND_ASK, dtype="uint8")
+    land[unread], land[is_open] = legal_us.LAND_UNREAD, legal_us.LAND_OPEN
+    # OSM calls whole national forests nature reserves, private land inside them too.
+    flags[land != legal_us.LAND_UNREAD] &= ~np.uint16(FLAG_NATURE_RESERVE)
+    flags[is_open] |= US_FOREST
+    flags[land == legal_us.LAND_UNREAD] |= US_UNREAD
+    flags[land == legal_us.LAND_ASK] |= US_ASK
+    if rows:
+        air = pd.concat([air, gpd.GeoDataFrame(rows, geometry="geometry", crs=region.crs)], ignore_index=True)
+    return land, air
+
+
 def a3_ok(g: LegalGrids) -> np.ndarray:
+    if g.land is not None:      # the US: confirmed open land instead of Britain's distances
+        return (g.nofly == 0) & (g.land == 0)
     return (
         (g.nofly == 0)
         & (g.dist_res >= A3_AREA_M) & (g.dist_com >= A3_AREA_M) & (g.dist_rec >= A3_AREA_M)

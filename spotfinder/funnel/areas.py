@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import tomllib
 
-from ..config import CONFIG_DIR, Region, load_regions
+from ..config import ROOT, Region, load_regions
 
+US_DIR = ROOT / "config" / "us"   # the funnel trains on England, so it runs with England's config folder too
 BLOCK = 1000  # metres: one square the funnel keeps or drops
 
 
 def load_us() -> dict[str, Region]:
-    with open(CONFIG_DIR / "areas_us.toml", "rb") as f:
+    with open(US_DIR / "areas_us.toml", "rb") as f:
         raw = tomllib.load(f)
     return {k: Region(key=k, name=r["name"], bbox=tuple(int(v) for v in r["bbox"]), osm=tuple(r["osm"]), crs=r["crs"])
             for k, r in raw.items()}

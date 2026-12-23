@@ -13,7 +13,7 @@ import pandas as pd
 from scipy import ndimage
 
 from . import basemap, context, derived, export, features, legal, parks, rasterize, scoring, seams
-from .config import CONFIG_DIR, Region, load_regions, load_seeds
+from .config import CONFIG_DIR, COUNTRY, Region, load_regions, load_seeds
 from .heights import lidar_paths
 from .sources import canopy, osm, overture, terrain
 
@@ -50,7 +50,7 @@ def compute_cells(region: Region, use_lidar: bool = True, workers: int = 4) -> d
     lp = lidar_paths(region) if use_lidar else None
     meta = {
         "computed_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-        "heights": "EA LiDAR 1 m (first-return DSM minus DTM), Meta canopy model where LiDAR is missing"
+        "heights": f"{'EA LiDAR' if COUNTRY == 'gb' else 'USGS 3DEP laser points'} 1 m (first-return DSM minus DTM), Meta canopy model where LiDAR is missing"
         if lp else "Meta 1 m canopy height model + Overture building heights",
         "lidar_coverage": float(cells["lidar_frac"].mean()) if lp else 0.0,
         "terrain": dtm_src,

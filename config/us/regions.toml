@@ -1,0 +1,5 @@
+# The US test area. bbox = [xmin, ymin, xmax, ymax] in metres on country.toml's grid, on whole kilometres.
+[boulder]
+name = "Boulder and Nederland"
+bbox = [450000, 4415000, 480000, 4435000]
+osm = ["north-america/us/colorado"]

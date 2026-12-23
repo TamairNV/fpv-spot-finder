@@ -24,7 +24,7 @@ from . import legal, scoring
 from . import bandos as bando_mod
 from .rasterize import VIADUCT_CODE
 from . import parks as park_mod
-from .config import WEB_DATA_DIR, Region, Seed, bng_to_lonlat
+from .config import COUNTRY, WEB_DATA_DIR, Region, Seed, bng_to_lonlat
 from .heights import HeightReader
 from .sources import osm
 
@@ -121,6 +121,8 @@ def to_mercator(region: Region, arr: np.ndarray, src_res: float, ground_res: flo
 
 
 def os_grid_ref(x: float, y: float, digits: int = 6) -> str:
+    if COUNTRY != "gb":     # no OS grid there: the page shows the coordinates instead
+        return ""
     """British National Grid reference, e.g. NZ 233 656."""
     e100k, n100k = int(x // 100000), int(y // 100000)
     l1 = (19 - n100k) - (19 - n100k) % 5 + (e100k + 10) // 5
@@ -140,11 +142,14 @@ def save_legal_grids(region: Region, g: legal.LegalGrids) -> None:
     h, w = g.nofly.shape
     blk = lambda a: a.reshape(h // k, k, w // k, k)
     code = np.full((h, w), CODE_CLEAR, dtype="uint8")
-    code[g.dist_road < legal.A3_ROAD_M] = CODE_A3_ROAD
-    code[g.dist_bld < legal.A3_BUILDING_M] = CODE_A3_BLD
-    code[g.dist_rec < legal.A3_AREA_M] = CODE_A3_REC
-    code[g.dist_com < legal.A3_AREA_M] = CODE_A3_COM
-    code[g.dist_res < legal.A3_AREA_M] = CODE_A3_RES
+    if g.land is not None:      # the US: whose land it is (codes 10 and 11), no distances
+        code[:] = g.land
+    else:
+        code[g.dist_road < legal.A3_ROAD_M] = CODE_A3_ROAD
+        code[g.dist_bld < legal.A3_BUILDING_M] = CODE_A3_BLD
+        code[g.dist_rec < legal.A3_AREA_M] = CODE_A3_REC
+        code[g.dist_com < legal.A3_AREA_M] = CODE_A3_COM
+        code[g.dist_res < legal.A3_AREA_M] = CODE_A3_RES
     code[g.nofly >= legal.NOFLY_PROHIBITED] = CODE_RESTRICTED
     code[g.nofly == legal.NOFLY_FRZ] = CODE_FRZ
     # Most restrictive code in each 20 m pixel: no-fly beats A3 reasons beats clear.
@@ -159,7 +164,7 @@ def save_legal_grids(region: Region, g: legal.LegalGrids) -> None:
     zones = g.zones.to_crs("EPSG:4326")
     feats = []
     for _, z in zones.iterrows():
-        kind = "Danger area" if z["danger"] else legal.NOFLY_TEXT.get(int(z["code"]), "Restricted area")
+        kind = "Danger area" if z["danger"] else "Near an airport: LAANC first" if z.get("laanc") else legal.NOFLY_TEXT.get(int(z["code"]), "Restricted area")
         feats.append({"type": "Feature", "geometry": mapping(z.geometry.simplify(0.0001)),
                       "properties": {"name": z["name"], "kind": kind, "upper": z["upper"], "text": z["text"]}})
     (region.out_dir / "zones.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
@@ -198,7 +203,7 @@ def write_legal_layers(region: Region) -> list:
 
     colours = [(0, 0, 0, 0), (71, 85, 105, 90), (220, 38, 38, 110)]
     for key, p in scoring.PROFILES.items():
-        _palette_png(overlay("A3" in p.category), colours, out / f"legal_{key}.png")
+        _palette_png(overlay("A3" in p.category or COUNTRY != "gb"), colours, out / f"legal_{key}.png")
     (out / "zones.geojson").write_text((region.out_dir / "zones.geojson").read_text())
     return corners
 
@@ -1317,6 +1322,21 @@ def _flags_text(flag_bits: int) -> list[str]:
     return [txt for bit, txt in legal.FLAG_TEXT.items() if flag_bits & bit and bit != legal.FLAG_COMMON]
 
 
+def _us_text(open_share: float, flags: int, key: str) -> str:
+    """The one-line verdict for a US spot: land first, then the airport, then registration."""
+    if open_share >= 0.9:
+        t = "On public land where hobby flying is allowed as far as we know."
+    elif open_share >= 0.3:
+        t = f"Partly on open public land ({round(100 * open_share)}%): take off from that part. The rest needs its owner's OK."
+    elif flags & legal.US_UNREAD:
+        t = "On public land whose drone rules we haven't checked: ask whoever runs it first."
+    else:
+        t = "Not on land we know is open: ask the owner first."
+    if flags & legal.US_LAANC:
+        t += " Near an airport, so get LAANC approval before you fly (free, usually at once)."
+    return t + ("" if key == "cine85" else " Over 250 g it must be registered and have Remote ID.")
+
+
 def _grid_name(r: Region, cx: float, cy: float) -> str:
     """A generated grid box is named after the two towns nearest its middle, e.g. 'Hexham and Prudhoe'."""
     path = WEB_DATA_DIR / r.key / "places.json"
@@ -1348,7 +1368,7 @@ def write_regions_index() -> list[dict]:
             "name": _grid_name(r, cx, cy) if key not in hand else r.name,
             "center": [round(cx, 5), round(cy, 5)],
             "bbox": [round(v, 5) for v in (w, s, e, n)],
-            "bbox_bng": list(r.bbox),
+            **({"bbox_bng": list(r.bbox)} if COUNTRY == "gb" else {"country": COUNTRY}),
             "hand": key in hand,
         })
     WEB_DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1581,7 +1601,9 @@ def spot_feature(ctx: SpotContext, key: str, res: dict, cells: dict, r: int, c: 
     best = (min(max(br, 0), H - 1), min(max(bc, 0), W - 1))
     gr = os_grid_ref(x, y)
     a3_clear = wm("a3_frac")
-    if profile.legal_key == "a3_frac":
+    if COUNTRY == "us":
+        a_txt = _us_text(a3_clear, flag_bits, profile.key)
+    elif profile.legal_key == "a3_frac":
         if a3_clear >= 0.9:
             a_txt = ("Open A3: clear of the A3 distances (150 m from houses, businesses and parks; 50 m from "
                      "buildings and busy roads).")
@@ -1637,9 +1659,12 @@ def spot_feature(ctx: SpotContext, key: str, res: dict, cells: dict, r: int, c: 
         "links": {
             "satellite": f"https://www.google.com/maps/@{lat:.6f},{lon:.6f},250m/data=!3m1!1e3",
             "streetview": f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={lat:.6f},{lon:.6f}",
+            **({} if COUNTRY != "gb" else {
             "geograph": f"https://www.geograph.org.uk/gridref/{gr[:2]}{gr[2:4]}{gr[5:7]}",
             "osmaps": f"https://explore.osmaps.com/pin?lat={lat:.6f}&lon={lon:.6f}&zoom=16",
-            "dronemap": "https://dronesafetymap.co.uk/",
+            "dronemap": "https://dronesafetymap.co.uk/"}),
+            **({"dronemap": "https://faa.maps.arcgis.com/apps/webappviewer/index.html?id=9c2e4406710048e19806ebf6a06754ad"}
+               if COUNTRY == "us" else {}),
         },
     }
     props["why"] = why(comp_vals, profile, props["stats"], res, r, c)
@@ -1739,16 +1764,8 @@ def write_all(region: Region, cells: dict, results: dict, meta: dict, seeds: lis
                          "weights": p.weights, "radius_m": (p.radius_cells + 0.5) * CELL,
                          "components": {c: scoring.COMPONENT_TEXT.get(c, c) for c in p.weights}}
                      for k, p in scoring.PROFILES.items()},
-        "legal_codes": {
-            str(CODE_CLEAR): "Clear of restriction zones; OK for A3 distances",
-            str(CODE_FRZ): "Flight Restriction Zone: no flying without permission from the airport/prison",
-            str(CODE_RESTRICTED): "Prohibited or restricted area",
-            str(CODE_A3_RES): "Within 150 m of housing (A3 no-go; fine for a sub-250 g whoop)",
-            str(CODE_A3_COM): "Within 150 m of commercial/industrial land, a school or a hospital (A3 no-go)",
-            str(CODE_A3_REC): "Within 150 m of a park or recreational area (A3 no-go)",
-            str(CODE_A3_BLD): "Within 50 m of a building (A3 no-go)",
-            str(CODE_A3_ROAD): "Within 50 m of a busy road (A3 no-go)",
-        },
+        "country": COUNTRY,
+        "legal_codes": _legal_codes(),
         "flag_bits": {str(b): t for b, t in legal.FLAG_TEXT.items()},
         "seeds": seed_out,
         "preview": {"size_m": PREVIEW_M, "res_m": PREVIEW_RES,
@@ -1756,6 +1773,25 @@ def write_all(region: Region, cells: dict, results: dict, meta: dict, seeds: lis
     }
     (out / "meta.json").write_text(json.dumps(site_meta, indent=2))
     write_offline_list(out, site_meta["generated_at"])
+
+
+def _legal_codes() -> dict[str, str]:
+    if COUNTRY == "us":
+        from .legal_us import LAND_TEXT
+
+        return {str(CODE_CLEAR): "Public land where hobby flying is allowed as far as we know",
+                str(CODE_FRZ): "Airport airspace without automatic approval",
+                str(CODE_RESTRICTED): "Drones not allowed here", **{str(k): v for k, v in LAND_TEXT.items()}}
+    return {
+        str(CODE_CLEAR): "Clear of restriction zones; OK for A3 distances",
+        str(CODE_FRZ): "Flight Restriction Zone: no flying without permission from the airport/prison",
+        str(CODE_RESTRICTED): "Prohibited or restricted area",
+        str(CODE_A3_RES): "Within 150 m of housing (A3 no-go; fine for a sub-250 g whoop)",
+        str(CODE_A3_COM): "Within 150 m of commercial/industrial land, a school or a hospital (A3 no-go)",
+        str(CODE_A3_REC): "Within 150 m of a park or recreational area (A3 no-go)",
+        str(CODE_A3_BLD): "Within 50 m of a building (A3 no-go)",
+        str(CODE_A3_ROAD): "Within 50 m of a busy road (A3 no-go)",
+    }
 
 
 def write_offline_list(out: Path, generated_at: str) -> None:

@@ -1,5 +1,6 @@
 // The spot sheet: sticky header, ScoreBlock (OSD brackets + BatteryCells), instant readout strip,
 // 3D LiDAR stage, Spotter pill action bar, FactGrid, WindStrip, and segmented detail tabs.
+import { isUS, landRule, words } from './country.js';
 import { nudge } from './nudge.js';
 import { foreground } from './settle.js';
 import { el, metres, compass, SANDBOXED } from './util.js';
@@ -82,12 +83,12 @@ export function legalBadge(p, a3, big = false) {
   const st = legalStatusOf(p, a3);
   let txt;
   if (!a3) {
-    txt = (L.flags || []).length ? 'A1 · check owner' : 'A1 ok';
+    txt = (L.flags || []).length ? words().small.owner : words().small.ok;
   } else {
     const pct = L.a3_clear_pct ?? 0;
-    if (pct >= 90) txt = 'A3 clear';
-    else if (pct >= 30) txt = big ? `Partly A3 (${pct}%)` : 'Partly A3';
-    else txt = 'Sub-250 g only';
+    if (pct >= 90) txt = words().label.clear;
+    else if (pct >= 30) txt = big ? words().partlyBig(pct) : words().label.partly;
+    else txt = words().label.sub250;
   }
   return el('span', { class: `sp-badge sp-badge-${st}`, title: L.summary || '' },
     el('span', { html: legalShapeSvg(st, 12) }),
@@ -122,16 +123,16 @@ function verdictStrip(p, a3, lon, lat, profile) {
   let legalText = '–', legalCls = 'no';
   if (!a3) {
     const fl = (L.flags || []).length;
-    legalText = fl ? 'A1 · owner' : 'A1 OK';
+    legalText = fl ? words().strip.smallOwner : words().strip.smallOk;
     legalCls = fl ? 'part' : 'ok';
   } else if (pct >= 90) {
-    legalText = 'A3 CLEAR';
+    legalText = words().strip.clear;
     legalCls = 'ok';
   } else if (pct >= 30) {
-    legalText = `A3 ${pct}%`;
+    legalText = words().strip.part(pct);
     legalCls = 'part';
   } else {
-    legalText = 'SUB-250';
+    legalText = words().strip.no;
     legalCls = 'no';
   }
 
@@ -290,7 +291,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
   const [lon, lat] = spot.geometry.coordinates;
   let rating = ratings.get(profile, p.id);
   const { label, category } = meta.profiles[profile];
-  const a3 = /A3/.test(category || '');
+  const a3 = landRule(category);
 
   // ---- header
   const back = el('button', { class: 'icon-btn', 'aria-label': backLabel, title: backLabel, onclick: onBack });
@@ -436,8 +437,8 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
       lookAroundButton(lon, lat, p.title || 'this spot', 'btn la-btn'),
       el('a', { href: L.streetview, target: '_blank', rel: 'noopener' }, 'Street View'),
       el('a', { href: L.satellite, target: '_blank', rel: 'noopener' }, 'Satellite'),
-      el('a', { href: L.osmaps, target: '_blank', rel: 'noopener' }, 'OS map')));
-  const src = p.stats?.lidar_pct >= 50 ? 'EA LiDAR (1 m)' : 'a 1 m tree-height model and building heights (no LiDAR here yet)';
+      isUS() ? null : el('a', { href: L.osmaps, target: '_blank', rel: 'noopener' }, 'OS map')));
+  const src = p.stats?.lidar_pct >= 50 ? `${words().laser} (1 m)` : 'a 1 m tree-height model and building heights (no LiDAR here yet)';
   const foot = el('div', { class: 'd-foot' },
     'Check the rules and any land-owner permission before you fly. ',
     el('span', {}, `Heights from ${src}.`));
@@ -708,7 +709,7 @@ export function renderBando({ head, body, bando, meta = null, profile, ratings, 
       ? 'A protected heritage site (a scheduled monument, listed or open to visitors): it has a keeper, so ask before flying and keep clear of people.'
       : 'Old buildings are usually private and can be unsafe: ask the owner first and keep out of anything unstable.')));
   if (!compact) kids.push(weatherBox(lon, lat, profile), sunBox(lon, lat));
-  kids.push(el('div', { class: 'd-foot' }, 'Check the rules and any land-owner permission before you fly. Mapped on OpenStreetMap as derelict or abandoned; heights from EA LiDAR.'));
+  kids.push(el('div', { class: 'd-foot' }, 'Check the rules and any land-owner permission before you fly. Mapped on OpenStreetMap as derelict or abandoned; heights from ' + words().laser + '.'));
   body.replaceChildren(...kids.filter(Boolean));
 
   let preview = null, gone = false;
