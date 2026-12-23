@@ -165,3 +165,51 @@ def test_a_spire_is_not_part_of_the_nave():
     parts = pm.surfaces(np.c_[x, y, z], np.zeros((0, 3)), box(0, 0, 40, 12), 3.1, rubble=False)
     top = max(float(w[0] * 5 + w[1] * 6 + w[2]) for g, w in parts if g.buffer(0.3).contains(shapely.Point(5, 6)))
     assert top > 16
+
+
+def outline(b):
+    return shapely.Polygon(np.array(b["w"][0]).reshape(-1, 3)[:, :2] / 100, [np.array(r).reshape(-1, 3)[:, :2] / 100 for r in b["w"][1:]])
+
+
+@pytest.mark.parametrize("turn", [0, 24, 61])
+def test_a_step_in_a_roof_runs_along_the_walls_however_the_building_stands(turn):
+    a = np.radians(turn)
+    fp = shapely.affinity.rotate(box(-20, -6, 20, 6), turn, origin=(0, 0))
+    across = lambda x, y: -x * np.sin(a) + y * np.cos(a)
+    parts = pm.mesh_building(cloud(lambda x, y: np.where(across(x, y) > 1, 12.0, 8.0), fp), world(fp), frame(), shift=(0, 0), rubble=False)
+    assert len(parts) == 2
+    for b in parts:
+        c = np.array(outline(b).exterior.coords)
+        d = np.diff(c, axis=0)
+        long = np.hypot(*d.T) > 0.3
+        off = (np.degrees(np.arctan2(-d[long, 1], d[long, 0])) - turn + 45) % 90 - 45        # z runs south
+        assert np.abs(off).max() < 2
+        assert len(shapely.simplify(outline(b), 0.05).exterior.coords) == 5                  # a plain oblong
+
+
+def test_surfaces_leave_no_gaps_and_no_overlaps():
+    fp = shapely.affinity.rotate(box(-20, -10, 20, 10), 33, origin=(0, 0))
+    def roof(x, y):                                          # two pitched wings and a tower where they meet
+        u, v = x * np.cos(0.576) + y * np.sin(0.576), -x * np.sin(0.576) + y * np.cos(0.576)
+        z = np.where(u < 0, 11 - 0.6 * np.abs(v), 9 - 0.5 * np.abs(u - 10))
+        return np.where((np.abs(u) < 3) & (v > 3), 16.0, z)
+    parts = pm.mesh_building(cloud(roof, fp, density=4), world(fp), frame(), shift=(0, 0), rubble=False)
+    g = [outline(b) for b in parts]
+    assert all(q.is_valid for q in g)
+    whole = shapely.union_all(g)
+    assert abs(whole.area - fp.area) < 0.01 * fp.area
+    assert sum(q.area for q in g) - whole.area < 0.5
+    assert whole.buffer(0.02).geom_type == "Polygon" and not whole.buffer(0.02).interiors
+
+
+def test_a_corner_on_a_neighbours_edge_becomes_its_corner():
+    w = np.zeros(3)
+    parts = pm._share([(box(0, 0, 10, 5), w), (box(0, 5, 4, 9), w), (box(4, 5, 10, 9), w)])
+    assert (4.0, 5.0) in parts[0][0].exterior.coords
+    moved = {pm._key(c): pm._key(c) for g, _ in parts for c in g.exterior.coords} | {(4.0, 5.0): (4.0, 6.0)}
+    out = pm._move(parts, moved)
+    assert abs(sum(g.area for g, _ in out) - shapely.union_all([g for g, _ in out]).area) < 1e-6
+    assert abs(sum(g.area for g, _ in out) - 90) < 1e-6
+    # one that would turn a surface inside out goes back for all of them
+    moved[(4.0, 5.0)] = (20.0, 30.0)
+    assert [g.area for g, _ in pm._move(parts, moved)] == [50, 16, 24] and moved[(4.0, 5.0)] == (4.0, 5.0)

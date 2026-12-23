@@ -352,22 +352,177 @@ def surfaces(p: np.ndarray, low: np.ndarray, fp, density: float, *, padded=None,
     invalid = ~shapely.is_valid(simple)
     simple[invalid] = shapely.make_valid(simple[invalid])
     clipped = shapely.set_precision(shapely.intersection(simple, fp), 0.01)
-    out = []
+    out, crumbs = [], []
     for g, v in zip(clipped, ids[active]):
         for part in shapely.get_parts(g):
-            if part.geom_type == "Polygon" and part.area >= MIN_PART / 2:
-                out.append((part, planes[v]))
+            if part.geom_type == "Polygon":
+                (out if part.area >= MIN_PART / 2 else crumbs).append((part, planes[v]))
+    return _share(_sweep(out, crumbs))
+
+
+def _sweep(parts, crumbs):
+    """A crumb joins the surface it shares most of its edge with; dropped, it would be a hole in the roof."""
+    parts = list(parts)
+    for g, _ in crumbs:
+        if not parts or g.area < 0.01:
+            continue
+        near = [(shapely.intersection(g, q).length, i) for i, (q, _) in enumerate(parts) if g.distance(q) < 0.02]
+        if not near or max(near)[0] < 0.2:
+            continue
+        i = max(near)[1]
+        both = shapely.union(parts[i][0], g)
+        if both.geom_type == "Polygon":
+            parts[i] = (both, parts[i][1])
+    return parts
+
+
+def _key(c):
+    return round(c[0], 2), round(c[1], 2)
+
+
+def _share(parts):
+    """Every corner that lies on another surface's edge becomes a corner of that surface too (cutting drops the ones on a straight
+    line). Otherwise the edge stays behind when the corner moves, and the roof gapes there."""
+    rings = [[[_key(c) for c in q.coords[:-1]] for q in (g.exterior, *g.interiors)] for g, _ in parts]
+    xy = np.array(sorted({c for g in rings for q in g for c in q}), float).reshape(-1, 2)
+    tree = shapely.STRtree(shapely.points(xy))
+    out = []
+    for (g, w), mine in zip(parts, rings):
+        new = []
+        for q in mine:
+            q = [c for i, c in enumerate(q) if c != q[i - 1]]
+            if len(q) < 3:
+                continue
+            a = np.array(q, float)
+            b = np.roll(a, -1, axis=0)
+            edge, corner = tree.query(shapely.linestrings(np.stack([a, b], axis=1)), predicate="dwithin", distance=0.015)
+            d = b[edge] - a[edge]
+            t = ((xy[corner] - a[edge]) * d).sum(axis=1) / (d ** 2).sum(axis=1)
+            between = np.flatnonzero((t > 1e-6) & (t < 1 - 1e-6))
+            order = between[np.lexsort((t[between], edge[between]))]
+            more: dict[int, list] = {}
+            for i in order:
+                c = tuple(xy[corner[i]].tolist())
+                if c not in (q[edge[i]], q[(edge[i] + 1) % len(q)]):
+                    more.setdefault(int(edge[i]), []).append(c)
+            new.append([c for i, k in enumerate(q) for c in (k, *more.get(i, ()))])
+        poly = Polygon(new[0], new[1:]) if new else Polygon()
+        out.append((poly if poly.is_valid and not poly.is_empty else g, w))
     return out
+
+
+def _move(parts, moved):
+    """The surfaces with their shared corners moved. A corner that would turn a surface inside out goes back for EVERY surface
+    that has it: moved for some only, it would tear a gap. `moved` is changed to what was really done."""
+    while True:
+        out, undo = [], set()
+        for g, w in parts:
+            rings = [[moved[_key(c)] for c in q.coords[:-1]] for q in (g.exterior, *g.interiors)]
+            rings = [[c for i, c in enumerate(q) if c != q[i - 1]] for q in rings]
+            new = Polygon(rings[0], [q for q in rings[1:] if len(q) > 2]) if len(rings[0]) > 2 else Polygon()
+            if not new.is_valid or new.area < 0.5 * g.area:
+                undo |= {k for q in (g.exterior, *g.interiors) for k in map(_key, q.coords) if moved[k] != k}
+            out.append((new, w))
+        if not undo:
+            return out
+        for k in undo:
+            moved[k] = k
+
+
+SQUARE = 0.27        # an edge this close to a wall's direction (15 degrees)...
+BUMP = 1.5           # m; where one surface stands above the other a longer piece may be a step of the grid: it isn't a hip or a ridge
+SQUARE_M = 0.8       # ...and this little out of line runs along it. Shorter edges, and one cell out of line, are steps of the grid
+
+
+def _square(parts, fp):
+    """Edges between surfaces that nearly follow the walls (the x and y axes here) follow them exactly, and the grid's little
+    steps go. The outline stays."""
+    count, corners = {}, {}
+    for g, w in parts:
+        for q in (g.exterior, *g.interiors):
+            k = [_key(c) for c in q.coords]
+            for a, b in zip(k[:-1], k[1:]):
+                corners.setdefault(a, len(corners))
+                e = (a, b) if a < b else (b, a)
+                count.setdefault(e, []).append(w)
+    count = {e: w for e, w in count.items() if len(w) == 2}
+    if not count:
+        return parts
+    names = list(corners)
+    xy = np.array(names, float)
+    # on the outline a corner may only slide along a wall that runs along an axis
+    held = np.zeros((len(xy), 2), bool)
+    pts = shapely.points(xy)
+    for q in (fp.exterior, *fp.interiors):
+        c = np.asarray(q.coords)
+        for a, b in zip(c[:-1], c[1:]):
+            on = shapely.dwithin(pts, shapely.LineString([a, b]), 0.03)
+            d = np.abs(b - a) / max(np.hypot(*(b - a)), 1e-9)
+            held[on, 0] |= d[0] < 0.9999
+            held[on, 1] |= d[1] < 0.9999
+        held[shapely.dwithin(pts, shapely.multipoints(c), 0.03)] = True
+    new = xy.copy()
+    for axis in (0, 1):                 # first the edges along y share an x, then the other way
+        up = list(range(len(xy)))
+
+        def root(i):
+            while up[i] != i:
+                up[i] = i = up[up[i]]
+            return i
+        weight = np.full(len(xy), 1e-3)
+        for (a, b), (wa, wb) in count.items():
+            i, j = corners[a], corners[b]
+            mid = (xy[i] + xy[j]) / 2
+            bump, most = (BUMP, 2.1 * CELL) if abs(_z(wa, *mid) - _z(wb, *mid)) > WELD else (SQUARE_M, SQUARE_M)
+            off, along = abs(xy[i, axis] - xy[j, axis]), abs(xy[i, 1 - axis] - xy[j, 1 - axis])
+            if off <= 1.1 * CELL or off <= min(most, SQUARE * along) or np.hypot(off, along) < bump:
+                up[root(i)] = root(j)
+                if off <= SQUARE * along:
+                    weight[[i, j]] += along
+        groups: dict[int, list[int]] = {}
+        for i in range(len(xy)):
+            groups.setdefault(root(i), []).append(i)
+        for ids in groups.values():
+            if len(ids) < 2:
+                continue
+            v, h = xy[ids, axis], held[ids, axis]
+            to = v[h].mean() if h.any() and np.ptp(v[h]) < 0.02 else np.average(v, weights=weight[ids])
+            if np.abs(v - to).max() > 1.1:
+                continue
+            new[np.array(ids)[~h], axis] = to
+    moved = {k: (k if np.allclose(new[i], xy[i]) else (float(round(new[i, 0], 2)), float(round(new[i, 1], 2)))) for k, i in corners.items()}
+    out = _move(parts, moved)
+    before, after = sum(g.area for g, _ in parts), sum(g.area for g, _ in out)
+    whole = shapely.union_all([g for g, _ in out]).area
+    if abs(before - after) > 0.005 * before or abs(after - whole) > 0.005 * before:      # something folded over its neighbour
+        return parts
+    return [(g, w) for g, w in out if g.area > 0.05]
+
+
+def _wall_angle(fp) -> float:
+    """The direction most of the outline runs in, radians, within a quarter turn."""
+    c = np.asarray(fp.exterior.coords)
+    d = np.diff(c, axis=0)
+    size, a = np.hypot(d[:, 0], d[:, 1]), np.arctan2(d[:, 1], d[:, 0]) % (np.pi / 2)
+    apart = np.abs((a[:, None] - a[None] + np.pi / 4) % (np.pi / 2) - np.pi / 4)
+    best = int(np.argmax((size[None] * (apart < 0.09)).sum(axis=1)))
+    near = apart[best] < 0.09
+    return float(a[best] + np.average(((a - a[best] + np.pi / 4) % (np.pi / 2) - np.pi / 4)[near], weights=size[near]))
 
 
 def _corners(parts, fp):
     """Where surfaces meet: move a shared corner onto the planes' crossing line, then weld its heights.
     Returns {(x, y) before: (x, y) after} and a height function."""
     at: dict[tuple, list[int]] = {}
+    sides: dict[tuple, int] = {}
     for i, (g, _) in enumerate(parts):
         for r in (g.exterior, *g.interiors):
-            for c in r.coords[:-1]:
-                at.setdefault((round(c[0], 2), round(c[1], 2)), []).append(i)
+            k = [_key(c) for c in r.coords]
+            for c, d in zip(k[:-1], k[1:]):
+                at.setdefault(c, []).append(i)
+                e = (c, d) if c < d else (d, c)
+                sides[e] = sides.get(e, 0) + 1
+    rim = {c for e, n in sides.items() if n == 1 for c in e}         # beside a yard or a light well (or on the outline)
     moved = {}
     rings = [np.asarray(r.coords) for r in (fp.exterior, *fp.interiors)]
     fixed = shapely.STRtree(shapely.points(np.concatenate(rings)))
@@ -399,8 +554,18 @@ def _corners(parts, fp):
                 continue
         else:
             step = -off * n
-        if np.hypot(*step) < 1.6:
+        if np.hypot(*step) < (0.5 if c in rim and not len(on) else 1.6):
             moved[c] = (c[0] + step[0], c[1] + step[1])
+    return moved, _heights(parts, moved)
+
+
+def _heights(parts, moved):
+    """The height or heights (a step) of the surfaces at each shared corner."""
+    at: dict[tuple, list[int]] = {}
+    for i, (g, _) in enumerate(parts):
+        for r in (g.exterior, *g.interiors):
+            for c in r.coords[:-1]:
+                at.setdefault(_key(c), []).append(i)
     heights: dict[tuple, list[list[float]]] = {}
     for c, who in at.items():
         m = moved[c]
@@ -412,29 +577,30 @@ def _corners(parts, fp):
             else:
                 groups.append([z])
         heights[c] = [g[0] if len(g) == 1 else float(np.mean(g)) for g in groups]
-    return moved, heights
+    return heights
 
 
 def _rebuild(parts, fp):
     moved, heights = _corners(parts, fp)
+    want = dict(moved)
+    _move(parts, moved)
+    if moved != want:            # some corners stayed: their heights are those of where they are
+        heights = _heights(parts, moved)
     out = []
     for g, w in parts:
         def ring(r):
             pts = []
             for c in r.coords[:-1]:
-                k = (round(c[0], 2), round(c[1], 2))
+                k = _key(c)
                 m = moved[k]
                 expected = float(_z(w, *m))
                 z = min(heights[k], key=lambda v: abs(v - expected))
-                pts.append((m[0], m[1], z))
-            return pts
-        shell, holes = ring(g.exterior), [ring(r) for r in g.interiors]
-        new = Polygon(shell, holes)
-        if not new.is_valid:   # a moved corner crossed something: keep this one as it was, heights included
-            z = {(round(c[0], 2), round(c[1], 2)): float(_z(w, c[0], c[1])) for r in (g.exterior, *g.interiors) for c in r.coords}
-            new = Polygon([(x, y, z[(round(x, 2), round(y, 2))]) for x, y in g.exterior.coords],
-                          [[(x, y, z[(round(x, 2), round(y, 2))]) for x, y in r.coords] for r in g.interiors])
-        out.append((orient(new, 1.0), w))
+                if not pts or pts[-1][:2] != (m[0], m[1]):
+                    pts.append((m[0], m[1], z))
+            return pts[:-1] if len(pts) > 1 and pts[0][:2] == pts[-1][:2] else pts
+        shell, holes = ring(g.exterior), [q for q in map(ring, g.interiors) if len(q) > 2]
+        if len(shell) > 2:
+            out.append((orient(Polygon(shell, holes), 1.0), w))
     return out
 
 
@@ -443,7 +609,12 @@ def _triangles(g: Polygon) -> tuple[np.ndarray, np.ndarray]:
     pts = np.array([c for r in (g.exterior, *g.interiors) for c in r.coords[:-1]])
     idx = {(round(x, 4), round(y, 4)): i for i, (x, y, _) in enumerate(pts)}
     f = []
-    triangles = shapely.get_parts(shapely.constrained_delaunay_triangles(shapely.force_2d(g)))
+    flat = shapely.force_2d(g)
+    try:
+        triangles = shapely.get_parts(shapely.constrained_delaunay_triangles(flat))
+    except shapely.GEOSException:       # a surface with a hair-thin neck: the plain triangles that lie on it
+        triangles = shapely.get_parts(shapely.delaunay_triangles(flat))
+        triangles = triangles[shapely.contains(flat.buffer(0.02), triangles)]
     rings = shapely.get_coordinates(shapely.orient_polygons(triangles)).reshape(-1, 4, 2)
     for c in rings[:, :3].tolist():
         k = [idx.get((round(x, 4), round(y, 4))) for x, y in c]
@@ -506,6 +677,12 @@ def _mesh_polygon(pts, fp, frame, shift: tuple[float, float], rubble: bool = Tru
     fp = shapely.affinity.translate(fp, -ox, -oy)
     x = np.asarray(pts["x"], dtype=np.float64) - ox
     y = np.asarray(pts["y"], dtype=np.float64) - oy
+    # work with the walls along the axes: the grid's edges then run along them too
+    turn = _wall_angle(fp)
+    co, si = np.cos(turn), np.sin(turn)
+    back = np.array([[co, si], [-si, co]])           # row vectors: turned @ back = as mapped
+    fp = shapely.transform(fp, lambda c: c @ back.T)
+    x, y = x * co + y * si, y * co - x * si
     x0, y0, x1, y1 = fp.buffer(4).bounds
     near = (x > x0) & (x < x1) & (y > y0) & (y < y1)
     a = np.column_stack((x[near], y[near], np.asarray(pts["z"])[near]))
@@ -524,7 +701,7 @@ def _mesh_polygon(pts, fp, frame, shift: tuple[float, float], rubble: bool = Tru
     solid = np.isin(c, (1, 6))
     high = a[solid]
     high = high[high[:, 2] - g_at(high) > MIN_ABOVE] if len(high) else high
-    move = np.array([shift[0], shift[1], 0.0])
+    move = np.array([*(np.asarray(shift, float) @ back.T), 0.0])
     high, low = high + move, np.concatenate([ground, a[solid & (c == 1)]]) + move
     low = low[low[:, 2] - g_at(low - move) <= MIN_ABOVE]
     padded = fp.buffer(PAD)
@@ -546,7 +723,9 @@ def _mesh_polygon(pts, fp, frame, shift: tuple[float, float], rubble: bool = Tru
     parts = surfaces(p, low, fp, density, padded=padded, roof_tree=roof_tree, rubble=rubble)
     if not parts:
         return
-    parts = _clip_heights(_rebuild(parts, fp), p)
+    parts = _clip_heights(_rebuild(_square(parts, fp), fp), p)
+    p = np.c_[p[:, :2] @ back, p[:, 2]]
+    parts = [(shapely.transform(g, lambda c: np.c_[c[:, :2] @ back, c[:, 2]], include_z=True), np.array([*(np.asarray(w[:2]) @ back), w[2]])) for g, w in parts]
     for g, w in parts:
         v, f = _triangles(g)
         if not len(f):
