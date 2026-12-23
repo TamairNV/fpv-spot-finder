@@ -362,17 +362,20 @@ def surfaces(p: np.ndarray, low: np.ndarray, fp, density: float, *, padded=None,
 
 def _sweep(parts, crumbs):
     """A crumb joins the surface it shares most of its edge with; dropped, it would be a hole in the roof."""
-    parts = list(parts)
-    for g, _ in crumbs:
-        if not parts or g.area < 0.01:
-            continue
-        near = [(shapely.intersection(g, q).length, i) for i, (q, _) in enumerate(parts) if g.distance(q) < 0.02]
-        if not near or max(near)[0] < 0.2:
-            continue
-        i = max(near)[1]
-        both = shapely.union(parts[i][0], g)
-        if both.geom_type == "Polygon":
-            parts[i] = (both, parts[i][1])
+    parts, left = list(parts), [g for g, _ in crumbs if g.area >= 0.01]
+    while parts and left:
+        rest = []
+        for g in left:
+            near = [(shapely.intersection(g, q).length, -i) for i, (q, _) in enumerate(parts) if g.distance(q) < 0.02]
+            long, i = max(near, default=(0, 0))
+            both = shapely.union(parts[-i][0], g) if long >= 0.2 else None
+            if both is not None and both.geom_type == "Polygon":
+                parts[-i] = (both, parts[-i][1])
+            else:
+                rest.append(g)
+        if len(rest) == len(left):
+            break
+        left = rest
     return parts
 
 
@@ -445,6 +448,7 @@ def _square(parts, fp):
                 corners.setdefault(a, len(corners))
                 e = (a, b) if a < b else (b, a)
                 count.setdefault(e, []).append(w)
+    rim = {c for e, w in count.items() if len(w) == 1 for c in e}
     count = {e: w for e, w in count.items() if len(w) == 2}
     if not count:
         return parts
@@ -461,6 +465,8 @@ def _square(parts, fp):
             held[on, 0] |= d[0] < 0.9999
             held[on, 1] |= d[1] < 0.9999
         held[shapely.dwithin(pts, shapely.multipoints(c), 0.03)] = True
+    wall = shapely.dwithin(pts, fp.boundary, 0.03)
+    held[[c in rim and not w for c, w in zip(names, wall)]] = True      # the rim of a yard or a light well, as the laser saw it
     new = xy.copy()
     for axis in (0, 1):                 # first the edges along y share an x, then the other way
         up = list(range(len(xy)))
@@ -560,24 +566,23 @@ def _corners(parts, fp):
 
 
 def _heights(parts, moved):
-    """The height or heights (a step) of the surfaces at each shared corner."""
-    at: dict[tuple, list[int]] = {}
+    """The height or heights (a step) of the surfaces at each shared corner; corners that ended up in one place share them."""
+    at: dict[tuple, set[int]] = {}
     for i, (g, _) in enumerate(parts):
         for r in (g.exterior, *g.interiors):
             for c in r.coords[:-1]:
-                at.setdefault(_key(c), []).append(i)
-    heights: dict[tuple, list[list[float]]] = {}
-    for c, who in at.items():
-        m = moved[c]
-        zs = sorted(float(_z(parts[i][1], *m)) for i in set(who))
+                at.setdefault(moved[_key(c)], set()).add(i)
+    place: dict[tuple, list[float]] = {}
+    for m, who in at.items():
+        zs = sorted(float(_z(parts[i][1], *m)) for i in who)
         groups = [[zs[0]]]
         for z in zs[1:]:
             if z - groups[-1][-1] < WELD:
                 groups[-1].append(z)
             else:
                 groups.append([z])
-        heights[c] = [g[0] if len(g) == 1 else float(np.mean(g)) for g in groups]
-    return heights
+        place[m] = [g[0] if len(g) == 1 else float(np.mean(g)) for g in groups]
+    return {c: place[m] for c, m in moved.items() if m in place}
 
 
 def _rebuild(parts, fp):
@@ -610,9 +615,16 @@ def _triangles(g: Polygon) -> tuple[np.ndarray, np.ndarray]:
     idx = {(round(x, 4), round(y, 4)): i for i, (x, y, _) in enumerate(pts)}
     f = []
     flat = shapely.force_2d(g)
-    try:
-        triangles = shapely.get_parts(shapely.constrained_delaunay_triangles(flat))
-    except shapely.GEOSException:       # a surface with a hair-thin neck: the plain triangles that lie on it
+    for a in (0.0, 0.3, 1.1, 2.0):      # GEOS now and then gives up on a surface with a hair-thin neck: turned a little, it manages
+        m = np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
+        try:
+            triangles = shapely.get_parts(shapely.constrained_delaunay_triangles(shapely.transform(flat, lambda c: c @ m) if a else flat))
+        except shapely.GEOSException:
+            continue
+        if a:
+            triangles = shapely.transform(triangles, lambda c: c @ m.T)
+        break
+    else:
         triangles = shapely.get_parts(shapely.delaunay_triangles(flat))
         triangles = triangles[shapely.contains(flat.buffer(0.02), triangles)]
     rings = shapely.get_coordinates(shapely.orient_polygons(triangles)).reshape(-1, 4, 2)

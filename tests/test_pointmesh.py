@@ -213,3 +213,27 @@ def test_a_corner_on_a_neighbours_edge_becomes_its_corner():
     # one that would turn a surface inside out goes back for all of them
     moved[(4.0, 5.0)] = (20.0, 30.0)
     assert [g.area for g, _ in pm._move(parts, moved)] == [50, 16, 24] and moved[(4.0, 5.0)] == (4.0, 5.0)
+
+
+def test_corners_that_end_up_together_have_one_height():
+    a, b, c = np.array([0, 0, 10.0]), np.array([0.25, 0, 8.75]), np.array([0, 0, 10.3])
+    parts = [(box(0, 0, 5, 5), a), (shapely.Polygon([(5, 0), (10, 0), (10, 5), (6, 5), (5, 5)]), b), (shapely.Polygon([(0, 5), (5, 5), (6, 5), (10, 5), (10, 9), (0, 9)]), c)]
+    moved = {pm._key(k): pm._key(k) for g, _ in parts for k in g.exterior.coords} | {(6.0, 5.0): (5.0, 5.0)}
+    h = pm._heights(parts, moved)
+    assert h[(6.0, 5.0)] == h[(5.0, 5.0)] and len(h[(5.0, 5.0)]) == 1
+
+
+def test_a_light_well_stays_away_from_the_wall():
+    fp, w, v = box(-20, -10, 20, 10), np.array([0, 0, 8.0]), np.array([0, 0, 12.0])
+    hole = box(-2, 5, 2, 9)
+    parts = pm._share([(box(-20, -10, 0, 10) - hole, w), (box(0, -10, 20, 10) - hole, v)])
+    out = pm._square(parts, fp)
+    assert abs(shapely.union_all([g for g, _ in out]).area - 784) < 0.5
+
+
+def test_crumbs_find_their_way_in_any_order():
+    w = np.zeros(3)
+    near, far = box(5, 0, 5.5, 1), box(5.5, 0, 6, 1)
+    for crumbs in ([(near, w), (far, w)], [(far, w), (near, w)]):
+        (g, _), = pm._sweep([(box(0, 0, 5, 5), w)], crumbs)
+        assert abs(g.area - 26) < 1e-6
