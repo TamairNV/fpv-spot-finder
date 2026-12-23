@@ -22,7 +22,10 @@ import { windNow } from './sway.js';
 import { uRoofNear } from '../scenemesh.js';
 import { VideoLink, meanLink } from './link.js';
 import { Goggles } from './analog.js';
-import { DroneModel } from './dronemodel.js';
+import { DroneModel, skyReflections } from './dronemodel.js';
+import { QuadShadow, StandingShadow } from './castshadow.js';
+import { dressPilot } from '../pilotfig.js';
+import { precompile } from '../precompile.js';
 import { Osd } from './osd.js';
 import { MotorSound } from './sound.js';
 import { StickTrace } from './sticks.js';
@@ -203,6 +206,7 @@ export class FlySim {
     if (!this.on) return;
     const r = this.p.renderer, wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
     this.load(0.88, 'Warming up');
+    await Promise.race([this.person?.ready, wait(4000)]);       // on a slow line the plain figure stands in until it's there
     await wait(30);
     if (!this.on) return;
     try {
@@ -258,6 +262,7 @@ export class FlySim {
     this.sound?.dispose();
     this.sound = null;
     this.model?.dispose();
+    this.under?.dispose();
     this.ghost?.dispose();
     this.dropCourse();
     this.grass?.dispose();
@@ -294,6 +299,8 @@ export class FlySim {
     this.ghost = null;
     this.model = new DroneModel(this.key, this.spec, this.p.renderer);
     this.p.scene.add(this.model.group);
+    this.under?.dispose();
+    this.under = new QuadShadow(this.spec, this.p.scene);
     this.quad = new Quad(this.spec, { rates: this.tune.rates, seed: 11, infiniteBattery: this.set.endless });
     this.respawn();
     if (!old) return;
@@ -465,9 +472,10 @@ export class FlySim {
   makeGhost() {
     this.ghostTape = this.toBeat && this.set.ghost ? new Tape(this.toBeat.d) : null;
     if (this.ghostTape && !this.ghost) {
-      this.ghost = new DroneModel(this.key, this.spec, this.p.renderer);
+      this.ghost = new DroneModel(this.key, this.spec, this.p.renderer, true);
       this.ghostMat = new THREE.MeshBasicMaterial({ color: 0x7fe7ff, transparent: true, opacity: 0.42, depthWrite: false, fog: false });
-      this.ghost.group.traverse((o) => { if (o.isMesh) { o.material = this.ghostMat; o.castShadow = false; } });
+      this.ghost.group.traverse((o) => { if (o.isMesh) { o.material.dispose(); o.material = this.ghostMat; } });
+      for (const q of this.ghost.props) q.disc.visible = false;          // blades, not four solid plates
       this.ghost.group.scale.setScalar(1.6);        // easier to see from behind
       this.p.scene.add(this.ghost.group);
     }
@@ -503,7 +511,9 @@ export class FlySim {
   }
 
   dropPilot() {
-    this.pilotFig?.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    this.person?.dispose();
+    this.person = null;
+    this.pilotShade?.dispose();
     this.pilotFig?.removeFromParent();
   }
 
@@ -525,6 +535,18 @@ export class FlySim {
     fig.position.set(x, g, z);
     fig.rotation.y = (-heading * Math.PI) / 180;
     p.scene.add(fig);
+    this.person = dressPilot(fig, [...fig.children], {
+      env: skyReflections(p.renderer), still: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      // late, or after picking another line: have its shaders built, for the goggles and for the plain view, before it's first drawn
+      prepare: async (who, wanted) => {
+        const alive = () => wanted() && this.on && !p.disposed;
+        if (!this.warm || !alive()) return;
+        await precompile(p.renderer, who, this.goggles.cam, p.scene, alive, this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
+        await precompile(p.renderer, who, this.cam, p.scene, alive);
+      },
+      onReady: (shape) => { this.pilotShape = shape; },
+    });
+    this.pilotShade = new StandingShadow(p.scene);
   }
 
   // Bright by default: under a low December sun the ground is close to black
@@ -1225,6 +1247,7 @@ export class FlySim {
       this.findTour();
       this.beacons?.show(this.tourRun.next, this.cam.position);
     }
+    this.person?.tick(now / 1000);
     if (this.loading) { if (!this.loading.show) return; this.loading.calm = dt < 0.03 ? this.loading.calm + 1 : 0; }
     if (this.state !== 'fly') { this.menuFrame(now / 1000); return; }
 
@@ -1305,6 +1328,11 @@ export class FlySim {
     g.quaternion.set(q.q[0], q.q[1], q.q[2], q.q[3]);
     this.model.spin(q.n, dt);
     g.visible = this.view !== 'goggles';
+    const { p } = this, dir = p.skyUniforms?.uSunDir.value;
+    if (!dir) { this.under.mesh.visible = false; return; }
+    this.groundUnder ||= (x, z) => (Math.max(Math.abs(x), Math.abs(z)) < p.half - 1 ? p.drawnGroundAt(x, z) : this.world.groundAt(x, z));
+    this.under.update(g, dir, this.groundUnder, this.world, this.model.blurred);
+    if (this.pilotShape && this.pilotFig) { this.pilotFig.updateMatrixWorld(); this.pilotShade.cast(this.pilotShape, this.pilotFig.matrixWorld, dir, this.groundUnder, this.world); }
   }
 
   goggleFrame(t, dt) {

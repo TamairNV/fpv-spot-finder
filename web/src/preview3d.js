@@ -49,6 +49,7 @@ import { buildSignalGrid } from './signalgrid.js';
 import { nearDetail } from './terraindetail.js';
 import { uSat, setSatMix, setPaint, dropPaint } from './satmix.js';
 import { loadScene } from './sceneload.js';
+import { precompile } from './precompile.js';
 
 export const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
@@ -1738,7 +1739,32 @@ export class Preview3D {
       this.props.push(p);
     }
     g.scale.setScalar(1.35);
+    this.dressQuad(g);
     return g;
+  }
+
+  // The simulator's model of the drone you picked takes the plain one's place once it's here, blown up to the same size
+  // (a real one would be a dot from the chase camera)
+  async dressQuad(g) {
+    try {
+      const [{ DroneModel }, { QUADS, quadForProfile }] = await Promise.all([import('./sim/dronemodel.js'), import('./sim/quads.js')]);
+      if (this.disposed || this.quad !== g) return;
+      const key = quadForProfile(this.profile), spec = QUADS[key], model = new DroneModel(key, spec, this.renderer);
+      model.group.rotation.y = Math.PI;          // here the nose is +z
+      model.group.scale.setScalar(0.55 / spec.arm[0]);
+      model.spin([0.4, 0.4, 0.4, 0.4], 0.1);
+      // it has to stand out against dark woods at dusk as well: lit a little from within, props you can't miss
+      const { solid, print } = model.mats, bright = { freestyle5: 0xc6ff33, cine5: 0x38bdf8, whoop85: 0x6cc4ff }[key];
+      solid.emissive.set(0x39404c); print.emissive.set(0xffffff); print.emissiveMap = print.map; print.emissiveIntensity = 0.45;
+      for (const q of model.props) { q.disc.material.color.set(bright); q.disc.material.opacity = 2.4; }
+      const plain = [...g.children];
+      if (!await precompile(this.renderer, model.group, this.camera, this.scene, () => !this.disposed && this.quad === g)) { model.dispose(); return; }
+      g.add(model.group);
+      for (const o of plain) { o.removeFromParent(); o.geometry.dispose(); o.material.dispose(); }
+      this.quadModel = model;
+      this.props = model.props.map((q) => q.disc);
+      this.render();
+    } catch (e) { console.warn('drone model', e); }
   }
 
   buildLosRing() {
