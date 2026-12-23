@@ -162,7 +162,7 @@ class Builder:
         for g in self.bowls:                     # nothing grows in a stadium
             if g.intersects(shapely.box(*frame.bounds)):
                 stands.sweep(out, g, frame)
-        out["water"] = runs(frame.cls == 1)
+        out["water"] = runs(frame.cls == 1)          # waterside.py puts in what decks and crowns hide
         return out
 
 

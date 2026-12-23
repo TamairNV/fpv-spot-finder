@@ -27,6 +27,16 @@ export function previewObjectFilter(scene, n, res, half) {
   };
 }
 
+/** The map's whole water (`water`: runs [row, first column, columns]): a preview has one class per cell, and a deck, a crown or a
+ * pier in the river made it dry there. Only where the scene draws that thing itself. Returns a new array, or cls. */
+export function fillWater(cls, scene, n, spans) {
+  if (!scene?.water?.length) return cls;
+  const out = cls.slice(), near = [0, 1, -1, n, -n, n + 1, n - 1, 1 - n, -n - 1];
+  const drawn = (k, c) => (c === 4 ? scene.hasTrees : c === 5 ? scene.hasBuildings : c === 6 ? Boolean(spans && near.some((d) => spans.has(k + d))) : c === HARD ? Boolean(scene.blk) : c === 0);
+  for (let q = 0; q + 2 < scene.water.length; q += 3) for (let k = scene.water[q] * n + scene.water[q + 1], to = k + scene.water[q + 2]; k < to; k++) if (out[k] !== 1 && drawn(k, out[k])) out[k] = 1;
+  return out;
+}
+
 export function sceneLumpCells(scene, n, res, half, cls) {
   const lumps = new Map();
   for (let q = 0; scene?.blk && q < scene.blk.length; q += 3) {

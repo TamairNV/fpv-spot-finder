@@ -34,7 +34,7 @@ import { videoSupport } from './videoplan.js';
 import { waterLevels, waterGeometry } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
 import { bridgeSpans, DECK, DECK_T, topFor } from './spans.js';
-import { decodeCls, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
+import { decodeCls, fillWater, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
 import {
   sceneUrlFor,
   groundUrlFor,
@@ -419,6 +419,7 @@ export class Preview3D {
     this.g = px.g;
     this.sceneData = loaded?.scene ?? null;
     this.spans = bridgeSpans(this.sceneData, this.n, this.res, this.half);        // what the bridges fill
+    this.cls = fillWater(this.cls, this.sceneData, n, this.spans);
     // In slices, so the page can paint and take taps in between; nothing is drawn until it's all there.
     this.building = true;
     for (const part of [

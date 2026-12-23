@@ -273,6 +273,9 @@ export function parseScene(raw) {
     if (raw.blk.length === 0 || lumps.length) scene.blk = Float32Array.from(lumps);
   } else if (raw.blk !== undefined) warn('blk');
 
+  // The map's whole water, also under decks and crowns (previewcls.js fillWater)
+  if (checkNumArray(raw.water, 3, 3) && raw.water.every((v) => Number.isInteger(v) && v >= 0)) scene.water = raw.water;
+
   // Poles
   if (Array.isArray(raw.poles)) {
     scene.hasPoles = true;
@@ -393,6 +396,7 @@ export function roofColorSrgb(b, h0, h1) {
 /** h0, h1: 0..1, the building's own; street: 0..1, shared by the houses round it; tall: its tallest wall */
 export function wallColorSrgb(b, h0, h1, street = 0, tall = 99) {
   if (b.k === 'stadium') return hexToSrgb(0xd3d7da);          // one ground, one colour, however many pieces it's in
+  if (b.k === 'pier') return shiftSrgb(hexToSrgb(0x9c978c), (h1 - 0.5) * 0.04);
   let list = WALL_PALETTE[b.m] || WALL_PALETTE.brick;
   if (list === WALL_PALETTE.brick) {
     list = BRICKS[Math.min(4, Math.floor(street * 5))];
@@ -777,6 +781,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     const eaveH = Math.max(0, b.eave - b.base);
     let wMode = WIN_MODE.NORMAL;
     if (b.k === 'stadium') wMode = WIN_MODE.STADIUM;
+    else if (b.k === 'pier') wMode = WIN_MODE.NONE;
     else if (b.m === 'metal') wMode = WIN_MODE.METAL;
     else if (b.m === 'glass') wMode = WIN_MODE.GLASS;
     else if (b.m === 'ruin') wMode = WIN_MODE.RUIN;
@@ -1077,6 +1082,14 @@ function addPostBox(pos, norm, col, cx, yBot, yTop, cz, halfW, lin) {
   pushBoxPrism(pos, norm, col, t01, t11, t10, t00, lin);
 }
 
+/** The ground along a wall, samples 2 m apart, with dips shorter than ~16 m filled: a wall runs level over a gully, but down a hill. */
+export function overDips(g, r = 4) {
+  const n = g.length, hi = new Float64Array(n), out = new Float64Array(n);
+  for (let i = 0; i < n; i++) { let m = -Infinity; for (let k = Math.max(0, i - r); k <= Math.min(n - 1, i + r); k++) m = Math.max(m, g[k]); hi[i] = m; }
+  for (let i = 0; i < n; i++) { let m = Infinity; for (let k = Math.max(0, i - r); k <= Math.min(n - 1, i + r); k++) m = Math.min(m, hi[k]); out[i] = Math.min(m, g[i] + 2.5); }
+  return out;
+}
+
 export function buildBarrierArrays(barriers, groundAt) {
   const stone = { pos: [], norm: [], col: [] };
   const fence = { pos: [], norm: [], col: [] };
@@ -1094,6 +1107,7 @@ export function buildBarrierArrays(barriers, groundAt) {
     const M = pts.length;
     const gs = new Float64Array(M);
     for (let i = 0; i < M; i++) gs[i] = groundAt(pts[i][0], pts[i][1]);
+    const ts = overDips(gs);          // what its top follows
     const { nx, nz } = polylineNormals(pts);
     const h = Math.max(0.4, br.h);
 
@@ -1103,18 +1117,18 @@ export function buildBarrierArrays(barriers, groundAt) {
       for (let i = 0; i < M - 1; i++) {
         const shade = (hash2(pts[i][0] * 0.7, pts[i][1] * 0.7) - 0.5) * 0.06 + (hVar - 0.5) * 0.04;
         const lin = srgbTripletToLinear(shiftSrgb(STONE_BASE, shade));
-        const x0 = pts[i][0], z0 = pts[i][1], g0 = gs[i];
-        const x1 = pts[i + 1][0], z1 = pts[i + 1][1], g1 = gs[i + 1];
+        const x0 = pts[i][0], z0 = pts[i][1], g0 = gs[i], t0 = ts[i];
+        const x1 = pts[i + 1][0], z1 = pts[i + 1][1], g1 = gs[i + 1], t1 = ts[i + 1];
         const r0x = nx[i] * hw, r0z = nz[i] * hw, r1x = nx[i + 1] * hw, r1z = nz[i + 1] * hw;
 
         const br0 = [x0 + r0x, g0 - 0.35, z0 + r0z];
         const br1 = [x1 + r1x, g1 - 0.35, z1 + r1z];
-        const tr1 = [x1 + r1x, g1 + h, z1 + r1z];
-        const tr0 = [x0 + r0x, g0 + h, z0 + r0z];
+        const tr1 = [x1 + r1x, t1 + h, z1 + r1z];
+        const tr0 = [x0 + r0x, t0 + h, z0 + r0z];
         const bl0 = [x0 - r0x, g0 - 0.35, z0 - r0z];
         const bl1 = [x1 - r1x, g1 - 0.35, z1 - r1z];
-        const tl1 = [x1 - r1x, g1 + h, z1 - r1z];
-        const tl0 = [x0 - r0x, g0 + h, z0 - r0z];
+        const tl1 = [x1 - r1x, t1 + h, z1 - r1z];
+        const tl0 = [x0 - r0x, t0 + h, z0 - r0z];
 
         // Right face, left face, top face
         pushBoxPrism(stone.pos, stone.norm, stone.col, br0, br1, tr1, tr0, lin);
@@ -1128,16 +1142,16 @@ export function buildBarrierArrays(barriers, groundAt) {
       const linPost = srgbTripletToLinear(shiftSrgb(base, -0.04));
       const linRail = srgbTripletToLinear(shiftSrgb(base, 0.03));
       for (let i = 0; i < M; i++) {
-        addPostBox(fence.pos, fence.norm, fence.col, pts[i][0], gs[i] - 0.3, gs[i] + h, pts[i][1], 0.055, linPost);
+        addPostBox(fence.pos, fence.norm, fence.col, pts[i][0], gs[i] - 0.3, ts[i] + h, pts[i][1], 0.055, linPost);
       }
       const railFracs = h >= 1.5 ? [0.28, 0.6, 0.9] : [0.45, 0.88];
       const rh = 0.045, rw = 0.035;
       for (let i = 0; i < M - 1; i++) {
-        const x0 = pts[i][0], z0 = pts[i][1], g0 = gs[i];
-        const x1 = pts[i + 1][0], z1 = pts[i + 1][1], g1 = gs[i + 1];
+        const x0 = pts[i][0], z0 = pts[i][1], g0 = gs[i], t0 = ts[i];
+        const x1 = pts[i + 1][0], z1 = pts[i + 1][1], g1 = gs[i + 1], t1 = ts[i + 1];
         const rx = nx[i] * rw, rz = nz[i] * rw;
         for (const f of railFracs) {
-          const y0 = g0 + h * f, y1 = g1 + h * f;
+          const y0 = t0 + h * f, y1 = t1 + h * f;
           const br0 = [x0 + rx, y0 - rh, z0 + rz], br1 = [x1 + rx, y1 - rh, z1 + rz];
           const tr1 = [x1 + rx, y1 + rh, z1 + rz], tr0 = [x0 + rx, y0 + rh, z0 + rz];
           const bl0 = [x0 - rx, y0 - rh, z0 - rz], bl1 = [x1 - rx, y1 - rh, z1 - rz];
