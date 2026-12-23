@@ -167,11 +167,11 @@ def beyond(part: dict) -> float:
 
 
 def share_loose(br: list[dict]) -> tuple[list[dict], dict[tuple[int, int], list[dict]]]:
-    """A stadium's roof and seats, likewise. (Bridges are cut to their square already.)"""
+    """A stadium's roof and seats, jetties and boats, likewise. (Bridges are cut to their square already.)"""
     stay, go = [], defaultdict(list)
     for p in br:
         v = np.asarray(p["v"], dtype="int64").reshape(-1, 3)[:, [0, 2]]
-        if p["k"] not in ("canopy", "seats") or (np.abs(v) <= HALF).all():
+        if p["k"] not in ("canopy", "seats", "jetty", "hull", "cabin") or (np.abs(v) <= HALF).all():
             stay.append(p)
             continue
         i0, j0 = ((v.min(0) + HALF) // (2 * HALF)).tolist()

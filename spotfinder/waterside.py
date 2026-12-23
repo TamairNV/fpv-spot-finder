@@ -38,17 +38,16 @@ WALL_M2 = 250.0
 PIERS = ("pier", "breakwater", "groyne", "quay")
 
 
-def sea_walls(g, high, loose, harbour) -> np.ndarray:
-    """Which parts (outlines g, heights) belong to a pier or quay: the map says so, or they hang together in something big and low
+def sea_walls(g, high, harbour) -> tuple[np.ndarray, np.ndarray]:
+    """Which parts (outlines g, heights) are on a mapped pier, and which belong to a pier or quay: the map says so, or they hang together in something big and low
     at the sea. The map draws a pier as land, so it isn't "in the water". harbour(outlines) -> 2 on a mapped pier, 1 near the sea or right at a river."""
-    at = np.zeros(len(g), int)
-    at[loose] = harbour(g[loose])
+    at = harbour(g)
     out, maybe = at == 2, np.flatnonzero((at > 0) & (high < WALL_TOP_M))
     if len(maybe):
         i, j = shapely.STRtree(g[maybe]).query(g[maybe], predicate="dwithin", distance=afloat.TOUCH_M)
         n, lab = connected_components(coo_matrix((np.ones(len(i)), (i, j)), shape=(len(maybe),) * 2), directed=False)
         out[maybe] |= (np.bincount(lab, shapely.area(g[maybe]), n) > WALL_M2)[lab]
-    return out
+    return at == 2, out
 
 
 class Decks:
@@ -89,12 +88,12 @@ def clear(scene: dict, wet, ground, known=None, sea=lambda p: False, half: float
     b = scene.get("b") or []
     plain = [i for i, p in enumerate(b) if p["k"] == "" and p["v"]]
     named = {i for i, q in zip(plain, known(np.array([outline(b[i]) for i in plain], dtype=object))) if q} if known is not None and plain else set()
-    away, wall = [], set()
+    away, wall, pier = [], set(), set()
     free = [i for i in plain if i not in named]
     if harbour is not None and free:
         o = np.array([outline(b[i]) for i in free], dtype=object)
         high = np.array([(max(b[i]["eave"], b[i]["ridge"]) - b[i]["base"]) / 100 for i in free])
-        wall = {free[q] for q in np.flatnonzero(sea_walls(o, high, np.ones(len(free), bool), harbour))}
+        pier, wall = ({free[q] for q in np.flatnonzero(m)} for m in sea_walls(o, high, harbour))
     for i, p in enumerate(b):
         if not p["v"] or p["k"] in ("stadium", "pier"):
             continue
@@ -119,9 +118,10 @@ def clear(scene: dict, wet, ground, known=None, sea=lambda p: False, half: float
         p["k"], p["m"] = "pier", "stone"
         p.pop("o", None)
         got[key] += 1
-    got.update(afloat.dress(scene, away, ground, sea, half, wet))
-    stone = shapely.union_all([shapely.buffer(outline(b[i]), 1.5) for i in wall]) if wall else shapely.Polygon()
-    shapely.prepare(stone)
+    got.update(afloat.dress(scene, away, ground, sea, half, wet, pier))
+    stone = shapely.union_all([outline(b[i]) for i in wall]) if wall else shapely.Polygon()
+    beside = stone.buffer(1.5)
+    shapely.prepare([stone, beside])
     t = np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
     if len(t):
         slim, x, z = t[:, 3] / t[:, 2], t[:, 0], t[:, 1]
@@ -129,7 +129,7 @@ def clear(scene: dict, wet, ground, known=None, sea=lambda p: False, half: float
         for i in np.flatnonzero((slim < THIN) & shapely.contains_xy(decks.near, x, z)):
             level[i] = decks.level(shapely.Point(x[i], z[i]))
         deep = np.all([wet(x + a, z + b) for a, b in ((0, 0), (3, 0), (-3, 0), (0, 3), (0, -3))], axis=0)
-        out = deep | shapely.contains_xy(stone, x, z) | ((slim < THIN_WET) & wet(x, z)) | (ground(x, z) + t[:, 2] > level - 2 * REACH_M)
+        out = deep | shapely.contains_xy(stone, x, z) | ((slim < THIN_WET) & shapely.contains_xy(beside, x, z)) | ((slim < THIN_WET) & wet(x, z)) | (ground(x, z) + t[:, 2] > level - 2 * REACH_M)
         got["trees"] = int(out.sum())
         if out.any():
             scene["trees"] = [q for q, o in zip(scene["trees"], np.repeat(out, 5)) if not o]

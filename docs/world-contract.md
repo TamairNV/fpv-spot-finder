@@ -61,11 +61,11 @@ trees and lumps among them. A group that touches a mapped building stays whole.
 
 In the water away from bridges (`spotfinder/afloat.py`, part of waterside): flat groups become `br` parts of kind `jetty` (planks on posts,
 open underneath; in the open sea they stay stone), boat-sized ones `hull` + `cabin`, big tall ones buildings of kind `ship`. Place, size
-and height are measured; hulls, posts and which end is the bow are typical ones.
+and height are measured; hulls, posts and which end is the bow are typical ones. The simulator's coarse radio grid outside the spot leaves boats out.
 
 ## Water, piers, sea walls
 
-The map draws a pier or quay as land: big low things nobody mapped at the sea or a river's edge, and all on a mapped pier, are kind `pier`.
+The map draws a pier or quay as land: big low things nobody mapped at the sea or a river's edge, and all on a mapped pier, are kind `pier` (in the river a mapped pier becomes a jetty).
 
 `python -m spotfinder.waterside <region> <dir> [--web <web data dir>] --write`, after stands and before borders. `water` becomes the map's
 whole water, also under decks, crowns and piers (a grid cell has one class); spot files get the same key on the preview's grid. Building

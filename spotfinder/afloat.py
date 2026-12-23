@@ -80,7 +80,7 @@ def boat(hull: Loose, cabin: Loose, at, ax, long: float, wide: float, water: flo
     n = len(rows[0])
     v = np.array(rows[0] + rows[1])[:, [0, 2, 1]]
     side = [q for i in range(n) for j in [(i + 1) % n] for q in ((i, j, n + j), (i, n + j, n + i))]
-    hull.add(v, side + [(n, n + i, n + i + 1) for i in range(1, n - 1)])
+    hull.add(v, side + [(0, i + 1, i) for i in range(1, n - 1)] + [(n, n + i, n + i + 1) for i in range(1, n - 1)])
     tall = min(high - board, 2.1 if long < 12 else 2.8)
     if tall > 0.5:
         c = np.asarray(at) - ax * 0.06 * long
@@ -89,14 +89,29 @@ def boat(hull: Loose, cabin: Loose, at, ax, long: float, wide: float, water: flo
         box(hull, *(np.asarray(at) + ax * 0.08 * long), ax, 0.14, 0.14, water + board, water + high)
 
 
-def dress(scene: dict, loose: list[int], ground, sea, half: float, wet=lambda x, z: np.ones(np.shape(x), bool)) -> dict:
-    """loose: which parts stand in water away from a bridge. sea(points) -> which lie in the open sea, where a pier is of stone."""
+def footprint(v: np.ndarray, f):
+    """From above, with its corners cut in and its holes: a jetty is often an L."""
+    hull = shapely.convex_hull(shapely.multipoints(v[:, [0, 2]]))
+    if f:
+        t = v[np.asarray(f, int).reshape(-1, 3)][:, :, [0, 2]]
+        p = shapely.polygons(t)
+        p = p[shapely.area(p) > 0.01]
+        if len(p):
+            u = shapely.union_all(shapely.buffer(p, 0.02, join_style="mitre"))
+            if u.area > 0.2 * hull.area:
+                return u
+    return hull
+
+
+def dress(scene: dict, loose: list[int], ground, sea, half: float, wet=lambda x, z: np.ones(np.shape(x), bool), mapped=frozenset()) -> dict:
+    """loose: which parts stand in water away from a bridge. sea(points) -> which lie in the open sea, where a pier is of stone.
+    mapped: the parts on a pier the map has: never a boat."""
     got = {"jetties": 0, "boats": 0, "ships": 0}
     if not loose:
         return got
     b = scene["b"]
     v = [np.asarray(b[i]["v"], float).reshape(-1, 3) / 100 for i in loose]
-    g = np.array([shapely.convex_hull(shapely.multipoints(q[:, [0, 2]])) for q in v], dtype=object)
+    g = np.array([footprint(q, b[i].get("f")) for q, i in zip(v, loose)], dtype=object)
     top = np.array([max(b[i]["eave"], b[i]["ridge"]) / 100 for i in loose])
     c = shapely.centroid(g)
     dx, dz = (q.ravel() for q in np.meshgrid(np.arange(-24, 25, 6.0), np.arange(-24, 25, 6.0)))
@@ -137,7 +152,7 @@ def dress(scene: dict, loose: list[int], ground, sea, half: float, wet=lambda x,
                     jetty(mesh["jetty"], p, level + flat, level)
             gone |= {loose[k] for k in on}
             got["jetties"] += 1
-        elif BOAT_M[0] <= long <= BOAT_M[1] and BEAM_M[0] <= wide <= BEAM_M[1] and long > 1.7 * wide and 0.4 < mean < BOAT_TOP_M \
+        elif not mapped.intersection(loose[k] for k in m) and BOAT_M[0] <= long <= BOAT_M[1] and BEAM_M[0] <= wide <= BEAM_M[1] and long > 1.7 * wide and 0.4 < mean < BOAT_TOP_M \
                 and np.abs(at).max() < half - long / 2:
             way = 1 if (int(at[0] * 7) + int(at[1] * 13)) % 2 else -1
             boat(mesh["hull"], mesh["cabin"], at, ax * way, long, wide, level, float(h.max()))

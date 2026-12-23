@@ -50,3 +50,15 @@ def test_a_boat_at_a_quay_lies_on_the_water():
     A.dress(s, [0], lambda x, z: np.where(np.asarray(z) > -8, 3.0, 0.0), lambda p: False, 160.0, lambda x, z: np.asarray(z) < 4)
     hull = np.reshape(s["br"][0]["v"], (-1, 3)) / 100
     assert hull[:12, 1].max() < 0 < hull[12:24, 1].max() < 2
+
+
+def test_an_l_shaped_jetty_keeps_its_corner_open_and_a_mapped_pier_is_no_boat():
+    b = block(0, 0, 40, 40, 4)
+    b["v"] = [int(c * 100) for x, z in ((0, 0), (40, 0), (40, 6), (6, 6), (6, 40), (0, 40)) for c in (x, 4, z)]
+    b["f"] = [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5]
+    s, got = run(b)
+    t, n = faces(s["br"][0])
+    top = (n[:, 1] > 0.9 * np.linalg.norm(n, axis=1)) & np.isclose(t[..., 1], 4).all(1)
+    assert got["jetties"] == 1 and abs(n[top, 1].sum() / 2 - 444) < 8
+    s = {"b": [block(0, 0, 9, 3, 2.4)]}
+    assert A.dress(s, [0], lambda x, z: np.zeros(np.shape(x)), lambda p: False, 160.0, mapped={0})["boats"] == 0

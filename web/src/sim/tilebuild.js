@@ -20,6 +20,9 @@ const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
  * raw: the square's file; uv: Atlas.picture().uv; hole: the spot's own square in this one's axes [x0, z0, x1, z1] or
  * null: what stands in there is drawn from the spot's scene.
  */
+// parts that aren't cut into small faces: cut along the spot's edge instead of face by face
+const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin']);
+
 export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const got = parseScene(raw);
   if (!got.ok) throw new Error(got.error);
@@ -80,7 +83,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
 
   const bridges = {}, kinds = {};
   for (const r of s.br) {
-    if (hole && (r.k === 'canopy' || r.k === 'seats')) { const d = facesOutside(r, hole); if (d.f.length) (kinds[r.k] ||= []).push(d); continue; }
+    if (hole && WHOLE.has(r.k)) { const d = facesOutside(r, hole); if (d.f.length) (kinds[r.k] ||= []).push(d); continue; }
     const keep = [];
     for (let q = 0; q < r.f.length; q += 3) { const c = [0, 2].map((o) => (r.v[r.f[q] * 3 + o] + r.v[r.f[q + 1] * 3 + o] + r.v[r.f[q + 2] * 3 + o]) / 3); if (!inHole(...c)) keep.push(r.f[q], r.f[q + 1], r.f[q + 2]); }
     if (!keep.length) continue;
