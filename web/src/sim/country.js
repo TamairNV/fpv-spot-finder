@@ -109,7 +109,7 @@ export class Country {
       car: std({ vertexColors: true, roughness: 0.32, metalness: 0.25 }),
       wire: new THREE.LineBasicMaterial({ color: 0x23282c, transparent: true, opacity: 0.7 }),
       pole: std({ roughness: 0.65, metalness: 0.3, color: 0x6b737b }),
-      ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, patchBridgeMaterial(std({ ...look, side: THREE.DoubleSide }), k === 'steel')])),
+      ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, patchBridgeMaterial(std({ ...look, side: THREE.DoubleSide }), k)])),
     };
     patchWallMaterial(this.m.wall, none, false);
     shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }), { sky: this.p.skyUniforms });

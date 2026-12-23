@@ -34,6 +34,8 @@ export const BRIDGE_LOOK = {
   stone: { color: 0x8f8069, roughness: 0.95, metalness: 0 },
   pier: { color: 0x9b958a, roughness: 0.92, metalness: 0 },
   steel: { color: 0x6f8580, roughness: 0.6, metalness: 0.25 },
+  canopy: { color: 0xa9afb5, roughness: 0.55, metalness: 0.15 },
+  seats: { color: 0x59606a, roughness: 0.9, metalness: 0 },
 };
 
 const POLE_STYLE = {
@@ -103,6 +105,17 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float d, float fw, bool mapped) {
   if (k <= 0.0) return c;
   float fine = 1.0 - smoothstep(0.008, 0.05, fw), big = rfNoise(p.xz * 0.23 + p.y * 0.4), mid = rfNoise(p.xz * 1.9 + p.y * 1.3);
   vec3 o = c;
+#if BRIDGE_KIND == 2
+  {                                         // rows of seats on concrete steps, 45 cm up each
+    float r = fract(p.y / 0.45), show = 1.0 - smoothstep(0.12, 0.45, fw), seat = smoothstep(0.3, 0.38, r) * (1.0 - smoothstep(0.86, 0.94, r));
+    o = mix(c, mix(vec3(0.34, 0.335, 0.32), c * 0.72, seat), show) * (0.9 + 0.16 * big);
+    return mix(c, o, k);
+  }
+#endif
+#if BRIDGE_KIND == 3
+  o *= 0.93 + 0.12 * big;                   // sheet roofing: ribs along the slope's lie
+  { float q = abs(fract((p.x + p.z) * 0.7) - 0.5); o *= 1.0 - 0.16 * (1.0 - smoothstep(0.03, 0.03 + fw, q)) * fine; if (n.y < -0.5) o *= 0.62; return mix(c, o, k); }
+#endif
   if (abs(n.y) > 0.75) {                    // tarmac, or the walkway on a girder
     float l = dot(c, vec3(0.3, 0.55, 0.15));
     if (n.y < 0.0) { if (mapped) o = vec3(0.26, 0.25, 0.23); }          // from below: concrete, not the picture of the road on top
@@ -128,8 +141,8 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float d, float fw, bool mapped) {
 }
 `;
 
-export function patchBridgeMaterial(mat, steel) {
-  mat.defines = { ...mat.defines, BRIDGE_KIND: steel ? 1 : 0 };
+export function patchBridgeMaterial(mat, kind) {
+  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3 }[kind] || 0 };
   mat.customProgramCacheKey = () => 'spotter-bridge';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uRoofNear = uRoofNear;
@@ -789,7 +802,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
     geo.setAttribute('normal', new THREE.BufferAttribute(data.normal, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2));
     geo.computeBoundingSphere();
-    const mat = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...look, side: THREE.DoubleSide }), k === 'steel');
+    const mat = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...look, side: THREE.DoubleSide }), k);
     if (k === 'deck') deckMat = mat;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = mesh.receiveShadow = true;

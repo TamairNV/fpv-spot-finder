@@ -21,6 +21,7 @@ import shapely
 from PIL import Image
 
 from . import roads, scene3d
+from . import stands
 from .config import Region, bng_to_lonlat, load_region, lonlat_to_bng
 from .laz_points import PointCloud, iter_spot_points
 from .scene_frame import Frame
@@ -111,6 +112,7 @@ class Builder:
         _ = self.prints.sindex
         c = shapely.centroid(self.prints.geometry.values)
         self.owner = np.stack([shapely.get_x(c) // TILE, shapely.get_y(c) // TILE], axis=1).astype("int64")
+        self.bowls = [g for g in b.geometry[b["class"] == "stadium"] if stands.is_stadium(g, "stadium")]
         self.bandos = scene3d.load_bando_points(web_dir)
         self.roads = roads.load(self.region)
         self.road_tree = shapely.STRtree(self.roads.geometry.values)
@@ -157,6 +159,9 @@ class Builder:
         i, j = np.nonzero(np.isin(frame.cls, (0, 3)) & (frame.height >= BUSH_FROM) & (frame.height < BUSH_TO))
         out["bush"] = [int(v) for a, b in zip(i, j) if (int(b), int(a)) not in lumps
                        for v in (b, a, round(float(frame.height[a, b]) * 10))]
+        for g in self.bowls:                     # nothing grows in a stadium
+            if g.intersects(shapely.box(*frame.bounds)):
+                stands.sweep(out, g, frame)
         out["water"] = runs(frame.cls == 1)
         return out
 

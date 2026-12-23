@@ -1,0 +1,61 @@
+import numpy as np
+import shapely
+
+from spotfinder import stands as S
+from spotfinder.laz_points import PointCloud
+from spotfinder.scene_frame import Frame
+
+
+def ground():
+    """A 100 x 64 m pitch with stands 30 m deep: 40 m high in the north with clear bays, 16 m elsewhere."""
+    geom = shapely.box(-80, -62, 80, 62).difference(shapely.box(-50, -32, 50, 32))
+    rng = np.random.default_rng(3)
+    x, y = rng.uniform(-80, 80, 60000), rng.uniform(-62, 62, 60000)
+    pitch = (np.abs(x) < 50) & (np.abs(y) < 32)
+    z = np.where(y > 32, 40.0, 16.0) + rng.normal(0, 0.1, len(x))
+    clear = (y > 32) & (x % 12 < 5)                       # the laser went through: seats
+    z[clear] = 1.3 + 0.58 * (y[clear] - 32)
+    z[pitch] = 0
+    pts = PointCloud(x=x + 1000, y=y + 1000, z=(z + 20).astype("float32"), cls=np.where(pitch, 2, 6).astype("uint8"), src="laz", year=2020)
+    z0 = np.zeros((160, 160), "float32")
+    return shapely.affinity.translate(geom, 1000, 1000), pts, Frame(1000.0, 1000.0, 320.0, 2.0, 20.0, z0, z0, z0.astype("uint8"))
+
+
+def tops(part, x, z):
+    """Heights (m) of a mesh over a place."""
+    t = np.asarray(part["v"], float).reshape(-1, 3)[np.asarray(part["f"]).reshape(-1, 3)] / 100
+    return sorted(float(q[:, 1].mean()) for q in t if shapely.Polygon(q[:, [0, 2]]).area > 0.01 and shapely.Polygon(q[:, [0, 2]]).buffer(1e-6).contains(shapely.Point(x, z)))
+
+
+def test_a_stadium_is_open_to_the_pitch():
+    geom, pts, fr = ground()
+    assert S.is_stadium(geom, "stadium") and not S.is_stadium(geom, "retail") and not S.is_stadium(shapely.box(0, 0, 90, 90), "stadium")
+    b, br = S.build(geom, pts, fr)
+    canopy, seats = br
+    assert (canopy["k"], seats["k"]) == ("canopy", "seats")
+    lo, hi = tops(canopy, 3.1, -45.3)                     # over the north stand (north is -z), clear bay or not
+    assert abs(hi - 40) < 0.5 and abs(hi - lo - S.THICK_M) < 0.1
+    row = tops(seats, 3.1, -45.3)[0]
+    assert 7 < row < 11                                   # 13 m back from the pitch
+    lo, hi = tops(canopy, 3.1, 45.3)
+    assert abs(hi - 16) < 0.5 and tops(seats, 3.1, 45.3)[0] < lo - 3
+    assert not tops(canopy, 0, 0) and not tops(seats, 0, 0)        # nothing over the pitch
+    assert max(p["ridge"] for p in b) > 3900 and all(p["base"] == 0 for p in b)
+    r = np.reshape(max(b, key=lambda p: len(p["w"]))["w"][0], (-1, 3)) if len(b) == 1 else np.reshape(b[0]["w"][0], (-1, 3))
+    assert not shapely.is_ccw(shapely.LinearRing(r[:, :2]))              # the outer wall faces out (x east, z south)
+    # tops face up, undersides down (as the page and spans.js read them)
+    t = np.asarray(canopy["v"], float).reshape(-1, 3)[np.asarray(canopy["f"]).reshape(-1, 3)]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    flat = np.abs(n[:, 1]) > 0.9 * np.linalg.norm(n, axis=1)
+    assert ((n[flat, 1] > 0) == (t[flat, :, 1].mean(1) > np.where(t[flat, :, 2].mean(1) < -3100, 3930, 1530))).mean() > 0.97
+
+
+def test_too_little_laser_and_the_sweep():
+    geom, pts, fr = ground()
+    few = PointCloud(x=pts.x[::30], y=pts.y[::30], z=pts.z[::30], cls=pts.cls[::30], src="laz", year=2020)
+    assert S.build(geom, few, fr) is None
+    edge = {"v": [0, 1600, 3000, 900, 1600, 3000, 900, 1600, 3500]}
+    assert S.within(edge, geom, fr) and not S.within({"v": [e + 9000 for e in edge["v"]]}, geom, fr)
+    scene = {"trees": [0, 0, 900, 200, 100, 12000, 0, 900, 200, 100], "tk": [1, 0], "blk": [6000, 0, 200], "bush": [80, 80, 9, 159, 80, 9]}
+    S.sweep(scene, geom, fr)
+    assert scene == {"trees": [12000, 0, 900, 200, 100], "tk": [0], "blk": [], "bush": [159, 80, 9]}

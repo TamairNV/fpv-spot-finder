@@ -50,6 +50,9 @@ Kinds: `deck` (the top, faces up, takes the satellite picture), `side` / `stone`
 A pier the laser didn't see is NOT drawn, so some decks float. The hangers and a pier's cut-outs are guesses. Where a `deck` is
 drawn, the preview's own deck blocks are left out; the preview PNG still has them (lines are planned on it).
 
+Two more kinds come from stadiums (`spotfinder/stands.py`): `canopy`, a roof with an underside, and `seats`, the rows below it. A
+stand's back and outer wall are ordinary `b` parts. The roof is measured; the rake of the seats is a typical one.
+
 ## `ground` (optional)
 
 `"ground": 1` means `ground/<preview>.webp` exists: the ground of the plain (LiDAR) view, painted from the laser's

@@ -9,6 +9,7 @@ import { waterLevels, waterArrays } from '../waterarrays.js';
 import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
 import { flat } from './flat.js';
+import { outside } from './cutout.js';
 import { strokes, hardCells, greenPark, PARK, RAILS } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
@@ -62,9 +63,10 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   });
   const ground = { position, normal, uv: tuv, index: new Uint32Array(index) };
 
-  // buildings: the spot draws every one that reaches into its square
-  const reaches = (b) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, in_ = false; for (const r of b.w) for (let q = 0; q < r.length; q += 3) { x0 = Math.min(x0, r[q]); x1 = Math.max(x1, r[q]); z0 = Math.min(z0, r[q + 1]); z1 = Math.max(z1, r[q + 1]); in_ ||= inHole(r[q], r[q + 1]); } return in_ || inHole((x0 + x1) / 2, (z0 + z1) / 2) || inHole(...buildingCentroid(b)); };
-  if (hole) s.b = s.b.filter((b) => !reaches(b));
+  // buildings: the spot draws what stands in its square, this one the rest
+  const reaches = (b) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let q = 0; q < b.v.length; q += 3) { x0 = Math.min(x0, b.v[q]); x1 = Math.max(x1, b.v[q]); z0 = Math.min(z0, b.v[q + 2]); z1 = Math.max(z1, b.v[q + 2]); } return x1 > hole[0] && x0 < hole[2] && z1 > hole[1] && z0 < hole[3]; };
+  for (const b of s.b) b.cut = { x: [-half, half], z: [-half, half] };       // the neighbours have the other pieces
+  if (hole) s.b = s.b.flatMap((b) => (reaches(b) ? outside(b, hole) : [b]));
   const at = { n, res: RES, half }, roofs = buildRoofArrays(s.b, at), walls = buildWallArrays(s.b, lowAlong, at);
   for (let k = 0; k < roofs.vertexCount; k++) { const x = roofs.position[k * 3], z = roofs.position[k * 3 + 2]; roofs.uv[k * 2] = U(x, z); roofs.uv[k * 2 + 1] = V(x, z); }
 

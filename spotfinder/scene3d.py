@@ -16,7 +16,7 @@ import geopandas as gpd
 import numpy as np
 import shapely
 
-from . import hazards3d, nottrees, treekind
+from . import borders, hazards3d, nottrees, stands, treekind
 from .config import WEB_DATA_DIR, Region, load_region, lonlat_to_bng
 from . import bridges
 from .laserfill import LaserFill
@@ -161,6 +161,23 @@ def build_scene_with_stats(
     frame with the same middle (world.py, where a building belongs to one tile and is drawn whole); `footprints` still says what stands around them."""
     t0 = time.perf_counter()
     roof_points, roof_prints, roof_frame = own or (points, footprints, frame)
+    b_stadium, br_stadium, bowls = [], [], []
+    near = shapely.intersects(footprints.geometry.values, shapely.box(*frame.bounds)) if "class" in footprints else []
+    grounds = [g for g in footprints.geometry.values[near] if stands.is_stadium(g, "stadium")] if len(near) and (near := near & (footprints["class"] == "stadium").to_numpy()).any() else []
+    if points.src == "laz" and "class" in roof_prints:
+        near = shapely.intersects(roof_prints.geometry.values, shapely.box(*roof_frame.bounds)) & (roof_prints["class"] == "stadium").to_numpy()
+        for i in np.flatnonzero(near):
+            g = roof_prints.geometry.values[i]
+            if stands.is_stadium(g, "stadium") and (got := stands.build(g, roof_points, roof_frame)):
+                bowls.append((i, g))
+                b_stadium += got[0]
+                br_stadium += got[1]
+        if bowls:
+            roof_prints = roof_prints.drop(index=roof_prints.index[[i for i, _ in bowls]])
+        if bowls and not own:                      # a spot's view ends at its square
+            h = round(frame.half * 100)
+            b_stadium = [q for p in b_stadium for q in borders.piece(p, (-h, -h, h, h))]
+            br_stadium = [q for p in br_stadium if (q := borders.faces_in(p, (-h, -h, h, h)))]
     buildings, b_stats = fit_scene_buildings(
         roof_prints, roof_points, roof_frame,
         bando_points=bando_points,
@@ -168,6 +185,8 @@ def build_scene_with_stats(
         holdout_frac=holdout_frac,
         use_registration=use_registration,
     )
+
+    buildings.extend(b_stadium)
 
     scene: dict = {
         "v": 1,
@@ -189,7 +208,7 @@ def build_scene_with_stats(
                 b_stats["bridges"] = len(spans)
             fill = LaserFill(pts, frame, near.geometry.values, spans)
         if fill and fill.ok:
-            more = fill.buildings()
+            more = [p for p in fill.buildings() if not any(stands.within(p, g, frame) for g in grounds)]
             b_stats["unmapped"] = len(fill.found)
             buildings.extend(more)
             scene["blk"] = fill.lumps()
@@ -197,6 +216,8 @@ def build_scene_with_stats(
         if pts and spans:
             bridges.clear(scene, spans, frame)
         nottrees.clear(scene)
+        for g in grounds:
+            stands.sweep(scene, g, frame)
         t = np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
         if len(t):
             x, y = frame.to_bng(t[:, 0], t[:, 1])
@@ -204,6 +225,8 @@ def build_scene_with_stats(
             if any(tk):
                 scene["tk"] = tk
 
+    if br_stadium:
+        scene["br"] = scene.get("br", []) + br_stadium
     g_med, g_std, g_n = _ground_offset_stats(points, frame)
     elapsed = time.perf_counter() - t0
     stats = {
@@ -316,8 +339,11 @@ def run_region(
             log.exception("%s/%s: unreadable preview", region.key, sid)
             failed[sid] = repr(e)
 
+    # a stadium is made from all of it, also where only a corner shows
+    grounds = [g for g in b_gdf.geometry[b_gdf["class"] == "stadium"] if stands.is_stadium(g, "stadium")] if "class" in b_gdf else []
+    also = {sid: shapely.union_all(near).buffer(8).bounds for sid, f in frames.items() if (near := [g for g in grounds if g.intersects(shapely.box(*f.bounds))])}
     spot_reports: dict[str, dict] = {}
-    for sid, points in iter_spot_points(region, frames, laz_root=laz_root):
+    for sid, points in iter_spot_points(region, frames, laz_root=laz_root, also=also):
         frame = frames[sid]
         try:
             scene, stats = build_scene_with_stats(

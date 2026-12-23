@@ -35,3 +35,12 @@ direction its windows look and the roof's height there. All measured from laser 
 squares alike; a stack the laser missed isn't there. Pots, coping and windows are drawn by `buildWallArrays` in `scene3d.js`. You can hit
 them; the radio link looks through them (its grid is 2 m). Added to finished files by `python -m spotfinder.rooftops <region> <dir>
 [--web <web data dir>]` (needs the raw laser files), after `nottrees` and `roads`; a rebuilt square loses it until that is run again.
+
+## Buildings across a square's border
+
+`world.py` builds a building whole, in the square its middle is in. The last step, `python -m spotfinder.borders <built> <publish>`,
+cuts it along the borders and hands every square its piece, so nothing in a published square reaches out of it. Pieces have `s`,
+`[x, z, height]`: the seed for the wall colours, the same for all of them. The page draws no wall along a cut (`b.cut`), and where a
+building runs into a spot's own square it draws what's left outside (`web/src/sim/cutout.js`).
+
+ORDER: world -> nottrees -> roads -> rooftops -> borders. Keep `<built>`: a rebuilt square goes in there, then borders runs again.

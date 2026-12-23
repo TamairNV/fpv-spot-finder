@@ -55,7 +55,7 @@ export function worldToTerrainUv(x, z, n, res, half) {
 
 // ---------- validation & decoding
 
-export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier'];
+export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier', 'canopy', 'seats'];      // the last two: stadiums (spotfinder/stands.py)
 
 function isFin(x) {
   return typeof x === 'number' && Number.isFinite(x);
@@ -182,6 +182,7 @@ export function parseScene(raw) {
         f: faces,
         w: rings,
         tops: roofTops(rb.o),
+        ...(checkNumArray(rb.s, 3, 3) ? { seed: rb.s.map((q) => q * CM) } : {}),      // a piece of a building cut at a square's border: what the whole is coloured by
       });
     }
     scene.hasBuildings = raw.b.length === 0 || scene.b.length > 0;
@@ -338,6 +339,7 @@ export function buildingAnchors(buildings) {
   for (const b of buildings) {
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let q = 0; q + 2 < b.v.length; q += 3) { x0 = Math.min(x0, b.v[q]); x1 = Math.max(x1, b.v[q]); z0 = Math.min(z0, b.v[q + 2]); z1 = Math.max(z1, b.v[q + 2]); }
+    if (b.seed) { box = null; out.push(b.seed); continue; }
     const same = box && b.m === last.m && b.k === last.k && x0 < box[2] + 0.3 && x1 > box[0] - 0.3 && z0 < box[3] + 0.3 && z1 > box[1] - 0.3;
     if (same) box = [Math.min(x0, box[0]), Math.min(z0, box[1]), Math.max(x1, box[2]), Math.max(z1, box[3])];
     else { box = [x0, z0, x1, z1]; at = [...buildingCentroid(b), 0]; }
@@ -701,6 +703,9 @@ export function buildRingFacadeSpans(ring) {
   return edges;
 }
 
+/** Is this stretch of outline a cut through a building (b.cut: lines in x and z), not a wall? */
+export const isCut = (cut, ax, az, bx, bz) => !!cut && (cut.x.some((c) => Math.abs(ax - c) < 1e-4 && Math.abs(bx - c) < 1e-4) || cut.z.some((c) => Math.abs(az - c) < 1e-4 && Math.abs(bz - c) < 1e-4));
+
 export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
   const pos = [];
   const norm = [];
@@ -779,6 +784,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       const topLift = inset ? PARAPET_H : 0;
 
       for (const e of edges) {
+        if (isCut(b.cut, e.x0, e.z0, e.x1, e.z1)) continue;       // the rest of the building is on the other side
         const gLow = groundMinAt(e.x0, e.z0, e.x1, e.z1);
         const yTop0 = e.y0 + topLift;
         const yTop1 = e.y1 + topLift;
