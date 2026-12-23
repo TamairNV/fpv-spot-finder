@@ -2121,18 +2121,24 @@ simHost.go = async (id) => {
   const f = feature(id), was = $('.p3d-wrap')?._p3d;
   if (!f || (matchMedia('(pointer: coarse)').matches && !navigator.getGamepads?.()?.[0])) return false;       // touch only: no simulator, the page is as far as it goes
   const cover = el('div', { class: 'sim-going', role: 'status' }, el('b', {}, f.properties.title || 'On the way'), el('span', {}, 'Building the place\u2026'));
+  const mine = (simHost.jump = {}), file = f.properties.preview?.file, still = () => simHost.jump === mine && state.selected === id, t0 = performance.now();
+  const rest = (ms) => new Promise((r) => setTimeout(r, ms));
   document.body.append(cover);
-  const same = state.selected === id;
-  if (!same || !was) select(id, true);
-  const t0 = performance.now();
-  let done = false;
-  while (performance.now() - t0 < 25000 && state.selected === id) {
-    const p = [...document.querySelectorAll('.p3d-wrap')].map((w) => w._p3d).find((x) => x && !x.disposed && (x !== was || same));      // full screen moves it out of the page
-    if (p && !p.building && p.flyBtn) { p.flyIt(); await p.simLoading; done = Boolean(p.sim); break; }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  cover.remove();
-  return done;
+  try {
+    if (state.selected !== id || !was) select(id, true);
+    while (still() && performance.now() - t0 < 25000) {
+      // full screen moves the view out of the page, so look everywhere, for this place's own
+      const p = [...document.querySelectorAll('.p3d-wrap')].map((w) => w._p3d).find((x) => x && !x.disposed && file && x.srcUrl?.includes(file));
+      if (p && !p.building && p.flyBtn) {
+        p.flyIt();
+        await Promise.race([p.simLoading, rest(20000)]);
+        if (!still()) p.sim?.close();
+        return Boolean(p.sim);
+      }
+      await rest(100);
+    }
+  } catch (e) { console.warn('jump:', e); } finally { cover.remove(); }
+  return false;
 };
 
 function flyToSpot(f, zoom) {
@@ -2318,7 +2324,13 @@ async function openFromHash() {
     params.delete('line');             // once: coming back to this spot shows your own line
     if (!line) forgetSharedLink();
     select(f.properties.id, true, false, line ? { sharedLine: line, explore: true, autoPlay: true } : undefined);
-    if (params.get('fly')) { params.delete('fly'); simHost.go?.(f.properties.id); }          // once, not on every step back
+    if (params.get('fly')) {
+      params.delete('fly');
+      const u = new URL(location.href);
+      u.searchParams.delete('fly');
+      history.replaceState(history.state, '', u);
+      simHost.go?.(f.properties.id);
+    }          // once, not on every step back
   } else {
     // an old link: the spot isn't in this ranking any more (or a built spot that's no longer shared)
     setHash('', false);

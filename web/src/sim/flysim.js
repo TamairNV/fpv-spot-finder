@@ -867,6 +867,7 @@ export class FlySim {
   }
 
   key_(e, down) {
+    if (e.key === 'Escape' && e.target?.matches?.('input[type="search"]') && e.target.value) { e.stopPropagation(); return; }     // clears the box first
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (this.state !== 'fly') {
       if (down && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (this.finder || this.teacher) { this.finder = this.teacher = null; this.drawCard(); } else this.close(); }

@@ -389,6 +389,7 @@ export class Preview3D {
   async load(url) {
     if (this.disposed) return;
     this.sceneRequest?.release();
+    this.srcUrl = url;
     this.worldUrl = this.world && url.includes('previews/') ? `${url.slice(0, url.indexOf('previews/'))}world/` : null;
     const sceneUrl = sceneUrlFor(url, this.scene3d);
     const request = this.sceneRequest = sceneUrl ? loadScene(sceneUrl) : { promise: null, release() {} };
