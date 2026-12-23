@@ -4,10 +4,12 @@ A square on its own fits only its own stretch, and each decides for itself wheth
 border or stepped there. Here every bridge that has a deck in some square is measured once, over its whole length, with bridges.py.
 
 On finished files, after stands, before cliffs:
-`python -m spotfinder.wholebridges <region> <squares dir> [--spots <scene dir> --web <web data dir>] [--write]`"""
+`python -m spotfinder.wholebridges <region> <squares dir> [--spots <scene dir> --web <web data dir>] [--write]`
+Not twice on the same files (it looks round the decks it finds, so a second run would look further): start from the ones before it."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -34,6 +36,7 @@ ROUND_M = 350.0       # a line can be flagged a bridge for kilometres: only this
 SIDE_M = 17.0         # bridges.build looks this far beside a bridge
 MAX_M = 3000.0
 TILE = 320
+MARK = ".wholebridges"
 
 
 def decks(scene: dict, frame: Frame) -> list:
@@ -66,6 +69,27 @@ def groups(all_sites: list, found: list) -> list[list]:
     for k, s in zip(lab, cut):
         out[int(k)].append(s)
     return list(out.values())
+
+
+def kept(old: list[dict], frame: Frame, new, looked, seen) -> list[dict]:
+    """The square's own bridges nothing took the place of, because there was nothing to measure them with. Where there was, and
+    the whole bridge still came to nothing, it wasn't one. new: tree of the new decks; looked: of the bridges fitted; seen(hull) -> hits."""
+    sets = []
+    for p in old:
+        if p["k"] == "deck" or not sets:
+            sets.append([])
+        sets[-1].append(p)
+    out = []
+    for q in sets:
+        d = decks({"br": q}, frame)
+        if not d:
+            continue
+        over = [new.geometries[i] for i in new.query(d[0], predicate="intersects")]
+        if d[0].intersection(shapely.union_all(over)).area > 0.3 * d[0].area:
+            continue
+        if not len(looked.query(d[0], predicate="intersects")) or seen(d[0]) < 20:
+            out += q
+    return out
 
 
 def touched(group: list) -> set[tuple[int, int]]:
@@ -146,18 +170,32 @@ def clear(scene: dict, built: list, frame: Frame) -> None:
         scene["tk"] = keep
 
 
+def _key(shapes, box) -> str:
+    """What a square's stored points were picked with."""
+    return hashlib.sha1(b"".join(sorted(shapely.to_wkb(shapes.geometries[i]) for i in shapes.query(box, predicate="intersects")))).hexdigest()
+
+
 def _points(region_key: str, tiles: list, near: list, d: str) -> int:
     from .config import load_region
 
-    shapes = shapely.STRtree(near)
-    frames = {f"{i}_{j}": square_frame(i, j) for i, j in tiles}
-    for k, p in iter_spot_points(load_region(region_key), frames, pad_m=0.0):
+    shapes, frames = shapely.STRtree(near), {}
+    for i, j in tiles:
+        f = Path(d) / f"{i}_{j}.npz"
+        fr = square_frame(i, j)
+        if f.exists():
+            with np.load(f) as z:
+                if "key" in z and str(z["key"]) == _key(shapes, shapely.box(*fr.bounds)) and len(z["x"]):
+                    continue
+        frames[f"{i}_{j}"] = fr
+    for k, p in iter_spot_points(load_region(region_key), frames, pad_m=0.0) if frames else ():
         x0, y0, x1, y1 = frames[k].bounds
         m = np.flatnonzero((p.x >= x0) & (p.x < x1) & (p.y >= y0) & (p.y < y1)) if p.src == "laz" else np.zeros(0, int)
         hit = shapes.query(shapely.points(p.x[m], p.y[m]), predicate="intersects")[0] if len(m) else np.zeros(0, int)
         m = m[np.unique(hit)]
-        np.savez(Path(d) / f"{k}.npz", x=p.x[m], y=p.y[m], z=p.z[m], cls=p.cls[m])
-    return len(tiles)
+        tmp = Path(d) / f".{k}.{os.getpid()}.npz"
+        np.savez(tmp, x=p.x[m], y=p.y[m], z=p.z[m], cls=p.cls[m], key=_key(shapes, shapely.box(x0, y0, x1, y1)))
+        tmp.replace(Path(d) / f"{k}.npz")
+    return len(frames)
 
 
 def _fit(region_key: str, group: list, d: str):
@@ -172,7 +210,13 @@ def _fit(region_key: str, group: list, d: str):
     pts = {k: np.concatenate([g[k] for g in got]) if got else np.zeros(0) for k in ("x", "y", "z", "cls")}
     frame = frame_of(group, _fit.heights)
     bridges._sites[region.key] = (group, shapely.STRtree([s.geom for s in group]))
-    return frame, bridges.build(region, frame, pts), group
+    built = bridges.build(region, frame, pts)
+    for b in built:                                    # the ground it covers is what was drawn, not the outline tried
+        tri = [np.reshape(p["v"], (-1, 3))[np.reshape(p["f"], (-1, 3))] / 100 for p in b.parts if p["k"] == "deck"]
+        e, n = frame.to_bng(np.concatenate(tri)[..., 0], np.concatenate(tri)[..., 2])
+        b.deck = shapely.union_all(shapely.polygons(np.stack([e, n], -1))).buffer(0.05)
+    none = np.zeros((1, 1), "float32")
+    return replace(frame, ground=none, height=none, cls=none), built
 
 
 def main(argv=None) -> None:
@@ -191,11 +235,16 @@ def main(argv=None) -> None:
     ap.add_argument("--procs", type=int, default=2)
     ap.add_argument("--write", action="store_true")
     a = ap.parse_args(argv)
+    for d in filter(None, (a.dir, a.spots)):
+        if (d / MARK).exists():
+            ap.error(f"{d} has been through this already")
     region = load_region(a.region)
     heights = Heights(load_dtm(region)[0], region.bbox)
     known = Known(overture.load_layer(region, "buildings").geometry.values)
 
     def ground(f: Frame) -> Frame:
+        if f.ground.size > 1:                          # a spot stands on what its own picture says
+            return f
         at = (np.arange(int(f.size_m / 2)) + 0.5) * 2 - f.half
         return replace(f, res=2.0, ground=heights.at(*np.meshgrid(f.cx + at, f.cy - at)).astype("float32") - f.ground_min)
 
@@ -209,33 +258,45 @@ def main(argv=None) -> None:
     tiles = sorted(set().union(*(touched(g) for g in gs)), key=lambda t: (t[1] * TILE // 5000, t[0] * TILE // 5000, t))
     print(len(found), "decks,", len(gs), "groups of bridges over", len(tiles), "squares", flush=True)
     a.points.mkdir(parents=True, exist_ok=True)
-    whole: list = []
+    whole: list = [None] * len(gs)
     lost: list = []
     with ProcessPoolExecutor(a.procs) as ex:
-        want = [t for t in tiles if not (a.points / f"{t[0]}_{t[1]}.npz").exists()]
         near = [shapely.buffer(s.geom, SIDE_M) for g in gs for s in g]
-        for n, j in enumerate(as_completed([ex.submit(_points, a.region, want[q:q + 60], near, str(a.points)) for q in range(0, len(want), 60)])):
-            j.result()
-            print("points", n + 1, flush=True)
-        jobs = {ex.submit(_fit, a.region, g, str(a.points)): g for g in gs}
-        for j in as_completed(jobs):
+        for j in as_completed([ex.submit(_points, a.region, tiles[q:q + 60], near, str(a.points)) for q in range(0, len(tiles), 60)]):
+            print("points read for", j.result(), "squares", flush=True)
+        jobs = {ex.submit(_fit, a.region, g, str(a.points)): n for n, g in enumerate(gs)}
+        for j in as_completed(list(jobs)):
+            n = jobs.pop(j)
             try:
-                whole.append(j.result())
+                whole[n] = j.result()
             except Exception as e:  # noqa: BLE001  one odd bridge keeps what the squares made of it
-                lost.append(shapely.union_all([shapely.buffer(s.geom, SIDE_M) for s in jobs[j]]))
-                print("FAILED", repr(e), shapely.total_bounds(lost[-1]).round().tolist(), flush=True)
-    built = [(fr, b) for fr, bs, _ in whole for b in bs]
+                lost.append(n)
+                print("FAILED", repr(e), shapely.total_bounds([s.geom for s in gs[n]]).round().tolist(), flush=True)
+    built = [(w[0], b) for w in whole if w for b in w[1]]                      # in the groups' order, whoever finished first
     tree = shapely.STRtree([b.deck.buffer(SIDE_M) for _, b in built])
-    bad = shapely.STRtree(lost)
-    changed = 0
+    drawn = shapely.STRtree([b.deck for _, b in built])
+    looked = shapely.STRtree([shapely.buffer(s.geom, 3) for n, g in enumerate(gs) if n not in lost for s in g])
+
+    def seen(hull) -> int:
+        n, (x0, y0, x1, y1) = 0, (int(np.floor(v / TILE)) for v in hull.bounds)
+        for i in range(x0, x1 + 1):
+            for j in range(y0, y1 + 1):
+                if (f := a.points / f"{i}_{j}.npz").exists():
+                    with np.load(f) as z:
+                        n += int(shapely.contains_xy(hull, z["x"], z["y"]).sum())
+        return n
+
+    changed = stayed = 0
     for f, fr in todo.items():
         box = shapely.box(*fr.bounds)
         scene = json.loads(f.read_text())
         old = [p for p in scene.get("br") or [] if p["k"] in KINDS]
-        mine = [built[q] for q in tree.query(box, predicate="intersects")]
-        if not (old or mine) or len(bad.query(box, predicate="intersects")):
+        mine = [built[q] for q in np.sort(tree.query(box, predicate="intersects"))]
+        if not (old or mine):
             continue
-        new = [q for bf, b in mine for q in pieces([b], bf, fr)]
+        own = kept(old, fr, drawn, looked, seen)
+        stayed += sum(p["k"] == "deck" for p in own)
+        new = [q for bf, b in mine for q in pieces([b], bf, fr)] + own
         if new == old:
             continue
         rest = [p for p in scene.get("br") or [] if p["k"] not in KINDS]
@@ -251,6 +312,10 @@ def main(argv=None) -> None:
             tmp = f.with_name(f".{f.stem}.{os.getpid()}.wb")
             tmp.write_text(json.dumps(scene, separators=(",", ":"), allow_nan=False))
             tmp.replace(f)
+    if a.write:
+        for d in filter(None, (a.dir, a.spots)):
+            (d / MARK).touch()
+    print("decks the squares keep:", stayed)
     print("DONE", len(built), "bridges,", changed, "files changed,", len(lost), "groups failed", flush=True)
 
 

@@ -42,3 +42,13 @@ def test_only_the_stretch_round_a_deck_is_looked_at():
     long = Site(shapely.LineString([(0, 0), (5000, 0)]), False, "road", "1", False, None, 2)
     g = W.groups([long], [shapely.box(2000, -5, 2050, 5)])
     assert len(g) == 1 and 600 < g[0][0].geom.length < 800 and (6, 0) in W.touched(g[0]) and (0, 0) not in W.touched(g[0])
+
+
+def test_a_deck_nobody_could_measure_stays_and_a_refuted_one_goes():
+    f, none = frame(320, 160, 320), shapely.STRtree([])
+    old = [{**deck(-10000, 10000).parts[0]}, {"k": "side", "v": [], "f": []}]
+    line = shapely.STRtree([shapely.box(100, 150, 500, 170)])
+    assert W.kept(old, f, none, none, lambda h: 999) == old               # no mapped bridge was fitted there
+    assert W.kept(old, f, none, line, lambda h: 3) == old                 # fitted, but no hits to do it with
+    assert W.kept(old, f, none, line, lambda h: 999) == []                # looked at whole: not a bridge
+    assert W.kept(old, f, line, line, lambda h: 3) == []                  # the new one is there
