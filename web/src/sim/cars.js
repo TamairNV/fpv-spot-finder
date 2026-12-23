@@ -60,3 +60,6 @@ export function carGeometry() {
   const f = g.toNonIndexed(); g.dispose(); f.computeVertexNormals();
   return f;
 }
+
+/** Breaking waves come back from the laser as a line of low lumps. y: metres above the sea; rgb: the picture there, 0..1 */
+export const isSurf = (y, [r, g, b]) => y < 4.5 && !(g > r * 0.98 && g > b * (y < 1.5 ? 1.35 : 1.08));       // murky green water at the tide line, leaf green above it

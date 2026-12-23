@@ -57,15 +57,15 @@ export function waterArrays(cls, wl, n, res, half) {
   for (let k = 0; k < n * n; k++) {
     if (cls[k] !== 1) continue;
     const i = (k / n) | 0, j = k % n;
-    const edge = i === 0 || j === 0 || i === n - 1 || j === n - 1
-      || cls[k - 1] !== 1 || cls[k + 1] !== 1 || cls[k - n] !== 1 || cls[k + n] !== 1;
+    // the square's own border isn't a shore: the water goes on next door
+    const edge = (j > 0 && cls[k - 1] !== 1) || (j < n - 1 && cls[k + 1] !== 1) || (i > 0 && cls[k - n] !== 1) || (i < n - 1 && cls[k + n] !== 1);
     if (edge) { dist[k] = 1; frontier.push(k); } else dist[k] = Infinity;
   }
   for (let d = 2; frontier.length && d <= 6; d++) {
     const next = [];
     for (const k of frontier) {
       for (const kk of [k - 1, k + 1, k - n, k + n]) {
-        if (kk >= 0 && kk < n * n && dist[kk] === Infinity) { dist[kk] = d; next.push(kk); }
+        if (kk >= 0 && kk < n * n && dist[kk] === Infinity && Math.abs((kk % n) - (k % n)) < 2) { dist[kk] = d; next.push(kk); }
       }
     }
     frontier = next;

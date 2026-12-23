@@ -8,7 +8,7 @@ import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, GREENS, DEEP, FIR, BARK, PALE, PINE } from '../trees3d.js';
 import { patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
-import { carGeometry, findCars, PAINT } from './cars.js';
+import { carGeometry, findCars, isSurf, PAINT } from './cars.js';
 import { nearDetail } from '../terraindetail.js';
 import { shimmer } from '../preview3d.js';
 
@@ -165,9 +165,10 @@ export class Country {
       const M = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), cells = [], E = this.edge;
       for (let i = 0; i < src.count; i++) { src.getMatrixAt(i, M); M.decompose(at, q, s); cells.push([(Math.floor(at.x / p.res) + 0.5) * p.res, (Math.floor(at.z / p.res) + 0.5) * p.res, s.y]); }
       const { cars, rest } = findCars(cells, p.res, (x, z) => p.sat.sampleRGB((x + E) / (2 * E), (E - z) / (2 * E)));
-      if (cars.length) {
-        const keep = new Set(rest), none = new THREE.Matrix4().makeScale(0, 0, 0);
-        for (let i = 0; i < src.count; i++) if (!keep.has(i)) bushes.setMatrixAt(i, none);
+      const keep = new Set(rest.filter((k) => !isSurf(this.world.groundAt(cells[k][0], cells[k][1]) - this.drop, p.sat.sampleRGB((cells[k][0] + E) / (2 * E), (E - cells[k][1]) / (2 * E)))));
+      if (keep.size < src.count) {
+        const none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === src.count * 5 ? b : null;       // nor leaves in the way of the radio
+        for (let i = 0; i < src.count; i++) if (!keep.has(i)) { bushes.setMatrixAt(i, none); if (soft) soft[i * 5 + 3] = 1e-3; }
         bushes.instanceMatrix.needsUpdate = true;
         this.park(new Float32Array(cars.flatMap(([x, z, yaw, l, w, h]) => { const c = Math.cos(yaw) * 1.4, d = Math.sin(yaw) * 1.4, g = (a, b) => this.world.groundAt(a, b); return [x, g(x, z), z, yaw, l, w, h, Math.atan2(g(x + c, z + d) - g(x - c, z - d), 2.8)]; })), this.group);
       }

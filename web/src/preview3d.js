@@ -202,7 +202,7 @@ export function shimmer(mat, uniforms, { sky = null } = {}) {
           #ifdef USE_COLOR
             edge = smoothstep(0.02, 0.3, vColor.g);
           #endif
-          diffuseColor.rgb = mix(vec3(0.016, 0.027, 0.021), vec3(0.075, 0.075, 0.042), edge);
+          diffuseColor.rgb = mix(vec3(0.013, 0.030, 0.030), vec3(0.075, 0.075, 0.042), edge);
         }
         #include <normal_fragment_begin>`)
       .replace('#include <opaque_fragment>', `{
@@ -217,7 +217,11 @@ export function shimmer(mat, uniforms, { sky = null } = {}) {
           vec3 mirror = mix(low, high, pow(clamp(r.y, 0.0, 1.0), 0.55)) * mix(0.55, 1.0, smoothstep(0.02, 0.16, r.y));      // banks and trees along the edge of the sky
           float glint = pow(max(dot(r, uSunDir), 0.0), mix(900.0, 160.0, smoothstep(20.0, 400.0, away)));
           outgoingLight = mix(outgoingLight * 0.62, mirror, f) + vec3(1.0, 0.9, 0.72) * glint * mix(9.0, 2.2, smoothstep(20.0, 400.0, away)) * step(0.0, uSunDir.y);
-          diffuseColor.a = mix(0.86, 1.0, f);
+          float rim = 0.0;
+          #ifdef USE_COLOR
+            rim = smoothstep(0.02, 0.3, vColor.g) * (1.0 - smoothstep(25.0, 48.0, away));      // see-through only at the edge and close by
+          #endif
+          diffuseColor.a = mix(mix(1.0, 0.8, rim), 1.0, f);
         }
         #include <opaque_fragment>`);
   };

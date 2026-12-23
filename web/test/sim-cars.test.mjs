@@ -19,3 +19,9 @@ test('tall or huge things are not cars; negative coordinates work', () => {
   assert.equal(findCars(block(-30, -30, 2, 1), 2, grey).cars.length, 1);
   assert.ok(carGeometry().getAttribute('position').count > 100);
 });
+test('surf is not a hedge, a green bank by the sea is', async () => {
+  const { isSurf } = await import('../src/sim/cars.js');
+  assert.equal(isSurf(1, [0.6, 0.65, 0.66]), true); assert.equal(isSurf(1, [0.2, 0.3, 0.35]), true);
+  assert.equal(isSurf(-1.9, [0.28, 0.38, 0.35]), true); assert.equal(isSurf(-1, [0.25, 0.33, 0.18]), false);
+  assert.equal(isSurf(2, [0.25, 0.33, 0.18]), false); assert.equal(isSurf(20, [0.6, 0.6, 0.6]), false);
+});
