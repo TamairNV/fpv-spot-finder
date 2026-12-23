@@ -1,6 +1,7 @@
 // Fetches and builds squares of the world, and stitches their satellite pictures, away from the page's own thread.
 import { buildTile, buffersOf } from './tilebuild.js';
 import { mapTiles } from './atlas.js';
+import { paint } from './roads.js';
 
 const SAT = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
 const stop = new Map();
@@ -47,13 +48,23 @@ async function picture(job, signal) {
   return [{ im, whole }, [im]];
 }
 
+// The roads round a place, as a picture
+let road = null;
+async function roads({ list, x, z, px, span }) {
+  if (road?.canvas.width !== px) road = new OffscreenCanvas(px, px).getContext('2d', { alpha: false });
+  paint(road, list, x, z, px, span);
+  const im = await createImageBitmap(road.canvas);
+  return [{ im }, [im]];
+}
+
+const JOBS = { tile, picture, roads };
 self.onmessage = async ({ data }) => {
   const { id, job } = data;
   if (job === 'stop') { stop.get(id)?.abort(); return; }
   const a = new AbortController();
   stop.set(id, a);
   try {
-    const [out, move] = await (job === 'tile' ? tile : picture)(data, a.signal);
+    const [out, move] = await JOBS[job](data, a.signal);
     self.postMessage({ id, out }, move);
   } catch (e) {
     self.postMessage({ id, err: String(e?.message || e) });

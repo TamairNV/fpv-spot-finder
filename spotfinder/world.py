@@ -20,7 +20,7 @@ import numpy as np
 import shapely
 from PIL import Image
 
-from . import scene3d
+from . import roads, scene3d
 from .config import Region, bng_to_lonlat, load_region, lonlat_to_bng
 from .laz_points import PointCloud, iter_spot_points
 from .scene_frame import Frame
@@ -112,6 +112,8 @@ class Builder:
         c = shapely.centroid(self.prints.geometry.values)
         self.owner = np.stack([shapely.get_x(c) // TILE, shapely.get_y(c) // TILE], axis=1).astype("int64")
         self.bandos = scene3d.load_bando_points(web_dir)
+        self.roads = roads.load(self.region)
+        self.road_tree = shapely.STRtree(self.roads.geometry.values)
 
     def frame(self, tx: int, ty: int) -> Frame:
         from .export import land_grids
@@ -134,6 +136,7 @@ class Builder:
         ys = y1 - np.arange(GN) * STEP
         out = {**scene, "v": 1, "t": [tx, ty],
                "g": np.round(self.heights.at(*np.meshgrid(xs, ys)) * 100).astype("int64").ravel().tolist()}
+        out["rd"] = roads.square(self.roads, self.road_tree, tx, ty, float(TILE))
         out.pop("ground", None)
         lumps = {(int(np.floor((a / 100 + TILE / 2) / RES)), int(np.floor((b / 100 + TILE / 2) / RES)))
                  for a, b in np.asarray(scene.get("blk") or [], dtype="float64").reshape(-1, 3)[:, :2]}

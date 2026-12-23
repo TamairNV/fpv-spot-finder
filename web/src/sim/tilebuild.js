@@ -9,6 +9,7 @@ import { waterLevels, waterArrays } from '../waterarrays.js';
 import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
 import { flat } from './flat.js';
+import { strokes, hardCells, greenPark, PARK, RAILS } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
 
@@ -100,6 +101,8 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     if (!inHole(x, z)) lumps.push([x, z, raw.bush[q + 2] / 10]);
   }
   const found = rgb ? findCars(lumps, RES, (x, z) => rgb(U(x, z), V(x, z))) : { cars: [], rest: lumps.keys() }, cars = [];
+  const roads = strokes(raw.rd).filter((r) => r.kind !== PARK || !rgb || !greenPark(r, size, (x, z) => rgb(U(x, z), V(x, z)))), hard = hardCells(roads, n, size);
+  found.cars = found.cars.filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
   const wet = byWater((x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n && level[i * n + j] === level[i * n + j]; });
   for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; bushes.push(x, groundAt(x, z), z, h); }
   for (const [x, z, yaw, l, w, h] of found.cars) { const y = groundAt(x, z), c = Math.cos(yaw), d = Math.sin(yaw), slope = Math.atan2(groundAt(x + c * 1.4, z + d * 1.4) - groundAt(x - c * 1.4, z - d * 1.4), 2.8); cars.push(x, y, z, yaw, l, w, h, slope); for (const k of [-0.24, 0.24]) parked.push(x + c * l * k, y, z + d * l * k, h); }
@@ -115,7 +118,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
   return { ground, g, gn, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
     bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,
-    radio,
+    radio, roads, hard,
     hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes: boxes.concat(parked), half }), level: level ? { n, wl: level } : null };
 }
 

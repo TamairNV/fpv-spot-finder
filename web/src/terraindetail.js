@@ -8,12 +8,17 @@ const flat = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
 flat.needsUpdate = true;
 /** The simulator puts its own picture in here (sim/grain.js) */
 export const uGrain = { value: flat };
+const none = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+none.needsUpdate = true;
+/** The roads round you (sim/roads.js, painted by sim/country.js): the picture, its middle [x, z], its width; how much of it shows */
+export const uRoad = { value: none }, uRoadAt = { value: new THREE.Vector4(0, 0, 1, 0) };
+export function noRoads() { uRoad.value = none; uRoadAt.value.w = 0; }
 
 export function nearDetail(mat, uDetail, cut = null) {
   mat.customProgramCacheKey = () => `spotter-ground-detail${cut ? (cut.uMask ? '-hills' : '-hole') : ''}`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = uDetail;
-    sh.uniforms.uGrain = uGrain;
+    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt;
     Object.assign(sh.uniforms, cut);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;')
@@ -21,7 +26,7 @@ export function nearDetail(mat, uDetail, cut = null) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos;
-        uniform float uDetail; uniform sampler2D uGrain; float gBump = 0.0;${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
+        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; float gBump = 0.0;${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + 1.0), f.x), f.y); }`)
@@ -29,9 +34,30 @@ export function nearDetail(mat, uDetail, cut = null) {
         ${cut ? 'if (max(abs(vGPos.x), abs(vGPos.z)) < uHole) discard;' : ''}
         ${cut?.uMask ? 'if (texture2D(uMask, (uMaskAt.xy + vec2(vGPos.x, -vGPos.z) / uMaskAt.z) / 64.0).r > 0.5) discard;' : ''}
         vec2 gdx = dFdx(vGPos.xz), gdy = dFdy(vGPos.xz);
+        #ifdef USE_MAP
+          vec2 mdx = dFdx(vMapUv) * 32.0, mdy = dFdy(vMapUv) * 32.0;
+        #endif
         if (uDetail > 0.0) {
           float gd = length(vGPos - cameraPosition);
-          vec2 gp = vGPos.xz;
+          vec2 gp = vGPos.xz, ru = (gp - uRoadAt.xy) / uRoadAt.z;
+          float rk = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru)));
+          if (rk > 0.0) {
+            vec3 rd = textureGrad(uRoad, ru + 0.5, gdx / uRoadAt.z, gdy / uRoadAt.z).rgb;
+            rd = mix(rd, smoothstep(0.22, 0.78, rd), 1.0 - smoothstep(12.0, 40.0, gd));       // a firm edge where one dot of it fills many on screen
+            float hard = min(1.0, rd.r + rd.g);
+            if (hard > 0.002) {
+              float tone = 0.17;          // how light or dark it is hereabouts, parked cars averaged away
+              #ifdef USE_MAP
+                tone = dot(textureGrad(map, vMapUv, mdx, mdy).rgb, vec3(0.3, 0.55, 0.15));
+              #endif
+              float worn = gNoise(gp * 0.31) * 0.6 + gNoise(gp * 1.7) * 0.4, age = mix(1.0, clamp(tone / 0.17, 0.55, 1.6), 0.45);
+              vec3 tar = vec3(0.128, 0.130, 0.136) * age * (0.86 + 0.28 * worn), slab = vec3(0.285, 0.275, 0.255) * age * (0.9 + 0.2 * worn), stone = vec3(0.135, 0.115, 0.098) * (0.7 + 0.6 * worn);
+              float both = min(rd.r, rd.g);
+              vec3 top = (tar * (rd.r - both) + slab * (rd.g - both) + stone * both * 2.0) / max(0.001, rd.r + rd.g);
+              top = mix(top, mix(vec3(0.62, 0.62, 0.59), vec3(0.27, 0.255, 0.24), smoothstep(0.3, 0.6, both)), clamp(rd.b / hard, 0.0, 1.0) * (0.62 + 0.3 * worn));
+              diffuseColor.rgb = mix(diffuseColor.rgb, top, hard * rk);
+            }
+          }
           // green is grass; of the rest, grey is tarmac or concrete and brown is earth
           float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
           float grassy = smoothstep(-0.02, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92);

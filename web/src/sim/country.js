@@ -9,7 +9,8 @@ import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTextur
 import { patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
 import { carGeometry, findCars, isSurf, byWater, PAINT } from './cars.js';
-import { nearDetail } from '../terraindetail.js';
+import { nearDetail, uRoad, uRoadAt, noRoads } from '../terraindetail.js';
+import { SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { shimmer } from '../preview3d.js';
 
 const REACH = 1150, NEAR = 650, KEEP = 350;   // metres to a square's nearest edge: fetched (all of it, a slow machine), and let go of this much further out
@@ -20,6 +21,7 @@ const PICS = [[60, 19, 2048], [430, 18, 1024], [Infinity, 17, 512]];       // wi
 const SUN_REACH = 230, SUN_STEP = 40;
 const CONIFER = SHAPES.indexOf('conifer');
 const MASK = 64;
+const ROAD_STEP = 28;                         // metres flown before the roads are painted anew
 
 const attr = (geo, name, a, n) => { if (a) geo.setAttribute(name, new THREE.BufferAttribute(a, n)); return geo; };
 const freed = function () { this.array = null; };          // on the card: the page needn't keep its own copy
@@ -175,6 +177,8 @@ export class Country {
   combSurf() {
     const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;
     this.surf = null;
+    const [parked, cars] = this.homeCars || [];           // nobody parks on the railway
+    if (parked) { cars.forEach(([x, z], i) => { if (this.hard(x, z) === RAILS) parked.setMatrixAt(i, none); }); parked.instanceMatrix.needsUpdate = true; }
     const wet = byWater((u, v) => !Number.isNaN(this.world.water(u, v)));
     let any = false;
     cells.forEach(([x, z], i) => {
@@ -197,7 +201,7 @@ export class Country {
         const none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === src.count * 5 ? b : null;       // nor leaves in the way of the radio
         for (let i = 0; i < src.count; i++) if (!keep.has(i)) { bushes.setMatrixAt(i, none); if (soft) soft[i * 5 + 3] = 1e-3; }
         bushes.instanceMatrix.needsUpdate = true;
-        this.park(new Float32Array(cars.flatMap(([x, z, yaw, l, w, h]) => { const c = Math.cos(yaw) * 1.4, d = Math.sin(yaw) * 1.4, g = (a, b) => this.world.groundAt(a, b); return [x, g(x, z), z, yaw, l, w, h, Math.atan2(g(x + c, z + d) - g(x - c, z - d), 2.8)]; })), this.group);
+        this.homeCars = [this.park(new Float32Array(cars.flatMap(([x, z, yaw, l, w, h]) => { const c = Math.cos(yaw) * 1.4, d = Math.sin(yaw) * 1.4, g = (a, b) => this.world.groundAt(a, b); return [x, g(x, z), z, yaw, l, w, h, Math.atan2(g(x + c, z + d) - g(x - c, z - d), 2.8)]; })), this.group), cars];
       }
     }
     this.wires = [];
@@ -266,21 +270,21 @@ export class Country {
   // The collar needs every square it touches: there, or known not to be coming
   joinUp() {
     if (this.collar) return;
-    const m = this.edge + COLLAR, { atlas: a } = this;
+    const m = this.edge + COLLAR + 2, { atlas: a } = this;
     for (let q = -m; q <= m; q += m / 4) for (const [x, z] of [[q, -m], [q, m], [-m, q], [m, q]]) { const k = a.keyAt(x, z), t = this.tiles.get(k); if (a.tiles.has(k) && !t?.shown && !t?.bad) return; }
     this.buildCollar();
   }
 
-  // Ten metres round the spot that lead from its ground to the country's. Needs the squares it crosses.
+  // Ten metres round the spot that lead from its ground to the country's, tucked under both so that no sky shows in the seams. Needs the squares it crosses.
   buildCollar() {
     if (this.collar) return;
-    const { edge: E, world } = this, R = [-2, 0.02, 1.5, 4, 7, COLLAR], step = 2, pts = [];
+    const { edge: E, world } = this, R = [-2, 0.02, 1.5, 4, 7, COLLAR, COLLAR + 2], step = 2, pts = [];
     for (let a = -E; a < E; a += step) pts.push([a, -E, 0, -1]);
     for (let a = -E; a < E; a += step) pts.push([E, a, 1, 0]);
     for (let a = E; a > -E; a -= step) pts.push([a, E, 0, 1]);
     for (let a = E; a > -E; a -= step) pts.push([-E, a, -1, 0]);
     const pos = [], tex = [], ix = [], n = pts.length;
-    for (const r of R) for (const [x, z] of pts) { const k = (E + r) / E, X = x * k, Z = z * k; pos.push(X, world.groundAt(X, Z) - (r < 0 ? 0.35 : 0), Z); tex.push((X + E) / (2 * E), (E - Z) / (2 * E)); }
+    for (const r of R) for (const [x, z] of pts) { const k = (E + r) / E, X = x * k, Z = z * k; pos.push(X, world.groundAt(X, Z) - (r < 0 || r > COLLAR ? 0.35 : 0), Z); tex.push((X + E) / (2 * E), (E - Z) / (2 * E)); }
     for (let q = 0; q + 1 < R.length; q++) for (let i = 0; i < n; i++) { const j = (i + 1) % n, a = q * n + i, b = q * n + j; ix.push(a, b, a + n, b, b + n, a + n); }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(tex, 2)); geo.setIndex(ix); geo.computeVertexNormals();
@@ -353,10 +357,11 @@ export class Country {
       t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json`, location.href).href, box: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead) return;
-      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks;
+      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.hard = data.hard;
       this.world.add(t.key, { x: t.x, z: t.z, ...data });
       this.radio.add(t.x, t.z, this.atlas.size, data.radio);
       this.queue.push(() => this.stand(t));
+      if (data.roads.length) this.roadsNew = true;
     } catch { t.state = 'bad'; t.bad = true; if (this.tiles.get(t.key) === t && !this.dead) this.joinUp(); }
     t.job = null;             // it would hold on to everything it brought
   }
@@ -451,6 +456,7 @@ export class Country {
     o.castShadow = o.receiveShadow = true; o.computeBoundingSphere(); g.add(o);
     if (t) t.cars = o;
     return o;
+    return o;
   }
 
   show(t) {
@@ -542,6 +548,40 @@ export class Country {
     return [t.land[k] / 255, t.land[k + 1] / 255, t.land[k + 2] / 255];
   }
 
+  /** 0 = open ground; 1 = a road, a pavement or a car park; 2 = a railway */
+  hard(x, z) {
+    const t = this.tiles.get(this.atlas.keyAt(x, z)), h = t?.hard;
+    if (!h) return 0;
+    const n = Math.round(Math.sqrt(h.length)), s = this.atlas.size, c = (v) => Math.max(0, Math.min(n - 1, Math.floor(((v + s / 2) / s) * n)));
+    return h[c(z - t.z) * n + c(x - t.x)];
+  }
+
+  // The picture of the roads round you: painted anew when you've moved on, or when a square with roads has come in
+  async pave(eye) {
+    const far = !this.roadAt || Math.hypot(eye.x - this.roadAt[0], eye.z - this.roadAt[1]) > ROAD_STEP;
+    if (this.paving || !(far || this.roadsNew)) return;
+    this.paving = true;
+    if (this.roadsNew) this.p.sim?.grass?.again();
+    this.roadsNew = false;
+    const x = eye.x, z = eye.z, reach = ROAD_SPAN / 2 + this.atlas.size / 2 + 8, list = [];
+    for (const t of this.tiles.values()) if (t.roads?.length && Math.abs(t.x - x) < reach && Math.abs(t.z - z) < reach)
+      for (const r of t.roads) { const p = r.p.slice(); for (let q = 0; q < p.length; q += 2) { p[q] += t.x; p[q + 1] += t.z; } list.push({ ...r, p }); }
+    try {
+      const { im } = await this.ask({ job: 'roads', list, x, z, span: ROAD_SPAN, px: this.small ? 1024 : 2048 });
+      if (this.dead) { im.close(); return; }
+      const tex = this.texture(im);
+      tex.colorSpace = THREE.NoColorSpace; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      this.queue.push(() => {
+        if (this.dead) { tex.dispose(); return; }
+        this.p.renderer.initTexture(tex);
+        const was = this.roadTex; this.roadTex = tex;
+        uRoad.value = tex; uRoadAt.value.set(x, z, ROAD_SPAN, 1);
+        was?.dispose();
+      });
+    } catch { /* the satellite picture is still there */ }
+    this.roadAt = [x, z]; this.paving = false;
+  }
+
   /** 'here', 'coming' or 'none': can you fly over (x, z)? */
   footing(x, z) {
     if (this.world.known(x, z)) return 'here';
@@ -561,6 +601,7 @@ export class Country {
     while (this.queue.length && performance.now() - t0 < (this.rush ? 12 : 3)) this.queue.shift()();
     this.queue.push(...this.later);
     this.shade(eye);
+    this.pave(eye);
   }
 
   shadowSize(px) { const s = this.p.sun.shadow; s.mapSize.set(px, px); s.map?.dispose(); s.map = null; this.p.markShadowsDirty(); }
@@ -587,6 +628,7 @@ export class Country {
     this.tiles.clear();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
+    this.roadTex?.dispose(); noRoads();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }

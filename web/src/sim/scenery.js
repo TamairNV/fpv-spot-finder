@@ -68,9 +68,13 @@ export class Grass {
     this.c = new THREE.Color();
   }
 
+  /** What's known of the ground has changed: look at every blade's place again */
+  again() { this.cell.fill(1 << 30); this.waiting = 1; }
+
   // Bright green ground on the picture (or grass by class, without one)
   tint(x, z) {
     const { p } = this, k = p.idx(x, z), far = this.sim?.country;
+    if (far?.hard(x, z)) return null;          // a road, a pavement, a car park
     if (far && Math.max(Math.abs(x), Math.abs(z)) > far.edge) {
       const v = far.colour(x, z);
       if (v === undefined) return undefined;
