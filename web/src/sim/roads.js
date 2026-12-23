@@ -51,7 +51,7 @@ export function dryRoads(list, wet) {
     let p = [];
     const end = () => { if (p.length > 3) out.push({ ...r, p }); p = []; };
     for (let q = 0; q + 3 < r.p.length; q += 2) {
-      const [ax, az, bx, bz] = [r.p[q], r.p[q + 1], r.p[q + 2], r.p[q + 3]], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4));
+      const [ax, az, bx, bz] = [r.p[q], r.p[q + 1], r.p[q + 2], r.p[q + 3]], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));           // finer than the 2 m water cells
       const at = (i) => [ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n];
       let last = -1;                                  // the dry stretch so far ends here
       for (let i = 0; i <= n; i++) {

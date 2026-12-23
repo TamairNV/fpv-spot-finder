@@ -37,3 +37,9 @@ def test_trees_in_water_and_at_decks():
 def test_nothing_to_do():
     s = {"b": [box(50, 0, 60, 9, 0, 6)]}
     assert not any(W.clear(s, river, lambda x, z: np.full(np.shape(x), 5.0)).values()) and s["b"][0]["k"] == ""
+
+
+def test_a_mapped_building_without_a_kind_stays():
+    s = {"br": [deck(-100, -5, 100, 5, 30)], "b": [box(-5, 30, 5, 40, 1, 6), box(82, -1, 84, 1, 5, 7), box(30, -4, 40, 4, 5, 29)]}
+    got = W.clear(s, river, lambda x, z: np.zeros(np.shape(x)), lambda g: np.ones(len(g), bool))
+    assert [b["k"] for b in s["b"]] == ["", "", "pier"] and got["piers"] == 1

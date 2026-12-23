@@ -3,13 +3,14 @@
 The ground model is a 5 m one and rounds a cliff off, so hits on the face and its edge read as things standing metres above the
 ground. What gives them away: nobody mapped them, the ground beside them climbs steeply, and they end where the cliff top does.
 
-On finished files, squares or spots, before stands and borders:
+On finished files, squares or spots, after stands, before waterside and borders:
 `python -m spotfinder.cliffs <region> <dir> [--web <web data dir>, for the spots' files] [--write]`; without --write it only counts."""
 from __future__ import annotations
 
 import argparse
 import json
 import logging
+import re
 from pathlib import Path
 
 import numpy as np
@@ -101,8 +102,9 @@ def clear(scene: dict, ground: Ground, to_bng, known=None) -> dict:
                 scene["tk"] = [q for q, o in zip(scene["tk"], out) if not o]
     poles = scene.get("poles") or []
     masts = [p for p in poles if p["k"] == "mast"]          # nottrees.py's: slim trees taken for masts
-    if masts:
+    if masts and rubble is not None:
         out = rock([p["h"] / 100 for p in masts], ground.rise(*at([p["x"] / 100 for p in masts], [p["z"] / 100 for p in masts])))
+        out[~np.isin(np.arange(len(masts)), rubble.query(shapely.points([[p["x"] / 100, p["z"] / 100] for p in masts]), predicate="dwithin", distance=BY_M)[0])] = False       # a real one on a cliff top stays
         gone = {id(p) for p, o in zip(masts, out) if o}
         got["poles"] = len(gone)
         if gone:
@@ -118,6 +120,10 @@ class Known:
         hit = np.zeros(len(g), bool)
         hit[self.tree.query(g, predicate="dwithin", distance=1.0)[0]] = True
         return hit
+
+
+def squares(d: Path) -> list[tuple[str, tuple[int, int]]]:
+    return [(f.stem, (int(m[1]), int(m[2]))) for f in d.glob("*.json") if (m := re.fullmatch(r"(\d+)_(\d+)", f.stem))]
 
 
 def main(argv=None) -> None:
@@ -139,7 +145,7 @@ def main(argv=None) -> None:
     if a.web:
         frames = {k: Frame.from_preview(s.png, s.preview, s.cx, s.cy) for k, s in discover_previews(a.web).items()}
     else:
-        frames = {f.stem: square_frame(*map(int, f.stem.split("_"))) for f in a.dir.glob("[0-9]*_*.json")}
+        frames = {k: square_frame(*t) for k, t in squares(a.dir)}
     total, most = dict.fromkeys(KEYS, 0), []
     for k, frame in sorted(frames.items()):
         f = a.dir / f"{k}.json"

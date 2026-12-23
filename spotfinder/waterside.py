@@ -58,14 +58,19 @@ def outline(p: dict):
     return shapely.convex_hull(shapely.multipoints(v))
 
 
-def clear(scene: dict, wet, ground) -> dict:
-    """wet(x, z) -> which points lie in water by the map; ground(x, z) -> metres above the sea."""
+def clear(scene: dict, wet, ground, known=None) -> dict:
+    """wet(x, z) -> which points lie in water by the map; ground(x, z) -> height in the scene's own metres;
+    known(polygons in the scene's metres) -> which touch a building the maps know: one without a kind has k == "" as well."""
     got, decks = dict.fromkeys(KEYS, 0), Decks(scene.get("br"))
-    for p in scene.get("b") or []:
+    b = scene.get("b") or []
+    plain = [i for i, p in enumerate(b) if p["k"] == "" and p["v"]]
+    named = {i for i, q in zip(plain, known(np.array([outline(b[i]) for i in plain], dtype=object))) if q} if known is not None and plain else set()
+    for i, p in enumerate(b):
         if not p["v"] or p["k"] in ("stadium", "pier"):
             continue
         v = np.asarray(p["v"], dtype="float64").reshape(-1, 3) / 100
-        if wet(v[:, 0], v[:, 2]).mean() > SHARE and p["k"] == "":
+        mapped = p["k"] != "" or i in named
+        if wet(v[:, 0], v[:, 2]).mean() > SHARE and not mapped:
             key = "in water"
         else:
             g = outline(p)
@@ -74,7 +79,7 @@ def clear(scene: dict, wet, ground) -> dict:
             level, top, foot = decks.level(g), max(p["eave"], p["ridge"]) / 100, p["base"] / 100
             if abs(top - level) > REACH_M and not decks.over.intersects(g):      # beside the deck only towers that end where it does
                 continue
-            if not foot < level - FOOT_M or top > level + REACH_M or (top < level - REACH_M and (p["k"] or g.area > LUMP_M2)):
+            if not foot < level - FOOT_M or top > level + REACH_M or (top < level - REACH_M and (mapped or g.area > LUMP_M2)):
                 continue
             key = "piers"
         p["k"], p["m"] = "pier", "stone"
@@ -106,7 +111,7 @@ def water_grid(ds, frame) -> np.ndarray:
 
 def ground_in(frame, g: list | None):
     """From a square's `g` (65 x 65 heights in cm), or a spot's own preview."""
-    a = np.asarray(g, dtype="float64").reshape(65, 65) / 100 if g else frame.ground + frame.ground_min
+    a = np.asarray(g, dtype="float64").reshape(65, 65) / 100 if g else frame.ground          # a spot's heights start at its lowest ground
     n = len(a) - 1 if g else len(a)
 
     def ground(x, z):
@@ -126,7 +131,9 @@ def wet_in(frame, grid: np.ndarray):
 
 
 def main(argv=None) -> None:
+    from .cliffs import Known, squares
     from .config import load_region
+    from .sources import overture
     from .scene_frame import Frame
     from .world import runs
     from .rooftops import square_frame
@@ -140,9 +147,10 @@ def main(argv=None) -> None:
     if a.web:
         frames = {k: Frame.from_preview(s.png, s.preview, s.cx, s.cy) for k, s in discover_previews(a.web).items()}
     else:
-        frames = {f.stem: square_frame(*map(int, f.stem.split("_"))) for f in a.dir.glob("[0-9]*_*.json")}
+        frames = {k: square_frame(*t) for k, t in squares(a.dir)}
     total, files = {**dict.fromkeys(KEYS, 0), "water cells": 0}, 0
-    ds = rasterio.open(load_region(a.region).cache_dir / "water_1m.tif")
+    region = load_region(a.region)
+    ds, known = rasterio.open(region.cache_dir / "water_1m.tif"), Known(overture.load_layer(region, "buildings").geometry.values)
     for k, frame in sorted(frames.items()):
         f = a.dir / f"{k}.json"
         if not f.exists():
@@ -151,10 +159,14 @@ def main(argv=None) -> None:
         grid = water_grid(ds, frame)
         if not grid.any() and not s.get("br") and not s.get("water"):
             continue
-        got, had = clear(s, wet_in(frame, grid), ground_in(frame, None if a.web else s["g"])), s.get("water") or []
+        got, had = clear(s, wet_in(frame, grid), ground_in(frame, None if a.web else s["g"]),
+                         lambda g: known(shapely.transform(g, lambda q: np.column_stack(frame.to_bng(q[:, 0], q[:, 1]))))), s.get("water") or []
         got["water cells"] = int(grid.sum() - (sum(had[2::3]) if had or not a.web else (frame.cls == 1).sum()))
-        if not np.array_equal(grid, frame.cls == 1) if a.web else runs(grid) != had:
-            s["water"] = runs(grid)
+        now = [] if a.web and np.array_equal(grid, frame.cls == 1) else runs(grid)          # a spot's preview may have it all
+        if now != had:
+            s["water"] = now
+            if not now:
+                del s["water"]
         elif not any(got.values()):
             continue
         files += 1

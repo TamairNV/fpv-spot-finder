@@ -41,8 +41,11 @@ const STEEPEST = 0.3;        // nobody parks on a slope like this: 17 degrees
 
 /** Quay walls, rocks and mud are as high and as grey as cars, and so is what lies under a bridge (the picture shows its deck). Beside
  * water and under a deck only what stands where the map has room for a car is one. wet(x, z), under(x, z), room(x, z) -> boolean; ground(x, z) -> height */
-export function realCar([x, z], { wet, under, room, ground }) {
-  if (ground && Math.hypot(ground(x + 3, z) - ground(x - 3, z), ground(x, z + 3) - ground(x, z - 3)) > 6 * STEEPEST) return false;
+export function realCar([x, z, yaw = 0, len = 4.3, wide = 1.8], { wet, under, room, ground }) {
+  if (ground) {                                      // under its own wheels: a bank beside the bay doesn't count
+    const c = Math.cos(yaw), d = Math.sin(yaw), l = len / 2, w = wide / 2;
+    if (Math.hypot((ground(x + c * l, z + d * l) - ground(x - c * l, z - d * l)) / len, (ground(x - d * w, z + c * w) - ground(x + d * w, z - c * w)) / wide) > STEEPEST) return false;
+  }
   if (room(x, z)) return !wet(x, z);
   if (under(x, z) || wet(x, z)) return false;
   for (const d of [4, 8, 12]) for (let a = 0; a < 16; a++) if (wet(x + Math.cos(a * 0.3927) * d, z + Math.sin(a * 0.3927) * d)) return false;

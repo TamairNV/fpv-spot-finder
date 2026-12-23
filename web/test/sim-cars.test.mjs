@@ -40,8 +40,8 @@ test('beside water and under a bridge a car needs a road or a car park', async (
 
 test('a road is cut where it runs into the river', async () => {
   const { dryRoads } = await import('../src/sim/roads.js');
-  assert.deepEqual(dryRoads([{ kind: 1, w: 5, p: [0, 0, 20, 0, 40, 0, 60, 0, 80, 0] }], (x) => x > 45 && x < 55).map((r) => r.p), [[0, 0, 20, 0, 40, 0, 44, 0], [56, 0, 60, 0, 80, 0]]);
-  assert.deepEqual(dryRoads([{ p: [0, 0, 160, 0] }], (x) => x > 157).map((r) => r.p), [[0, 0, 156, 0]]);
+  assert.deepEqual(dryRoads([{ kind: 1, w: 5, p: [0, 0, 20, 0, 40, 0, 60, 0, 80, 0] }], (x) => x > 45 && x < 55).map((r) => r.p), [[0, 0, 20, 0, 40, 0, 45, 0], [55, 0, 60, 0, 80, 0]]);
+  assert.deepEqual(dryRoads([{ p: [0, 0, 160, 0] }], (x) => x > 157).map((r) => r.p), [[0, 0, 157, 0]]);
 });
 
 test('without a road map the laser decides, but not in the water', async () => {
@@ -52,4 +52,5 @@ test('without a road map the laser decides, but not in the water', async () => {
 test('nobody parks on a cliff', async () => {
   const { realCar } = await import('../src/sim/cars.js'), at = { room: () => true, wet: () => false, under: () => false };
   assert.ok(realCar([0, 0], { ...at, ground: (x) => x * 0.2 })); assert.ok(!realCar([0, 0], { ...at, ground: (x, z) => z * 0.5 }));
+  assert.ok(realCar([0, 0, 0, 4.3, 1.8], { ...at, ground: (x, z) => (z > 2 ? 2 : 0) }));          // a bank beside the bay
 });

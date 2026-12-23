@@ -13,16 +13,23 @@ export function decodeCls(r) {
 
 export const SCENE_LUMP_WIDTH = 2;
 
+// a bridge is drawn over this cell or one next to it
+function besideSpan(spans, k, n) {
+  const j = k % n;
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (j + b >= 0 && j + b < n && spans.has(k + a * n + b)) return true;
+  return false;
+}
+
 export function previewObjectFilter(scene, n, res, half) {
   const footprint = scene?.hasBuildings || scene?.hasBarriers ? buildFootprintMask(scene, n, res, half) : null;
   const walls = scene?.hasBuildings ? buildFootprintMask({ b: scene.b }, n, res, half, WALL_ECHO_M) : null;
   // the preview's deck blocks go where a bridge is drawn; its ragged rim, one cell out, too
-  const spans = bridgeSpans(scene, n, res, half), near = [0, 1, -1, n, -n, n + 1, n - 1, 1 - n, -n - 1];
+  const spans = bridgeSpans(scene, n, res, half);
   return (k, cls, h) => {
     if (h < 0.75 || cls === 1 || cls === 2) return false;
     if (cls === 4) return !scene?.hasTrees && h >= 1.6;
     if (cls === 5) return !scene?.hasBuildings;
-    if (cls === 6) return !(spans && near.some((d) => spans.has(k + d)));
+    if (cls === 6) return !(spans && besideSpan(spans, k, n));
     return !footprint?.[k] && !(h >= 2.5 && (walls?.[k] || scene?.blk));
   };
 }
@@ -31,8 +38,8 @@ export function previewObjectFilter(scene, n, res, half) {
  * pier in the river made it dry there. Only where the scene draws that thing itself. Returns a new array, or cls. */
 export function fillWater(cls, scene, n, spans) {
   if (!scene?.water?.length) return cls;
-  const out = cls.slice(), near = [0, 1, -1, n, -n, n + 1, n - 1, 1 - n, -n - 1];
-  const drawn = (k, c) => (c === 4 ? scene.hasTrees : c === 5 ? scene.hasBuildings : c === 6 ? Boolean(spans && near.some((d) => spans.has(k + d))) : c === HARD ? Boolean(scene.blk) : c === 0);
+  const out = cls.slice();
+  const drawn = (k, c) => (c === 4 ? scene.hasTrees : c === 5 ? scene.hasBuildings : c === 6 ? Boolean(spans && besideSpan(spans, k, n)) : c === HARD ? Boolean(scene.blk) : c === 0);
   for (let q = 0; q + 2 < scene.water.length; q += 3) for (let k = scene.water[q] * n + scene.water[q + 1], to = k + scene.water[q + 2]; k < to; k++) if (out[k] !== 1 && drawn(k, out[k])) out[k] = 1;
   return out;
 }
