@@ -57,17 +57,17 @@ test('signalgrid rasterises pitched gable roof accurately at 1m', () => {
 
 test('signalgrid tree crown underside lets low rays pass underneath without foliage loss', () => {
   const png = makePngGrid(40, 2, () => ({ g: 0 }));
-  // Tall umbrella tree at (0, 0): top 18m, radius 6m, crown underside 10m!
+  // Tall umbrella tree at (0, 0): top 26m, radius 6m, crown underside 10m (about as high as one on its own is drawn)
   const { scene } = parseScene({
     v: 1,
     size: 8000,
-    trees: [0, 0, 1800, 600, 1000],
+    trees: [0, 0, 2600, 600, 1000],
   });
   const grid = buildSignalGrid(png, scene, { res: 1 });
   const k = grid.idx(0.5, 0.5);
   assert.equal(grid.cls[k], 4);
-  assert.ok(grid.h[k] > 17 && grid.h[k] <= 18.1, `top=${grid.h[k]}`);
-  assert.ok(grid.cb[k] >= 9.9 && grid.cb[k] < 11, `underside=${grid.cb[k]}`);
+  assert.ok(grid.h[k] > 25 && grid.h[k] <= 26.1, `top=${grid.h[k]}`);
+  assert.ok(grid.cb[k] >= 9.8 && grid.cb[k] < 11, `underside=${grid.cb[k]}`);
 
   const s = { ...DEFAULTS };
   const pilotLow = { x: -20, y: 2, z: 0, heading: 90 };

@@ -50,6 +50,18 @@ def test_a_stadium_is_open_to_the_pitch():
     assert ((n[flat, 1] > 0) == (t[flat, :, 1].mean(1) > np.where(t[flat, :, 2].mean(1) < -3100, 3930, 1530))).mean() > 0.97
 
 
+def test_a_stand_that_reaches_past_its_outline_is_drawn_whole():
+    geom, pts, fr = ground()
+    small = geom.intersection(shapely.box(920, 938, 1080, 1053))          # the north stand is 9 m deeper than mapped
+    b, (canopy, _) = S.build(small, pts, fr)
+    assert -63 < min(np.asarray(p["v"], float).reshape(-1, 3)[:, 2].min() for p in b) / 100 < -60
+    piece = {"v": [0, 3900, -5900, 300, 3900, -5900, 300, 3900, -5600], "base": 0}
+    low = {"v": [0, 900, -5900, 300, 900, -5900, 300, 900, -5600], "base": 0}
+    assert S.within(piece, small, fr) and not S.within(low, small, fr)    # a shed behind the stand stays
+    whole = shapely.Polygon(geom.exterior)
+    assert S.grown(whole, pts, 20.0).area < whole.area * 1.02
+
+
 def test_what_else_is_in_the_outline_stays_a_building():
     geom, _, _ = ground()
     hut = shapely.box(1200, 1000, 1400, 1100)             # bigger than the stands themselves
@@ -64,6 +76,6 @@ def test_too_little_laser_and_the_sweep():
     assert S.build(geom, few, fr) is None
     edge = {"v": [0, 1600, 3000, 900, 1600, 3000, 900, 1600, 3500]}
     assert S.within(edge, geom, fr) and not S.within({"v": [e + 9000 for e in edge["v"]]}, geom, fr)
-    scene = {"trees": [0, 0, 900, 200, 100, 12000, 0, 900, 200, 100], "tk": [1, 0], "blk": [6000, 0, 200], "bush": [80, 80, 9, 159, 80, 9]}
+    scene = {"trees": [0, 0, 900, 200, 100, 12000, 0, 900, 200, 100, 8800, 0, 2600, 200, 900], "tk": [1, 0, 0], "blk": [6000, 0, 200], "bush": [80, 80, 9, 159, 80, 9]}
     S.sweep(scene, geom, fr)
     assert scene == {"trees": [12000, 0, 900, 200, 100], "tk": [0], "blk": [], "bush": [159, 80, 9]}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import { lowerCrowns,
   sceneUrlFor,
   parseScene,
   srgbToLinear,
@@ -355,4 +355,15 @@ test('border walls follow groundMinAt along each wall rather than dropping to ti
   let minY = Infinity;
   for (let i = 1; i < walls.position.length; i += 3) minY = Math.min(minY, walls.position[i]);
   assert.ok(Math.abs(minY - 40.5) < 1e-5, `expected yBot=40.5, got ${minY}`);
+});
+
+test('a tuft on a pole gets its lower branches back: alone further down than in a wood, and never higher', () => {
+  const T = (x, z, h, c) => ({ x, z, h, r: 2, c });
+  const [alone, street, low, ...wood] = lowerCrowns([T(0, 0, 20, 16), T(60, 0, 9, 7), T(90, 0, 20, 3), T(-60, 0, 20, 16), T(-56, 0, 18, 9), T(-60, 4, 21, 9), T(-64, 0, 19, 9), T(-60, -4, 5, 1)]);
+  assert.equal(alone.c, 20 * 0.38);
+  assert.equal(street.c, 4.5, 'cars pass under a street tree');
+  assert.equal(low.c, 3);
+  assert.equal(wood[0].c, 12);
+  const { scene } = parseScene({ v: 1, size: 32000, trees: [0, 0, 2000, 200, 1600] });
+  assert.equal(scene.trees[0].c, 7.6, 'done for everyone who reads a scene');
 });

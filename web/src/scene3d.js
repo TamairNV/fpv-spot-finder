@@ -255,6 +255,7 @@ export function parseScene(raw) {
         c: Math.min(c, Math.max(0, h - 0.3)),
       });
     }
+    lowerCrowns(scene.trees);
     scene.hasTrees = raw.trees.length === 0 || scene.trees.length > 0;
   } else if (raw.trees !== undefined) warn('trees');
 
@@ -428,6 +429,24 @@ export function pointInWallRings(px, pz, rings) {
     }
   }
   return inside;
+}
+
+const WOOD_M = 8, WOOD_N = 3;
+/** The laser flew in winter and often caught only the top of a crown: a tuft on a bare pole. A tree on its own has
+ *  leaves much further down than that; one among others of its height is bare for longer. Changes c, never upwards. */
+export function lowerCrowns(trees) {
+  const at = new Map(), key = (i, j) => i * 4099 + j, cell = (v) => Math.floor(v / WOOD_M);
+  trees.forEach((t) => { const k = key(cell(t.x), cell(t.z)); if (at.has(k)) at.get(k).push(t); else at.set(k, [t]); });
+  for (const t of trees) {
+    const lone = Math.max(Math.min(5, t.h * 0.5), t.h * 0.38);
+    if (t.c <= lone) continue;
+    let n = 0;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of at.get(key(cell(t.x) + i, cell(t.z) + j)) || []) {
+      if (o !== t && o.h > t.h * 0.6 && Math.hypot(o.x - t.x, o.z - t.z) < WOOD_M) n++;
+    }
+    t.c = Math.min(t.c, n >= WOOD_N ? t.h * 0.6 : lone);
+  }
+  return trees;
 }
 
 export function sceneTreeDimensions(tree) {

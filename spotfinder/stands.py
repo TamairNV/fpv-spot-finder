@@ -17,12 +17,14 @@ from scipy.spatial import cKDTree
 from .scene_frame import Frame, cm
 
 PITCH_M2 = 3000.0     # the open middle is at least this big
+BEYOND_M, BEYOND_UP_M, BEYOND_M2, BEYOND_SHARE = 14.0, 13.0, 30.0, 0.8      # stands reach this far past the mapped outline, where they are this high and about as high as the roof beside
 RES = 1.0
-HOLE_M = 9            # bays of clear roofing up to this wide belong to the roof
+HOLE_M = 15           # bays of clear roofing and dips up to this wide belong to the roof
 STEP_M = 4.0          # roofs further apart than this in height are different stands
 STAND_M2 = 250.0
 BACK_M = 4.0          # rooms, stairs and the outer wall
 THICK_M = 1.3
+SUNK_M = 0.5
 RAKE, FRONT_M, HEAD_M = 0.58, 1.3, 3.5      # seats: rise per metre, wall at the pitch, room under the roof
 CELL_M = 4.0
 
@@ -90,11 +92,41 @@ def _curtain(ring, top, low, frame: Frame, out: tuple[list, list]):
         f += [q, q + 1, q + 2, q + 2, q + 1, q + 3]
 
 
+def grown(whole, points, grass: float):
+    """The outer outline, out to where the laser sees the stands end: maps draw it at the foot of the wall or a survey ago."""
+    x0, y0, x1, y1 = np.floor(whole.buffer(BEYOND_M + 2).bounds)
+    m = (points.cls == 6) & (points.z > grass + BEYOND_UP_M) & (points.x > x0) & (points.x < x1) & (points.y > y0) & (points.y < y1)
+    x, y, up = points.x[m], points.y[m], points.z[m] - grass
+    m = shapely.contains_xy(whole, x, y)
+    if m.sum() < 100:
+        return whole
+    roof = np.zeros((int(y1 - y0) // 3 + 1, int(x1 - x0) // 3 + 1))
+    np.maximum.at(roof, ((y[m] - y0).astype(int) // 3, (x[m] - x0).astype(int) // 3), up[m])
+    roof = ndimage.maximum_filter(ndimage.median_filter(roof, 3), 9)         # 3 m cells: within ~13 m
+    m = ~m & shapely.contains_xy(whole.buffer(BEYOND_M), x, y) & (up > BEYOND_SHARE * roof[(y - y0).astype(int) // 3, (x - x0).astype(int) // 3])
+    seen = np.zeros((int(y1 - y0) + 1, int(x1 - x0) + 1), bool)
+    seen[(y[m] - y0).astype(int), (x[m] - x0).astype(int)] = True
+    seen = ndimage.binary_opening(ndimage.binary_closing(np.pad(seen, 4), iterations=2), iterations=1)[4:-4, 4:-4]
+    j, i = np.nonzero(seen)
+    if not len(i):
+        return whole
+    more = shapely.union_all(shapely.box(x0 + i, y0 + j, x0 + i + 1, y0 + j + 1))
+    more = [p for p in shapely.get_parts(more) if p.area >= BEYOND_M2 and p.distance(whole) < 2.5]
+    if not more:
+        return whole
+    all_ = shapely.union_all([whole, *more]).buffer(4.0).buffer(-7.0).buffer(3.0).simplify(1.5)
+    big = max(shapely.get_parts(all_), key=lambda p: p.area)
+    return shapely.union(shapely.Polygon(big.exterior), whole)
+
+
 def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict], list[dict]] | None:
     """One outline round a pitch (bowls_in) in the scene's axes, or None where the laser saw too little of it."""
     poly = geom.simplify(0.5)
     pitch = max((shapely.Polygon(r) for r in poly.interiors), key=lambda p: p.area)
     whole = shapely.Polygon(poly.exterior)
+    lx, lz = frame.to_local(*np.asarray(pitch.exterior.coords).T)
+    whole = grown(whole, points, float(np.median(frame.ground_at(lx, lz))) + frame.ground_min)
+    whole = shapely.Polygon(max(shapely.get_parts(whole), key=lambda p: p.area).exterior)
     ring = whole.difference(pitch)
     x0, y0, x1, y1 = np.floor(whole.buffer(3).bounds)
     m = np.isin(points.cls, (1, 6)) & (points.x > x0) & (points.x < x1) & (points.y > y0) & (points.y < y1)
@@ -115,7 +147,7 @@ def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict]
     top = np.full((h, w), -1e3)
     np.maximum.at(top, (((y - y0) / RES).astype(int), ((x - x0) / RES).astype(int)), z)
     gx, gy = np.meshgrid(x0 + (np.arange(w) + 0.5) * RES, y0 + (np.arange(h) + 0.5) * RES)
-    inside = shapely.contains_xy(ring, gx, gy)
+    inside, over_pitch = shapely.contains_xy(ring, gx, gy), shapely.contains_xy(pitch, gx, gy)
     top[~inside] = -1e3
     high = ndimage.grey_closing(top, size=(HOLE_M, HOLE_M))
     high[~inside] = -1e3
@@ -150,9 +182,9 @@ def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict]
         cells = shapely.union_all(shapely.box(
             gx[lab == i] - RES / 2, gy[lab == i] - RES / 2, gx[lab == i] + RES / 2, gy[lab == i] + RES / 2))
         zone = shapely.make_valid(cells.buffer(1.5).buffer(-1.5).simplify(1.5)).intersection(ring)
-        # not the metres next to a step: they hold some of both roofs
+        # not the metres next to a step or the outer edge: they hold some of both roofs, or of the wall
         own = (lab == i) & inside
-        core = ndimage.binary_erosion(own | ~inside, iterations=3) & own & calm
+        core = ndimage.binary_erosion(own | (~inside & over_pitch), iterations=4) & own & calm
         at = np.flatnonzero((core if core.sum() > 0.4 * own.sum() else own).ravel())
         tree, zs = cKDTree(np.c_[gx.ravel()[at], gy.ravel()[at]]), smooth.ravel()[at]
 
@@ -160,8 +192,9 @@ def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict]
             """Smoothed over a dozen metres or so: ribs and lamps go, the slope stays."""
             d, j = tree.query(np.c_[px, py], k=min(120, len(zs)))
             q = np.c_[np.ones(j.size), (gx.ravel()[at][j] - np.asarray(px)[:, None]).ravel(), (gy.ravel()[at][j] - np.asarray(py)[:, None]).ravel()].reshape(*j.shape, 3)
-            A = np.einsum("nki,nkj->nij", q, q) + np.diag([1e-6, 2.0, 2.0])
-            fit = np.linalg.solve(A, np.einsum("nki,nk->ni", q, zs[j])[..., None])[:, 0, 0]
+            w = (zs[j] > np.median(zs[j], axis=1, keepdims=True) - STEP_M).astype("float64")      # a hole in the roof isn't a dip
+            A = np.einsum("nki,nk,nkj->nij", q, w, q) + np.diag([1e-6, 2.0, 2.0])
+            fit = np.linalg.solve(A, np.einsum("nki,nk->ni", q, w * zs[j])[..., None])[:, 0, 0]
             return np.clip(fit, zs[j].min(1), zs[j].max(1))
 
         for part in (p for p in shapely.get_parts(zone) if p.geom_type == "Polygon" and p.area > 20):
@@ -169,7 +202,8 @@ def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict]
             rear, front = shapely.make_valid(part.intersection(back)), shapely.make_valid(part.difference(back))
             for q in (p for p in shapely.get_parts(rear) if p.geom_type == "Polygon" and p.area > 4):
                 t = _cells(q, turn)
-                v, f = _surface(t, roof, True, frame)
+                sunk = SUNK_M if roofed else 0.0        # the stand's own roof runs on over it
+                v, f = _surface(t, roof, True, frame, sunk)
                 if not f:
                     continue
                 w_ = []
@@ -178,11 +212,18 @@ def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict]
                     ex, ez = frame.to_local(e[:, 0], e[:, 1])
                     if bool(shapely.is_ccw(r)) != (nth == 0):          # outside to the right of travel, seen from above
                         e, ex, ez = e[::-1], ex[::-1], ez[::-1]
-                    w_.append(cm(np.c_[ex, ez, roof(e[:, 0], e[:, 1]) - frame.ground_min].ravel()))
+                    w_.append(cm(np.c_[ex, ez, roof(e[:, 0], e[:, 1]) - sunk - frame.ground_min].ravel()))
                 ys = [e[1] for e in v]
                 base = cm(min(frame.ground_at(*(np.asarray(w_[0], float).reshape(-1, 3)[:, :2].T / 100))))
                 b.append({"t": "complex", "k": kind, "m": "metal" if max(ys) - int(base) > 3000 else "concrete", "base": int(base), "eave": int(np.percentile(ys, 25)), "ridge": max(ys), "err": 0,
                           "v": [e for p in v for e in p], "f": f, "w": w_})
+                if roofed:
+                    v, f = _surface(t, roof, True, frame)
+                    n = len(canopy[0])
+                    canopy[0].extend(v)
+                    canopy[1].extend(e + n for e in f)
+                    for r in (q.exterior, *q.interiors):
+                        _curtain(r, roof, lambda px, py: roof(px, py) - 2 * SUNK_M, frame, canopy)
             for q in (p for p in shapely.get_parts(front) if p.geom_type == "Polygon" and p.area > 8):
                 t = _cells(q, turn)
 
@@ -207,9 +248,11 @@ def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict]
 
 def within(part: dict, geom, frame: Frame) -> bool:
     """Is this "unmapped building" the edge of a stand's roof?"""
-    v = np.asarray(part["v"], dtype="float64").reshape(-1, 3)[:, [0, 2]].mean(0) / 100
+    v = np.asarray(part["v"], dtype="float64").reshape(-1, 3) / 100
+    near = BEYOND_M if v[:, 1].max() - part.get("base", 0) / 100 > BEYOND_UP_M else 2.0        # see grown()
+    v = v[:, [0, 2]].mean(0)
     whole = shapely.union_all([shapely.Polygon(p.exterior) for p in shapely.get_parts(geom) if p.geom_type == "Polygon"])
-    return bool(whole.buffer(2.0).contains(shapely.Point(*frame.to_bng(*v))))
+    return bool(whole.buffer(near).contains(shapely.Point(*frame.to_bng(*v))))
 
 
 def sweep(scene: dict, geom, frame: Frame) -> None:
@@ -224,6 +267,8 @@ def sweep(scene: dict, geom, frame: Frame) -> None:
         if not len(r):
             continue
         gone = shapely.contains_xy(whole, *frame.to_bng(r[:, 0] / 100, r[:, 1] / 100))
+        if key == "trees":                       # lift towers and floodlights along the wall
+            gone |= (r[:, 2] > 1500) & (r[:, 3] < 0.15 * r[:, 2]) & shapely.contains_xy(whole.buffer(BEYOND_M), *frame.to_bng(r[:, 0] / 100, r[:, 1] / 100))
         if gone.any():
             scene[key] = [q for q, g in zip(scene[key], np.repeat(gone, n)) if not g]
             if key == "trees" and scene.get("tk"):
