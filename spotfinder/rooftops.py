@@ -228,12 +228,23 @@ def square_frame(tx: int, ty: int) -> Frame:
     return Frame((tx + 0.5) * TILE, (ty + 0.5) * TILE, float(TILE), 2.0, 0.0, none, none, none.astype("uint8"))
 
 
+def reach(f: Path, frame: Frame) -> tuple[float, float, float, float] | None:
+    """The BNG box round the file's buildings: they stand whole in the square their middle is in."""
+    v = [np.asarray(p["v"], dtype="float64").reshape(-1, 3)[:, [0, 2]] for p in json.loads(f.read_text()).get("b") or [] if p.get("v")]
+    if not v:
+        return None
+    v = np.concatenate(v) / 100
+    (x0, z0), (x1, z1) = v.min(0) - 5, v.max(0) + 5
+    return frame.cx + x0, frame.cy - z1, frame.cx + x1, frame.cy - z0
+
+
 def _job(region_key: str, files: dict[str, str], frames: dict[str, Frame]) -> tuple[int, int, dict]:
     from .config import load_region
 
     done = found = 0
     failed = {}
-    for k, pts in iter_spot_points(load_region(region_key), frames, pad_m=PAD_M):
+    also = {k: r for k, f in frames.items() if (r := reach(Path(files[k]), f))}
+    for k, pts in iter_spot_points(load_region(region_key), frames, pad_m=PAD_M, also=also):
         f = Path(files[k])
         if pts.src != "laz":        # nothing to measure with: what's there stays
             continue

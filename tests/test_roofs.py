@@ -841,3 +841,12 @@ def test_a_sheet_over_an_open_yard_gives_way_even_if_a_few_stray_points_are_lost
     assert _swap(tower=False, yard=True) == "flat"
     assert _swap(tower=True, yard=True) == "complex"      # a real tower still stays
     assert _swap(tower=False, yard=True, turret=True) == "complex"      # and so does a small one, however big the yard
+
+
+def test_a_big_outline_full_of_building_points_is_as_tall_as_they_say():
+    from spotfinder.roofs import _has_usable_points
+
+    hag, kw = np.full(30000, 45.0), {"cls": "stadium", "height": 13.9, "num_floors": None, "is_ruin": False}
+    assert _has_usable_points(hag, 28000, shapely.box(0, 0, 200, 120), "laz", **kw)
+    assert not _has_usable_points(hag[:300], 290, shapely.box(0, 0, 12, 10), "laz", **kw)        # a house under a bridge deck
+    assert not _has_usable_points(hag, 9000, shapely.box(0, 0, 200, 120), "laz", **kw)           # something above it, not its roof

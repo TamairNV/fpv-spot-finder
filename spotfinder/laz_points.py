@@ -324,8 +324,10 @@ def iter_spot_points(
     laz_root: Path | str | None = None,
     pad_m: float = 5.0,
     chunk_size: int = 2_000_000,
+    also: dict[str, tuple[float, float, float, float]] | None = None,
 ) -> Iterator[tuple[str, PointCloud]]:
     """Yield `(spot_id, PointCloud)` for every spot, streaming each 5 km LAZ tile at most once.
+    `also`: BNG boxes to cover besides a spot's own padded square (buildings that reach far out of it).
 
     Spots with no LAZ tiles on disk fall back to `ndsm_points`. Tiles are visited in row-major
     order so boundary spots spanning adjacent tiles finish promptly and keep peak RAM low.
@@ -339,6 +341,8 @@ def iter_spot_points(
     for sid, frame in spots.items():
         x0, y0, x1, y1 = frame.bounds
         padded = (x0 - pad_m, y0 - pad_m, x1 + pad_m, y1 + pad_m)
+        if also and sid in also:
+            padded = (*np.minimum(padded[:2], also[sid][:2]).tolist(), *np.maximum(padded[2:], also[sid][2:]).tolist())
         tids = tiles_for_bounds(padded)
         avail = [t for t in tids if (root / f"{t}.laz").exists()]
         if not avail:

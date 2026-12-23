@@ -153,16 +153,16 @@ def build_scene_with_stats(
     seed: int = 0,
     holdout_frac: float = 0.0,
     use_registration: bool = True,
-    own: tuple[PointCloud, gpd.GeoDataFrame] | None = None,
+    own: tuple[PointCloud, gpd.GeoDataFrame, Frame] | None = None,
 ) -> tuple[dict, dict]:
     """Build one spot's scene dict per `docs/scene3d-contract.md` alongside diagnostics.
 
-    `own` (points, footprints): draw only these buildings, from this wider cloud (world.py, where a building
-    belongs to one tile and is drawn whole); `footprints` still says what stands around them."""
+    `own` (points, footprints, frame): draw only these buildings, from this wider cloud and inside this wider
+    frame with the same middle (world.py, where a building belongs to one tile and is drawn whole); `footprints` still says what stands around them."""
     t0 = time.perf_counter()
-    roof_points, roof_prints = own or (points, footprints)
+    roof_points, roof_prints, roof_frame = own or (points, footprints, frame)
     buildings, b_stats = fit_scene_buildings(
-        roof_prints, roof_points, frame,
+        roof_prints, roof_points, roof_frame,
         bando_points=bando_points,
         seed=seed,
         holdout_frac=holdout_frac,

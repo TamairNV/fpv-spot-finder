@@ -125,13 +125,27 @@ class Builder:
         g = self.heights.at(*np.meshgrid(xs, ys))
         return Frame(x0 + TILE / 2, y0 + TILE / 2, float(TILE), float(RES), 0.0, g.astype("float32"), h.astype("float32"), cls)
 
+    def own(self, tx: int, ty: int):
+        """The buildings drawn by this square: whole, however far they reach out of it."""
+        return self.prints[(self.owner[:, 0] == tx) & (self.owner[:, 1] == ty)].reset_index(drop=True)
+
+    def roof_frame(self, frame: Frame, own) -> Frame:
+        """The square's frame, made wide enough for its buildings. Ground only."""
+        out = overhang(frame, own)
+        if out <= 0:
+            return frame
+        n = (TILE + 2 * int(np.ceil(out / 10) * 10)) // RES
+        at = (np.arange(n) + 0.5 - n / 2) * RES
+        g = self.heights.at(*np.meshgrid(frame.cx + at, frame.cy - at)).astype("float32")
+        return Frame(frame.cx, frame.cy, float(n * RES), float(RES), 0.0, g, np.zeros_like(g), np.zeros(g.shape, "uint8"))
+
     def tile(self, tx: int, ty: int, frame: Frame, wide: PointCloud) -> dict:
         x0, y0, x1, y1 = frame.bounds
-        own = self.prints[(self.owner[:, 0] == tx) & (self.owner[:, 1] == ty)].reset_index(drop=True)
+        own = self.own(tx, ty)
         m = (wide.x >= x0 - 5) & (wide.x < x1 + 5) & (wide.y >= y0 - 5) & (wide.y < y1 + 5)
         near = PointCloud(x=wide.x[m], y=wide.y[m], z=wide.z[m], cls=wide.cls[m], src=wide.src, year=wide.year)
         scene, _ = scene3d.build_scene_with_stats(self.region, frame, near, self.prints, bando_points=self.bandos,
-                                                  own=(wide, own))
+                                                  own=(wide, own, self.roof_frame(frame, own)))
         xs = x0 + np.arange(GN) * STEP
         ys = y1 - np.arange(GN) * STEP
         out = {**scene, "v": 1, "t": [tx, ty],
@@ -145,6 +159,15 @@ class Builder:
                        for v in (b, a, round(float(frame.height[a, b]) * 10))]
         out["water"] = runs(frame.cls == 1)
         return out
+
+
+def overhang(frame: Frame, own) -> float:
+    """Metres the buildings reach out of the square."""
+    if not len(own):
+        return 0.0
+    x0, y0, x1, y1 = own.total_bounds
+    b = frame.bounds
+    return float(max(b[0] - x0, b[1] - y0, x1 - b[2], y1 - b[3]))
 
 
 def runs(mask: np.ndarray) -> list[int]:
@@ -180,7 +203,8 @@ def _start(region_key, web):
 def _job(tiles, out):
     frames = {key_of(*t): _B.frame(*t) for t in tiles}
     done, failed = [], {}
-    for k, pts in iter_spot_points(_B.region, frames, pad_m=PAD_M):
+    also = {key_of(*t): tuple(o.buffer(8).total_bounds) for t in tiles if len(o := _B.own(*t))}
+    for k, pts in iter_spot_points(_B.region, frames, pad_m=PAD_M, also=also):
         try:
             raw = json.dumps(_B.tile(*map(int, k.split("_")), frames[k], pts), separators=(",", ":"), allow_nan=False)
             tmp = Path(out) / f".{k}.tmp"

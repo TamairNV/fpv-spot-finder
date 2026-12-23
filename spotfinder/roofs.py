@@ -2435,6 +2435,9 @@ def _deterministic_seed(poly: Polygon, base_seed: int) -> int:
     return int.from_bytes(hashlib.blake2b(key, digest_size=4).digest(), "little")
 
 
+SURE_AREA_M2, SURE_PER_M2 = 1000.0, 0.7
+
+
 def _has_usable_points(
     hag: np.ndarray,
     n_c6: int,
@@ -2451,12 +2454,15 @@ def _has_usable_points(
         return False
     if not (n_c6 >= MIN_C6_POINTS or (n_c6 >= 2 and n_c6 / len(hag) >= MIN_C6_SHARE)):
         return False
+    # A big outline covered in building points is as tall as they say, whatever the map thinks (a 45 m stadium
+    # mapped as 14 m). Small ones may lie under a bridge deck or a crane.
+    sure = poly_fit.area >= SURE_AREA_M2 and n_c6 >= 0.8 * len(hag) and n_c6 >= SURE_PER_M2 * poly_fit.area
     if not is_ruin:
         p90_h = float(np.percentile(hag, 90))
         est_h = estimate_building_height(poly_fit, cls=cls, height=height, num_floors=num_floors)
         mapped = float(height) if height is not None and not pd.isna(height) else np.nan
         if p90_h < 1.5 or (
-            p90_h > max(3.0 * est_h, est_h + 25.0)
+            not sure and p90_h > max(3.0 * est_h, est_h + 25.0)
             and not (np.isfinite(mapped) and mapped > 0.5 * p90_h)
         ):
             return False
