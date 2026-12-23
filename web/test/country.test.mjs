@@ -1,24 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isUS, landRule, setCountry, usVerdicts, words } from '../src/country.js';
-import { LEGAL_LABEL } from '../src/shapes.js';
 
 test('no country in the data means Britain, word for word', () => {
   setCountry({});
   assert.equal(isUS(), false);
-  assert.equal(LEGAL_LABEL.clear, 'A3 clear');
-  assert.equal(LEGAL_LABEL.sub250, 'Sub-250 g only');
+  assert.equal(words().label.clear, 'A3 clear');
+  assert.equal(words().label.sub250, 'Sub-250 g only');
   assert.equal(landRule('Open A3'), true);
   assert.equal(landRule('Open A1'), false);
 });
 
 test('US data brings US words, and going back brings them back', () => {
   setCountry({ country: 'us' });
-  assert.equal(LEGAL_LABEL.clear, 'Open land');
+  assert.equal(words().label.clear, 'Open land');
   assert.equal(landRule('Open land'), true);
   assert.doesNotMatch(JSON.stringify(words()), /A3|UK|England|EA /);
   setCountry({ country: 'gb' });
-  assert.equal(LEGAL_LABEL.clear, 'A3 clear');
+  assert.equal(words().label.clear, 'A3 clear');
 });
 
 test('both countries fill in the same words', () => {

@@ -4,6 +4,8 @@ WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+# only for a site of another country (deploy/us); empty = Britain
+ARG VITE_HOME_REGION= HOME_NAME= HOME_INTRO=
 RUN npx vite build
 # the best brotli level is slow, so do it once here (nginx: brotli_static)
 RUN node -e "const z=require('zlib'),fs=require('fs');for(const f of fs.readdirSync('dist/assets').filter(f=>/\.(js|css|svg)$/.test(f)))fs.writeFileSync('dist/assets/'+f+'.br',z.brotliCompressSync(fs.readFileSync('dist/assets/'+f),{params:{[z.constants.BROTLI_PARAM_QUALITY]:11}}))"

@@ -106,7 +106,8 @@ function setRegionVars(key) {
   MINE = SANDBOXED ? null : store(MINE_KEY, null);
   BASE = MINE ? `${import.meta.env.BASE_URL}${MINE}` : `${DATA}/${key}`;
 }
-setRegionVars(params.get('region') || (SANDBOXED ? null : store(LAST_REGION, null)) || 'newcastle');
+const HOME_REGION = import.meta.env.VITE_HOME_REGION || 'newcastle';  // where a first visit opens
+setRegionVars(params.get('region') || (SANDBOXED ? null : store(LAST_REGION, null)) || HOME_REGION);
 let national = null;  // every region, once regions.json is in
 let nationalHeat = null;  // national_heat.json: the country-wide heat image's corners
 const PREFS_KEY = 'fpvspots:prefs';
@@ -413,8 +414,8 @@ function useRegion(entry) {
 async function boot() {
   if (!SANDBOXED) await loadRegions();
   let got = await fetchRegion();
-  if (!got && national && REGION !== 'newcastle' && !params.get('region')) {
-    setRegionVars('newcastle');  // the last region you were in has gone
+  if (!got && national && REGION !== HOME_REGION && !params.get('region')) {
+    setRegionVars(HOME_REGION);  // the last region you were in has gone
     got = await fetchRegion();
   }
   if (!got) {

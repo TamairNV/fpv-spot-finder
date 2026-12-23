@@ -4,7 +4,13 @@
 name: fpv-spotter-us
 services:
   web:
-    build: { context: ../.., dockerfile: deploy/Dockerfile.web }
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        VITE_HOME_REGION: boulder
+        HOME_NAME: Boulder and Nederland
+        HOME_INTRO: "A test of Spotter in the United States: laser heights from the USGS, FAA airspace and public land checks, round Boulder and Nederland, Colorado."
     container_name: fpv-spotter-us-web
     restart: unless-stopped
     ports: ["127.0.0.1:8121:80"]
