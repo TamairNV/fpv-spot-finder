@@ -1,0 +1,77 @@
+# What US land managers say about drones taking off or landing on their land. Only rules someone has READ go in here;
+# land with no rule stays "unknown", never "open". A ban wins where areas overlap.
+# Matched against PAD-US: `manager` / `designation` are its codes, `name` is a pattern over the manager's local name,
+# the owner and the unit's name. All given keys must match.
+# read = "official" (the manager's own page or its search extract) or "guide" (secondary: confirm before relying on it).
+
+[[rule]]
+verdict = "banned"
+manager = ["NPS"]
+why = "National parks: launching or landing a drone is prohibited"
+source = "https://home.nps.gov/subjects/sound/uas.htm"
+read = "official"
+
+[[rule]]
+verdict = "banned"
+manager = ["FWS"]
+why = "National wildlife refuges: drones are prohibited"
+source = "https://www.fws.gov/faq/may-i-fly-drone-national-wildlife-refuge"
+read = "official"
+
+[[rule]]
+verdict = "banned"
+manager = ["USFS"]
+designation = ["WA"]
+why = "Designated wilderness: drones can't take off or land"
+source = "https://www.fs.usda.gov/visit/know-before-you-go/recreational-drone-tips"
+read = "official"
+
+[[rule]]
+verdict = "open"
+manager = ["USFS"]
+why = "National forest: hobby flying is allowed in many places; check the forest's own orders"
+source = "https://www.fs.usda.gov/visit/know-before-you-go/recreational-drone-tips"
+read = "official"
+
+[[rule]]
+verdict = "banned"
+manager = ["DOD", "DOE"]
+why = "Military or energy department land: closed to the public"
+source = "PAD-US public access: closed"
+read = "official"
+
+[[rule]]
+verdict = "banned"
+name = 'City of Boulder Open Space'
+why = "City of Boulder open space: no launching, landing or operating"
+source = "https://bouldercolorado.gov/services/drone-use"
+read = "official"
+
+[[rule]]
+verdict = "banned"
+name = 'Boulder County (Parks|Open Space)'
+why = "Boulder County open space: recreational drones are not permitted"
+source = "https://bouldercounty.gov/open-space/management/drone-policy/"
+read = "official"
+
+[[rule]]
+verdict = "banned"
+name = 'Jefferson County Open Space'
+manager = ["CNTY"]
+why = "Jeffco Open Space: drones are banned in, on, from and over its land"
+source = "https://www.jeffco.us/1678/General-Regulations-Detail-Q---Z"
+read = "official"
+
+[[rule]]
+verdict = "banned"
+name = 'City and County of Denver|Denver Mountain Parks'
+why = "Denver parks: drones are prohibited without a permit"
+source = "https://denvergov.org/Government/Agencies-Departments-Offices/Agencies-Departments-Offices-Directory/Parks-Recreation/Urban-Parks-Trails/Park-Rules-Policies"
+read = "official"
+
+[[rule]]
+verdict = "banned"
+name = 'Colorado Parks (&|and) Wildlife|Parks and Wildlife|(CO|Colorado) State Parks'
+why = "Colorado state parks and wildlife areas: only at a park's own model airfield (Cherry Creek, Chatfield)"
+source = "Regulation #100-c.24, by way of secondary guides"
+read = "guide"

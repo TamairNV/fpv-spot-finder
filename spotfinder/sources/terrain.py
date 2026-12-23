@@ -21,7 +21,7 @@ from rasterio.transform import from_origin
 from rasterio.warp import reproject, transform_bounds
 from rasterio.windows import from_bounds
 
-from ..config import BNG, DATA_DIR, Region
+from ..config import DATA_DIR, Region
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ def _fetch(tile: mercantile.Tile) -> Path:
 
 
 def build_dtm(region: Region, res: float = 5.0, zoom: int = 13, refresh: bool = False) -> Path:
-    """Mosaic terrain onto a BNG grid at `res` metres (float32 metres above sea level)."""
+    """Mosaic terrain onto the region's grid at `res` metres (float32 metres above sea level)."""
     out = region.cache_dir / f"dtm_{int(res)}m.tif"
     if out.exists() and not refresh:
         return out
@@ -66,7 +66,7 @@ def build_dtm(region: Region, res: float = 5.0, zoom: int = 13, refresh: bool = 
     for path in paths:
         with rasterio.open(path) as src:
             arr = src.read(1).astype("float32")
-            bounds = transform_bounds(src.crs, BNG, *src.bounds)
+            bounds = transform_bounds(src.crs, region.crs, *src.bounds)
             win = from_bounds(*bounds, transform=transform).round_offsets().round_lengths()
             r0, c0 = max(int(win.row_off) - 2, 0), max(int(win.col_off) - 2, 0)
             r1 = min(int(win.row_off + win.height) + 2, height)
@@ -78,7 +78,7 @@ def build_dtm(region: Region, res: float = 5.0, zoom: int = 13, refresh: bool = 
                 source=arr, destination=sub,
                 src_transform=src.transform, src_crs=src.crs,
                 dst_transform=rasterio.transform.from_origin(xmin + c0 * res, ymax - r0 * res, res, res),
-                dst_crs=BNG, resampling=Resampling.bilinear, src_nodata=None, dst_nodata=np.nan,
+                dst_crs=region.crs, resampling=Resampling.bilinear, src_nodata=None, dst_nodata=np.nan,
             )
             view = dtm[r0:r1, c0:c1]
             fill = np.isnan(view) & ~np.isnan(sub)
@@ -92,7 +92,7 @@ def build_dtm(region: Region, res: float = 5.0, zoom: int = 13, refresh: bool = 
         idx = ndimage.distance_transform_edt(np.isnan(dtm), return_distances=False, return_indices=True)
         dtm = dtm[tuple(idx)]
 
-    profile = dict(driver="GTiff", width=width, height=height, count=1, dtype="float32", crs=BNG,
+    profile = dict(driver="GTiff", width=width, height=height, count=1, dtype="float32", crs=region.crs,
                    transform=transform, tiled=True, blockxsize=256, blockysize=256, compress="deflate",
                    predictor=3)
     with rasterio.open(out, "w", **profile) as dst:

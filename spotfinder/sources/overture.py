@@ -89,7 +89,7 @@ def _has_bridge_flag(flags) -> bool:
 
 
 def fetch_layer(region: Region, layer: str, refresh: bool = False) -> gpd.GeoDataFrame:
-    """Return the layer clipped to the region bbox (plus a 1 km pad), in BNG, cached as GeoParquet."""
+    """Return the layer clipped to the region bbox (plus a 1 km pad), on the region's grid, cached as GeoParquet."""
     cache = region.cache_dir / f"overture_{layer}.parquet"
     if cache.exists() and not refresh:
         return gpd.read_parquet(cache)
@@ -97,7 +97,7 @@ def fetch_layer(region: Region, layer: str, refresh: bool = False) -> gpd.GeoDat
     theme, typ, cols = LAYERS[layer]
     log.info("Overture %s: fetching %s/%s", layer, theme, typ)
     df = _flatten(_read(region, theme, typ, cols))
-    gdf = gpd.GeoDataFrame(df, geometry=shapely.from_wkb(df.pop("geometry")), crs="EPSG:4326").to_crs(BNG)
+    gdf = gpd.GeoDataFrame(df, geometry=shapely.from_wkb(df.pop("geometry")), crs="EPSG:4326").to_crs(region.crs)
     gdf = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty].reset_index(drop=True)
     # Parquet can't store dict columns with mixed keys well; keep tags as JSON-ish strings on disk.
     out = gdf.copy()

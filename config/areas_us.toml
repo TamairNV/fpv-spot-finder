@@ -1,0 +1,8 @@
+# US areas for the scoring funnel (spotfinder/funnel). bbox = [xmin, ymin, xmax, ymax] in metres on `crs`,
+# the area's UTM zone, on whole kilometres. osm = Geofabrik extracts, by path.
+
+[denver]
+name = "Denver and Boulder"
+crs = "EPSG:32613"
+bbox = [450000, 4375000, 550000, 4435000]
+osm = ["north-america/us/colorado"]
