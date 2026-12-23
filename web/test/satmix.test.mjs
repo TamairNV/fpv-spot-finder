@@ -20,3 +20,13 @@ test('one spot closing does not take the next one\'s painted ground with it', ()
   dropPaint(b);
   assert.equal(uPaintAt.value.y, 0);
 });
+
+test('grass stands in the colour of the ground: shaded photo grass comes up, tarmac grows none', async () => {
+  const { grassColour, simPicture } = await import('../src/satmix.js'), THREE = await import('three'), c = new THREE.Color();
+  simPicture(true);
+  const lum = (v) => 0.3 * v.r + 0.55 * v.g + 0.15 * v.b, sun = lum(grassColour([0.42, 0.5, 0.3], c)), shade = lum(grassColour([0.15, 0.19, 0.13], c));
+  assert.ok(shade > 0.55 * sun && shade < 1.1 * sun, `${shade} ${sun}`);
+  assert.equal(grassColour([0.45, 0.45, 0.46], c), null);
+  assert.equal(grassColour([0.55, 0.45, 0.32], c), null);
+  simPicture(false);
+});

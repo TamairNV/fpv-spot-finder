@@ -80,3 +80,18 @@ vec3 satRoof(vec3 a, float kind, float slope) {
   return c * clamp(pow(l / 0.16, 0.35), 0.65, 1.35);
 }
 `;
+
+const step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** What the ground right in front of you is drawn in where the photo has [r, g, b] (screen values): as satGround and satLift above, for
+ * grass standing on it. Linear light into `out`; null where it isn't grass */
+export function grassColour([r, g, b], out) {
+  const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), k = uLift.value;
+  let R = lin(r), G = lin(g), B = lin(b);
+  const l0 = 0.3 * R + 0.55 * G + 0.15 * B, dark = (1 - step(0.028, 0.085, l0)) * k, up = Math.min(3.4, Math.max(1, 0.082 / Math.max(l0, 0.01)));
+  R *= 1 + dark * (1.1 * up - 1); G *= 1 + dark * (1.03 * up - 1); B *= 1 + dark * (0.8 * up - 1);
+  const l = Math.max(0.004, 0.3 * R + 0.55 * G + 0.15 * B), green = step(0.03, 0.2, (G - Math.max(R, B) * 0.92) / l);
+  if (green < 0.3) return null;
+  const lit = Math.min(1.35, Math.max(0.62, (l / 0.14) ** 0.35)), straw = step(0.78, 1.06, R / G), deep = Math.min(1.25, Math.max(0.75, (l / 0.13) ** 0.3));
+  const of = (p, q, s) => p * lit * (1 + k * ((q + (s - q) * straw) * deep - 1)), m = uSat.value * uSatNear.value;
+  return out.setRGB(R * m + of(0.168, 0.8, 1.42) * (1 - m), G * m + of(0.268, 0.9, 1.06) * (1 - m), B * m + of(0.078, 0.86, 1.1) * (1 - m), THREE.LinearSRGBColorSpace);
+}

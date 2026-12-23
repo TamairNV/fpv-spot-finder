@@ -1,8 +1,10 @@
 // Things worth drawing only when you're a hand's width off the ground: leafy bushes and grass around the camera.
 import { sway } from './sway.js';
+import { RINGS, Turf } from './turf.js';
 import * as THREE from 'three';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
 import { CLASS_COLOUR } from '../preview3d.js';
+import { grassColour, uSat, uSatNear } from '../satmix.js';
 
 const BUSH = [0x6f8f45, 0x5f8440, 0x7c9a50, 0x587a3e].map((c) => new THREE.Color(c));
 
@@ -60,19 +62,25 @@ export class Grass {
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')     // lit like the ground it grows on, both sides
         .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.72 + 0.62 * vTip;');
     };
-    this.mesh = new THREE.InstancedMesh(g, mat, N * N);
-    this.mesh.setColorAt(0, new THREE.Color(1, 1, 1));       // makes the colour list, which open water would never do
-    this.mesh.frustumCulled = false;
-    this.mesh.receiveShadow = true;
+    this.tufts = new THREE.InstancedMesh(g, mat, N * N);
+    this.tufts.setColorAt(0, new THREE.Color(1, 1, 1));       // makes the colour list, which open water would never do
+    this.tufts.frustumCulled = false;
+    this.tufts.receiveShadow = true;
     this.cell = new Int32Array(N * N * 2).fill(1 << 30);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.instanceColor.onUpload(() => { this.whole = false; });          // the second of the two
+    this.tufts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.tufts.instanceColor.onUpload(() => { this.whole = false; });          // the second of the two
     this.m = new THREE.Matrix4();
     this.c = new THREE.Color();
+    this.ground = (x, z) => { const w = this.sim?.country?.world; return w ? w.groundAt(x, z) : p.drawnGroundAt(x, z); };
+    this.turf = RINGS.map((r) => new Turf(this.ground, (x, z) => (this.trodden(x, z) ? null : this.tint(x, z)), r));
+    this.mesh = new THREE.Group();
+    this.mesh.add(this.tufts, ...this.turf.map((t) => t.mesh));
   }
 
   /** What's known of the ground has changed: look at every blade's place again */
-  again() { this.cell.fill(1 << 30); this.waiting = 1; }
+  trodden(x, z) { return Math.hypot(x - this.clear[0], z - this.clear[1]) < 0.55; }
+
+  again() { this.turf.forEach((t) => t.again()); this.cell.fill(1 << 30); this.waiting = 1; }
 
   // Bright green ground on the picture (or grass by class, without one)
   tint(x, z) {
@@ -81,23 +89,23 @@ export class Grass {
     if (far && Math.max(Math.abs(x), Math.abs(z)) > far.edge) {
       const v = far.colour(x, z);
       if (v === undefined) return undefined;
-      return v && v[1] >= v[0] * 0.97 && v[1] >= v[2] * 1.04 ? this.c.setRGB(v[0] * 1.1, v[1] * 1.18, v[2] * 0.95, THREE.SRGBColorSpace) : null;
+      return v && grassColour(v, this.c);
     }
     if (k < 0 || (p.waterLevel && p.waterLevel[k] === p.waterLevel[k])) return null;
     const cl = (p.wet || p.cls)[k];
     if (cl !== 0 && cl !== 4) return null;
     if (p.sat && p.satMode !== false) {
-      const [r, g, b] = p.sat.sampleRGB((x + p.half) / (2 * p.half), 1 - (z + p.half) / (2 * p.half));
-      if (g < r * 0.97 || g < b * 1.04) return null;
-      return this.c.setRGB(r * 1.1, g * 1.18, b * 0.95, THREE.SRGBColorSpace);
+      return grassColour(p.sat.sampleRGB((x + p.half) / (2 * p.half), 1 - (z + p.half) / (2 * p.half)), this.c);
     }
     return this.c.copy(CLASS_COLOUR[cl] || CLASS_COLOUR[0]);
   }
 
   update(eye) {
-    const { p, mesh, cell, m } = this;
+    const { p, tufts: mesh, cell, m } = this;
     this.eye.value.copy(eye);
-    const w = this.sim?.country?.world, ground = w ? w.groundAt : (x, z) => p.drawnGroundAt(x, z);
+    const { ground } = this, dial = uSat.value * uSatNear.value;
+    if (dial !== this.dial) { this.dial = dial; this.again(); }
+    this.turf.forEach((t) => t.update(eye));
     mesh.visible = eye.y - ground(eye.x, eye.z) < REACH;
     if (!mesh.visible) return;
     const ci = Math.floor(eye.x / GAP), cj = Math.floor(eye.z / GAP);
@@ -110,7 +118,7 @@ export class Grass {
       if (cell[k * 2] === gx && cell[k * 2 + 1] === gz) continue;
       cell[k * 2] = gx; cell[k * 2 + 1] = gz;
       const h1 = (Math.imul(gx, 73856093) ^ Math.imul(gz, 19349663)) >>> 0, a = (h1 % 997) / 997, b = ((h1 >>> 10) % 991) / 991, c = ((h1 >>> 20) % 983) / 983;
-      const x = (gx + a) * GAP, z = (gz + b) * GAP, col = Math.hypot(x - this.clear[0], z - this.clear[1]) < 0.55 ? null : this.tint(x, z);
+      const x = (gx + a) * GAP, z = (gz + b) * GAP, col = this.trodden(x, z) ? null : this.tint(x, z);
       if (col === undefined) { waiting++; cell[k * 2] = 1 << 30; }       // ask again when the ground is there
       if (col) {
         const s = 0.8 + c * 0.9, hgt = 0.09 + c * c * 0.17;
@@ -127,6 +135,6 @@ export class Grass {
     if (changed) { mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; }
   }
 
-  dispose() { this.mesh.geometry.dispose(); this.mesh.material.dispose(); this.mesh.dispose(); this.mesh.removeFromParent(); }
+  dispose() { this.tufts.geometry.dispose(); this.tufts.material.dispose(); this.tufts.dispose(); this.turf.forEach((t) => t.dispose()); this.mesh.removeFromParent(); }
 }
 const V = new THREE.Vector3();

@@ -35,6 +35,8 @@ import { leafyBushes, Grass } from './scenery.js';
 import { LineShow } from './lineshow.js';
 import { weather, weatherCredit } from '../conditions.js';
 import { SIM_KEY, cleanSettings } from './settings.js';
+import { SKIES, bare, wear } from './skies.js';
+import { clearUpTo, hidden, standFor } from './outside.js';
 import {
   STICKS, SWITCHES, pickPad, radioKey, radioName, guessMap, readSticks, widen, switchOn, SwitchFinder, Teacher, PAD_MAP,
 } from './radio.js';
@@ -282,6 +284,7 @@ export class FlySim {
     p.sim = null;
     if (p.disposed || !p.renderer) return;
     p.renderer.setRenderTarget(null);
+    if (p.skyUniforms) bare(p);
     if (this.timeWas) p.setTime(this.timeWas);
     if (p.sceneMeshes?.hasPower) p.sceneMeshes.setHazards(p.hazardsOn);
     p.syncMix();
@@ -551,8 +554,11 @@ export class FlySim {
 
   // Bright by default: under a low December sun the ground is close to black
   applyLight() {
-    const { p } = this;
+    const { p } = this, sky = SKIES[this.set.light];
     let t = this.timeWas;
+    if (this.country) this.country.sunAt = null;          // the patch of shadows round you, from the new side
+    if (sky && p.skyUniforms) { wear(p, sky); p.markShadowsDirty(); return; }
+    if (p.skyUniforms) bare(p, this.country ? 0x8b8f78 : (this.groundWas ??= p.hemi.groundColor.getHex()));
     if (this.set.light === 'summer' && p.center) {
       const june = new Date((p.date || new Date()).getFullYear(), 5, 21, 12);
       t = new Date(+SunCalc.getTimes(june, p.center[1], p.center[0]).solarNoon + 2.5 * 3600e3);
@@ -835,7 +841,7 @@ export class FlySim {
       el('p', { class: 'sim-note' }, s.wind === 'none' ? 'Still air.' : s.wind === 'now' ? (w ? [say(w), '. Calmer behind buildings and trees. ', weatherCredit(w.source)] : 'No forecast right now, so still air.') : [say(WINDS[s.wind]), '.']),
       s.analog ? this.powerRow() : null,
       s.analog ? this.rangeRow() : null,
-      row('Light', this.select([['summer', 'Summer afternoon'], ['now', 'As in the 3D view']], s.light, (v) => { s.light = v; this.save(); this.applyLight(); })),
+      row('Light', this.select([['summer', 'Summer afternoon'], ...Object.entries(SKIES).map(([k, v]) => [k, v.name]), ['now', 'As in the 3D view']], s.light, (v) => { s.light = v; this.save(); this.applyLight(); })),
       this.toggle('After a crash, carry on from where it landed', 'flip'),
       this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
       this.toggle('Show every gap and power lines', 'guides', () => this.applyGuides()),
@@ -1120,7 +1126,7 @@ export class FlySim {
     this.view = v;
     this.link.forget();
     this.viewBtn.innerHTML = `${svgMarkup('camera')}<span>${VIEW_LABEL[v]}</span>`;
-    this.chase = null;
+    this.chase = this.stood = null;
     this.linearSky(v === 'goggles');
   }
 
@@ -1381,7 +1387,10 @@ export class FlySim {
     const { p, quad: q, cam } = this, v = this.viewSize(), at = this.model.group.position;
     cam.aspect = v.w / v.h;
     if (this.view === 'pilot') {
-      cam.position.set(this.pilot.x, this.pilot.y, this.pilot.z);
+      // from where you stand, or the nearest place with a view: two seconds behind a tree and it's time to step aside
+      if (this.stood && hidden(this.world, this.stood, at) > 1) this.blind += dt; else this.blind = 0;
+      if (!this.stood || this.blind > 2) { this.stood = standFor(this.world, this.pilot, at); this.blind = 0; }
+      cam.position.set(this.stood.x, this.stood.y, this.stood.z);
       cam.fov = Math.max(6, Math.min(50, 260 / Math.max(4, cam.position.distanceTo(at))));
       this.pilotFig.visible = false;
       cam.lookAt(at);
@@ -1395,7 +1404,10 @@ export class FlySim {
       if (this.chaseAt) this.chase.add(at.clone().sub(this.chaseAt));
       this.chaseAt = at.clone();
       this.chase.lerp(want, 1 - Math.exp(-dt * 4));
-      cam.position.copy(this.chase);
+      // in front of walls and boughs, not in them: in at once, out again gently
+      const room = clearUpTo(this.world, at, this.chase);
+      this.room = room < (this.room ?? 1) ? room : Math.min(room, (this.room ?? 1) + dt * 0.9);
+      cam.position.copy(at).lerp(this.chase, Math.max(0.3, this.room));
       cam.fov = 62;
       cam.lookAt(at);
     }
@@ -1403,9 +1415,17 @@ export class FlySim {
     if (this.grassy && this.view === 'chase') this.grass.update(cam.position);
     this.followLine(cam);
     p.sceneMeshes?.setResolution(v.w, v.h);
-    p.renderer.setRenderTarget(null);
-    p.renderer.render(p.scene, cam);
+    this.outside(cam);
     this.pilotFig.visible = true;
+  }
+
+  // Straight to the screen, a stop brighter than the 3D view: here you look at the shaded side of things too
+  outside(cam) {
+    const { renderer: r, scene, skyUniforms: u } = this.p, was = r.toneMappingExposure;
+    r.setRenderTarget(null);
+    r.toneMappingExposure = was * 1.5;
+    if (u) u.uLift.value = 1;
+    try { r.render(scene, cam); } finally { r.toneMappingExposure = was; if (u) u.uLift.value = 0; }
   }
 
   // Behind the menu: walk round the quad on its pad
@@ -1443,8 +1463,7 @@ export class FlySim {
     // keep the quad in the space the card leaves
     cam.setViewOffset(v.w, v.h, wide ? -v.w * 0.16 : 0, wide ? 0 : v.h * 0.3, v.w, v.h);
     cam.updateProjectionMatrix();
-    p.renderer.setRenderTarget(null);
-    p.renderer.render(p.scene, cam);
+    this.outside(cam);
     cam.clearViewOffset();
   }
 }

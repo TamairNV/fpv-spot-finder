@@ -30,3 +30,12 @@ test('settings: the antenna and power chosen in Signal are the starting point', 
   assert.equal(s.antenna, 'patch');
   assert.equal(s.powerMw, 200);
 });
+
+test('every sky can be chosen and saved, a made-up one cannot', async () => {
+  const { SKIES, sunAt } = await import('../src/sim/skies.js');
+  for (const k of [...Object.keys(SKIES), 'summer', 'now']) assert.equal(cleanSettings({ light: k }).light, k);
+  assert.equal(cleanSettings({ light: 'moon' }).light, 'summer');
+  const v = sunAt(0, 90);
+  assert.ok(Math.abs(v.x - 1) < 1e-9 && Math.abs(v.z) < 1e-9);          // east is x
+  assert.ok(sunAt(10, 0).z < -0.98);                                      // north is -z
+});

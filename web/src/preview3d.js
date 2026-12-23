@@ -677,6 +677,8 @@ export class Preview3D {
       uSunColor: { value: new THREE.Color(0xfff1c9) },
       uLinear: { value: 0 },        // 1 while the simulator draws into its own linear-light picture
       uClouds: { value: 0 },
+      // the simulator's own light (sim/skies.js): glow round a low sun, what lights the clouds, how much of the sky they fill
+      uGlow: { value: new THREE.Color(0, 0, 0) }, uCloudLit: { value: new THREE.Color().setRGB(0.97, 0.97, 0.97) }, uCover: { value: 0 }, uThick: { value: 0 }, uLift: { value: 0 },
     };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.skyUniforms,
@@ -695,7 +697,8 @@ export class Preview3D {
         uniform vec3 uZenith;
         uniform vec3 uHorizon;
         uniform vec3 uSunColor;
-        uniform float uLinear, uClouds;
+        uniform float uLinear, uClouds, uCover, uThick, uLift;
+        uniform vec3 uGlow, uCloudLit;
         varying vec3 vDir;
         float cHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float cNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -705,14 +708,19 @@ export class Preview3D {
           float h = clamp(d.y, 0.0, 1.0);
           vec3 sky = mix(uHorizon, uZenith, pow(h, 0.55));
           float sdot = max(dot(d, normalize(uSunDir)), 0.0);
+          float lowSun = pow(max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-5), normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + 1e-5)) * 0.5 + 0.5, 1e-4), 4.0);
+          sky += uGlow * (lowSun * exp(-h * 5.5) * 0.75 + pow(sdot, 5.0) * 0.5);
           sky += uSunColor * pow(sdot, 12.0) * 0.42;
           sky += uSunColor * smoothstep(0.9991, 0.9997, sdot) * 1.45;
           if (uClouds > 0.0 && d.y > 0.0) {      // fair-weather clouds, simulator only: something to judge the horizon by
             vec2 q = d.xz / (d.y + 0.16) * 1.15; float n = 0.0, a = 0.5;
             for (int i = 0; i < 5; i++) { n += a * cNoise(q); q = q * 2.13 + 17.3; a *= 0.5; }
-            float c = smoothstep(0.5, 0.74, n) * uClouds * smoothstep(0.0, 0.14, d.y);
-            sky = mix(sky, mix(vec3(0.97), uHorizon * 0.86, smoothstep(0.6, 0.95, n) * 0.8) * (0.55 + 0.45 * smoothstep(0.0, 0.3, uSunDir.y)), c * 0.88);
+            float c = smoothstep(0.5 - 0.6 * uCover, 0.74 - 0.5 * uCover, n) * uClouds * smoothstep(0.0, 0.14, d.y);
+            vec3 lit = uCloudLit + uGlow * pow(sdot, 3.0) * 0.8;
+            sky = mix(sky, mix(lit, mix(uHorizon, uZenith, uCover * 0.6) * 0.86, smoothstep(0.6 - 0.35 * uCover, 0.95 - 0.25 * uCover, n) * 0.8) * mix(0.55 + 0.45 * smoothstep(0.0, 0.3, uSunDir.y), 1.0, step(0.001, uGlow.r)), c * 0.88);
           }
+          sky = mix(sky, uHorizon, uThick * (1.0 - smoothstep(0.0, 0.2, h)));      // thick air: far hills end in the colour behind them
+          if (uLift > 0.5) sky = pow(max(sky, 0.0), vec3(0.72));
           if (uLinear > 0.5) sky = pow(max(sky, 0.0), vec3(2.2)) * 1.6;
           gl_FragColor = vec4(sky, 1.0);
         }
