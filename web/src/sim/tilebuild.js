@@ -1,7 +1,7 @@
 // One square of the world (docs/world-contract.md) -> everything the page needs, as plain arrays: ground, roofs, walls,
 // fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
 // Axes: metres from the square's middle, y above sea level.
-import { findCars, isSurf } from './cars.js';
+import { findCars, isSurf, byWater } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
 import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid } from '../scene3d.js';
@@ -100,7 +100,8 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     if (!inHole(x, z)) lumps.push([x, z, raw.bush[q + 2] / 10]);
   }
   const found = rgb ? findCars(lumps, RES, (x, z) => rgb(U(x, z), V(x, z))) : { cars: [], rest: lumps.keys() }, cars = [];
-  for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && isSurf(groundAt(x, z), rgb(U(x, z), V(x, z)))) continue; bushes.push(x, groundAt(x, z), z, h); }
+  const wet = byWater((x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n && level[i * n + j] === level[i * n + j]; });
+  for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; bushes.push(x, groundAt(x, z), z, h); }
   for (const [x, z, yaw, l, w, h] of found.cars) { const y = groundAt(x, z), c = Math.cos(yaw), d = Math.sin(yaw), slope = Math.atan2(groundAt(x + c * 1.4, z + d * 1.4) - groundAt(x - c * 1.4, z - d * 1.4), 2.8); cars.push(x, y, z, yaw, l, w, h, slope); for (const k of [-0.24, 0.24]) parked.push(x + c * l * k, y, z + d * l * k, h); }
   for (let q = 0; q + 2 < (s.blk?.length || 0); q += 3) {
     const [x, z, h] = [s.blk[q], s.blk[q + 1], s.blk[q + 2]];

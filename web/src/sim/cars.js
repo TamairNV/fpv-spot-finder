@@ -61,5 +61,22 @@ export function carGeometry() {
   return f;
 }
 
-/** Breaking waves come back from the laser as a line of low lumps. y: metres above the sea; rgb: the picture there, 0..1 */
-export const isSurf = (y, [r, g, b]) => y < 4.5 && !(g > r * 0.98 && g > b * (y < 1.5 ? 1.35 : 1.08));       // murky green water at the tide line, leaf green above it
+/** Breaking waves come back from the laser as a line of low lumps: at tide level, not leaf green, open water close by.
+ * y: metres above the sea; rgb: the picture there, 0..1; wet(x, z): see byWater */
+export function isSurf(x, z, y, [r, g, b], wet) {
+  if (y > 2 || (g > r * 0.98 && g > b * 1.35)) return false;
+  return wet(x, z);
+}
+
+/** Is there water within 160 m (the map's water stops at low tide)? water(x, z) -> boolean. Worked out once per 16 m block. */
+export function byWater(water) {
+  const known = new Map();
+  return (x, z) => {
+    const i = Math.floor(x / 16), j = Math.floor(z / 16), k = `${i},${j}`;
+    if (known.has(k)) return known.get(k);
+    let hit = false;
+    for (let d = 0; d <= 160 && !hit; d += 10) for (let a = 0; a < 16 && !hit; a++) hit = water(i * 16 + 8 + Math.cos(a * 0.3927) * d, j * 16 + 8 + Math.sin(a * 0.3927) * d);
+    known.set(k, hit);
+    return hit;
+  };
+}

@@ -19,9 +19,11 @@ test('tall or huge things are not cars; negative coordinates work', () => {
   assert.equal(findCars(block(-30, -30, 2, 1), 2, grey).cars.length, 1);
   assert.ok(carGeometry().getAttribute('position').count > 100);
 });
-test('surf is not a hedge, a green bank by the sea is', async () => {
-  const { isSurf } = await import('../src/sim/cars.js');
-  assert.equal(isSurf(1, [0.6, 0.65, 0.66]), true); assert.equal(isSurf(1, [0.2, 0.3, 0.35]), true);
-  assert.equal(isSurf(-1.9, [0.28, 0.38, 0.35]), true); assert.equal(isSurf(-1, [0.25, 0.33, 0.18]), false);
-  assert.equal(isSurf(2, [0.25, 0.33, 0.18]), false); assert.equal(isSurf(20, [0.6, 0.6, 0.6]), false);
+test('surf is not a hedge; a hedge is not surf', async () => {
+  const { isSurf, byWater } = await import('../src/sim/cars.js'), sea = byWater((x) => x > 120), dry = byWater(() => false);
+  assert.equal(sea(-200, 0), false);
+  assert.equal(isSurf(0, 0, -1.9, [0.28, 0.38, 0.35], sea), true); assert.equal(isSurf(0, 0, 1, [0.6, 0.65, 0.66], sea), true);
+  assert.equal(isSurf(0, 0, -1, [0.25, 0.36, 0.18], sea), false);       // green, by the water
+  assert.equal(isSurf(0, 0, 1, [0.2, 0.21, 0.2], dry), false);          // a shaded hedge on low ground, no water about
+  assert.equal(isSurf(0, 0, 3, [0.2, 0.21, 0.2], sea), false);          // above the tide
 });

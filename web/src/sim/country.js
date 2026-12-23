@@ -8,7 +8,7 @@ import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, GREENS, DEEP, FIR, BARK, PALE, PINE } from '../trees3d.js';
 import { patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
-import { carGeometry, findCars, isSurf, PAINT } from './cars.js';
+import { carGeometry, findCars, isSurf, byWater, PAINT } from './cars.js';
 import { nearDetail } from '../terraindetail.js';
 import { shimmer } from '../preview3d.js';
 
@@ -158,6 +158,19 @@ export class Country {
     }
   }
 
+  // Lumps in the breaking waves inside the spot aren't bushes. Once, when the squares round it have come in.
+  combSurf() {
+    const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;
+    this.surf = null;
+    const wet = byWater((u, v) => !Number.isNaN(this.world.water(u, v)));
+    let any = false;
+    cells.forEach(([x, z], i) => {
+      if (!keep.has(i) || !isSurf(x, z, this.world.groundAt(x, z) - this.drop, p.sat.sampleRGB((x + E) / (2 * E), (E - z) / (2 * E)), wet)) return;
+      bushes.setMatrixAt(i, none); if (soft) soft[i * 5 + 3] = 1e-3; any = true;
+    });
+    if (any) { bushes.instanceMatrix.needsUpdate = true; p.markShadowsDirty(); }
+  }
+
   // ... its lumps on tarmac as cars, and its wires as wires (dashes and thick lines are for the hazard view)
   parkHome(bushes) {
     const { p } = this, src = p.bushInst;
@@ -165,7 +178,8 @@ export class Country {
       const M = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), cells = [], E = this.edge;
       for (let i = 0; i < src.count; i++) { src.getMatrixAt(i, M); M.decompose(at, q, s); cells.push([(Math.floor(at.x / p.res) + 0.5) * p.res, (Math.floor(at.z / p.res) + 0.5) * p.res, s.y]); }
       const { cars, rest } = findCars(cells, p.res, (x, z) => p.sat.sampleRGB((x + E) / (2 * E), (E - z) / (2 * E)));
-      const keep = new Set(rest.filter((k) => !isSurf(this.world.groundAt(cells[k][0], cells[k][1]) - this.drop, p.sat.sampleRGB((cells[k][0] + E) / (2 * E), (E - cells[k][1]) / (2 * E)))));
+      const keep = new Set(rest);
+      this.surf = { bushes, cells, keep };          // looked at again once the sea next door is in
       if (keep.size < src.count) {
         const none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === src.count * 5 ? b : null;       // nor leaves in the way of the radio
         for (let i = 0; i < src.count; i++) if (!keep.has(i)) { bushes.setMatrixAt(i, none); if (soft) soft[i * 5 + 3] = 1e-3; }
@@ -525,6 +539,7 @@ export class Country {
   // ---------- every frame
 
   update(eye) {
+    if (this.surf && this.settled) this.combSurf();
     this.eye.copy(eye);
     if (Math.hypot(eye.x - this.at[0], eye.z - this.at[1]) > 25) this.look(eye.x, eye.z);
     this.feed();
