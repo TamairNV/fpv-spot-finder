@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { el, store, save } from './util.js';
 import { svgMarkup } from './icons.js';
+import { dressPilot } from './pilotfig.js';
 import { ANTENNAS, SYSTEMS, POWERS_MW, DEFAULTS, gridLink, hasPatch, zoneOf } from './signal.js';
 
 const KEY = 'fpvspots:signal';
@@ -71,6 +72,7 @@ export class SignalPlanner {
 
   dispose() {
     this.removeListeners();
+    this.person?.dispose();
     this.tex?.dispose();
     this.wedgeMat?.dispose();
     this.puckTex?.dispose();
@@ -141,6 +143,7 @@ export class SignalPlanner {
     goggles.position.set(0, 1.58, -0.2);
     fig.add(torso, head, goggles);
     fig.scale.setScalar(2.5);
+    this.person = dressPilot(fig, [torso, head, goggles], { marker: 0xffffff, onReady: () => p.render() });
     this.group.add(fig);
     this.buildGizmo();
     this.wedgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });

@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { el } from './util.js';
 import { svgMarkup } from './icons.js';
+import { dressPilot } from './pilotfig.js';
 import { stations } from './linesignal.js';
 import { savedSignalSettings, ZONE_HEX } from './signal3d.js';
 import { LegalLookup } from './legal.js';
@@ -92,6 +93,7 @@ export class StandFinder {
     this.panel?.remove();
     if (this.group) {
       v.scene?.remove(this.group);
+      this.person?.dispose();
       this.group.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
       this.group = null;
     }
@@ -187,6 +189,7 @@ export class StandFinder {
     ring.position.y = 0.06;
     fig.add(torso, head, goggles, ring);
     fig.scale.setScalar(2.5);
+    this.person = dressPilot(fig, [torso, head, goggles], { marker: 0xffffff, onReady: () => v.render() });
     fig.visible = false;
     this.group.add(fig);
     v.scene.add(this.group);
@@ -390,6 +393,7 @@ export class StandFinder {
     const to = new THREE.Vector3(x, v.groundAt(x, z), z);
     const from = fig.visible ? fig.position.clone() : to.clone().add(new THREE.Vector3(0, 30, 0));
     fig.visible = true;
+    if (x || z) fig.rotation.y = Math.atan2(x, z);          // facing the middle of the spot
     cancelAnimationFrame(this.walkRaf);
     const dur = this.reduced ? 0 : 480, t0 = performance.now();
     const step = (now) => {

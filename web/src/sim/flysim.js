@@ -22,7 +22,8 @@ import { windNow } from './sway.js';
 import { uRoofNear } from '../scenemesh.js';
 import { VideoLink, meanLink } from './link.js';
 import { Goggles } from './analog.js';
-import { DroneModel } from './dronemodel.js';
+import { DroneModel, skyReflections } from './dronemodel.js';
+import { dressPilot } from '../pilotfig.js';
 import { Osd } from './osd.js';
 import { MotorSound } from './sound.js';
 import { StickTrace } from './sticks.js';
@@ -203,6 +204,7 @@ export class FlySim {
     if (!this.on) return;
     const r = this.p.renderer, wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
     this.load(0.88, 'Warming up');
+    await Promise.race([this.person?.ready, wait(4000)]);       // on a slow line the plain figure stands in until it's there
     await wait(30);
     if (!this.on) return;
     try {
@@ -503,7 +505,8 @@ export class FlySim {
   }
 
   dropPilot() {
-    this.pilotFig?.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    this.person?.dispose();
+    this.person = null;
     this.pilotFig?.removeFromParent();
   }
 
@@ -525,6 +528,21 @@ export class FlySim {
     fig.position.set(x, g, z);
     fig.rotation.y = (-heading * Math.PI) / 180;
     p.scene.add(fig);
+    this.person = dressPilot(fig, [...fig.children], {
+      env: skyReflections(p.renderer), still: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      // late, or after picking another line: have its shaders built, for the goggles and for the plain view, before it's first drawn
+      prepare: (who) => {
+        if (!this.warm) return null;
+        const r = p.renderer, was = r.getRenderTarget();
+        r.setRenderTarget(this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
+        const inGoggles = r.compileAsync(who, this.goggles.cam, p.scene);
+        r.setRenderTarget(null);
+        const plain = r.compileAsync(who, this.cam, p.scene);
+        r.setRenderTarget(was);
+        return Promise.all([inGoggles, plain]);
+      },
+      onReady: () => p.markShadowsDirty(),
+    });
   }
 
   // Bright by default: under a low December sun the ground is close to black
@@ -1225,6 +1243,7 @@ export class FlySim {
       this.findTour();
       this.beacons?.show(this.tourRun.next, this.cam.position);
     }
+    this.person?.tick(now / 1000);
     if (this.loading) { if (!this.loading.show) return; this.loading.calm = dt < 0.03 ? this.loading.calm + 1 : 0; }
     if (this.state !== 'fly') { this.menuFrame(now / 1000); return; }
 

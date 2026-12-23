@@ -12,6 +12,7 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('commonjsHelpers')) return 'cjs';  // tiny shared helper: in the maplibre chunk it made the entry wait for MapLibre
           if (id.includes('node_modules/maplibre-gl') && !id.endsWith('.css')) return 'maplibre';  // CSS stays in the entry, so the engine can load lazily
+          if (/three\/examples\/jsm\/loaders\/GLTFLoader/.test(id)) return;  // only for the pilot, fetched with its file
           if (id.includes('node_modules/three')) return 'three';
         },
       },
