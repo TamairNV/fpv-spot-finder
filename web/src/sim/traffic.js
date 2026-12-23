@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { carGeometry, PAINT } from './cars.js';
+import { PAINT } from './cars.js';
+import { BODIES, KINDS, bodyGeometry } from './carbody.js';
 import { MAJOR, MINOR } from './roads.js';
 
 const cell = x => Math.floor(x / 24);
@@ -18,6 +19,9 @@ function lane(a, b, road, len) {
   a.out.push(l);
   return l;
 }
+
+// What each colour of car is, so that a car stays what it is: one van in ten, and a white one
+const MAKE = [0, 3, 0, 2, 1, 0, 1, 0, 2, 0, 2, 1], SIZE = KINDS.map((k) => { const { l, w, h } = BODIES[k]; return { l, w, h }; });
 
 export class Roads {
   constructor(list) {
@@ -360,11 +364,11 @@ export class Traffic {
 
   hit(x, y, z, r) {
     for (let i = 0; i < this.n; i++) {
-      const c = this.cars[i], dx = x - c.x, dy = y - c.y, dz = z - c.z;
+      const c = this.cars[i], b2 = SIZE[MAKE[c.colour]], dx = x - c.x, dy = y - c.y, dz = z - c.z;
       const a = Math.cos(c.yaw), b = Math.sin(c.yaw), u = a * dx + b * dz;
       const h = Math.sin(c.pitch), k = Math.cos(c.pitch);
-      const ex = Math.max(0, Math.abs(k * u + h * dy) - 2.17), ey = Math.max(0, Math.abs(k * dy - h * u - 0.75) - 0.75);
-      const ez = Math.max(0, Math.abs(a * dz - b * dx) - 0.89);
+      const ex = Math.max(0, Math.abs(k * u + h * dy) - b2.l / 2 - 0.02), ey = Math.max(0, Math.abs(k * dy - h * u - b2.h / 2) - b2.h / 2);
+      const ez = Math.max(0, Math.abs(a * dz - b * dx) - b2.w / 2);
       if (ex * ex + ey * ey + ez * ez <= r * r) return i;
     }
     return -1;
@@ -372,35 +376,44 @@ export class Traffic {
 }
 
 export function trafficMesh(max, mat) {
-  const mesh = new THREE.InstancedMesh(carGeometry(), mat, max);
-  mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.count = 0;
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.userData.tint = new Uint8Array(max).fill(255);
-  mesh.userData.pose = new Float32Array(max * 7).fill(NaN);
-  return mesh;
+  const group = new THREE.Group();
+  for (const k of KINDS) {
+    const mesh = new THREE.InstancedMesh(bodyGeometry(k), mat, max);
+    mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.count = 0;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.userData.tint = new Uint8Array(max).fill(255);
+    mesh.userData.pose = new Float32Array(max * 7).fill(NaN);
+    group.add(mesh);
+  }
+  return group;
 }
 
 const matrix = new THREE.Matrix4(), rotation = new THREE.Quaternion(), centre = new THREE.Vector3();
-const size = new THREE.Vector3(4.3, 1.5, 1.78), colour = new THREE.Color();
+const size = new THREE.Vector3(), colour = new THREE.Color();
 
-export function place(mesh, { n, pos, dir, tint }) {
+export function place(group, cars) { group.children.forEach((mesh, make) => put(mesh, make, cars)); }
+
+function put(mesh, make, { n, pos, dir, tint }) {
   const cache = mesh.userData;
-  mesh.count = n;
-  let moved = false, painted = false;
+  let moved = false, painted = false, at = 0;
   for (let i = 0; i < n; i++) {
+    if (MAKE[tint[i]] !== make) continue;
     let changed = false;
     for (let j = 0; j < 7; j++) {
-      const v = j < 3 ? pos[i * 3 + j] : dir[i * 4 + j - 3], k = i * 7 + j;
+      const v = j < 3 ? pos[i * 3 + j] : dir[i * 4 + j - 3], k = at * 7 + j;
       if (cache.pose[k] !== v) { cache.pose[k] = v; changed = true; }
     }
     if (changed) {
-      mesh.setMatrixAt(i, matrix.compose(centre.fromArray(pos, i * 3), rotation.fromArray(dir, i * 4), size));
+      const { l, h, w } = SIZE[make];
+      mesh.setMatrixAt(at, matrix.compose(centre.fromArray(pos, i * 3), rotation.fromArray(dir, i * 4), size.set(l, h, w)));
       moved = true;
     }
-    if (cache.tint[i] !== tint[i]) {
-      cache.tint[i] = tint[i]; mesh.setColorAt(i, colour.set(PAINT[tint[i]])); painted = true;
+    if (cache.tint[at] !== tint[i]) {
+      cache.tint[at] = tint[i]; mesh.setColorAt(at, colour.set(PAINT[tint[i]])); painted = true;
     }
+    at++;
   }
+  mesh.count = at;
   if (moved) mesh.instanceMatrix.needsUpdate = true;
   if (painted) mesh.instanceColor.needsUpdate = true;
 }

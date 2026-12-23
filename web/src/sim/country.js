@@ -13,6 +13,8 @@ import { nearDetail, uRoad, uRoadAt, uShut, uShutAt, noRoads } from '../terraind
 import { carRoom, dryRoads, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place } from './traffic.js';
+import { NearCars, bodyMaterial, leaveOut, REACH as CARS } from './carbody.js';
+import { skyReflections } from './dronemodel.js';
 import { shimmer } from '../preview3d.js';
 
 const REACH = 1150, NEAR = 650, KEEP = 350;   // metres to a square's nearest edge: fetched (all of it, a slow machine), and let go of this much further out
@@ -118,6 +120,7 @@ export class Country {
     this.uHole = { value: box };
     this.uDetail = this.p.detailU || { value: 1 };
     this.fades = none;
+    this.uClose = { value: new THREE.Vector3(0, 0, 0) };          // the cars in here are drawn by carbody.js
     this.m = {
       wall: std({ vertexColors: true, roughness: 0.88, metalness: 0.04 }),
       stone: std({ vertexColors: true, roughness: 0.92, metalness: 0.02 }),
@@ -127,7 +130,10 @@ export class Country {
       trunk: std({ roughness: 0.95, side: THREE.DoubleSide }),
       leaf: leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })),
       block: std({ roughness: 0.8, color: 0x8f8678 }),
-      car: std({ vertexColors: true, roughness: 0.32, metalness: 0.25 }),
+      car: leaveOut(std({ vertexColors: true, roughness: 0.32, metalness: 0.25 }), this.uClose, 'spotter-car-far'),
+      carDepth: leaveOut(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), this.uClose, 'spotter-car-far-depth'),
+      shade: blob(),
+      body: bodyMaterial(skyReflections(this.p.renderer)),
       wire: new THREE.LineBasicMaterial({ color: 0x23282c, transparent: true, opacity: 0.7 }),
       pole: std({ roughness: 0.65, metalness: 0.3, color: 0x6b737b }),
       ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, patchBridgeMaterial(std({ ...look, side: THREE.DoubleSide }), k)])),
@@ -140,6 +146,7 @@ export class Country {
     this.trunks = [trunkGeometry(), trunkGeometry({ cheap: true })];
     this.bushGeo = [boughGeometry(0, { sprays: 44, seed: 5 }), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
     this.carGeo = carGeometry();
+    this.nearCars = new NearCars(this.m.body, this.uClose, this.m.shade); this.group.add(this.nearCars.group);
     this.blockGeo = new THREE.BoxGeometry(1.8, 1, 1.8).translate(0, 0.5, 0);
     this.poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 1, 6).translate(0, 0.5, 0);
     this.flatTrees();
@@ -159,7 +166,7 @@ export class Country {
     put(['uv'], land); put(['uv'], cut); put(['uv', 'aRoofKind', 'aRibCoord'], roof); put(['uv'], deck); put(['color', 'aWallUV', 'aWallStyle'], m.wall);
     for (const k of ['stone', 'fence', 'hedge', 'water']) put(['color'], m[k]);
     for (const k of Object.keys(m)) if (k.startsWith('br_')) put([], m[k]);
-    many(this.crowns[0][0], m.bough, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeo, m.car, true); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
+    many(this.crowns[0][0], m.bough, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeo, m.car, true); for (const o of this.nearCars.meshes) many(o.geometry, m.body, true); many(this.nearCars.under.geometry, m.shade); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
     g.add(new THREE.LineSegments(bit([]), m.wire));
     g.visible = false; g.userData.own = [roof, deck, land, cut, px, bareRoof, bareDeck, ...bits];
     this.p.scene.add(g);
@@ -208,7 +215,7 @@ export class Country {
     if (parked) {
       const where = { wet: (x, z) => !Number.isNaN(this.world.water(x, z)), room: carRoom(this.roadsNear(0, 0, 340), 2 * E), ground: (x, z) => this.world.groundAt(x, z),
         under: (x, z) => Boolean(p.spans?.has(Math.floor((z + p.half) / p.res) * p.n + Math.floor((x + p.half) / p.res))) };
-      cars.forEach((c, i) => { if (this.hard(c[0], c[1]) === RAILS || !realCar(c, where)) parked.setMatrixAt(i, none); }); parked.instanceMatrix.needsUpdate = true;
+      cars.forEach((c, i) => { if (this.hard(c[0], c[1]) === RAILS || !realCar(c, where)) parked.setMatrixAt(i, none); }); parked.instanceMatrix.needsUpdate = true; this.nearCars.again();
     }
     const wet = byWater((u, v) => !Number.isNaN(this.world.water(u, v)));
     let any = false;
@@ -506,9 +513,8 @@ export class Country {
       o.setMatrixAt(i, M.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e.set(0, -yaw + (turn ? Math.PI : 0), turn ? -slope : slope)), new THREE.Vector3(l, h, w)));
       o.setColorAt(i, c.set(PAINT[Math.floor(R() ** 1.3 * PAINT.length)]));
     }
-    o.castShadow = o.receiveShadow = true; o.computeBoundingSphere(); g.add(o);
+    o.castShadow = o.receiveShadow = true; o.customDepthMaterial = this.m.carDepth; o.computeBoundingSphere(); g.add(o);
     if (t) t.cars = o;
-    return o;
     return o;
   }
 
@@ -519,6 +525,7 @@ export class Country {
     t.shown = true; t.state = 'shown';
     this.cover(t, 1);
     this.detail(t);
+    if (t.cars && t.d < CARS) this.nearCars.again();
     if (t.d < SUN_REACH) this.shadowDue = Math.min(this.shadowDue, performance.now() + 150);          // squares come in bunches: one new set of shadows for all
     this.joinUp();
     this.onNews();
@@ -620,8 +627,8 @@ export class Country {
     if (!this.traffic) {
       const n = this.small ? 24 : 60, at = (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN);
       this.traffic = new Traffic({ groundAt: at, max: n });
-      this.moving = trafficMesh(n, this.m.car); this.moving.castShadow = false;
-      this.under = new THREE.InstancedMesh(new THREE.PlaneGeometry(5.6, 3.0).rotateX(-Math.PI / 2), blob(), n);
+      this.moving = trafficMesh(n, this.m.body);
+      this.under = new THREE.InstancedMesh(new THREE.PlaneGeometry(5.6, 3.0).rotateX(-Math.PI / 2), this.m.shade, n);
       this.under.frustumCulled = false; this.under.count = 0; this.under.renderOrder = 1;
       this.group.add(this.moving, this.under);
     }
@@ -687,6 +694,12 @@ export class Country {
     if (this.surf && this.settled) this.combSurf();
     this.eye.copy(eye);
     if (Math.hypot(eye.x - this.at[0], eye.z - this.at[1]) > 25) this.look(eye.x, eye.z);
+    if (this.nearCars.due(eye.x, eye.z, this.light)) {
+      const lots = this.homeCars?.[0] ? [[this.homeCars[0], 0, 0, 0]] : [];
+      for (const t of this.tiles.values()) if (t.shown && t.cars && t.d < CARS + 30) lots.push([t.cars, t.x, this.drop, t.z]);
+      const s = this.p.sun.position.clone().sub(this.p.sun.target.position), k = 0.4 / Math.max(0.4 * s.length(), s.y);          // what the shadow map leaves out so low down
+      this.nearCars.gather(lots, eye.x, eye.z, this.light, [-s.x * k, -s.z * k]);
+    }
     this.feed();
     this.later = [];
     const t0 = performance.now(), most = this.rush ? 1e8 : 1.2e6;          // bytes: the card takes them in its own time, which no clock here sees
@@ -722,7 +735,7 @@ export class Country {
     this.tiles.clear();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.geometry.dispose(); this.moving?.dispose(); this.under?.geometry.dispose(); this.under?.material.map.dispose(); this.under?.material.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }

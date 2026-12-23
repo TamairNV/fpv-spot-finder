@@ -52,7 +52,7 @@ export function realCar([x, z, yaw = 0, len = 4.3, wide = 1.8], { wet, under, ro
   return true;
 }
 
-export const PAINT = [0xe8e9ea, 0xd9dbdc, 0x9a9ea3, 0x6b7076, 0x2b2e33, 0x17181b, 0x1f3a63, 0x2f5f94, 0x8f1f22, 0x5b1a1c, 0x31473a, 0xb9b2a2];
+export const PAINT = [0xc4c6c7, 0xcccdcc, 0x868b90, 0x595e64, 0x25282c, 0x141518, 0x1b3357, 0x28527f, 0x851b1e, 0x4f1618, 0x2a3e33, 0xa39c8d];
 
 // One metre long, wide and high, nose along +x; paint is white for the instance's own colour
 export function carGeometry() {

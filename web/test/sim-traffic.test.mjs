@@ -36,15 +36,15 @@ test('left of the line, nose uphill, height held over missing ground, hits and p
   }
   const [x, y, z] = t.pos;
   assert.equal(t.hit(x, y + 1, z, 0), 0);
-  assert.equal(t.hit(x, y + 1, z + 1, 0.12), 0);
-  assert.equal(t.hit(x, y + 1, z + 1, 0.05), -1);
-  assert.equal(t.hit(x, y + 2, z, 0.2), -1);
+  assert.equal(t.hit(x, y + 1, z + 1.1, 0.22), 0);
+  assert.equal(t.hit(x, y + 1, z + 1.1, 0.05), -1);
+  assert.equal(t.hit(x, y + 2.4, z, 0.2), -1);
   const mesh = trafficMesh(60);
   place(mesh, t);
-  const version = mesh.instanceColor.version;
+  const all = mesh.children, version = all.map((o) => o.instanceColor?.version);
   missing = true; t.step(1 / 60, 0, 0); place(mesh, t);
-  assert.equal(t.pos[1], y); assert.equal(mesh.count, t.n);
-  assert.equal(mesh.instanceColor.version, version);
+  assert.equal(t.pos[1], y); assert.equal(all.reduce((s, o) => s + o.count, 0), t.n);
+  assert.deepEqual(all.map((o) => o.instanceColor?.version), version);
 });
 
 test('opposing lanes have clearance even on the narrowest eligible roads', () => {
