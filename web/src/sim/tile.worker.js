@@ -19,7 +19,7 @@ async function tile({ url, uv, hole, box }, signal) {
 
 // A satellite picture over a box of the web map. A map tile that won't load leaves its place to the coarser picture before it.
 async function stitch({ box, z, px, py, under }, signal) {
-  const c = new OffscreenCanvas(px, py), g = c.getContext('2d', { alpha: false });
+  const c = new OffscreenCanvas(px, py), g = c.getContext('2d', { alpha: false, willReadFrequently: true });
   g.fillStyle = '#5b6650';
   g.fillRect(0, 0, px, py);
   if (under) { g.drawImage(under, 0, 0, px, py); under.close(); }
