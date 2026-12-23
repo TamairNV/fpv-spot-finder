@@ -95,5 +95,8 @@ export class MotorSound {
     }
   }
 
+  // you have the sticks again: two rising notes
+  ready() { this.ping(2); }
+
   dispose() { this.ac?.close?.().catch(() => {}); this.ac = null; }
 }

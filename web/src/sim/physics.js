@@ -361,9 +361,29 @@ export class Quad {
   }
 
   // After a knock it could fly on from: true once it lies still. Right way up it's ready at once; if not, turtle mode.
+  get canGoOn() { const c = this.crashed; return !c || (c.how === 'hit' && c.kind !== 'water' && c.kind !== 'wire' && c.speed <= this.spec.crash * 2.6); }
+
+  // Set on its feet where it lies, nose the same way
+  standUp(world) {
+    const { used, flightT, cell } = this;
+    this.reset(this.p[0], this.p[1] + 0.12, this.p[2], (Math.atan2(-this.back[0], this.back[2]) * 180) / Math.PI);
+    for (let i = 0; i < 700; i++) this.step(world);
+    Object.assign(this, { used, flightT, cell, hit: null });
+  }
+
+  // Another quad's place: in the air it flies on as that one did, else it stands where that one lies. False: it can only be looked at there
+  takeOver(old, world) {
+    for (const k of ['p', 'q', 'v', 'w', 'n']) this[k] = [...old[k]];
+    this.updateBasis();
+    if (old.armed) { this.armed = true; return true; }
+    if (old.canGoOn) { this.standUp(world); return true; }
+    this.reset(old.p[0], old.p[1] + 0.12, old.p[2], (Math.atan2(-old.back[0], old.back[2]) * 180) / Math.PI);
+    return false;
+  }
+
   pickUp() {
     const c = this.crashed;
-    if (!c || c.how !== 'hit' || c.kind === 'water' || c.kind === 'wire' || c.speed > this.spec.crash * 2.6) return false;
+    if (!c || !this.canGoOn) return false;
     if (this.turtle) return true;
     if (this.speed > 0.4 || Math.hypot(...this.w) > 1.5) return true;
     if (this.up[1] > 0.6) this.crashed = null; else this.turtle = true;

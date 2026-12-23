@@ -87,6 +87,13 @@
   position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); max-width: calc(100vw - 40px); text-align: center;
   background: rgba(20, 17, 15, .86); border-radius: 12px; padding: 11px 18px; font-weight: 700; font-size: 17px;
 }
+.sim-msg.bad, .sim-msg.wait, .sim-msg.ready { bottom: auto; top: 71%; display: grid; gap: 3px; padding: 13px 24px; border-bottom: 4px solid #ffb020; }
+.sim-msg.bad { border-color: #ff5a47; }
+.sim-msg.ready { border-color: #c6f432; }
+.sim-msg[hidden] { display: none !important; }
+.sim-msg b { font-size: 22px; line-height: 1.2; }
+.sim-msg.ready b { color: #c6f432; }
+.sim-msg span { font-weight: 600; font-size: 16px; color: #e9e1d4; }
 @media (max-width: 720px) {
   .sim-card { top: auto; right: 16px; width: auto; max-height: 66vh; }
 }

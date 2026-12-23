@@ -273,6 +273,7 @@ export class FlySim {
     simPicture(false);
     this.root?.remove();
     p.wrap.classList.remove('simming', 'sim-flying');
+    if (p.padMesh) { const { x, z } = p.padMesh.position; p.padMesh.scale.set(1, 1, 1); p.padMesh.quaternion.identity(); p.padMesh.position.y = p.groundAt(x, z) + 0.08; }
     p.sim = null;
     if (p.disposed || !p.renderer) return;
     p.renderer.setRenderTarget(null);
@@ -285,6 +286,7 @@ export class FlySim {
   }
 
   makeQuad() {
+    const old = this.state === 'paused' ? this.quad : null;           // the new one takes the old one's place
     this.model?.dispose();
     this.sound?.dispose();
     this.sound = null;
@@ -294,6 +296,11 @@ export class FlySim {
     this.p.scene.add(this.model.group);
     this.quad = new Quad(this.spec, { rates: this.tune.rates, seed: 11, infiniteBattery: this.set.endless });
     this.respawn();
+    if (!old) return;
+    const there = this.quad.takeOver(old, this.world);
+    // a time belongs to one quad, and from the water or a wreck you start again
+    this.restart = !there || this.racing || this.touring || (Boolean(old.crashed) && !this.set.flip);
+    this.crashSaid = null;
   }
 
   // ---------- what's around: clouds, leaves, grass, wind
@@ -574,7 +581,7 @@ export class FlySim {
 
   syncGo() {
     if (!this.goBtn) return;
-    this.goBtn.textContent = !this.warm ? 'Getting ready\u2026' : this.state === 'paused' ? 'Carry on' : this.radio ? 'Fly' : 'Fly with the keyboard';
+    this.goBtn.textContent = !this.warm ? 'Getting ready\u2026' : this.state === 'paused' ? (this.restart ? 'Start again from take-off' : 'Carry on') : this.radio ? 'Fly' : 'Fly with the keyboard';
     this.goBtn.disabled = !this.warm || Boolean(this.teacher) || this.seeking;
   }
 
@@ -845,7 +852,7 @@ export class FlySim {
     });
     return [
       el('div', { class: 'sim-quads', role: 'radiogroup', 'aria-label': 'Quad' }, QUAD_KEYS.map((k) => el('button', {
-        role: 'radio', 'aria-checked': String(k === this.key), onclick: () => { this.set.quad = k; this.save(); this.state = 'menu'; this.makeQuad(); this.drawCard(); },
+        role: 'radio', 'aria-checked': String(k === this.key), onclick: () => { this.set.quad = k; this.save(); if (this.state !== 'paused') this.state = 'menu'; this.makeQuad(); this.drawCard(); },
       }, el('b', {}, QUADS[k].label), el('span', {}, QUADS[k].blurb)))),
       this.choice('Flight mode', [['acro', 'Acro'], ['angle', 'Self-level']], this.set.mode, (v) => { this.set.mode = v; this.save(); this.drawCard(); }),
       this.slider('Camera tilt', t.tilt, { min: 0, max: 60, unit: '\u00b0' }, (v) => { t.tilt = v; this.save(); }),
@@ -1033,8 +1040,18 @@ export class FlySim {
     } catch { /* the frame loop notices */ }
   }
 
+  // The page's take-off mark is a thick disc a quad would stand inside: here it's a mat on the ground
+  layPad() {
+    const m = this.p.padMesh; if (!m) return;
+    const { x, z } = m.position, g = (a, b) => this.world.groundAt(x + a, z + b), n = new THREE.Vector3(g(-0.7, 0) - g(0.7, 0), 1.4, g(0, -0.7) - g(0, 0.7)).normalize();
+    m.scale.set(0.4, 0.1, 0.4);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+    m.position.y = g(0, 0) + 0.004;
+  }
+
   respawn() {
     const g = this.world.groundAt(this.padX, this.padZ);
+    this.layPad();
     this.link.forget();
     this.quad.wind.fill(0);                                           // settle in still air
     this.quad.reset(this.padX, g + 0.1, this.padZ, this.padHeading);
@@ -1053,13 +1070,19 @@ export class FlySim {
     this.say('');
   }
 
-  say(text) {
+  // kind: 'bad' (down), 'wait' (something to do first), 'ready' (it's yours); next: the line under it
+  say(text, kind = '', next = '') {
     this.sayFor = 0;
-    if (this.said === text) return;
-    this.said = text;
-    this.msg.textContent = text;
+    const all = text && `${kind}|${text}|${next}`;
+    if (this.said === all) return;
+    this.said = all;
+    this.msg.className = `sim-msg ${kind}`;
+    this.msg.replaceChildren(...(kind ? [el('b', {}, text), next && el('span', {}, next)].filter(Boolean) : [text]));
     this.msg.hidden = !text;
   }
+
+  // What went wrong stays up, with what to do about it
+  down(next) { this.say(this.wreck || 'Down', 'bad', next); }
 
   // [ and ]: less or more of the satellite picture, without stopping
   mixBy(d) {
@@ -1110,20 +1133,25 @@ export class FlySim {
       this.lowFor = low ? (this.lowFor || 0) + dt : 0;
       if (q.crashed) {
         this.downFor = (this.downFor || 0) + dt;
-        if (this.downFor > 0.7 && this.lowFor > 0.35) {
-          if (!this.set.flip || !q.pickUp()) { if (!sw.reset && this.downFor > 1.6) this.respawn(); } else if (!q.crashed) {
+        const goOn = this.set.flip && q.canGoOn, or = sw.reset ? ', or flip your reset switch' : '';
+        if (!low) this.down(goOn ? `Throttle right down to carry on from here${or}` : sw.reset ? 'Flip your reset switch to start again' : 'Throttle right down to start again');
+        else if (!goOn) { if (sw.reset) this.down('Flip your reset switch to start again'); else if (this.downFor > 1.6 && this.lowFor > 0.35) this.respawn(); else this.down('Back to take-off\u2026'); }
+        else if (this.downFor > 0.7 && this.lowFor > 0.35) {
+          q.pickUp();
+          if (!q.crashed) {
             this.crashSaid = null;
             this.lowFor = this.downFor = 0;
-          } else if (q.turtle) this.say(this.downFor > 12 ? 'Not turning over? Press R to start again' : 'Upside down. Push roll or pitch to flip it over');
-        } else if (q.turtle && low === false) this.say('Throttle down');
+          } else if (q.turtle) this.say('Upside down', 'wait', this.downFor > 12 ? 'Not turning over? Press R to start again' : 'Push roll or pitch all the way to flip it over');
+          else this.down('Wait until it lies still\u2026');
+        } else this.down('Keep the throttle down\u2026');
       } else if (sw.arm) {
         const on = switchOn(sw.arm, this.pad), was = this.held?.arm;
         this.held = { ...this.held, arm: on };
         if (!on) q.armed = false;
         else if (!q.armed && was === false && low) q.armed = true;
-        if (!q.armed) this.say(on ? (low ? 'Flip the arm switch off and on' : 'Throttle down, then flip the arm switch') : low ? 'Flip your arm switch' : 'Throttle down');
+        if (!q.armed) this.say('Not armed', 'wait', on ? (low ? 'Flip the arm switch off and on' : 'Throttle down, then flip the arm switch off and on') : low ? 'Flip your arm switch' : 'Throttle right down, then flip your arm switch');
       } else if (!q.armed) {
-        if (this.lowFor > 0.25) q.armed = true; else this.say('Throttle down to start');
+        if (this.lowFor > 0.25) q.armed = true; else this.say('Not armed', 'wait', low ? 'Keep the throttle down\u2026' : 'Throttle right down to start');
       }
     } else {
       let want = { climb: 0, yaw: 0, pitch: 0, roll: 0 };
@@ -1138,11 +1166,19 @@ export class FlySim {
       q.mode = 'angle';
       if (q.crashed) {
         this.downFor = (this.downFor || 0) + dt;
-        if (this.downFor > 2.2) this.respawn();
+        const goOn = this.set.flip && q.canGoOn;
+        this.down(goOn ? 'Setting it back on its feet\u2026' : 'Back to take-off\u2026');
+        if (this.downFor > 2.2) { if (goOn) { q.standUp(this.world); this.crashSaid = null; this.downFor = 0; this.sound?.ready(); } else this.respawn(); }
       } else if (!q.armed) {
-        this.say(this.radio ? 'Left stick up to take off' : 'Hold W to take off');
+        this.say('Ready', 'ready', this.radio ? 'Left stick up to take off' : 'Hold W to take off');
         if (want.climb > 0.3) q.armed = true;
       }
+    }
+    if (q.armed && !this.wasArmed && this.radio && !this.map.sprung) { this.ready = true; this.sound?.ready(); }
+    this.wasArmed = q.armed;
+    if (this.ready) {                                                // until the throttle comes up
+      if (q.armed && this.sticks.throttle < LOW * 1.5) { this.say('Ready', 'ready', 'Throttle up to take off'); return; }
+      this.ready = false;
     }
     this.sayFor = Math.max(0, (this.sayFor || 0) - dt);
     if (q.armed && this.said && !this.sticky && !this.sayFor) this.say('');
@@ -1193,8 +1229,8 @@ export class FlySim {
 
     const q = this.quad;
     // outrun the map (a slow line): hold the world still until there's something to hit again
-    if (this.blindAt || this.country?.footing(q.p[0] + q.v[0] * 0.4, q.p[2] + q.v[2] * 0.4) === 'coming') { this.held = true; this.acc = 0; this.say(this.blindAt ? 'Lost the radio' : 'Loading the map ahead'); if (this.view === 'goggles') this.goggleFrame(now / 1000, dt); return; }
-    if (this.held) { this.held = false; this.say(''); }
+    if (this.blindAt || this.country?.footing(q.p[0] + q.v[0] * 0.4, q.p[2] + q.v[2] * 0.4) === 'coming') { this.frozen = true; this.acc = 0; this.say(this.blindAt ? 'Lost the radio' : 'Loading the map ahead'); if (this.view === 'goggles') this.goggleFrame(now / 1000, dt); return; }
+    if (this.frozen) { this.frozen = false; this.say(''); }
     this.control(dt);
     if (this.state !== 'fly') return;
     this.acc = Math.min(0.1, this.acc + dt);
@@ -1216,8 +1252,10 @@ export class FlySim {
     if (q.hit) { this.sound?.knock(q.hit.speed); q.hit = null; }
     if (q.crashed && this.crashSaid !== q.crashed) {
       this.crashSaid = q.crashed;
-      const c = q.crashed, again = this.radio && !this.map.sprung ? (this.map.switches.reset ? 'Flip your reset switch.' : 'Throttle down to go again.') : 'Going again\u2026';
-      this.say(c.how === 'empty' ? `The battery is empty. ${again}` : c.how === 'stuck' ? `Stuck in a tree. ${again}` : `Hit ${HIT_NAME[c.kind]} at ${Math.round(c.speed * 3.6)} km/h. ${again}`);
+      const c = q.crashed;
+      this.ready = false;
+      this.wreck = c.how === 'empty' ? 'The battery is empty' : c.how === 'stuck' ? 'Stuck in a tree' : `Hit ${HIT_NAME[c.kind]} at ${Math.round(c.speed * 3.6)} km/h`;
+      this.down('');
     }
 
     // goggles run at about 60 fields a second on any screen: every frame up to 90 Hz, every other one above that

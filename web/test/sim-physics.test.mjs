@@ -202,3 +202,14 @@ test('fast enough: a 60 Hz frame of physics is well under a millisecond or two',
   console.log('physics per frame ms', ms.toFixed(2));
   assert.ok(ms < 3);
 });
+
+test('another quad takes the place of the one you had', async () => {
+  const { Quad } = await import('../src/sim/physics.js'), { QUADS } = await import('../src/sim/quads.js').catch(() => import('../src/sim/settings.js'));
+  const [a, b] = Object.values(QUADS), flat = new SimWorld({ half: 200, groundAt: () => 10 });
+  const old = new Quad(a, { seed: 1 }); old.reset(20, 40, -30, 90); old.v = [5, 0, 0]; old.armed = true;
+  const air = new Quad(b, { seed: 1 }); assert.equal(air.takeOver(old, flat), true); assert.deepEqual([air.p, air.v, air.armed], [[20, 40, -30], [5, 0, 0], true]);
+  old.reset(20, 10.2, -30, 90); old.q = [1, 0, 0, 0]; old.updateBasis(); old.crash('ground', a.crash * 1.2);           // on its back
+  const ground = new Quad(b, { seed: 1 }); assert.equal(ground.takeOver(old, flat), true);
+  assert.ok(ground.up[1] > 0.95 && !ground.crashed && !ground.armed && Math.hypot(ground.p[0] - 20, ground.p[2] + 30) < 0.5);
+  old.crash('water', 3); assert.equal(new Quad(b, { seed: 1 }).takeOver(old, flat), false);
+});
