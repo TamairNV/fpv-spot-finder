@@ -316,6 +316,28 @@ const WALL_PALETTE = {
   ruin: [0x7d7568, 0x8b8173, 0x70695e].map(hexToSrgb),
 };
 
+// Brick as it comes in the North East: mostly red, whole streets of dark or brown, buff on newer estates
+const BRICKS = [
+  [0x9e624b, 0xaa6c52, 0x96593f, 0xa8715a], [0x9e624b, 0x8f5844, 0xa5674c, 0xb0755b],
+  [0x7e4d40, 0x874f40, 0x744539, 0x8b5a4a], [0x80604e, 0x8d6a55, 0x765746, 0x937360], [0xb3936f, 0xa98a68, 0xbd9f7c, 0xa48463],
+].map((l) => l.map(hexToSrgb));
+
+/** A building the laser cut into several roofs is one building: for each part, [x, z, tallest wall] with
+ * the middle of the first part it hangs together with. */
+export function buildingAnchors(buildings) {
+  const out = []; let box = null, last = null, at = null;
+  for (const b of buildings) {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let q = 0; q + 2 < b.v.length; q += 3) { x0 = Math.min(x0, b.v[q]); x1 = Math.max(x1, b.v[q]); z0 = Math.min(z0, b.v[q + 2]); z1 = Math.max(z1, b.v[q + 2]); }
+    const same = box && b.m === last.m && b.k === last.k && x0 < box[2] + 0.3 && x1 > box[0] - 0.3 && z0 < box[3] + 0.3 && z1 > box[1] - 0.3;
+    if (same) box = [Math.min(x0, box[0]), Math.min(z0, box[1]), Math.max(x1, box[2]), Math.max(z1, box[3])];
+    else { box = [x0, z0, x1, z1]; at = [...buildingCentroid(b), 0]; }
+    at[2] = Math.max(at[2], b.eave - b.base);
+    last = b; out.push(at);
+  }
+  return out;
+}
+
 export function buildingCentroid(b) {
   if (b.w.length && b.w[0].length >= 9) {
     const r = b.w[0];
@@ -356,8 +378,13 @@ export function roofColorSrgb(b, h0, h1) {
   return c;
 }
 
-export function wallColorSrgb(b, h0, h1) {
-  const list = WALL_PALETTE[b.m] || WALL_PALETTE.brick;
+/** h0, h1: 0..1, the building's own; street: 0..1, shared by the houses round it; tall: its tallest wall */
+export function wallColorSrgb(b, h0, h1, street = 0, tall = 99) {
+  let list = WALL_PALETTE[b.m] || WALL_PALETTE.brick;
+  if (list === WALL_PALETTE.brick) {
+    list = BRICKS[Math.min(4, Math.floor(street * 5))];
+    if (h1 > 0.88 && tall < 8) list = WALL_PALETTE.render;        // one house in eight is rendered or painted
+  }
   let c = list[Math.floor(h0 * list.length)];
   c = shiftSrgb(c, (h1 - 0.5) * 0.05);
   if (b.est) c = lerpRgb(c, EST_PALE, 0.24);
@@ -491,9 +518,10 @@ export function buildRoofArrays(buildings, { n, res, half }) {
   const triRanges = new Int32Array(buildings.length * 2);
 
   let vc = 0;
+  const anchors = buildingAnchors(buildings);
   for (let bi = 0; bi < buildings.length; bi++) {
     const b = buildings[bi];
-    const [cx, cz] = buildingCentroid(b);
+    const [cx, cz] = anchors[bi];
     const h0 = hash2(cx, cz);
     const h1 = hash2(cz + 17.3, cx - 9.1);
     const lin = srgbTripletToLinear(roofColorSrgb(b, h0, h1));
@@ -698,14 +726,15 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
   const PARAPET_H = 0.32;
   const PARAPET_W = 0.28;
 
+  const anchors = buildingAnchors(buildings);
   for (let bi = 0; bi < buildings.length; bi++) {
     const b = buildings[bi];
     const startVert = pos.length / 3;
     const startTri = startVert / 3;
-    const [cx, cz] = buildingCentroid(b);
+    const [cx, cz, tall] = anchors[bi];
     const h0 = hash2(cx + 3.7, cz - 5.1);
     const h1 = hash2(cz - 11.2, cx + 8.4);
-    const baseSrgb = wallColorSrgb(b, h0, h1);
+    const baseSrgb = wallColorSrgb(b, h0, h1, hash2(Math.floor(cx / 110) + 0.37, Math.floor(cz / 110) - 0.61), tall);
     const [lr, lg, lb] = srgbTripletToLinear(baseSrgb);
     // Slightly darker coping colour for flat roof parapet top
     const [cr, cg, cb] = srgbTripletToLinear(shiftSrgb(baseSrgb, -0.09));
