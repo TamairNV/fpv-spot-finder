@@ -221,8 +221,7 @@ export class FlySim {
       const q = this.quad, was = [...q.q];
       for (let k = 0; k < 4 && this.on; k++) {
         const a = Math.PI * k / 4; q.q = [0, Math.sin(a), 0, Math.cos(a)];
-        this.goggleFrame(performance.now() / 1000, 1 / 60); this.menuFrame(performance.now() / 1000);
-        q.q = [...was];
+        try { this.goggleFrame(performance.now() / 1000, 1 / 60); this.menuFrame(performance.now() / 1000); } finally { q.q = [...was]; }
         this.load(0.9 + k * 0.02);
         await wait(0);
       }
@@ -910,9 +909,9 @@ export class FlySim {
     let pad = null;
     try { pad = pickPad(navigator.getGamepads?.()); } catch { /* blocked by the browser: keyboard only */ }
     const key = pad ? radioKey(pad.id) : null;
-    // browsers lose sight of a controller for a moment when the window changes (full screen): the sticks hold where they were
-    if (!pad && this.padKey && this.state === 'fly' && (this.blind = (this.blind || 0) + dt) < 1.2) return;
-    this.blind = 0;
+    // browsers lose sight of a controller for a moment when the window changes (full screen): everything waits for it
+    if (!pad && this.padKey && this.state === 'fly' && performance.now() - (this.blindAt ||= performance.now()) < 1200) return;
+    this.blindAt = 0;
     this.pad = pad;
     if (key !== this.padKey) {
       this.padKey = key;
@@ -1012,6 +1011,17 @@ export class FlySim {
     this.linearSky(false);
     this.drawCard();
     this.say(why || '');
+  }
+
+  meetCar(cars) {
+    const q = this.quad, i = cars.hit(q.p[0], q.p[1], q.p[2], this.spec.arm[0] * 1.3);
+    if (i >= 0 && i !== this.carHit) {
+      const e = i * 4, d = cars.dir, y = 2 * (d[e] * d[e + 2] - d[e + 3] * d[e + 1]), x = 1 - 2 * (d[e + 1] ** 2 + d[e + 2] ** 2), v = cars.speed[i], along = [x * v, 0, y * v];
+      const hard = Math.hypot(q.v[0] - along[0], q.v[1], q.v[2] - along[2]);
+      for (let k = 0; k < 3; k++) q.v[k] = along[k] * 0.8 - (q.v[k] - along[k]) * 0.25 + (k === 1 ? 1.5 : 0);        // thrown off it
+      if (q.armed && !q.crashed && hard > this.spec.crash) q.crash('car', hard);
+    }
+    this.carHit = i;
   }
 
   // Between frames: just the sticks
@@ -1183,7 +1193,7 @@ export class FlySim {
 
     const q = this.quad;
     // outrun the map (a slow line): hold the world still until there's something to hit again
-    if (this.country?.footing(q.p[0] + q.v[0] * 0.4, q.p[2] + q.v[2] * 0.4) === 'coming') { this.held = true; this.acc = 0; this.say('Loading the map ahead'); if (this.view === 'goggles') this.goggleFrame(now / 1000, dt); return; }
+    if (this.blindAt || this.country?.footing(q.p[0] + q.v[0] * 0.4, q.p[2] + q.v[2] * 0.4) === 'coming') { this.held = true; this.acc = 0; this.say(this.blindAt ? 'Lost the radio' : 'Loading the map ahead'); if (this.view === 'goggles') this.goggleFrame(now / 1000, dt); return; }
     if (this.held) { this.held = false; this.say(''); }
     this.control(dt);
     if (this.state !== 'fly') return;
@@ -1191,21 +1201,16 @@ export class FlySim {
     const live = this.radio && !this.map.sprung;
     if (live) { this.trace.push(performance.now(), this.sticks); q.smooth = this.trace.smooth; } else q.smooth = 0.012;
     const race = this.racing, tour = this.touring && this.tourRun;
+    const cars = this.set.traffic && (q.armed || q.crashed) ? this.country?.traffic : null;          // not one that's waiting on its pad
+    this.carN ||= 0;
     while (this.acc >= STEP) {
       if (live) this.trace.at(now - this.acc * 1000, q.cmd);
       if (this.wind && (this.windN = (this.windN + 1 || 0) % 5) === 0) { const w = this.wind.step(q.p, q.speed, STEP * 5); q.wind[0] = w[0]; q.wind[1] = w[1]; q.wind[2] = w[2]; }
       q.step(this.world);
+      if (cars && ++this.carN % 4 === 0) this.meetCar(cars);
       if (race) this.stepRun(STEP); else if (tour) this.stepTour(STEP);
       this.acc -= STEP;
     }
-    const cars = this.set.traffic && this.country?.traffic, i = cars ? cars.hit(q.p[0], q.p[1], q.p[2], this.spec.arm[0] * 1.3) : -1;
-    if (i >= 0 && i !== this.carHit) {
-      const e = i * 4, d = cars.dir, y = 2 * (d[e] * d[e + 2] - d[e + 3] * d[e + 1]), x = 1 - 2 * (d[e + 1] ** 2 + d[e + 2] ** 2), v = cars.speed[i], along = [x * v, 0, y * v];
-      const hard = Math.hypot(q.v[0] - along[0], q.v[1], q.v[2] - along[2]);
-      for (let k = 0; k < 3; k++) q.v[k] = along[k] * 0.8 - (q.v[k] - along[k]) * 0.25 + (k === 1 ? 1.5 : 0);        // thrown off it
-      if (!q.crashed && hard > this.spec.crash) q.crash('car', hard);
-    }
-    this.carHit = i;
     this.placeGhost();
     this.bounds();
     if (q.hit) { this.sound?.knock(q.hit.speed); q.hit = null; }

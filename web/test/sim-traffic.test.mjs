@@ -45,8 +45,15 @@ test('left of the line, nose uphill, height held over missing ground, hits and p
   missing = true; t.step(1 / 60, 0, 0); place(mesh, t);
   assert.equal(t.pos[1], y); assert.equal(mesh.count, t.n);
   assert.equal(mesh.instanceColor.version, version);
+});
+
+test('opposing lanes have clearance even on the narrowest eligible roads', () => {
   const narrow = start([{ ...road(-200, 0, 200, 0), w: 4, kind: MINOR }]);
-  assert.equal(narrow.n, 2); assert.equal(narrow.pos[2], 0);
+  assert.equal(narrow.lanes.length, 0);
+  for (const w of [4.5, 5, 6, 6.5, 7]) {
+    const { lanes: [a, b] } = new Roads([{ ...road(-100, 0, 100, 0), w }]);
+    assert.equal(b.z - a.z, 2 * Math.max(0.95, w * (w < 6.5 ? 0.18 : 0.25)));
+  }
 });
 
 function run(t, frames, fly = false) {
@@ -131,4 +138,45 @@ test('reloading the town preserves routes as well as positions', () => {
     assert.deepEqual(b.pos, a.pos);
     assert.deepEqual(b.dir, a.dir);
   }
+});
+
+test('interior vertices join across grid boundaries within 1.5 m', () => {
+  for (const delta of [0, 1.5, 1.51]) {
+    const { lanes } = new Roads([road(-50, 0, -1, 0, 50, 0), road(-1, -50, -1 + delta, 0, -1, 50)]);
+    assert.equal(lanes.length, 8);
+    assert.equal(lanes[0].b.out.length, delta <= 1.5 ? 4 : 2);
+  }
+});
+
+test('first fill leaves 30 m clear', () => {
+  const t = start([road(-500, 0, 500, 0)]);
+  assert.equal(t.n, 7);
+  for (const c of t.cars.slice(0, t.n)) assert.ok(Math.hypot(c.x, c.z) >= 30);
+});
+
+test('a jump between consecutive steps fills the new area immediately', () => {
+  const t = start(town(40, 50));
+  t.step(0, 9, 0);
+  const before = t.cars[0].pace;
+  t.step(0, 129, 0);
+  assert.equal(t.cars[0].pace, before);
+  for (const x of [250, 850]) {
+    t.step(0, x, 0);
+    assert.equal(t.n, 60);
+    const distances = t.cars.map(c => Math.hypot(c.x - x, c.z));
+    assert.ok(Math.min(...distances) >= 30 && Math.min(...distances) < 200);
+  }
+});
+
+test('rematching 60 cars after lanes split only inspects local candidates', () => {
+  const list = town(17, 45).slice(0, 600), t = start(list);
+  assert.equal(t.n, 60);
+  let reads = 0;
+  for (const c of t.cars) {
+    const old = c.l;
+    c.l = { ...old, get dx() { reads++; return old.dx; } };
+  }
+  t.setRoads(list.map(({ p: [x, z, u, v] }) => road(x, z, (x + u) / 2, (z + v) / 2, u, v)));
+  assert.ok(t.cars.every(c => !c.withdrawn && c.l.len === 22.5));
+  assert.ok(reads < 60 * 100, reads + ' direction reads');
 });

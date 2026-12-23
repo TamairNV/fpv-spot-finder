@@ -148,7 +148,7 @@ export class Country {
   // made in mid-air when the first bridge or river comes along
   swatch() {
     const g = (this.sample = new THREE.Group()), { m } = this, px = new THREE.DataTexture(new Uint8Array([90, 100, 80, 255]), 1, 1); px.needsUpdate = true; px.colorSpace = THREE.SRGBColorSpace;
-    const bit = (names) => { const o = new THREE.BufferGeometry(), size = { uv: 2, aRoofKind: 1, aRibCoord: 1, aWallUV: 4, aWallStyle: 4 }; for (const k of ['position', 'normal', ...names]) o.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * (size[k] || 3)), size[k] || 3)); return o; };
+    const bits = [], bit = (names) => { const o = new THREE.BufferGeometry(); bits.push(o); const size = { uv: 2, aRoofKind: 1, aRibCoord: 1, aWallUV: 4, aWallStyle: 4 }; for (const k of ['position', 'normal', ...names]) o.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * (size[k] || 3)), size[k] || 3)); return o; };
     const put = (names, mat) => { const o = new THREE.Mesh(bit(names), mat); o.receiveShadow = true; g.add(o); }, many = (geo, mat, tint) => { const o = new THREE.InstancedMesh(geo, mat, 1); if (tint) o.setColorAt(0, new THREE.Color(1, 1, 1)); o.receiveShadow = true; g.add(o); };
     const roof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, map: px }), deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide, map: px })), land = this.ground(), cut = this.ground();
     const bareRoof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, vertexColors: true }), bareDeck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide }));
@@ -159,7 +159,7 @@ export class Country {
     for (const k of Object.keys(m)) if (k.startsWith('br_')) put([], m[k]);
     many(this.crowns[0][0], m.bough, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeo, m.car, true); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
     g.add(new THREE.LineSegments(bit([]), m.wire));
-    g.visible = false; g.userData.own = [roof, deck, land, cut, px, bareRoof, bareDeck];
+    g.visible = false; g.userData.own = [roof, deck, land, cut, px, bareRoof, bareDeck, ...bits];
     this.p.scene.add(g);
     for (const o of g.children) this.upload(o);
     // every make of tree is there before the first one changes from one to another
@@ -386,7 +386,9 @@ export class Country {
       this.world.add(t.key, { x: t.x, z: t.z, ...data });
       this.radio.add(t.x, t.z, this.atlas.size, data.radio);
       this.queue.push(() => this.stand(t));
-      if (data.roads.length) this.roadsNew = true;
+      // walls and trees shade the ground too, roads or not; what's further off gets its turn as you move
+      if (t.d < 200) this.roadsNew = true;
+      if (t.d < 360 && data.roads.length) this.lanesNew = true;
     } catch { t.state = 'bad'; t.bad = true; if (this.tiles.get(t.key) === t && !this.dead) this.joinUp(); }
     t.job = null;             // it would hold on to everything it brought
   }
@@ -617,8 +619,9 @@ export class Country {
       this.under.frustumCulled = false; this.under.count = 0; this.under.renderOrder = 1;
       this.group.add(this.moving, this.under);
     }
-    if (this.lanesNew || !this.laneAt || Math.hypot(eye.x - this.laneAt[0], eye.z - this.laneAt[1]) > 60) {
-      this.lanesNew = false; this.laneAt = [eye.x, eye.z];
+    const now = performance.now(), due = this.lanesNew && now - (this.lanesT || 0) > 700;          // squares arrive in bunches
+    if (due || !this.laneAt || Math.hypot(eye.x - this.laneAt[0], eye.z - this.laneAt[1]) > 60) {
+      this.lanesNew = false; this.lanesT = now; this.laneAt = [eye.x, eye.z];
       this.traffic.setRoads(this.roadsNear(eye.x, eye.z, 340));
     }
     this.traffic.step(dt, eye.x, eye.z);
@@ -644,7 +647,6 @@ export class Country {
     if (this.paving || !(far || this.roadsNew)) return;
     this.paving = true;
     if (this.roadsNew) this.p.sim?.grass?.again();
-    if (this.roadsNew) this.lanesNew = true;
     this.roadsNew = false;
     const x = eye.x, z = eye.z, list = this.roadsNear(x, z, ROAD_SPAN / 2 + this.atlas.size / 2 + 8);
     const wide = SHUT_SPAN / 2 + this.atlas.size / 2, shut = [];

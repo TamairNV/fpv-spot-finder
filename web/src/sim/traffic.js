@@ -12,7 +12,7 @@ function node(x, z) {
 }
 
 function lane(a, b, road, len) {
-  const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len, side = road.w < 4.5 ? 0 : road.w * (road.w < 6.5 ? 0.18 : 0.25);          // clear of what's parked along the kerb
+  const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len, side = Math.max(0.95, road.w * (road.w < 6.5 ? 0.18 : 0.25));          // clear of what's parked along the kerb
   const l = { a, b, dx, dz, len, side, x: a.x + dz * side, z: a.z - dx * side,
     major: road.kind === MAJOR, back: null, through: null, wait: 0, lead: null, loose: false, weight: 0, lo: 0, hi: 0 };
   a.out.push(l);
@@ -21,11 +21,11 @@ function lane(a, b, road, len) {
 
 export class Roads {
   constructor(list) {
-    const grid = new Map(), ends = [], lanes = this.lanes = [];
-    // Index just the ends. Look for those lying on each segment, including T junctions.
+    const grid = new Map(), vertices = [], lanes = this.lanes = [];
+    // Snap all vertices, but only stroke ends can cut an unrelated segment at a T junction.
     for (const s of list) {
-      if ((s.kind !== MAJOR && s.kind !== MINOR) || s.p.length < 4) continue;
-      for (let i = 0; i < s.p.length; i += s.p.length - 2) {
+      if ((s.kind !== MAJOR && s.kind !== MINOR) || s.w < 4.5 || s.p.length < 4) continue;
+      for (let i = 0; i < s.p.length; i += 2) {
         const x = s.p[i], z = s.p[i + 1];
         let best = null, d = 2.25;
         for (let u = cell(x - 1.5); u <= cell(x + 1.5); u++) {
@@ -43,16 +43,17 @@ export class Roads {
           if (!grid.has(k)) grid.set(k, []);
           grid.get(k).push(best);
         }
-        ends.push(best);
+        if (i === 0 || i === s.p.length - 2) best.end = true;
+        vertices.push(best);
       }
     }
     let e = 0;
     for (const s of list) {
-      if ((s.kind !== MAJOR && s.kind !== MINOR) || s.p.length < 4) continue;
+      if ((s.kind !== MAJOR && s.kind !== MINOR) || s.w < 4.5 || s.p.length < 4) continue;
       const p = s.p;
-      let a = ends[e++], last = ends[e++];
+      let a = vertices[e++];
       for (let i = 2; i < p.length; i += 2) {
-        let b = i === p.length - 2 ? last : node(p[i], p[i + 1]);
+        const b = vertices[e++];
         const x = a.x, z = a.z, dx = b.x - x, dz = b.z - z, ll = dx * dx + dz * dz;
         if (!ll) continue;
         const cuts = [], low = Math.min(z, b.z) - 1.5, high = Math.max(z, b.z) + 1.5;
@@ -61,11 +62,10 @@ export class Roads {
             const bucket = grid.get(key(u, v));
             if (!bucket) continue;
             for (const n of bucket) {
-              if (n === a || n === b) continue;
+              if (!n.end || n === a || n === b) continue;
               const t = ((n.x - x) * dx + (n.z - z) * dz) / ll;
               if (t <= 0) continue;
-              if (b !== last && (n.x - b.x) ** 2 + (n.z - b.z) ** 2 <= 2.25) b = n;
-              else if (t < 1 && (n.x - x - t * dx) ** 2 + (n.z - z - t * dz) ** 2 <= 2.25) cuts.push({ n, t });
+              if (t < 1 && (n.x - x - t * dx) ** 2 + (n.z - z - t * dz) ** 2 <= 2.25) cuts.push({ n, t });
             }
           }
         }
@@ -156,11 +156,28 @@ function pose(c, dt, ground) {
   if (Number.isFinite(slope)) c.pitch = dt ? c.pitch + clamp(slope - c.pitch, dt) : slope;
 }
 
+// Include the two-metre rematching tolerance so each car needs just one lookup.
+function laneGrid(lanes) {
+  const grid = new Map();
+  for (const l of lanes) {
+    const x = l.x + l.len * l.dx, z = l.z + l.len * l.dz;
+    for (let i = cell(Math.min(l.x, x) - 2); i <= cell(Math.max(l.x, x) + 2); i++) {
+      for (let j = cell(Math.min(l.z, z) - 2); j <= cell(Math.max(l.z, z) + 2); j++) {
+        const k = key(i, j);
+        if (!grid.has(k)) grid.set(k, []);
+        grid.get(k).push(l);
+      }
+    }
+  }
+  return grid;
+}
+
 export class Traffic {
   constructor({ groundAt, seed = 9, max = 60 }) {
     this.ground = groundAt;
     this.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     this.n = this.time = 0;
+    this.lastX = this.lastZ = NaN;
     this.first = true; this.lanes = []; this.pool = []; this.refresh = 0;
     this.pos = new Float32Array(max * 3); this.dir = new Float32Array(max * 4);
     this.tint = new Uint8Array(max); this.speed = new Float32Array(max);
@@ -170,12 +187,13 @@ export class Traffic {
 
   setRoads(list) {
     const { lanes } = new Roads(list);
+    const grid = this.n ? laneGrid(lanes) : null;
     this.lanes = lanes; this.pool = new Array(lanes.length); this.refresh = 0;
     for (let i = 0; i < this.n; i++) {
       const c = this.cars[i], old = c.l;
       const x = old.x + c.s * old.dx, z = old.z + c.s * old.dz;
       let best = 4, found = null, along = c.s;
-      for (const l of lanes) {
+      for (const l of grid.get(key(cell(x), cell(z))) || []) {
         if (l.x === old.x && l.z === old.z && l.len === old.len && l.dx === old.dx && l.dz === old.dz) {
           found = l; along = c.s; break;
         }
@@ -234,7 +252,7 @@ export class Traffic {
       c.pitch = c.y = 0;
       pose(c, 0, this.ground);
       const d = (c.x - x) ** 2 + (c.z - z) ** 2;
-      if (d > 260 ** 2 || (!this.first && d < 200 ** 2) || !Number.isFinite(this.ground(c.x, c.z))) continue;
+      if (d > 260 ** 2 || d < (this.first ? 30 : 200) ** 2 || !Number.isFinite(this.ground(c.x, c.z))) continue;
       let free = true;
       for (let j = 0; j < this.n; j++) {
         const p = this.cars[j];
@@ -260,6 +278,12 @@ export class Traffic {
 
   step(dt, x, z) {
     this.time += dt;
+    if ((x - this.lastX) ** 2 + (z - this.lastZ) ** 2 > 120 ** 2) {
+      for (let i = 0; i < this.lanes.length; i++) this.lanes[i].a.owner = null;
+      this.n = 0;
+      this.first = true;
+    }
+    this.lastX = x; this.lastZ = z;
     if (this.time >= this.refresh || (x - this.eyeX) ** 2 + (z - this.eyeZ) ** 2 > 100) this.nearby(x, z);
     // Chain cars on each occupied lane. Look through short pieces of road to the next junction.
     for (let i = 0; i < this.n; i++) {
