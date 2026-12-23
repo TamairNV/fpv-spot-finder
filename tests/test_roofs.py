@@ -782,8 +782,8 @@ def test_ndsm_fallback_roof(tmp_path: Path, monkeypatch):
 
 
 
-def _swap(tower):
-    """A draped 30 x 12 m roof (with a 5 m tower or not) offered a clean flat one: is it taken?"""
+def _swap(tower, yard=False):
+    """A draped 30 x 12 m roof (with a 5 m tower or not, over an open yard or not) offered a clean flat one: is it taken?"""
     from unittest import mock
 
     from spotfinder import pointmesh, roofs
@@ -798,12 +798,22 @@ def _swap(tower):
     z = 8 + rng.normal(0, 0.25, n)
     if tower:
         z[(x > 9) & (y > 0)] += 9
-    pts = PointCloud(x=x + 425000.0, y=y + 564000.0, z=z, cls=np.full(n, 6), src="laz", year=2020)
+    cls = np.full(n, 6)
+    if yard:                                         # many more returns from the ground under the sheet, and a few stray ones high up
+        g = 5 * n
+        x, y, cls = np.r_[x, rng.uniform(-12, 12, g)], np.r_[y, rng.uniform(-4, 4, g)], np.r_[cls, np.full(g, 2)]
+        z[(np.abs(x[:n]) < 1) & (np.abs(y[:n]) < 1.5)] += 9
+        z = np.r_[z, np.zeros(g)]
+    pts = PointCloud(x=x + 425000.0, y=y + 564000.0, z=z, cls=cls, src="laz", year=2020)
     fp = shapely.box(424985, 563994, 425015, 564006)
     old, new = [{"t": "complex", "k": "", "m": "brick", "err": 20}], [{"t": "flat"}]
-    top = lambda b, lx, lz: z.copy()[: len(lx)] if b["t"] == "complex" else np.full(len(lx), 8.0)
+
+    def top(b, lx, lz):
+        if len(lx) != len(z):                        # asked about the ground: only the sheet covers it
+            return np.full(len(lx), 8.0 if b["t"] == "complex" else np.nan)
+        return z + 0.3 * yard if b["t"] == "complex" else np.full(len(lx), 8.0)      # a sheet over a yard fits its edges badly
     seen = {}
-    inside = shapely.contains_xy(fp.buffer(-0.5), pts.x, pts.y)
+    inside = shapely.contains_xy(fp.buffer(-0.5), pts.x, pts.y) & (cls == 6)
     z = z[inside]
 
     def mesh(*a, accept, **k):
@@ -816,3 +826,8 @@ def _swap(tower):
 def test_draped_roof_gives_way_to_a_clean_one_but_not_a_tower():
     assert _swap(tower=False) == "flat"
     assert _swap(tower=True) == "complex"
+
+
+def test_a_sheet_over_an_open_yard_gives_way_even_if_a_few_stray_points_are_lost():
+    assert _swap(tower=False, yard=True) == "flat"
+    assert _swap(tower=True, yard=True) == "complex"      # a real tower still stays

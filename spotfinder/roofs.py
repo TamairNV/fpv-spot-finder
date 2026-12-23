@@ -2860,7 +2860,8 @@ HOUSE_ERR_CM, HOUSE_GAIN = 75, 0.65
 # A "complex" roof is a fine sheet laid over the points: close to them because it follows the noise too, and it looks like
 # crumpled foil. Real flat surfaces take its place even when they sit this much further off.
 DRAPE_SLACK, DRAPE_OK_M, DRAPE_MORE_M = 1.6, 0.5, 0.35
-LOST_M, LOST_POINTS = 2.5, 8      # ...but never at the price of a tower, a spire or a missing piece
+LOST_M, LOST_POINTS = 2.5, 8      # ...but never at the price of a tower, a spire or a missing piece...
+FLOOR_SHARE = 0.01      # ...unless the sheet roofs over open ground (a yard, a pitch): then a little may go, by how much ground opens up
 
 
 def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
@@ -2899,6 +2900,17 @@ def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
     gain = (HOUSE_GAIN if small else DETAIL_GAIN) * now
     held = np.abs(was - y_true) < 1.25
     apart, near = cKDTree(np.c_[lx, lz]).query(np.c_[lx, lz], k=min(7, len(lx)))
+    m = (points.cls == 2) & (points.x > x0 - 3) & (points.x < x1 + 3) & (points.y > y0 - 3) & (points.y < y1 + 3)
+    gx, gy = points.x[m] - shift[0], points.y[m] - shift[1]
+    m = shapely.contains_xy(clipped.buffer(-1.5), gx, gy)
+    floor = frame.to_local(gx[m], gy[m])
+
+    def roofed(parts):
+        """Which points on the ground inside the outline have a roof drawn over them."""
+        over = np.zeros(len(floor[0]), bool)
+        for b in parts if len(over) else ():
+            over |= np.isfinite(evaluate_building_roof_y(b, *floor))
+        return over
 
     def accept(parts):
         top = tops(parts)
@@ -2912,9 +2924,10 @@ def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
         clump = np.flatnonzero(lost & (np.where(apart < 2.5, lost[near], False).mean(axis=1) > 0.7))
         if len(clump) < LOST_POINTS:
             return True
+        spare = max(LOST_POINTS, FLOOR_SHARE * np.count_nonzero(roofed(bs) & ~roofed(parts)))
         i, j = cKDTree(np.c_[lx, lz][clump]).query_pairs(2.0, output_type="ndarray").reshape(-1, 2).T
         _, piece = connected_components(coo_matrix((np.ones(len(i)), (i, j)), (len(clump), len(clump))), directed=False)
-        return np.bincount(piece).max() < LOST_POINTS
+        return np.bincount(piece).max() < spare
 
     pts = {"x": points.x, "y": points.y, "z": points.z, "cls": points.cls}
     # pointmesh moves the points onto the outline, roofs.py moves the outline onto the points
