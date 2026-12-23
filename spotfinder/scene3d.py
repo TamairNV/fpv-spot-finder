@@ -16,7 +16,7 @@ import geopandas as gpd
 import numpy as np
 import shapely
 
-from . import hazards3d, treekind
+from . import hazards3d, nottrees, treekind
 from .config import WEB_DATA_DIR, Region, load_region, lonlat_to_bng
 from . import bridges
 from .laserfill import LaserFill
@@ -196,6 +196,7 @@ def build_scene_with_stats(
         scene.update(hazards3d.build(region, frame, pts, fill.canopy() if fill and fill.ok else None))
         if pts and spans:
             bridges.clear(scene, spans, frame)
+        nottrees.clear(scene)
         t = np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
         if len(t):
             x, y = frame.to_bng(t[:, 0], t[:, 1])

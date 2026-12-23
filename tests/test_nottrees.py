@@ -1,0 +1,91 @@
+"""Wall edges, cranes and masts the survey calls vegetation."""
+import numpy as np
+
+from spotfinder import nottrees
+
+
+def block(x0, z0, x1, z1, up, base=5000, **kw):
+    v = [c for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)) for c in (x * 100, base + up * 100, z * 100)]
+    return {"t": "flat", "m": "brick", "base": base, "v": v, "f": [0, 1, 2, 0, 2, 3], **kw}
+
+
+def tree(x, z, h, r):
+    return [x * 100, z * 100, int(h * 100), int(r * 100), 200]
+
+
+def left(scene):
+    return np.asarray(scene["trees"]).reshape(-1, 5)[:, 0].tolist()
+
+
+def test_a_green_pole_up_a_tower_goes_and_real_trees_stay():
+    s = {"size": 32000, "b": [block(0, 0, 20, 20, 40)], "tk": [0, 1, 0, 1],
+         "trees": tree(-1, 5, 39, 2) + tree(-2, 9, 14, 4) + tree(-6, 5, 30, 2) + tree(21, 5, 30, 9)}
+    # touching and as tall: gone. A low broad tree, one that stands clear of the wall and a broad crown: kept
+    assert nottrees.clear(s)["walls"] == 1
+    assert -100 not in left(s) and {-200, -600, 2100} <= set(left(s))
+    assert len(s.get("tk")) == len(left(s)) and s["tk"][0] == 1
+
+
+def test_hedges_at_houses_and_trees_in_ruins_stay():
+    s = {"size": 32000, "b": [block(0, 0, 10, 10, 7), block(50, 0, 80, 30, 15, m="ruin")],
+         "trees": tree(-1, 5, 7, 0.6) + tree(60, 5, 14, 1.4)}
+    assert nottrees.clear(s)["walls"] == 0 and len(left(s)) == 2
+
+
+def test_a_crane_becomes_one_mast_and_a_tall_wood_stays():
+    wood = [t for x in range(-60, 61, 8) for z in range(-60, 61, 8) for t in tree(x, z, 36, 3)]
+    s = {"size": 32000, "b": [], "trees": wood + tree(105, 105, 44, 3) + tree(109, 107, 41, 3)}
+    got = nottrees.clear(s)
+    assert (got["masts"], got["lone"]) == (1, 2)
+    assert s["poles"] == [{"k": "mast", "x": 10500, "z": 10500, "h": 4400}]
+    assert len(left(s)) == len(wood) // 5
+
+
+def test_a_wood_cut_by_the_edge_of_the_square_stays():
+    wood = [t for x in range(130, 160, 8) for z in range(-60, 61, 8) for t in tree(x, z, 36, 3)]
+    s = {"size": 32000, "b": [], "trees": wood}
+    assert nottrees.clear(s)["lone"] == 0
+
+
+def test_no_second_mast_where_one_is_mapped():
+    s = {"size": 32000, "b": [], "trees": tree(0, 0, 44, 3), "poles": [{"k": "mast", "x": 300, "z": 0, "h": 4500}]}
+    assert nottrees.clear(s)["masts"] == 0 and s["trees"] == [] and len(s["poles"]) == 1
+
+
+def test_a_courtyard_keeps_its_trees():
+    b = block(0, 0, 40, 40, 20)
+    ring = [(0, 0, 40, 8), (0, 32, 40, 40), (0, 8, 8, 32), (32, 8, 40, 32)]
+    b["v"], b["f"] = [], []
+    for q, r in enumerate(ring):
+        b["v"] += block(*r, 20)["v"]
+        b["f"] += [4 * q + i for i in (0, 1, 2, 0, 2, 3)]
+    s = {"size": 32000, "b": [b], "trees": tree(20, 20, 15, 1.5) + tree(9, 20, 19, 1.5)}
+    assert nottrees.clear(s)["walls"] == 1 and left(s) == [2000]
+
+
+def test_a_broad_giant_in_a_park_stays():
+    s = {"size": 32000, "b": [], "trees": tree(0, 0, 33, 9)}
+    assert nottrees.clear(s)["lone"] == 0
+
+
+def test_a_low_mast_takes_the_height_the_laser_saw():
+    s = {"size": 32000, "b": [], "trees": tree(0, 0, 45, 3), "poles": [{"k": "mast", "x": 300, "z": 0, "h": 2000}, {"k": "lamp", "x": 0, "z": 0, "h": 800}]}
+    nottrees.clear(s)
+    assert [p["h"] for p in s["poles"]] == [4500, 800]
+
+
+def test_the_edge_of_a_square_needs_its_neighbour(tmp_path):
+    import json
+    s = {"size": 32000, "b": [], "trees": tree(155, 0, 40, 3) + tree(-158, 100, 24, 2)}
+    assert nottrees.clear(dict(s))["lone"] == 0                                    # can't know: left alone
+    wood = [t for x in range(-155, -90, 8) for z in range(-60, 61, 8) for t in tree(x, z, 36, 3)]
+    for name, scene in {"5_5": s, "6_5": {"size": 32000, "b": [], "trees": wood}, "4_5": {"size": 32000, "b": [block(140, 90, 161, 110, 25)], "trees": []}}.items():
+        (tmp_path / f"{name}.json").write_text(json.dumps(scene))
+    nottrees.main([str(tmp_path), "--write", str(tmp_path / "out")])
+    out = json.loads((tmp_path / "out" / "5_5.json").read_text())
+    assert left(out) == [15500] and [p.name for p in (tmp_path / "out").iterdir()] == ["5_5.json"]
+    (tmp_path / "6_5.json").write_text(json.dumps({"size": 32000, "b": [], "trees": []}))
+    for name in ("5_4", "5_6", "6_4", "6_6"):
+        (tmp_path / f"{name}.json").write_text(json.dumps({"size": 32000, "b": [], "trees": []}))
+    nottrees.main([str(tmp_path), "--write", str(tmp_path / "out")])
+    assert left(json.loads((tmp_path / "out" / "5_5.json").read_text())) == []
