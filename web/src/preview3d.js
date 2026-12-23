@@ -47,6 +47,7 @@ import { FrameBudget, treeTriangleBudget } from './detailbudget.js';
 import { buildSceneMeshes } from './scenemesh.js';
 import { buildSignalGrid } from './signalgrid.js';
 import { nearDetail } from './terraindetail.js';
+import { uSat, setSatMix, setPaint, dropPaint } from './satmix.js';
 import { loadScene } from './sceneload.js';
 
 export const CLASS_COLOUR = {
@@ -521,7 +522,10 @@ export class Preview3D {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 4;
       this.groundTex = tex;
+      tex.userData.painted = true;
+      setPaint(tex, this.half);
       if (!this.satMode) this.paintGround();
+      else if (!this.play && !this.sim) this.render();
     }, undefined, () => {});
   }
 
@@ -546,6 +550,14 @@ export class Preview3D {
     } catch { /* stay in LiDAR mode */ }
   }
 
+  // How much of the satellite picture shows over the painted version
+  syncMix() {
+    if (!this.mixRow) return;
+    this.mixRow.hidden = !this.satMode;
+    this.mix.value = String(Math.round(uSat.value * 100));
+    this.mixOut.textContent = `${this.mix.value}%`;
+  }
+
   setSatMode(on) {
     if (!this.sat || !this.terrainMat) return;
     this.satMode = on;
@@ -563,6 +575,7 @@ export class Preview3D {
       for (const m of this.crownInsts) m.instanceColor.needsUpdate = true;
     }
     this.satBtn?.classList.toggle('on', on);
+    this.syncMix();
     if (this.satBtn) this.satBtn.innerHTML = `${svgMarkup('sat')}<span>${on ? 'Sat 3D' : 'LiDAR'}</span>`;
     this.updateTag();
     this.paintGround();
@@ -3338,6 +3351,9 @@ export class Preview3D {
     const mid = (a, b) => new Date((a.getTime() + b.getTime()) / 2);
     const sunIco = el('span', { class: 'p3d-sun-ico', html: svgMarkup('sun'), 'aria-hidden': 'true' });
     const rowSun = el('div', { class: 'p3d-row' }, sunIco, this.slider, this.timeLabel);
+    this.mix = el('input', { type: 'range', class: 'p3d-mix-slider', min: 0, max: 100, step: 5, 'aria-label': 'Satellite picture, percent', oninput: () => { setSatMix(this.mix.value / 100); this.syncMix(); this.render(); } });
+    this.mixOut = el('span', { class: 'p3d-time' });
+    this.mixRow = el('label', { class: 'p3d-row', hidden: true, title: 'All the way left: painted. All the way right: the satellite picture' }, el('span', {}, 'Satellite'), this.mix, this.mixOut);
 
     this.satBtn = el('button', {
       class: 'p3d-pill',
@@ -3475,7 +3491,7 @@ export class Preview3D {
       this.radiusM ? el('span', {}, '- - spot') : null,
     ].filter(Boolean);
     const legend = keys.length ? el('div', { class: 'p3d-legend' }, keys) : null;
-    this.ui = el('div', { class: 'p3d-ui' }, rowLines, rowSun, rowJump, legend);
+    this.ui = el('div', { class: 'p3d-ui' }, rowLines, rowSun, this.mixRow, rowJump, legend);
     this.wrap.append(this.ui);
   }
 
@@ -3567,7 +3583,7 @@ export class Preview3D {
     if (this.onGateDown) this.canvas?.removeEventListener('pointerdown', this.onGateDown);
     if (this.onGateUp) this.canvas?.removeEventListener('pointerup', this.onGateUp);
     this.sat?.texture.dispose();
-    this.groundTex?.dispose();
+    if (this.groundTex) { dropPaint(this.groundTex); this.groundTex.dispose(); }
     this.planner?.dispose();
     this.sun?.shadow?.map?.dispose();
     window.removeEventListener('keydown', this.onKey);

@@ -1,0 +1,65 @@
+// How much of the satellite picture shows, over a painted version of the same place: the dial in the 3D view and in the
+// simulator. One set of uniforms for everything the picture is laid on (terraindetail.js, scenemesh.js).
+// Painted: inside a spot the ground made from the laser's brightness where there is one (ground/<preview>.webp);
+// everywhere else clean grass, tarmac and earth, told apart by the picture's own colour. Roofs: slate, tile, felt, metal.
+import * as THREE from 'three';
+
+const KEY = 'fpvspots:satmix';
+const none = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+none.needsUpdate = true;
+
+export const uSat = { value: 1 };
+let made = none;          // handed to the card only once some of it shows
+export const uPaint = { get value() { return uSat.value < 0.995 ? made : none; } };
+export const uPaintAt = { value: new THREE.Vector2(0, 0) };      // half the painted square's side; 1 = there is one
+
+export const cleanMix = (v) => (v === null || v === '' || !Number.isFinite(Number(v)) ? 1 : Math.min(1, Math.max(0, Number(v))));
+export function setSatMix(v) {
+  uSat.value = cleanMix(v);
+  try { localStorage.setItem(KEY, String(uSat.value)); } catch { /* not remembered */ }
+  return uSat.value;
+}
+try { uSat.value = cleanMix(localStorage.getItem(KEY)); } catch { /* all of it */ }
+
+export function setPaint(tex, half) { made = tex || none; uPaintAt.value.set(half || 0, tex ? 1 : 0); }
+export function dropPaint(tex) { if (made === tex) setPaint(null); }
+/** For the ground: where the material wears the painted picture itself (the plain view), the dial has no say */
+export const satUniforms = (sh, mat) => Object.assign(sh.uniforms, { uSat: { get value() { return mat.map?.userData?.painted ? 1 : uSat.value; } }, uPaint, uPaintAt });
+
+/** The picture averaged over some metres, whatever the angle and distance. mapUv, pos: a varying each, with their derivatives. */
+const WIDE = /* glsl */`
+vec3 satWide(sampler2D m, vec2 uv, vec2 ux, vec2 uy, vec3 px, vec3 py, float metres) {
+  vec2 tex = vec2(textureSize(m, 0));
+  float grow = metres * max(length(ux * tex), length(uy * tex)) / max(1e-5, max(length(px), length(py)));
+  return textureGrad(m, uv, vec2(grow / tex.x, 0.0), vec2(0.0, grow / tex.y)).rgb;
+}
+`;
+export const SAT_GROUND = /* glsl */`
+uniform float uSat; uniform sampler2D uPaint; uniform vec2 uPaintAt;
+${WIDE}
+vec3 satGround(vec3 a, vec2 p, vec2 px, vec2 py) {
+  float l = max(0.004, dot(a, vec3(0.3, 0.55, 0.15))), hi = max(a.r, max(a.g, a.b)), lo = min(a.r, min(a.g, a.b));
+  float green = smoothstep(0.03, 0.2, (a.g - max(a.r, a.b) * 0.92) / l), dry = smoothstep(0.2, 0.45, (hi - lo) / (hi + 0.01)) * (1.0 - green);
+  vec3 c = mix(vec3(0.122, 0.127, 0.134), vec3(0.300, 0.232, 0.120), dry);
+  c = mix(c, vec3(0.168, 0.268, 0.078), green) * clamp(pow(l / 0.14, 0.35), 0.62, 1.35);
+  if (uPaintAt.y > 0.5) {
+    vec2 u = vec2(p.x, -p.y) / (2.0 * uPaintAt.x);
+    vec3 made = textureGrad(uPaint, u + 0.5, vec2(px.x, -px.y) / (2.0 * uPaintAt.x), vec2(py.x, -py.y) / (2.0 * uPaintAt.x)).rgb;
+    float in1 = 1.0 - smoothstep(uPaintAt.x - 6.0, uPaintAt.x - 0.5, max(abs(p.x), abs(p.y)));      // no line where the painting stops
+    // the painting takes everything the map is silent about for grass: a paved yard in full light says otherwise
+    float lawn = smoothstep(0.05, 0.15, (made.g - max(made.r, made.b) * 0.92) / max(0.004, dot(made, vec3(0.3, 0.55, 0.15))));
+    c = mix(c, made, in1 * (1.0 - lawn * (1.0 - green) * smoothstep(0.035, 0.09, l)));
+  }
+  return c;
+}
+`;
+export const SAT_ROOF = /* glsl */`
+uniform float uSat;
+${WIDE}
+vec3 satRoof(vec3 a, float kind, float slope) {
+  float l = max(0.004, dot(a, vec3(0.3, 0.55, 0.15))), warm = smoothstep(1.2, 1.7, a.r / max(0.004, a.b));
+  vec3 c = slope < 0.12 ? vec3(0.225, 0.225, 0.22) : mix(vec3(0.105, 0.112, 0.124), vec3(0.215, 0.095, 0.062), warm);
+  if (kind > 0.5 && kind < 1.5) c = vec3(0.30, 0.32, 0.335);
+  return c * clamp(pow(l / 0.16, 0.35), 0.65, 1.35);
+}
+`;

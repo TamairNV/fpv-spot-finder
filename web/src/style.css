@@ -825,6 +825,8 @@ details.box[open] summary::after { transform: rotate(180deg); }
   width: 16px; height: 16px; border-radius: 50%;
   background: var(--signal); border: 2px solid var(--on-signal);
 }
+.p3d-row[hidden] { display: none; }
+.p3d-mix-slider { flex: 1; min-width: 60px; accent-color: var(--signal); cursor: pointer; }
 .p3d-time { min-width: 82px; text-align: right; color: var(--ink-muted); font-family: var(--font-mono); font-size: 11.5px; }
 .p3d-chips { overflow-x: auto; scrollbar-width: none; }
 .p3d-chips::-webkit-scrollbar { display: none; }

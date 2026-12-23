@@ -17,6 +17,7 @@ import { Pace } from './pace.js';
 import { pickTour, tourKey, about, TourRun, Beacons } from './tour.js';
 import { grain } from './grain.js';
 import { uGrain } from '../terraindetail.js';
+import { uSat, setSatMix } from '../satmix.js';
 import { uRoofNear } from '../scenemesh.js';
 import { VideoLink, meanLink } from './link.js';
 import { Goggles } from './analog.js';
@@ -223,6 +224,7 @@ export class FlySim {
     p.renderer.setRenderTarget(null);
     if (this.timeWas) p.setTime(this.timeWas);
     if (p.sceneMeshes?.hasPower) p.sceneMeshes.setHazards(p.hazardsOn);
+    p.syncMix();
     p.setPlayPixelRatio(false);
     p.markShadowsDirty();
     p.render();
@@ -820,6 +822,8 @@ export class FlySim {
         this.rangeRow(),
         row('Goggle antennas', this.select(Object.entries(ANTENNAS).map(([k, a]) => [k, a.label]), s.antenna, (v) => { s.antenna = v; this.save(); })),
       ] : []),
+      this.slider('Satellite picture', Math.round(uSat.value * 100), { min: 0, max: 100, step: 5, unit: '%' }, (v) => setSatMix(v / 100)),
+      el('p', { class: 'sim-note' }, 'All of it is the photo, none of it is a painted version. The [ and ] keys change it while you fly.'),
       this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; this.pace.giveBack('grass'); }),
       this.toggle('Numbers on screen (OSD)', 'osd'),
       this.toggle('Full screen when flying', 'fullscreen'),
@@ -880,6 +884,8 @@ export class FlySim {
 
   key_(e, down) {
     if (e.key === 'Escape' && e.target?.matches?.('input[type="search"]') && e.target.value) { e.stopPropagation(); return; }     // clears the box first
+    // by what is printed on the key: on many keyboards a bracket needs Alt
+    if (down && this.state === 'fly' && !e.metaKey && (e.key === '[' || e.key === ']')) { e.preventDefault(); e.stopPropagation(); this.mixBy(e.key === '[' ? -0.1 : 0.1); return; }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (this.state !== 'fly') {
       if (down && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (this.finder || this.teacher) { this.finder = this.teacher = null; this.drawCard(); } else this.close(); }
@@ -980,6 +986,13 @@ export class FlySim {
     this.said = text;
     this.msg.textContent = text;
     this.msg.hidden = !text;
+  }
+
+  // [ and ]: less or more of the satellite picture, without stopping
+  mixBy(d) {
+    const v = setSatMix(Math.round((uSat.value + d) * 10) / 10);
+    this.say(`Satellite ${Math.round(v * 100)}%`);
+    this.sayFor = 1.5;
   }
 
   nextView() { this.setView(VIEWS[(VIEWS.indexOf(this.view) + 1) % VIEWS.length]); }
