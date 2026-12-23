@@ -63,6 +63,10 @@ vec3 satGround(vec3 a, vec2 p, vec2 px, vec2 py) {
     float lawn = smoothstep(0.05, 0.15, (made.g - max(made.r, made.b) * 0.92) / max(0.004, dot(made, vec3(0.3, 0.55, 0.15))));
     c = mix(c, made, in1 * (1.0 - lawn * (1.0 - green) * smoothstep(0.035, 0.09, l)));
   }
+  // grass is as lush or as dry as the picture has it, and keeps more of its light and dark: one green for all is a carpet
+  float leaf = uLift * green * smoothstep(0.05, 0.15, (c.g - max(c.r, c.b) * 0.92) / max(0.004, dot(c, vec3(0.3, 0.55, 0.15))));
+  float straw = smoothstep(0.78, 1.06, a.r / max(0.004, a.g));
+  c *= mix(vec3(1.0), mix(vec3(0.80, 0.90, 0.86), vec3(1.42, 1.06, 1.10), straw) * clamp(pow(l / 0.13, 0.3), 0.75, 1.25), leaf);
   return c;
 }
 `;

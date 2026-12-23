@@ -81,9 +81,19 @@ export function nearDetail(mat, uDetail, cut = null) {
           if (gd < 60.0) a1 = dot(textureGrad(uGrain, gp * 0.42, gdx * 0.42, gdy * 0.42).rgb, kind);
           if (gd < 150.0) a2 = dot(textureGrad(uGrain, t2 * gp, t2 * gdx, t2 * gdy).rgb, kind);
           if (gd < 320.0) a3 = dot(textureGrad(uGrain, t3 * gp, t3 * gdx, t3 * gdy).rgb, kind);       // no repeats to be seen from higher up
-          float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * 0.8 * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * 0.45 * (1.0 - smoothstep(150.0, 320.0, gd));
+          float far = 1.0 - smoothstep(90.0, 260.0, gd), tuft = 0.0;
+          if (grassy > 0.01 && far > 0.0) {          // tussocks and longer patches: what goes by under you from ten metres up
+            float p1 = gNoise(gp * 0.085), p2 = gNoise(gp * 0.27 + 7.3), t1 = gNoise(gp * 0.8 + 3.1), t2 = gNoise(gp * 1.9 + 11.7);
+            float rough = smoothstep(0.35, 0.75, p1 * 0.6 + p2 * 0.4);          // some of it long, some of it short
+            tuft = smoothstep(0.42, 0.9, t1 * 0.62 + t2 * 0.38) * (0.35 + 0.65 * rough) * grassy * uDetail;
+            float show = far * grassy * uDetail;
+            diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.90, 0.97, 0.90), vec3(1.16, 1.03, 0.98), p2 * 0.6 + p1 * 0.4), show);
+            diffuseColor.rgb *= 1.0 + show * (0.30 * tuft - 0.16 * (1.0 - smoothstep(0.2, 0.5, t1)) * (0.4 + 0.6 * rough));
+          }
+          float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * (0.8 + 0.75 * grassy * smoothstep(6.0, 22.0, gd)) * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * (0.45 + 0.5 * grassy) * (1.0 - smoothstep(150.0, 320.0, gd));
           diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
           gBump = (a1 + 0.6 * a2) * dot(kind, vec3(0.05, 0.008, 0.035)) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd)) * smoothstep(0.2, 0.9, length(gdx) * 215.0);      // not where one dot of the picture fills many on screen
+          gBump += tuft * 0.16 * (1.0 - smoothstep(45.0, 130.0, gd));
         }`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         if (uShutAt.w > 0.0) {          // light from the sky only: the sun casts its own shadows
