@@ -131,3 +131,25 @@ def test_a_building_over_the_edge_is_lined_up_by_its_whole_outline():
     parts = pm.mesh_building(pts, world(fp), frame())
     assert surface(parts, 156.5, 0)[0] == pytest.approx(6, abs=0.1)
     assert surface(parts, 159.3, 0)[0] == pytest.approx(9, abs=0.1)
+
+
+def test_a_standing_roof_is_not_rubble():
+    """Noise (chimneys, dormers, aerials) on a roof that still stands goes to its two slopes (rubble=False)."""
+    rng = np.random.default_rng(3)
+    x, y = rng.uniform(0, 40, 1300), rng.uniform(0, 12, 1300)
+    z = 10 - np.abs(y - 6) * 0.8 + rng.normal(0, 0.05, 1300)
+    junk = rng.random(1300) < 0.3
+    z[junk] += rng.uniform(0.3, 1.6, junk.sum())
+    p, low, fp = np.c_[x, y, z], np.zeros((0, 3)), box(0, 0, 40, 12)
+    calm = pm.surfaces(p, low, fp, 2.7, rubble=False)
+    assert len(calm) < len(pm.surfaces(p, low, fp, 2.7))
+    assert abs(sum(g.area for g, _ in calm) - 480) < 5
+    best = sorted(calm, key=lambda s: -s[0].area)[:2]
+    assert sum(g.area for g, _ in best) > 380
+    assert best[0][1][1] * best[1][1][1] < 0   # one slope each way
+
+
+def test_no_surface_at_all_still_gives_a_roof():
+    rng = np.random.default_rng(4)
+    p = np.c_[rng.uniform(0, 12, 300), rng.uniform(0, 12, 300), rng.uniform(3, 9, 300)]
+    assert sum(g.area for g, _ in pm.surfaces(p, np.zeros((0, 3)), box(0, 0, 12, 12), 2.1, rubble=False)) > 120

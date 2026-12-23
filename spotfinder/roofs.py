@@ -2854,6 +2854,9 @@ DETAIL_GAIN = 0.85      # ...which must be clearly closer to win: more surfaces 
 DETAIL_AREA_M2 = 40.0
 HOUSE_M2 = 220.0        # a house: a clean roof reads better than many small pieces, so it takes a bad misfit...
 HOUSE_ERR_CM, HOUSE_GAIN = 75, 0.65
+# A "complex" roof is a fine sheet laid over the points: close to them because it follows the noise too, and it looks like
+# crumpled foil. Real flat surfaces take its place even when they sit this much further off.
+DRAPE_SLACK, DRAPE_OK_M = 1.6, 0.5
 
 
 def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
@@ -2863,7 +2866,8 @@ def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
         return bs
     small = geom.area < HOUSE_M2 and not is_ruin
     worst = max(b.get("err", 0) for b in bs)
-    if not (is_ruin or worst > (HOUSE_ERR_CM if small else DETAIL_ERR_CM) or (not small and any(b["t"] == "complex" for b in bs))):
+    draped = not is_ruin and any(b["t"] == "complex" for b in bs)
+    if not (is_ruin or draped or worst > (HOUSE_ERR_CM if small else DETAIL_ERR_CM)):
         return bs
     x0, y0, x1, y1 = geom.bounds
     m = (points.cls == 6) & (points.x > x0 - 3) & (points.x < x1 + 3) & (points.y > y0 - 3) & (points.y < y1 + 3)
@@ -2884,10 +2888,12 @@ def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
         return float(np.sqrt(np.mean(np.where(np.isfinite(top), np.clip(top - y_true, -3, 3), 2.0) ** 2)))
 
     gain = HOUSE_GAIN if small else DETAIL_GAIN
+    now = off(bs)
+    limit = max(now * DRAPE_SLACK, DRAPE_OK_M) if draped else gain * now
     pts = {"x": points.x, "y": points.y, "z": points.z, "cls": points.cls}
     # pointmesh moves the points onto the outline, roofs.py moves the outline onto the points
     alt = pointmesh.mesh_building(pts, geom, frame, bs[0]["k"], bs[0]["m"], shift=(-shift[0], -shift[1]),
-                                  accept=lambda parts: off(parts) < gain * off(bs))
+                                  accept=lambda parts: off(parts) < limit, rubble=is_ruin)
     return alt or bs
 
 

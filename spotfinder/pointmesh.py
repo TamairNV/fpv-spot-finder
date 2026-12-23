@@ -261,7 +261,20 @@ def register(p: np.ndarray, fp, reach: float = 2.0) -> tuple[float, float]:
     return at
 
 
-def surfaces(p: np.ndarray, low: np.ndarray, fp, density: float, *, padded=None, roof_tree=None):
+def _tidy(cell, planes, at, z):
+    """A roof that still stands isn't rubble: cells whose points fit no surface (chimneys, dormers, aerials, noise) go to
+    the surface that passes closest among those near them. Changes `cell` in place."""
+    ids, known = np.flatnonzero(cell == -1), np.flatnonzero(cell >= 0)
+    if not len(known):
+        return
+    d, i = cKDTree(at[known]).query(at[ids], k=min(40, len(known)))
+    d, own = d.reshape(len(ids), -1), cell[known[i]].reshape(len(ids), -1)
+    w = np.array(planes)[own]
+    miss = np.abs(w[..., 0] * at[ids, :1] + w[..., 1] * at[ids, 1:] + w[..., 2] - z[ids, None])
+    cell[ids] = own[np.arange(len(ids)), np.argmin(np.minimum(miss, 3.0) + 0.25 * d, axis=1)]
+
+
+def surfaces(p: np.ndarray, low: np.ndarray, fp, density: float, *, padded=None, roof_tree=None, rubble=True):
     """Points on the roof `p`, points on the floor `low` (x, y, z), outline -> [(polygon, plane)], shared edges."""
     if roof_tree is None:
         roof_tree = cKDTree(p[:, :2])
@@ -284,6 +297,8 @@ def surfaces(p: np.ndarray, low: np.ndarray, fp, density: float, *, padded=None,
     for q in range(nroof.shape[1]):
         np.add.at(votes, (np.arange(len(cx)), lab[nroof[:, q]] + 1), 1 / (0.3 + droof[:, q]))
     cell = votes.argmax(axis=1) - 1
+    if not rubble and planes and (cell == -1).any():
+        _tidy(cell, planes, centres, np.median(p[nroof, 2], axis=1))
     # rubble: facets of ROUGH metres, each with its own plane
     loose = cell == -1
     if loose.any():
@@ -433,7 +448,7 @@ def _clip_heights(parts, p):
 
 
 def mesh_building(pts: dict, fp, frame: Frame, kind: str = "", material: str = "ruin", shift=None, *,
-                  accept=None) -> list[dict]:
+                  accept=None, rubble: bool = True) -> list[dict]:
     """One footprint (BNG) -> building parts for the scene file; [] when the laser saw too little of it.
 
     pts: x, y, z (BNG, metres above sea level) and cls (ASPRS), covering the outline and 3 m round it.
@@ -450,7 +465,7 @@ def mesh_building(pts: dict, fp, frame: Frame, kind: str = "", material: str = "
     patches = []
     for poly in shapely.get_parts(fp):
         if poly.geom_type == "Polygon" and poly.area >= 6:
-            patches.extend(_mesh_polygon(pts, poly.simplify(0.3), frame, shift))
+            patches.extend(_mesh_polygon(pts, poly.simplify(0.3), frame, shift, rubble))
     meshes = [patch[0] for patch in patches]
     if not meshes or (accept is not None and not accept(meshes)):
         return []
@@ -474,7 +489,7 @@ def mesh_building(pts: dict, fp, frame: Frame, kind: str = "", material: str = "
     return out
 
 
-def _mesh_polygon(pts, fp, frame, shift: tuple[float, float]):
+def _mesh_polygon(pts, fp, frame, shift: tuple[float, float], rubble: bool = True):
     ox, oy = fp.centroid.x, fp.centroid.y        # work near zero: BNG squared loses digits
     fp = shapely.affinity.translate(fp, -ox, -oy)
     x = np.asarray(pts["x"], dtype=np.float64) - ox
@@ -516,7 +531,7 @@ def _mesh_polygon(pts, fp, frame, shift: tuple[float, float]):
             p = p[keep]
             roof_tree = None
     density = float(np.clip(core.sum() / fp.area, 0.5, 12))
-    parts = surfaces(p, low, fp, density, padded=padded, roof_tree=roof_tree)
+    parts = surfaces(p, low, fp, density, padded=padded, roof_tree=roof_tree, rubble=rubble)
     if not parts:
         return
     parts = _clip_heights(_rebuild(parts, fp), p)
