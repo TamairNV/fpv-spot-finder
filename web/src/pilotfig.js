@@ -1,6 +1,7 @@
 // The pilot: a real-looking person with goggles and a radio (public/models/pilot-1.glb, made by scripts/pilot/build.py).
 // The file is fetched the first time a view needs it. Until then, or if it never comes, the plain figure stays.
 import * as THREE from 'three';
+import { readGlb } from './glb.js';
 
 const URL_ = `${import.meta.env?.BASE_URL || '/'}models/pilot-1.glb`;          // cached for a month: a new version needs a new name
 const FAR = 16;                       // metres, at life size: from here on the light version will do
@@ -9,31 +10,35 @@ export const PILOT_M = 1.75;
 let file = null, users = 0, got = null;
 
 function fetchPilot() {
-  file ||= import('three/addons/loaders/GLTFLoader.js')
-    .then(({ GLTFLoader }) => new GLTFLoader().loadAsync(URL_))
-    .then((g) => (got = unpack(g)))
+  file ||= fetch(URL_)
+    .then((r) => { if (!r.ok) throw new Error(`pilot: ${r.status}`); return r.arrayBuffer(); })
+    .then(unpack)
+    .then((x) => (got = x))
     .catch((e) => { file = null; throw e; });       // the next view may have more luck
   return file;
 }
 
-// Out of the file's packed units into metres, feet on y = 0; the light version is another set of triangles on the same points
-function unpack(gltf) {
-  const geos = [];
-  let mat = null;
-  gltf.scene.updateMatrixWorld(true);
-  gltf.scene.traverse((o) => { if (o.isMesh) { mat = o.material; geos.push([o.geometry, o.matrixWorld]); } });
-  const [full, at] = geos[0], src = full.attributes.position, pos = new THREE.Float32BufferAttribute(new Float32Array(src.count * 3), 3), v = new THREE.Vector3();
-  for (let i = 0; i < src.count; i++) { v.fromBufferAttribute(src, i).applyMatrix4(at); pos.setXYZ(i, v.x, v.y, v.z); }
+async function unpack(buffer) {
+  const { meshes, images } = readGlb(buffer), near = meshes.pilot, far = meshes['pilot-far'];
+  const [map, normalMap, shine] = await Promise.all(images.map(async ({ type, bytes }, i) => {
+    const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
+    t.flipY = false; t.anisotropy = 4; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    if (i === 0) t.colorSpace = THREE.SRGBColorSpace;
+    t.needsUpdate = true;
+    return t;
+  }));
+  // the light version is another set of triangles on the same points
+  const attr = (a, n) => new THREE.BufferAttribute(a, n), pos = attr(near.position, 3), nor = attr(near.normal, 3), uv = attr(near.uv, 2);
   const make = (index) => {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', pos); g.setAttribute('normal', full.attributes.normal); g.setAttribute('uv', full.attributes.uv);
-    g.setIndex(index); g.computeBoundingSphere(); g.computeBoundingBox();
+    g.setAttribute('position', pos); g.setAttribute('normal', nor); g.setAttribute('uv', uv);
+    g.setIndex(attr(index, 1)); g.computeBoundingSphere(); g.computeBoundingBox();
     return g;
   };
-  const out = { near: make(full.index), far: make((geos[1] || geos[0])[0].index), mat };
-  for (const [g] of geos) g.dispose();
-  for (const t of [mat.map, mat.normalMap, mat.roughnessMap]) if (t) t.anisotropy = 4;
-  return out;
+  // hair is cut out of its picture; clothes are seen from the inside at the hems
+  const mat = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: shine, metalnessMap: shine, metalness: 1, roughness: 1, alphaTest: 0.5, side: THREE.DoubleSide });
+  mat.normalScale.set(0.8, -0.8);          // the picture's y runs down
+  return { near: make(near.index), far: make(far.index), mat };
 }
 
 // What the graphics card holds goes when nobody is left; the file itself stays for next time
@@ -97,7 +102,7 @@ export function dressPilot(group, standIns, { marker = null, env = null, still =
     if (marker != null) { mat.emissive.set(0xffffff); mat.emissiveMap = mat.map; mat.emissiveIntensity = 0.75; mat.fog = false; }
     for (const [geo, from] of [[got.near, 0], [got.far, FAR * group.scale.x]]) {
       const m = new THREE.Mesh(geo, mat);
-      m.castShadow = m.receiveShadow = marker == null;
+      m.receiveShadow = marker == null;          // its own shadow is castshadow.js' business
       const level = new THREE.Group().add(m);
       if (marker != null) {
         const line = new THREE.Mesh(got.far, own[1] || outline(marker));
@@ -114,7 +119,7 @@ export function dressPilot(group, standIns, { marker = null, env = null, still =
       if (gone) return false;
       drop();
       lod.visible = true;
-      onReady?.();
+      onReady?.(got.far);
       return true;
     });
   }).catch((e) => { console.warn('pilot', e); return false; });

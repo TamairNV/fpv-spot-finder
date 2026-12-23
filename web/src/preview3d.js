@@ -1738,7 +1738,29 @@ export class Preview3D {
       this.props.push(p);
     }
     g.scale.setScalar(1.35);
+    this.dressQuad(g);
     return g;
+  }
+
+  // The simulator's model of the drone you picked takes the plain one's place once it's here, blown up to the same size
+  // (a real one would be a dot from the chase camera)
+  async dressQuad(g) {
+    try {
+      const [{ DroneModel }, { QUADS, quadForProfile }] = await Promise.all([import('./sim/dronemodel.js'), import('./sim/quads.js')]);
+      if (this.disposed || this.quad !== g) return;
+      const key = quadForProfile(this.profile), spec = QUADS[key], model = new DroneModel(key, spec, this.renderer);
+      model.group.rotation.y = Math.PI;          // here the nose is +z
+      model.group.scale.setScalar(0.55 / spec.arm[0]);
+      model.spin([0.4, 0.4, 0.4, 0.4], 0.1);
+      const plain = [...g.children];
+      g.add(model.group);
+      await this.renderer.compileAsync(g, this.camera, this.scene).catch(() => {});
+      if (this.disposed || this.quad !== g) { model.dispose(); return; }
+      for (const o of plain) { o.removeFromParent(); o.geometry.dispose(); o.material.dispose(); }
+      this.quadModel = model;
+      this.props = model.props.map((q) => q.disc);
+      this.render();
+    } catch (e) { console.warn('drone model', e); }
   }
 
   buildLosRing() {
