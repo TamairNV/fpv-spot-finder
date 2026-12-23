@@ -49,6 +49,7 @@ import { buildSignalGrid } from './signalgrid.js';
 import { nearDetail } from './terraindetail.js';
 import { uSat, setSatMix, setPaint, dropPaint } from './satmix.js';
 import { loadScene } from './sceneload.js';
+import { precompile } from './precompile.js';
 
 export const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
@@ -1757,9 +1758,8 @@ export class Preview3D {
       solid.emissive.set(0x39404c); print.emissive.set(0xffffff); print.emissiveMap = print.map; print.emissiveIntensity = 0.45;
       for (const q of model.props) { q.disc.material.color.set(bright); q.disc.material.opacity = 2.4; }
       const plain = [...g.children];
+      if (!await precompile(this.renderer, model.group, this.camera, this.scene, () => !this.disposed && this.quad === g)) { model.dispose(); return; }
       g.add(model.group);
-      await this.renderer.compileAsync(g, this.camera, this.scene).catch(() => {});
-      if (this.disposed || this.quad !== g) { model.dispose(); return; }
       for (const o of plain) { o.removeFromParent(); o.geometry.dispose(); o.material.dispose(); }
       this.quadModel = model;
       this.props = model.props.map((q) => q.disc);

@@ -29,6 +29,7 @@ export function inSun(world, x, y, z, dir) {
 
 function material(map) {
   const m = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, forceSinglePass: true,          // a quad on its back turns its shadow over too
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
     uniforms: { map: { value: map }, soft: { value: 0 }, dark: { value: 0 } },
     vertexShader: 'varying vec2 u; void main() { u = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',

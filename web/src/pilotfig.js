@@ -51,7 +51,7 @@ function letGo() {
 // Breathing, weight going from foot to foot, a slow look about. All of it in the vertex shader: nothing to send each frame
 const IDLE = /* glsl */`
   float ph = uIdle, h = position.y;
-  float chest = exp(-pow((h - 1.28) / 0.17, 2.0));
+  float up = (h - 1.28) / 0.17, chest = exp(-up * up);
   transformed += normal * chest * step(position.z, 0.1) * 0.0032 * sin(ph * 1.45);
   float look = smoothstep(1.47, 1.56, h) * (0.075 * sin(ph * 0.23) + 0.03 * sin(ph * 0.61 + 1.0));
   transformed.xz = mat2(cos(look), -sin(look), sin(look), cos(look)) * (transformed.xz - vec2(0.0, 0.02)) + vec2(0.0, 0.02);
@@ -115,7 +115,7 @@ export function dressPilot(group, standIns, { marker = null, env = null, still =
     group.add(lod);
     own.lod = lod;
     lod.visible = !prepare;
-    return Promise.resolve(prepare?.(lod)).catch(() => {}).then(() => {
+    return Promise.resolve(prepare?.(lod, () => !gone)).catch(() => {}).then(() => {
       if (gone) return false;
       drop();
       lod.visible = true;

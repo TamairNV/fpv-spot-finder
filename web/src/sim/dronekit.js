@@ -38,10 +38,13 @@ export const PAINT = {
 
 export const cyl = (r, h, n = 16, r2 = r) => new THREE.CylinderGeometry(r2, r, h, n);
 export const box = (x, y, z) => new THREE.BoxGeometry(x, y, z);
-export const rbox = (x, y, z, r = Math.min(x, y, z) * 0.2, n = 1) => mergeVertices(new RoundedBoxGeometry(x, y, z, n, r));
+// The same screw forty times over is worked out once: never change what these two hand back
+const made = new Map();
+const once = (key, make) => { if (!made.has(key)) made.set(key, make()); return made.get(key); };
+export const rbox = (x, y, z, r = Math.min(x, y, z) * 0.2, n = 1) => once(`b${[x, y, z, r, n]}`, () => mergeVertices(new RoundedBoxGeometry(x, y, z, n, r)));
 export const tube = (pts, r, n = 6, steps = 16) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), steps, r, n);
 // turned on a lathe: [radius, height] from the bottom up. Corners sharper than ~35 degrees stay crisp
-export const turned = (profile, n = 24, from = 0, sweep = PI * 2) => crisp(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), n, from, sweep));
+export const turned = (profile, n = 24, from = 0, sweep = PI * 2) => once(`t${[profile.flat(), n, from, sweep]}`, () => crisp(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), n, from, sweep)));
 // (toCreasedNormals takes points closer than 1 cm for the same one: hence the detour through a bigger size)
 export const crisp = (g, a = 0.6) => { g.deleteAttribute('uv'); return mergeVertices(toCreasedNormals(g.scale(1000, 1000, 1000), a), 1e-3).scale(0.001, 0.001, 0.001); };
 
@@ -116,21 +119,21 @@ export class Kit {
     return this;
   }
 
-  // -> group of at most three meshes: solid, printed, see-through
-  build(mats, group = new THREE.Group(), cell = 0) {
+  // -> { solid, print, clear }: a shape for each sort of material there is any of. cell: grid for the shade between parts, 0 for none
+  parts(cell = 0) {
+    made.clear();
     if (cell) shade([this.solid, this.print], cell);
-    for (const [part, mat] of [[this.solid, mats.solid], [this.print, mats.print], [this.clear, mats.clear]]) {
+    const out = {};
+    for (const kind of ['solid', 'print', 'clear']) {
+      const part = this[kind];
       if (!part.idx.length) continue;
       const g = new THREE.BufferGeometry(), set = (n, a, w) => g.setAttribute(n, new THREE.Float32BufferAttribute(a, w));
       set('position', part.pos, 3); set('normal', part.nor, 3); set('color', part.col, 3);
       if (part.uv.length) set('uv', part.uv, 2); else set('rmg', part.rmg, 3);
       g.setIndex(part.idx);
-      const mesh = new THREE.Mesh(g, mat);
-      mesh.receiveShadow = true;
-      if (part === this.clear) mesh.renderOrder = 2;
-      group.add(mesh);
+      out[kind] = g;
     }
-    return group;
+    return out;
   }
 }
 

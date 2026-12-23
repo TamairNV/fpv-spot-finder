@@ -36,7 +36,7 @@ function propGeometry(spec, dir) {
   const b = blade(R * 0.99, hub, R * (spec.duct ? 0.36 : 0.31), dir);
   for (let i = 0; i < spec.blades; i++) k.add('prop', b, 0, R * 0.012, 0, 0, (i / spec.blades) * PI * 2, 0);
   k.add('core', turned([[hub * 0.55, -R * 0.055], [hub * 0.96, -R * 0.055], [hub, -R * 0.045], [hub, R * 0.04], [hub * 0.9, R * 0.055], [hub * 0.5, R * 0.055]], 22));
-  return k.build({}).children[0].geometry;
+  return k.parts().solid;
 }
 
 let blurTex = null;
@@ -304,14 +304,15 @@ function whoop(spec) {
 let env = null, envFor = null;
 export function skyReflections(renderer) {
   if (env && envFor === renderer) return env;
+  if (!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float')) return null;          // can't be drawn: lamps only
   const scene = new THREE.Scene();
   scene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), new THREE.ShaderMaterial({
     side: THREE.BackSide, vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `varying vec3 d; void main(){ vec3 n = normalize(d); float a = atan(n.z, n.x);
       float trees = 0.09 + 0.045 * sin(a * 5.0) + 0.03 * sin(a * 13.0 + 1.0) + 0.016 * sin(a * 31.0);
       vec3 c = n.y > 0.0 ? mix(vec3(1.6, 1.7, 1.8), vec3(0.32, 0.58, 1.0), pow(n.y, 0.55)) : mix(vec3(0.3, 0.34, 0.2), vec3(0.1, 0.12, 0.07), pow(-n.y, 0.5));
-      c = mix(c, vec3(0.05, 0.075, 0.035), smoothstep(trees + 0.015, trees - 0.015, n.y) * smoothstep(-0.03, 0.0, n.y));
-      c += vec3(0.7) * smoothstep(0.45, 0.8, sin(a * 2.0 + n.y * 5.0) * 0.5 + 0.5) * smoothstep(0.2, 0.45, n.y) * smoothstep(0.95, 0.6, n.y);
+      c = mix(c, vec3(0.05, 0.075, 0.035), (1.0 - smoothstep(trees - 0.015, trees + 0.015, n.y)) * smoothstep(-0.03, 0.0, n.y));
+      c += vec3(0.7) * smoothstep(0.45, 0.8, sin(a * 2.0 + n.y * 5.0) * 0.5 + 0.5) * smoothstep(0.2, 0.45, n.y) * (1.0 - smoothstep(0.6, 0.95, n.y));
       c += vec3(7.0, 6.2, 5.0) * smoothstep(0.95, 0.99, dot(n, normalize(vec3(-0.5, 0.75, -0.4)))); gl_FragColor = vec4(c, 1.0); }`,
   })));
   const gen = new THREE.PMREMGenerator(renderer);
@@ -324,6 +325,18 @@ export function skyReflections(renderer) {
 
 const BUILD = { freestyle5: (s) => fiveInch(s, false), cine5: (s) => fiveInch(s, true), cinewhoop35: cinewhoop, whoop85: whoop };
 
+// Shapes are worked out once per quad and kept (about 2 MB each): the card's copy goes with dispose() and comes back when the
+// same quad is drawn again
+const SHAPES = new Map();
+function shapesOf(key, spec, plain) {
+  const id = `${key}${plain ? ' plain' : ''}`;
+  if (SHAPES.has(id)) return SHAPES.get(id);
+  const { k, cell, ...rest } = (BUILD[key] || BUILD.freestyle5)(spec), parts = k.parts(plain ? 0 : cell);
+  const it = { ...rest, parts, props: { 1: propGeometry(spec, -1), [-1]: propGeometry(spec, 1) }, flat: new THREE.CircleGeometry(spec.propR, 40).rotateX(-PI / 2) };
+  SHAPES.set(id, it);
+  return it;
+}
+
 export class DroneModel {
   // plain: for the ghost, which is painted over in one colour
   constructor(key, spec, renderer, plain = false) {
@@ -331,9 +344,14 @@ export class DroneModel {
     this.group = new THREE.Group();
     this.body = new THREE.Group();
     this.group.add(this.body);
-    const { k, cell, propY, prop, clear, pack } = (BUILD[key] || BUILD.freestyle5)(spec);
+    const { parts, propY, prop, clear, pack, props: shapes, flat } = shapesOf(key, spec, plain);
     this.mats = materials(renderer ? skyReflections(renderer) : null, sheet(pack), { clear });
-    k.build(this.mats, this.body, plain ? 0 : cell);
+    for (const [kind, geo] of Object.entries(parts)) {
+      const o = new THREE.Mesh(geo, this.mats[kind]);
+      o.receiveShadow = true;
+      if (kind === 'clear') o.renderOrder = 2;
+      this.body.add(o);
+    }
     // sit on the ground where the physics says the quad rests
     this.body.updateMatrixWorld(true);
     const low = new THREE.Box3().setFromObject(this.body).min.y;
@@ -344,7 +362,6 @@ export class DroneModel {
     this.mats.prop = new THREE.MeshStandardMaterial({ color: prop, roughness: 0.2, metalness: 0, envMap: e.envMap, envMapIntensity: 0.9, vertexColors: true, transparent: true, opacity: 0.93 });
     this.mats.disc = new THREE.MeshBasicMaterial({ map: blurTexture(), color: new THREE.Color(prop).lerp(new THREE.Color(0xffffff), 0.35), transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0 });
     // the four props share two shapes and one disc
-    const shapes = { 1: propGeometry(spec, -1), [-1]: propGeometry(spec, 1) }, flat = new THREE.CircleGeometry(spec.propR, 40).rotateX(-PI / 2);
     this.props = [[-lx, -lz, 1], [lx, -lz, -1], [-lx, lz, -1], [lx, lz, 1]].map(([x, z, dir]) => {
       const g = new THREE.Mesh(shapes[dir], this.mats.prop), disc = new THREE.Mesh(flat, this.mats.disc.clone());
       g.receiveShadow = true;
