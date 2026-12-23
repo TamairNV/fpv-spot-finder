@@ -50,7 +50,7 @@ function blurTexture() {
     const dx = (x + 0.5) / n * 2 - 1, dy = (y + 0.5) / n * 2 - 1, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
     const edge = Math.max(0, Math.min(1, (0.99 - r) / 0.02)), tip = Math.exp(-(((r - 0.955) / 0.022) ** 2)) * 0.22, hub = Math.max(0, 0.3 - r) * 0.9;
     const ghost = 0.09 * Math.max(0, Math.cos(3 * (a + r * 0.5))) ** 6 + 0.05 * Math.max(0, Math.cos(3 * (a + r * 0.5) + 2)) ** 4, rings = 0.025 * Math.sin(r * 70);
-    im.data.set([255, 255, 255, 255 * edge * Math.max(0, 0.2 + hub + tip + ghost + rings * (1 - r))], (y * n + x) * 4);
+    im.data.set([255, 255, 255, 255 * edge * Math.max(0, 0.25 + hub + tip + ghost + rings * (1 - r))], (y * n + x) * 4);
   }
   g.putImageData(im, 0, 0);
   blurTex = new THREE.CanvasTexture(c);
@@ -325,14 +325,15 @@ export function skyReflections(renderer) {
 const BUILD = { freestyle5: (s) => fiveInch(s, false), cine5: (s) => fiveInch(s, true), cinewhoop35: cinewhoop, whoop85: whoop };
 
 export class DroneModel {
-  constructor(key, spec, renderer) {
+  // plain: for the ghost, which is painted over in one colour
+  constructor(key, spec, renderer, plain = false) {
     this.spec = spec;
     this.group = new THREE.Group();
     this.body = new THREE.Group();
     this.group.add(this.body);
     const { k, cell, propY, prop, clear, pack } = (BUILD[key] || BUILD.freestyle5)(spec);
     this.mats = materials(renderer ? skyReflections(renderer) : null, sheet(pack), { clear });
-    k.build(this.mats, this.body, cell);
+    k.build(this.mats, this.body, plain ? 0 : cell);
     // sit on the ground where the physics says the quad rests
     this.body.updateMatrixWorld(true);
     const low = new THREE.Box3().setFromObject(this.body).min.y;

@@ -471,7 +471,7 @@ export class FlySim {
   makeGhost() {
     this.ghostTape = this.toBeat && this.set.ghost ? new Tape(this.toBeat.d) : null;
     if (this.ghostTape && !this.ghost) {
-      this.ghost = new DroneModel(this.key, this.spec, this.p.renderer);
+      this.ghost = new DroneModel(this.key, this.spec, this.p.renderer, true);
       this.ghostMat = new THREE.MeshBasicMaterial({ color: 0x7fe7ff, transparent: true, opacity: 0.42, depthWrite: false, fog: false });
       this.ghost.group.traverse((o) => { if (o.isMesh) { o.material = this.ghostMat; o.castShadow = false; } });
       this.ghost.group.scale.setScalar(1.6);        // easier to see from behind

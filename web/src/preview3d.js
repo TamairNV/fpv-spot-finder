@@ -1752,6 +1752,10 @@ export class Preview3D {
       model.group.rotation.y = Math.PI;          // here the nose is +z
       model.group.scale.setScalar(0.55 / spec.arm[0]);
       model.spin([0.4, 0.4, 0.4, 0.4], 0.1);
+      // it has to stand out against dark woods at dusk as well: lit a little from within, props you can't miss
+      const { solid, print } = model.mats, bright = { freestyle5: 0xc6ff33, cine5: 0x38bdf8, whoop85: 0x6cc4ff }[key];
+      solid.emissive.set(0x39404c); print.emissive.set(0xffffff); print.emissiveMap = print.map; print.emissiveIntensity = 0.45;
+      for (const q of model.props) { q.disc.material.color.set(bright); q.disc.material.opacity = 2.4; }
       const plain = [...g.children];
       g.add(model.group);
       await this.renderer.compileAsync(g, this.camera, this.scene).catch(() => {});

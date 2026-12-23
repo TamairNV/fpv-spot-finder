@@ -3,7 +3,7 @@
 // crisp when the thing is near the ground, softer the higher it is, gone when something else stands in the sun.
 import * as THREE from 'three';
 
-const GRID = 6, SUN = 0.0093;          // the sun is half a degree wide: that is how fast an edge gets soft with distance
+const GRID = 6, SUN = 0.0045;          // the sun is half a degree wide, 0.0093: half of that, so you can still judge your height by it
 
 // Where a point's shadow falls. dir: unit vector towards the sun. Two looks at the ground are plenty for a slope
 export function fall(x, y, z, dir, groundAt, out = {}) {
@@ -33,7 +33,9 @@ function material(map) {
     uniforms: { map: { value: map }, soft: { value: 0 }, dark: { value: 0 } },
     vertexShader: 'varying vec2 u; void main() { u = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `uniform sampler2D map; uniform float soft, dark; varying vec2 u;
-      void main() { float a = texture2D(map, u, soft).a * dark; if (a < 0.004) discard; gl_FragColor = vec4(0.012, 0.022, 0.035, a); }`,
+      void main() {
+        float far = log2(max(max(length(dFdx(u)), length(dFdy(u))) * 256.0, 1.0));          // the card's own choice, softened only as far as it isn't already
+        float a = texture2D(map, u, max(0.0, soft - far)).a * dark; if (a < 0.004) discard; gl_FragColor = vec4(0.012, 0.022, 0.035, a); }`,
   });
   return m;
 }
@@ -53,7 +55,7 @@ function quadPicture(spec, half, turning) {
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     g.beginPath(); g.arc(sx * ax, sz * az, spec.propR * 0.21, 0, 7); g.fill();
     if (spec.duct) { g.lineWidth = spec.duct * 0.09; g.beginPath(); g.arc(sx * ax, sz * az, spec.duct * 0.97, 0, 7); g.stroke(); }
-    if (turning) { g.globalAlpha = 0.3; g.beginPath(); g.arc(sx * ax, sz * az, spec.propR, 0, 7); g.fill(); g.globalAlpha = 1; } else {
+    if (turning) { g.globalAlpha = 0.45; g.beginPath(); g.arc(sx * ax, sz * az, spec.propR, 0, 7); g.fill(); g.globalAlpha = 1; } else {
       g.lineWidth = spec.propR * 0.24; for (let i = 0; i < 3; i++) { const a = i * 2.094 + sx + sz * 0.4; g.beginPath(); g.moveTo(sx * ax, sz * az); g.lineTo(sx * ax + Math.cos(a) * spec.propR * 0.88, sz * az + Math.sin(a) * spec.propR * 0.88); g.stroke(); }
     }
   }
