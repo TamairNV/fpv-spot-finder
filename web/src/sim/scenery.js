@@ -103,7 +103,7 @@ export class Grass {
   update(eye) {
     const { p, tufts: mesh, cell, m } = this;
     this.eye.value.copy(eye);
-    const { ground } = this, dial = uSat.value * uSatNear.value;
+    const { ground } = this, dial = `${uSat.value * uSatNear.value} ${Boolean(p.sat)} ${p.satMode}`;
     if (dial !== this.dial) { this.dial = dial; this.again(); }
     this.turf.forEach((t) => t.update(eye));
     mesh.visible = eye.y - ground(eye.x, eye.z) < REACH;

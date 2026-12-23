@@ -8,6 +8,7 @@ import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, GREENS, DEEP, FIR, BARK, PALE, PINE } from '../trees3d.js';
 import { patchBridgeMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
+import { bark } from './bark.js';
 import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { nearDetail, uRoad, uRoadAt, uShut, uShutAt, noRoads } from '../terraindetail.js';
 import { carRoom, dryRoads, SPAN as ROAD_SPAN, RAILS } from './roads.js';
@@ -127,7 +128,7 @@ export class Country {
       fence: std({ vertexColors: true, roughness: 0.85, metalness: 0.12 }),
       hedge: std({ vertexColors: true, roughness: 0.9, flatShading: true }),
       water: std({ forceSinglePass: true, vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
-      trunk: std({ roughness: 0.95, side: THREE.DoubleSide }),
+      trunk: bark(std({ roughness: 0.95, side: THREE.DoubleSide })),
       leaf: leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })),
       block: std({ roughness: 0.8, color: 0x8f8678 }),
       car: leaveOut(std({ vertexColors: true, roughness: 0.32, metalness: 0.25 }), this.uClose, 'spotter-car-far'),
@@ -143,7 +144,7 @@ export class Country {
     this.crowns = SHAPES.map((_, s) => [boughGeometry(s), lightCrownGeometry(s)]);
     this.spray = sprayTexture(this.small ? 512 : 1024);
     this.m.bough = boughMaterial(this.spray);
-    this.trunks = [trunkGeometry(), trunkGeometry({ cheap: true })];
+    this.trunks = [trunkGeometry({ round: 10 }), trunkGeometry({ cheap: true })];
     this.bushGeo = [boughGeometry(0, { sprays: 44, seed: 5 }), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
     this.carGeo = carGeometry();
     this.nearCars = new NearCars(this.m.body, this.uClose, this.m.shade); this.group.add(this.nearCars.group);
@@ -192,6 +193,7 @@ export class Country {
       this.wore.push([o, o.geometry, o.material]);
       (this.own ||= []).push([o, shape]);
     }
+    for (const o of this.p.trunkInsts || []) if (!this.small) { this.wore.push([o, o.geometry, o.material]); o.geometry = this.trunks[0]; o.material = this.m.trunk; }
     this.leaves();
   }
 

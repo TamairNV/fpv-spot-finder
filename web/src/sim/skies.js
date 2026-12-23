@@ -18,6 +18,15 @@ export function sunAt(up, from, out = new THREE.Vector3()) {
 }
 
 export const HAZE = 2.3e-4;
+const plain = new WeakMap();          // a spot on its own has the other sort of fog, from here to there
+function haze(fog, k) {
+  if (!fog) return;
+  if (fog.isFogExp2) { fog.density = HAZE * k; return; }
+  if (!plain.has(fog)) plain.set(fog, [fog.near, fog.far]);
+  const [near, far] = plain.get(fog);
+  fog.near = near / k; fog.far = far / Math.sqrt(k);
+}
+
 /** p: Preview3D. What it changes that p.setTime() doesn't put right by itself, bare() does */
 export function wear(p, k) {
   const { sun, hemi, scene, skyUniforms: u } = p;
@@ -28,7 +37,7 @@ export function wear(p, k) {
   u.uSunColor.value.set(k.disc); u.uGlow.value.set(k.glow).multiplyScalar(k.shine);
   u.uCloudLit.value.set(k.cloud); u.uCover.value = k.cover; u.uThick.value = Math.min(1, (k.haze - 1) / 6);
   hemi.color.set(k.sky); hemi.intensity = k.fill; hemi.groundColor.set(k.ground);
-  if (scene.fog?.isFogExp2) scene.fog.density = HAZE * k.haze;
+  haze(scene.fog, k.haze);
 }
 
 /** Back to the plain sky, before p.setTime() */
@@ -37,5 +46,5 @@ export function bare(p, ground = null) {
   u.uGlow.value.set(0, 0, 0); u.uCloudLit.value.setRGB(0.97, 0.97, 0.97); u.uCover.value = 0; u.uThick.value = 0;
   p.hemi.color.set(0xcfe6ff);
   if (ground !== null) p.hemi.groundColor.set(ground);
-  if (p.scene.fog?.isFogExp2) p.scene.fog.density = HAZE;
+  haze(p.scene.fog, 1);
 }

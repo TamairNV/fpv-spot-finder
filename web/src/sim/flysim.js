@@ -105,6 +105,7 @@ export class FlySim {
     if (p.detailU) p.detailU.value = 1;
     uRoofNear.value = 1;
     simPicture(true, this.set.nearPaint);
+    this.groundWas = p.hemi.groundColor.getHex();
     this.world = worldFrom(p);
     this.hidden = [];
     this.findPad();
@@ -284,7 +285,7 @@ export class FlySim {
     p.sim = null;
     if (p.disposed || !p.renderer) return;
     p.renderer.setRenderTarget(null);
-    if (p.skyUniforms) bare(p);
+    if (p.skyUniforms) bare(p, this.groundWas);
     if (this.timeWas) p.setTime(this.timeWas);
     if (p.sceneMeshes?.hasPower) p.sceneMeshes.setHazards(p.hazardsOn);
     p.syncMix();
@@ -558,7 +559,7 @@ export class FlySim {
     let t = this.timeWas;
     if (this.country) this.country.sunAt = null;          // the patch of shadows round you, from the new side
     if (sky && p.skyUniforms) { wear(p, sky); p.markShadowsDirty(); return; }
-    if (p.skyUniforms) bare(p, this.country ? 0x8b8f78 : (this.groundWas ??= p.hemi.groundColor.getHex()));
+    if (p.skyUniforms) bare(p, this.country ? 0x8b8f78 : this.groundWas);
     if (this.set.light === 'summer' && p.center) {
       const june = new Date((p.date || new Date()).getFullYear(), 5, 21, 12);
       t = new Date(+SunCalc.getTimes(june, p.center[1], p.center[0]).solarNoon + 2.5 * 3600e3);
@@ -1126,7 +1127,7 @@ export class FlySim {
     this.view = v;
     this.link.forget();
     this.viewBtn.innerHTML = `${svgMarkup('camera')}<span>${VIEW_LABEL[v]}</span>`;
-    this.chase = this.stood = null;
+    this.chase = this.stood = this.off = null;
     this.linearSky(v === 'goggles');
   }
 
@@ -1388,7 +1389,7 @@ export class FlySim {
     cam.aspect = v.w / v.h;
     if (this.view === 'pilot') {
       // from where you stand, or the nearest place with a view: two seconds behind a tree and it's time to step aside
-      if (this.stood && hidden(this.world, this.stood, at) > 1) this.blind += dt; else this.blind = 0;
+      if ((this.lookT = (this.lookT || 0) + dt) > 0.25) { this.blind = this.stood && hidden(this.world, this.stood, at) > 1 ? (this.blind || 0) + this.lookT : 0; this.lookT = 0; }
       if (!this.stood || this.blind > 2) { this.stood = standFor(this.world, this.pilot, at); this.blind = 0; }
       cam.position.set(this.stood.x, this.stood.y, this.stood.z);
       cam.fov = Math.max(6, Math.min(50, 260 / Math.max(4, cam.position.distanceTo(at))));
@@ -1405,9 +1406,14 @@ export class FlySim {
       this.chaseAt = at.clone();
       this.chase.lerp(want, 1 - Math.exp(-dt * 4));
       // in front of walls and boughs, not in them: in at once, out again gently
-      const room = clearUpTo(this.world, at, this.chase);
-      this.room = room < (this.room ?? 1) ? room : Math.min(room, (this.room ?? 1) + dt * 0.9);
-      cam.position.copy(at).lerp(this.chase, Math.max(0.3, this.room));
+      const own = { own: this.spec.arm[0] * 1.2 }, eye = this.chase.clone(); let room = clearUpTo(this.world, at, eye, own);
+      if (room < 0.45) {          // a wall right behind: look down on it from above instead
+        const over = at.clone().lerp(this.chase, 0.25).setY(at.y + size * 0.95), k = clearUpTo(this.world, at, over, own);
+        if (k > room) { room = k; eye.copy(over); }
+      }
+      eye.sub(at).multiplyScalar(room);
+      this.off = this.off ? this.off.lerp(eye, 1 - Math.exp(-dt * (eye.lengthSq() < this.off.lengthSq() ? 16 : 3.5))) : eye;
+      cam.position.copy(at).add(this.off);
       cam.fov = 62;
       cam.lookAt(at);
     }

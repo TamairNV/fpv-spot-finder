@@ -56,7 +56,7 @@ export class Turf {
           vec4 c = four(iCol0, iCol1, iCol2, iCol3, u);
           float ground = mix(mix(iHigh.x, iHigh.y, u.x), mix(iHigh.z, iHigh.w, u.x), u.y);
           float away = distance(vec3(root.x, ground, root.y), uEye);
-          float some = smoothstep(0.35, 0.8, c.a) * (1.0 - smoothstep(${(REACH * ring.full).toFixed(2)}, ${(REACH * 0.97).toFixed(2)}, away));
+          float some = smoothstep(0.35, 0.8, c.a) * (1.0 - smoothstep(${(REACH * ring.full).toFixed(2)}, ${(REACH * 0.93).toFixed(2)}, away));
           float lush = tNoise(root * 0.9) * 0.6 + tNoise(root * 3.1 + 7.0) * 0.4;
           float tall = step(r2, some) * (0.028 + 0.075 * lush * (0.45 + r1 * r1)) * (0.7 + 0.3 * some) * ${ring.tall.toFixed(2)};
           vec2 lean = vec2(cos(turn), sin(turn)) * (0.35 + 0.75 * r1);
@@ -77,6 +77,7 @@ export class Turf {
     this.mesh.frustumCulled = false;
     this.mesh.receiveShadow = true;
     this.cell = new Int32Array(n * 2).fill(1 << 30);
+    this.grown = new Uint8Array(n); this.some = 0;          // which squares have any grass
   }
 
   again() { this.cell.fill(1 << 30); this.waiting = true; }
@@ -84,8 +85,9 @@ export class Turf {
   update(eye) {
     const { sq: SQ, n: N } = this.ring;
     this.eye.value.copy(eye);
-    this.mesh.visible = eye.y - this.ground(eye.x, eye.z) < this.reach;
-    if (!this.mesh.visible) return;
+    const low = eye.y - this.ground(eye.x, eye.z) < this.reach;
+    this.mesh.visible = low && this.any !== false;          // over tarmac or water: nothing to draw
+    if (!low) return;
     const ci = Math.floor(eye.x / SQ), cj = Math.floor(eye.z / SQ);
     if (ci === this.ci && cj === this.cj && !this.waiting) return;
     this.ci = ci; this.cj = cj;
@@ -96,18 +98,23 @@ export class Turf {
       cell[k * 2] = gx; cell[k * 2 + 1] = gz;
       const x = gx * SQ, z = gz * SQ;
       at.array[k * 2] = x; at.array[k * 2 + 1] = z;
+      this.some -= this.grown[k]; this.grown[k] = 0;
       for (let q = 0; q < 4; q++) {
         const cx = x + (q & 1) * SQ, cz = z + (q >> 1) * SQ, c = this.tint(cx, cz), a = col[q].array, o = k * 4;
         high.array[o + q] = this.ground(cx, cz);
         if (c === undefined) { waiting = true; cell[k * 2] = 1 << 30; }          // ask again when the ground is there
+        if (c) this.grown[k] = 1;
         if (c) { a[o] = c.r; a[o + 1] = c.g; a[o + 2] = c.b; a[o + 3] = 1; } else a[o] = a[o + 1] = a[o + 2] = a[o + 3] = 0;
       }
+      this.some += this.grown[k];
       if (++changed < 130 && !this.whole) for (const v of this.all) v.addUpdateRange(k * v.itemSize, v.itemSize);
     }
     this.waiting = waiting;
     if (changed >= 130) this.whole = true;
     if (this.whole) for (const v of this.all) v.clearUpdateRanges();
     if (changed) for (const v of this.all) v.needsUpdate = true;
+    this.any = this.some > 0;
+    this.mesh.visible = this.any;
   }
 
   dispose() { this.mesh.geometry.dispose(); this.mesh.material.dispose(); this.mesh.removeFromParent(); }

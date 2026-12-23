@@ -144,7 +144,7 @@ export function crownGeometry(shape, { cards = 46, seed = 1, rings, segs, cardSc
 
 // Trunk: y 0 (ground) to 1 (well inside the crown), radius 1 at breast height, flared foot, five boughs
 // that start at 0.62 and reach into the crown.
-export function trunkGeometry({ cheap = false } = {}) {
+export function trunkGeometry({ cheap = false, round = 6 } = {}) {
   if (cheap) {
     const g = new THREE.BufferGeometry();
     // Two crossed tapered panels reach from the flared foot into the crown.
@@ -177,7 +177,7 @@ export function trunkGeometry({ cheap = false } = {}) {
     }
   };
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  tube([V(0, 0, 0), V(0, 0.07, 0), V(0.12, 0.4, 0.05), V(0.05, 0.72, 0.15), V(0, 1, 0)], [1.7, 1.05, 0.86, 0.62, 0.2], 6);
+  tube([V(0, 0, 0), V(0, 0.07, 0), V(0.12, 0.4, 0.05), V(0.05, 0.72, 0.15), V(0, 1, 0)], [1.7, 1.05, 0.86, 0.62, 0.2], round);
   for (let i = 0; i < 5; i++) {
     const a = i * 1.2566 + R() * 0.7, y = 0.6 + i * 0.055, l = 4.5 + R() * 3;
     tube([V(0.05, y, 0.1), V(Math.cos(a) * l * 0.5, y + 0.1, Math.sin(a) * l * 0.5), V(Math.cos(a) * l, y + 0.24, Math.sin(a) * l)], [0.42, 0.28, 0.08], 4);
