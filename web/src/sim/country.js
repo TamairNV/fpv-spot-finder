@@ -12,7 +12,7 @@ import { carGeometry, findCars, isSurf, byWater, PAINT } from './cars.js';
 import { nearDetail } from '../terraindetail.js';
 import { shimmer } from '../preview3d.js';
 
-const REACH = 1150, KEEP = 1500;              // metres to a square's nearest edge: fetched, and let go of
+const REACH = 1150, NEAR = 650, KEEP = 350;   // metres to a square's nearest edge: fetched (all of it, a slow machine), and let go of this much further out
 const FAR_SPAN = 14080, FAR_DROP = 2;         // the hills
 const LEAFY = 90, LIGHT = 420;                // trees: every leaf, a lighter crown, then flat pictures of one
 const BUSH_FAR = 330, BUSH_MOST = 900;
@@ -28,7 +28,8 @@ export class Country {
   /** p: Preview3D; base: its SimWorld; url: the region's world/ folder; small: a machine to go easy on */
   constructor(p, base, { url, small = false, onNews = () => {} }) {
     this.p = p; this.base = base; this.url = url; this.small = small; this.onNews = onNews;
-    this.reach = small ? 650 : REACH;
+    this.light = small;             // lighter trees: no leaf by leaf ones
+    this.reach = small ? NEAR : REACH;
     this.edge = p.half - p.res / 2;
     this.tiles = new Map();
     this.jobs = new Map();
@@ -154,8 +155,20 @@ export class Country {
       const shape = SHAPES.findIndex((s) => o.name.endsWith(s));
       if (shape < 0 || this.small) continue;
       this.wore.push([o, o.geometry, o.material]);
-      o.geometry = this.crowns[shape][0]; o.material = this.m.bough;
+      (this.own ||= []).push([o, shape]);
     }
+    this.leaves();
+  }
+
+  leaves() { for (const [o, shape] of this.own || []) { const k = this.light ? 1 : 0; o.geometry = this.crowns[shape][k]; o.material = k ? this.m.leaf : this.m.bough; } }
+
+  /** On a slow machine: trees 1 = lighter ones, near 1 = less of the country at a time */
+  ease({ trees, near }) {
+    const light = this.small || trees > 0, reach = this.small || near > 0 ? NEAR : REACH;
+    if (light === this.light && reach === this.reach) return;
+    if (light !== this.light) { this.light = light; this.leaves(); this.p.markShadowsDirty(); }
+    this.reach = reach;
+    this.look(...this.at);
   }
 
   // Lumps in the breaking waves inside the spot aren't bushes. Once, when the squares round it have come in.
@@ -317,7 +330,7 @@ export class Country {
     for (const [key, t] of this.tiles) {
       const h = this.atlas.size / 2;
       t.d = Math.hypot(Math.max(0, Math.abs(x - t.x) - h), Math.max(0, Math.abs(z - t.z) - h));
-      if (t.d > KEEP) { this.drop_(t); this.tiles.delete(key); }
+      if (t.d > this.reach + KEEP) { this.drop_(t); this.tiles.delete(key); }
     }
     this.order = [...this.tiles.values()].sort((a, b) => a.d - b.d);
     for (const t of this.order) if (t.shown) this.detail(t);
@@ -490,7 +503,7 @@ export class Country {
 
   // How closely a square's trees are drawn, by how far off it is
   detail(t) {
-    const lod = t.d < LEAFY && !this.small ? 0 : t.d < LIGHT ? 1 : 2, near = t.d < SUN_REACH + 40;
+    const lod = t.d < LEAFY && !this.light ? 0 : t.d < LIGHT ? 1 : 2, near = t.d < SUN_REACH + 40;
     for (const o of t.crowns) {
       o.castShadow = near;
       if (o.userData.lod !== lod) { o.userData.lod = lod; o.geometry = this.crowns[o.userData.shape][lod]; o.material = [this.m.bough, this.m.leaf, this.m.flat][lod]; }

@@ -13,6 +13,7 @@ import { Quad, STEP } from './physics.js';
 import { worldFrom, clearPad } from './simworld.js';
 import { Country } from './country.js';
 import { host as places, cards, KINDS, satTiles } from '../simplaces.js';
+import { Pace } from './pace.js';
 import { pickTour, tourKey, about, TourRun, Beacons } from './tour.js';
 import { grain } from './grain.js';
 import { uGrain } from '../terraindetail.js';
@@ -38,6 +39,7 @@ const WINDS = { breeze: { mean: 9, gust: 14, from: 240 }, windy: { mean: 18, gus
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 const LOW = 0.05;                 // throttle counts as down
 const EYE = 1.7;
+const FIELD_MS = 10.5;
 const VIEWS = ['goggles', 'chase', 'pilot'];
 const VIEW_LABEL = { goggles: 'Goggles', chase: 'Chase', pilot: 'From the ground' };
 const HIT_NAME = { ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
@@ -55,9 +57,14 @@ const STICK_MODE = {
 };
 const KEYS = { KeyW: ['climb', 1], KeyS: ['climb', -1], KeyA: ['yaw', -1], KeyD: ['yaw', 1], ArrowUp: ['pitch', 1], ArrowDown: ['pitch', -1], ArrowLeft: ['roll', -1], ArrowRight: ['roll', 1] };
 
+const pace = new Pace();             // kept from place to place: it's the same machine
+
 export class FlySim {
   constructor(preview) {
     this.p = preview;
+    this.pace = pace;
+    pace.moved();
+    this.work = 0;
     this.kit = savedSignalSettings();
     this.set = cleanSettings(store(SIM_KEY, {}), this.kit);
     this.state = 'menu';
@@ -92,6 +99,7 @@ export class FlySim {
     this.hidden = [];
     this.findPad();
     this.goggles = new Goggles(p.renderer);
+    this.easeOff();
     this.osd = new Osd();
     this.link = new VideoLink();
     this.cam = new THREE.PerspectiveCamera(50, 1, 0.02, 3000);
@@ -144,6 +152,7 @@ export class FlySim {
     const until = performance.now() + 9000;
     while (this.on && !c.settled && performance.now() < until) await new Promise((ok) => setTimeout(ok, 50));
     c.rush = false;
+    if (this.on) this.easeOff();
     this.drawCard();
   }
 
@@ -808,7 +817,7 @@ export class FlySim {
         this.rangeRow(),
         row('Goggle antennas', this.select(Object.entries(ANTENNAS).map(([k, a]) => [k, a.label]), s.antenna, (v) => { s.antenna = v; this.save(); })),
       ] : []),
-      this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; }),
+      this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; this.pace.giveBack('grass'); }),
       this.toggle('Numbers on screen (OSD)', 'osd'),
       this.toggle('Full screen when flying', 'fullscreen'),
       this.slider('Sound', Math.round(s.volume * 100), { min: 0, max: 100, step: 5, unit: '%' }, (v) => { s.volume = v / 100; this.sound?.setVolume(s.volume); this.save(); }),
@@ -1068,6 +1077,12 @@ export class FlySim {
   loop(now) {
     if (!this.on) return;
     this.raf = requestAnimationFrame((t) => this.loop(t));
+    const t0 = performance.now();
+    this.turn(now);
+    this.work += (performance.now() - t0) / 1000;      // our own share of the time since the last picture
+  }
+
+  turn(now) {
     if (!this.p.renderer || this.p.disposed) return;
     const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
@@ -1110,12 +1125,13 @@ export class FlySim {
       this.say(c.how === 'empty' ? `The battery is empty. ${again}` : c.how === 'stuck' ? `Stuck in a tree. ${again}` : `Hit ${HIT_NAME[c.kind]} at ${Math.round(c.speed * 3.6)} km/h. ${again}`);
     }
 
-    // goggles run at 60 fields a second whatever the monitor does; physics above has already caught up
+    // goggles run at about 60 fields a second on any screen: every frame up to 90 Hz, every other one above that
+    // (at 75 Hz every other one is a choppy 37). Physics above has already caught up
     const fast = this.view === 'goggles' && this.set.analog;
-    if (fast && now - this.lastField < 14.5) return;
+    if (fast && now - this.lastField < FIELD_MS) return;
     const fdt = Math.min(0.1, (now - (this.lastField || now - 16)) / 1000);
     this.lastField = now;
-    this.pace(fdt);
+    this.keepUp(fdt);
     this.placeModel(fdt);
     this.grass.mesh.visible = this.grassy && this.view !== 'pilot';
     if (this.view === 'goggles') this.goggleFrame(now / 1000, fdt); else this.outsideFrame(fdt);
@@ -1135,12 +1151,18 @@ export class FlySim {
 
   get grassy() { return this.set.grass && !this.lite; }
 
-  // Slow machine: draw fewer pixels rather than drop frames, and do without the grass if that isn't enough
-  pace(dt) {
-    this.slow = (this.slow || 0) * 0.98 + (dt > 0.024 ? 1 : 0) * 0.02;
-    if (this.slow < 0.6) return;
-    this.slow = 0;
-    if (this.view === 'goggles' && this.goggles.scale > 0.5) this.goggles.scale -= 0.17; else this.lite = true;
+  // Slow machine: do with less rather than drop frames (pace.js), and have it back when there's room
+  keepUp(dt) {
+    const wide = !!this.country && !this.country.small, work = this.work;
+    this.work = 0;
+    if (this.pace.frame(dt, work, { pixels: this.view === 'goggles', near: wide, trees: wide, grass: this.set.grass && this.view !== 'pilot' })) this.easeOff();
+  }
+
+  easeOff() {
+    const { level } = this.pace;
+    this.goggles.scale = [1, 0.83, 0.66, 0.5][level.pixels];
+    this.lite = level.grass > 0;
+    this.country?.ease(level);
   }
 
   placeModel(dt) {
