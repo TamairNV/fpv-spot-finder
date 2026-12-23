@@ -27,3 +27,18 @@ test('surf is not a hedge; a hedge is not surf', async () => {
   assert.equal(isSurf(0, 0, 1, [0.2, 0.21, 0.2], dry), false);          // a shaded hedge on low ground, no water about
   assert.equal(isSurf(0, 0, 3, [0.2, 0.21, 0.2], sea), false);          // above the tide
 });
+
+test('beside water and under a bridge a car needs a road or a car park', async () => {
+  const { realCar } = await import('../src/sim/cars.js'), { carRoom, MINOR, WALK, PARK } = await import('../src/sim/roads.js');
+  const room = carRoom([{ kind: MINOR, w: 5.6, p: [-100, 0, 100, 0] }, { kind: WALK, w: 2, p: [-100, 40, 100, 40] }, { kind: PARK, w: 0, p: [20, 20, 60, 20, 60, 36, 20, 36] }], 320);
+  const at = { room, wet: (x, z) => z > 45, under: (x) => x < -80 };
+  assert.ok(realCar([0, 3], at)); assert.ok(realCar([-90, 3], at));          // at the kerb, also under the bridge
+  assert.ok(realCar([40, 34], at));                                          // a car park by the river
+  assert.ok(!realCar([0, 40], at)); assert.ok(!realCar([0, 50], at));        // the river path, the river
+  assert.ok(!realCar([-90, -30], at)); assert.ok(realCar([0, -30], at));     // under the bridge; a yard the map lacks
+});
+
+test('a road is cut where it runs into the river', async () => {
+  const { dryRoads } = await import('../src/sim/roads.js');
+  assert.deepEqual(dryRoads([{ kind: 1, w: 5, p: [0, 0, 20, 0, 40, 0, 60, 0, 80, 0] }], (x) => x > 45 && x < 55).map((r) => r.p), [[0, 0, 20, 0, 40, 0], [60, 0, 80, 0]]);
+});

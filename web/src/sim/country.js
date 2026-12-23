@@ -8,9 +8,9 @@ import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, GREENS, DEEP, FIR, BARK, PALE, PINE } from '../trees3d.js';
 import { patchBridgeMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
-import { carGeometry, findCars, isSurf, byWater, PAINT } from './cars.js';
+import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { nearDetail, uRoad, uRoadAt, uShut, uShutAt, noRoads } from '../terraindetail.js';
-import { SPAN as ROAD_SPAN, RAILS } from './roads.js';
+import { carRoom, dryRoads, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place } from './traffic.js';
 import { shimmer } from '../preview3d.js';
@@ -204,8 +204,12 @@ export class Country {
   combSurf() {
     const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;
     this.surf = null;
-    const [parked, cars] = this.homeCars || [];           // nobody parks on the railway
-    if (parked) { cars.forEach(([x, z], i) => { if (this.hard(x, z) === RAILS) parked.setMatrixAt(i, none); }); parked.instanceMatrix.needsUpdate = true; }
+    const [parked, cars] = this.homeCars || [];           // nobody parks on the railway, or in the river
+    if (parked) {
+      const where = { wet: (x, z) => !Number.isNaN(this.world.water(x, z)), room: carRoom(this.roadsNear(0, 0, 340), 2 * E),
+        under: (x, z) => Boolean(p.spans?.has(Math.floor((z + p.half) / p.res) * p.n + Math.floor((x + p.half) / p.res))) };
+      cars.forEach((c, i) => { if (this.hard(c[0], c[1]) === RAILS || !realCar(c, where)) parked.setMatrixAt(i, none); }); parked.instanceMatrix.needsUpdate = true;
+    }
     const wet = byWater((u, v) => !Number.isNaN(this.world.water(u, v)));
     let any = false;
     cells.forEach(([x, z], i) => {
@@ -624,7 +628,7 @@ export class Country {
     const now = performance.now(), due = this.lanesNew && now - (this.lanesT || 0) > 700;          // squares arrive in bunches
     if (due || !this.laneAt || Math.hypot(eye.x - this.laneAt[0], eye.z - this.laneAt[1]) > 60) {
       this.lanesNew = false; this.lanesT = now; this.laneAt = [eye.x, eye.z];
-      this.traffic.setRoads(this.roadsNear(eye.x, eye.z, 340));
+      this.traffic.setRoads(dryRoads(this.roadsNear(eye.x, eye.z, 340).filter((r) => r.kind < 3), (x, z) => !Number.isNaN(this.world.water(x, z))));
     }
     this.traffic.step(dt, eye.x, eye.z);
     place(this.moving, this.traffic);

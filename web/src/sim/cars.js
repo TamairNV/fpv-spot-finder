@@ -37,6 +37,15 @@ export function findCars(cells, res, rgb) {
   return { cars, rest };
 }
 
+/** Quay walls, rocks and mud are as high and as grey as cars, and so is what lies under a bridge (the picture shows its deck). Beside
+ * water and under a deck only what stands where the map has room for a car is one. wet(x, z), under(x, z), room(x, z) -> boolean */
+export function realCar([x, z], { wet, under, room }) {
+  if (room(x, z)) return !wet(x, z);
+  if (under(x, z) || wet(x, z)) return false;
+  for (const d of [4, 8, 12]) for (let a = 0; a < 16; a++) if (wet(x + Math.cos(a * 0.3927) * d, z + Math.sin(a * 0.3927) * d)) return false;
+  return true;
+}
+
 export const PAINT = [0xe8e9ea, 0xd9dbdc, 0x9a9ea3, 0x6b7076, 0x2b2e33, 0x17181b, 0x1f3a63, 0x2f5f94, 0x8f1f22, 0x5b1a1c, 0x31473a, 0xb9b2a2];
 
 // One metre long, wide and high, nose along +x; paint is white for the instance's own colour

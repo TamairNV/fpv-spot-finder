@@ -2,16 +2,17 @@
 // fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
 // Axes: metres from the square's middle, y above sea level.
 import { blockers } from './shadeground.js';
-import { findCars, isSurf, byWater } from './cars.js';
+import { findCars, isSurf, byWater, realCar } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
 import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
+import { bridgeSpans } from '../spans.js';
 import { waterLevels, waterArrays } from '../waterarrays.js';
 import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
 import { flat } from './flat.js';
 import { outside, facesOutside } from './cutout.js';
-import { strokes, hardCells, greenPark, PARK, RAILS } from './roads.js';
+import { strokes, hardCells, greenPark, carRoom, PARK, RAILS } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
 
@@ -108,7 +109,12 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const found = rgb ? findCars(lumps, RES, (x, z) => rgb(U(x, z), V(x, z))) : { cars: [], rest: lumps.keys() }, cars = [];
   const roads = strokes(raw.rd).filter((r) => r.kind !== PARK || !rgb || !greenPark(r, size, (x, z) => rgb(U(x, z), V(x, z)))), hard = hardCells(roads, n, size);
   found.cars = found.cars.filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
-  const wet = byWater((x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n && level[i * n + j] === level[i * n + j]; });
+  const cell = (x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1; };
+  const inWater = (x, z) => { const k = level ? cell(x, z) : -1; return k >= 0 && level[k] === level[k]; }, wet = byWater(inWater);
+  if (found.cars.length && (level || s.br.length)) {
+    const spans = bridgeSpans(s, n, RES, half), at = { wet: inWater, under: (x, z) => Boolean(spans?.has(cell(x, z))), room: carRoom(roads, size) };
+    found.cars = found.cars.filter((c) => realCar(c, at));
+  }
   for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; bushes.push(x, groundAt(x, z), z, h); }
   for (const [x, z, yaw, l, w, h] of found.cars) { const y = groundAt(x, z), c = Math.cos(yaw), d = Math.sin(yaw), slope = Math.atan2(groundAt(x + c * 1.4, z + d * 1.4) - groundAt(x - c * 1.4, z - d * 1.4), 2.8); cars.push(x, y, z, yaw, l, w, h, slope); for (const k of [-0.24, 0.24]) parked.push(x + c * l * k, y, z + d * l * k, h); }
   for (let q = 0; q + 2 < (s.blk?.length || 0); q += 3) {

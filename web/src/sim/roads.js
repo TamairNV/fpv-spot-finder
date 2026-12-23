@@ -44,6 +44,31 @@ export function hardCells(list, n, size) {
   return out;
 }
 
+/** Roads without the stretches that lie in water by the map: rivers have no fords here. wet(x, z) -> boolean */
+export function dryRoads(list, wet) {
+  const out = [];
+  for (const r of list) {
+    let p = [];
+    const end = () => { if (p.length > 3) out.push({ ...r, p }); p = []; };
+    for (let q = 0; q + 3 < r.p.length; q += 2) {
+      const [ax, az, bx, bz] = [r.p[q], r.p[q + 1], r.p[q + 2], r.p[q + 3]], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4));
+      let dry = true;
+      for (let i = 0; i <= n && dry; i++) dry = !wet(ax + (bx - ax) * i / n, az + (bz - az) * i / n);
+      if (!dry) { end(); continue; }
+      if (!p.length) p.push(ax, az);
+      p.push(bx, bz);
+    }
+    end();
+  }
+  return out;
+}
+
+/** (x, z) -> could a car be parked here, by the map? On a road, along its kerb or in a car park of a size-metre square round 0, 0 */
+export function carRoom(list, size) {
+  const n = Math.ceil(size / 2), grid = hardCells(list.filter((r) => r.kind < WALK || r.kind === PARK).map((r) => ({ ...r, pave: false, w: r.w + 5 })), n, size);
+  return (x, z) => { const i = Math.floor((z / size + 0.5) * n), j = Math.floor((x / size + 0.5) * n); return i >= 0 && j >= 0 && i < n && j < n && grid[i * n + j] === 1; };
+}
+
 /** The map doesn't say which car parks are fields: those that are mostly green in the picture. rgb(x, z) -> [r, g, b] */
 export function greenPark({ p }, size, rgb) {
   let n = 0, green = 0;
