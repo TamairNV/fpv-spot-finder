@@ -43,7 +43,13 @@ cuts it along the borders and hands every square its piece, so nothing in a publ
 `[x, z, height]`: the seed for the wall colours, the same for all of them. `x: 1` says it was cut (parts of the same building that weren't get `s` alone). The page draws no wall along a cut (`b.cut`), and where a
 building runs into a spot's own square it draws what's left outside (`web/src/sim/cutout.js`).
 
-ORDER: world -> nottrees -> roads -> rooftops -> stands -> cliffs -> waterside -> borders (into an empty folder). Keep `<built>`: a rebuilt square goes in there, then borders runs again.
+ORDER: world -> nottrees -> roads -> rooftops -> stands -> wholebridges -> cliffs -> waterside -> borders (into an empty folder). Keep `<built>`: a rebuilt square goes in there, then borders runs again.
+
+## Bridges across squares
+
+`python -m spotfinder.wholebridges <region> <dir> --spots <scene dir> --web <web data dir> --points <dir> --write` fits every bridge once,
+over its whole length, and cuts it into the squares and spots it crosses (`br`). A square by itself only sees its own stretch: decks
+stopped at borders or stepped there. Buildings and lumps a square had made of a deck go.
 
 ## Cliffs
 

@@ -159,8 +159,8 @@ class Surface:
 
     STEP, STIFF = 3.0, 30.0
 
-    def __init__(self, P: np.ndarray, poly, tight: float = 0.25):
-        self.ok = False
+    def __init__(self, P: np.ndarray, poly, tight: float = 0.25, reach: float = 8.0):
+        self.ok, self.reach = False, reach          # how far from a hit it still counts as deck
         self.x0, self.y0 = np.floor(np.array(poly.bounds[:2]) - 9)
         nx, ny = (np.ceil((np.array(poly.bounds[2:]) + 9 - [self.x0, self.y0]) / self.STEP).astype(int) + 1)
         gx, gy = np.meshgrid(np.arange(nx), np.arange(ny))
@@ -217,7 +217,7 @@ class Surface:
         if not self.ok:
             return np.full(len(xy), np.nan)
         k, w = self._mix(xy)
-        good = (k >= 0).all(1) & (self.held.query(xy)[0] < 8)
+        good = (k >= 0).all(1) & (self.held.query(xy)[0] < self.reach)
         return np.where(good, (np.where(k >= 0, self.z[k], 0) * w).sum(1), np.nan)
 
 
@@ -378,6 +378,7 @@ def _deck_mesh(poly, lev: Level, frame: Frame, others, thick: float, P: np.ndarr
     edge = shapely.boundary(square)
     hits = cKDTree(P[:, :2]) if len(P) else None
     wide = 2 * poly.area / poly.length + 1.0
+    walls, plain = [], []
     for a, b in rim:
         A, B = np.r_[V[a], z[a]], np.r_[V[b], z[b]]
         out = np.array([B[1] - A[1], A[0] - B[0]])
@@ -409,12 +410,25 @@ def _deck_mesh(poly, lev: Level, frame: Frame, others, thick: float, P: np.ndarr
             up = q[(across < 1.3), 2] - zm
             up = up[(up > 0.5) & (up < 2.6)]
             h = float(np.clip(np.percentile(up, 75), 0.8, 2.0)) if len(up) >= 4 else PARAPET_M
-        lo, hi = np.array([0, 0, -thick]), np.array([0, 0, h])
-        mats["side"].add([A + lo, B + lo, B + hi, A + hi], [[0, 1, 2], [0, 2, 3]])
-        if h:
-            t = np.r_[-out * 0.3, 0]
-            mats["side"].add([A + hi, B + hi, B + hi + t, A + hi + t], [[0, 1, 2], [0, 2, 3]])
-            mats["side"].add([B + t, A + t, A + hi + t, B + hi + t], [[0, 1, 2], [0, 2, 3]])
+        (walls if h else plain).append((A, B, out, h))
+    lo = np.array([0, 0, -thick])
+    for A, B, _, _ in plain:
+        mats["side"].add([A + lo, B + lo, B, A], [[0, 1, 2], [0, 2, 3]])
+    if walls:                                                           # a parapet runs on at one height: no steps from piece to piece
+        near = cKDTree(np.array([(A[:2] + B[:2]) / 2 for A, B, _, _ in walls]))
+        high = np.array([w[3] for w in walls])
+
+        def height(p):
+            d, k = near.query(p[:2], k=min(len(walls), 24))
+            d, k = np.atleast_1d(d), np.atleast_1d(k)
+            w = np.maximum(0.02, 1 - d / 25)
+            return np.array([0, 0, float(w @ high[k] / w.sum())])
+
+        for A, B, out, _ in walls:
+            ha, hb, t = height(A), height(B), np.r_[-out * 0.3, 0]
+            mats["side"].add([A + lo, B + lo, B + hb, A + ha], [[0, 1, 2], [0, 2, 3]])
+            mats["side"].add([A + ha, B + hb, B + hb + t, A + ha + t], [[0, 1, 2], [0, 2, 3]])
+            mats["side"].add([B + t, A + t, A + ha + t, B + hb + t], [[0, 1, 2], [0, 2, 3]])
     return flying
 
 
@@ -685,7 +699,7 @@ def _add(out: list[Bridge], site: Site, polys, near, hard, frame: Frame, square)
             ribs = [] if site.kind == "foot" else _ribs(poly, lev, near, mats, square, [r for b in out for r in b.ribs])
             _, second = _under(poly, lev, frame, near, thick, mats, others)
             if second is not None:
-                low = Surface(second[1], second[0])
+                low = Surface(second[1], second[0], reach=30.0)          # the deck above hides most of it from the laser
                 if low.ok:
                     _deck_mesh(second[0], low, frame, others, 0.9, near[:0], mats, parapets=False)
             b = Bridge(poly, ribs=ribs, top=lev.at)
