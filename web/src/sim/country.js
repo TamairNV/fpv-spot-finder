@@ -6,7 +6,7 @@ import { Atlas } from './atlas.js';
 import { WideWorld, COLLAR } from './wideworld.js';
 import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, GREENS, DEEP, FIR, BARK, PALE, PINE } from '../trees3d.js';
-import { patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
+import { patchBridgeMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
 import { carGeometry, findCars, isSurf, byWater, PAINT } from './cars.js';
 import { nearDetail, uRoad, uRoadAt, noRoads } from '../terraindetail.js';
@@ -109,7 +109,7 @@ export class Country {
       car: std({ vertexColors: true, roughness: 0.32, metalness: 0.25 }),
       wire: new THREE.LineBasicMaterial({ color: 0x23282c, transparent: true, opacity: 0.7 }),
       pole: std({ roughness: 0.65, metalness: 0.3, color: 0x6b737b }),
-      ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, std({ ...look, side: THREE.DoubleSide })])),
+      ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, patchBridgeMaterial(std({ ...look, side: THREE.DoubleSide }), k === 'steel')])),
     };
     patchWallMaterial(this.m.wall, none, false);
     shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }), { sky: this.p.skyUniforms });
@@ -131,7 +131,7 @@ export class Country {
     const g = (this.sample = new THREE.Group()), { m } = this, px = new THREE.DataTexture(new Uint8Array([90, 100, 80, 255]), 1, 1); px.needsUpdate = true; px.colorSpace = THREE.SRGBColorSpace;
     const bit = (names) => { const o = new THREE.BufferGeometry(), size = { uv: 2, aRoofKind: 1, aRibCoord: 1, aWallUV: 4, aWallStyle: 4 }; for (const k of ['position', 'normal', ...names]) o.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * (size[k] || 3)), size[k] || 3)); return o; };
     const put = (names, mat) => { const o = new THREE.Mesh(bit(names), mat); o.receiveShadow = true; g.add(o); }, many = (geo, mat, tint) => { const o = new THREE.InstancedMesh(geo, mat, 1); if (tint) o.setColorAt(0, new THREE.Color(1, 1, 1)); o.receiveShadow = true; g.add(o); };
-    const roof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, map: px }), deck = new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide, map: px }), land = this.ground(), cut = this.ground();
+    const roof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, map: px }), deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide, map: px })), land = this.ground(), cut = this.ground();
     patchRoofMaterial(roof, this.fades, false); cut.map = px;
     put(['uv'], land); put(['uv'], cut); put(['uv', 'aRoofKind', 'aRibCoord'], roof); put(['uv'], deck); put(['color', 'aWallUV', 'aWallStyle'], m.wall);
     for (const k of ['stone', 'fence', 'hedge', 'water']) put(['color'], m[k]);
@@ -418,7 +418,7 @@ export class Country {
     step(() => mesh(d.roofs, t.skin.roof, { uv: true, color: true, more: { aRoofKind: 1, aRibCoord: 1 } }));
     step(() => mesh(d.walls, m.wall, { color: true, more: { aWallUV: 4, aWallStyle: 4 } }));
     for (const k of ['stone', 'fence', 'hedge']) step(() => mesh(d.bars[k], m[k], { color: true }));
-    for (const [k, a] of Object.entries(d.bridges)) { if (k === 'deck') t.skin.deck = new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide }); step(() => mesh(a, k === 'deck' ? t.skin.deck : m[`br_${k}`], { uv: k === 'deck' })); }
+    for (const [k, a] of Object.entries(d.bridges)) { if (k === 'deck') t.skin.deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide })); step(() => mesh(a, k === 'deck' ? t.skin.deck : m[`br_${k}`], { uv: k === 'deck' })); }
     step(() => { const w = mesh(d.water, m.water, { color: true }, false); if (w) w.renderOrder = 1; });
     if (d.power.towers.length || d.power.cables.length) step(() => {
       const s = (t.power = buildSceneMeshes({ hasPower: true, power: { towers: d.power.towers, cables: [] }, b: [], bar: [], br: [], poles: [] }, { n: 160, res: 2, half: 160, groundAt: () => 0, groundMinAlongWall: () => 0, resolution: { x: 1000, y: 750 } }));

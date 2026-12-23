@@ -61,10 +61,12 @@ float spotBldFade(float id) {
 
 /** 1 in the simulator: slates, ribs and felt on roofs near you, where the satellite picture is a blur (0: the picture as it is) */
 export const uRoofNear = { value: 0 };
-const ROOF_NEAR = /* glsl */`
+const NOISE = /* glsl */`
 float rfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float rfNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(rfHash(i), rfHash(i + vec2(1.0, 0.0)), f.x), mix(rfHash(i + vec2(0.0, 1.0)), rfHash(i + 1.0), f.x), f.y); }
+`;
+const ROOF_NEAR = NOISE + /* glsl */`
 // photo: the picture here, near and wide: averaged over about a metre and about five
 vec3 roofNear(vec3 photo, vec3 near, vec3 wide, vec3 p, vec3 n, float kind, float d, vec2 wx, vec2 wy) {
   float k = 1.0 - smoothstep(50.0, 130.0, d);
@@ -94,6 +96,64 @@ vec3 roofNear(vec3 photo, vec3 near, vec3 wide, vec3 p, vec3 n, float kind, floa
 }
 `;
 
+// Bridges close to: worn tarmac on top, plates and rivets on steel, courses of stone. Same uniform as the roofs.
+const BRIDGE_NEAR = /* glsl */`
+vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float d, float fw, bool mapped) {
+  float k = 1.0 - smoothstep(50.0, 130.0, d);
+  if (k <= 0.0) return c;
+  float fine = 1.0 - smoothstep(0.008, 0.05, fw), big = rfNoise(p.xz * 0.23 + p.y * 0.4), mid = rfNoise(p.xz * 1.9 + p.y * 1.3);
+  vec3 o = c;
+  if (abs(n.y) > 0.75) {                    // tarmac, or the walkway on a girder
+    float l = dot(c, vec3(0.3, 0.55, 0.15));
+    if (n.y < 0.0) { if (mapped) o = vec3(0.26, 0.25, 0.23); }          // from below: concrete, not the picture of the road on top
+    else if (mapped) o = mix(c, vec3(l) * vec3(0.98, 1.0, 1.03), 0.45);
+    o *= (0.86 + 0.2 * big) * (0.93 + 0.14 * mid) * mix(1.0, 0.78 + 0.44 * rfNoise(p.xz * 27.0), fine);
+  } else {
+    vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x)), v = p.y;
+    float drip = rfNoise(vec2(u * 2.3, v * 0.22));
+#if BRIDGE_KIND == 1
+    vec2 q = vec2(u / 2.4, v / 1.2), f = abs(fract(q) - 0.5) * vec2(2.4, 1.2);          // plates, and a row of rivets inside each seam
+    float e = min(1.2 - f.x, 0.6 - f.y), seam = 1.0 - smoothstep(0.012, 0.012 + fw * 1.5, e);
+    vec2 r = fract(vec2(u, v) / 0.12) - 0.5; float rivet = step(0.05, e) * (1.0 - step(0.13, e)) * (1.0 - smoothstep(0.2, 0.3, length(r)));
+    o *= (0.92 + 0.16 * mid) * (1.0 - 0.45 * seam * (1.0 - smoothstep(0.02, 0.12, fw))) * (1.0 + 0.3 * rivet * fine);
+    o = mix(o, vec3(0.16, 0.075, 0.035), smoothstep(0.62, 0.92, drip) * 0.55);          // rust runs
+#else
+    vec2 b = vec2(0.9, 0.38); vec2 q = vec2(u, v) / b; q.x += 0.5 * mod(floor(q.y), 2.0);
+    vec2 f = (0.5 - abs(fract(q) - 0.5)) * b; float joint = 1.0 - smoothstep(0.012, 0.012 + fw * 1.5, min(f.x, f.y)), show = 1.0 - smoothstep(0.03, 0.16, fw);
+    o *= mix(1.0, (0.86 + 0.28 * rfHash(floor(q))) * (1.0 - 0.35 * joint), show) * (0.94 + 0.12 * mid);
+    o *= 1.0 - 0.32 * smoothstep(0.5, 0.9, drip);          // soot and damp
+#endif
+  }
+  return mix(c, o, k);
+}
+`;
+
+export function patchBridgeMaterial(mat, steel) {
+  mat.defines = { ...mat.defines, BRIDGE_KIND: steel ? 1 : 0 };
+  mat.customProgramCacheKey = () => 'spotter-bridge';
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uRoofNear = uRoofNear;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNor;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vWPos, vWNor;
+        uniform float uRoofNear;
+        ${NOISE}${BRIDGE_NEAR}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { vec3 bx = dFdx(vWPos), by = dFdy(vWPos), bn = vWNor; float bl = length(bn);
+          if (dot(bn, cross(bx, by)) < 0.0) bn = -bn;          // towards us
+          if (uRoofNear > 0.5 && bl > 1e-6) {
+            #ifdef USE_MAP
+              bool mapped = true;
+            #else
+              bool mapped = false;
+            #endif
+            diffuseColor.rgb = bridgeNear(diffuseColor.rgb, vWPos, bn / bl, distance(vWPos, cameraPosition), max(length(bx), length(by)), mapped);
+          } }`);
+  };
+  return mat;
+}
+
 export function patchRoofMaterial(mat, uniforms, ghost) {
   mat.customProgramCacheKey = () => (ghost ? 'spotter-roof-ghost' : 'spotter-roof-opaque');
   mat.onBeforeCompile = (sh) => {
@@ -110,12 +170,12 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
         varying float vBldId;
         varying float vRoofKind;
         varying float vRibCoord;
-        varying vec3 vWPos;`)
+        varying vec3 vWPos, vWNor;`)
       .replace('#include <project_vertex>', `#include <project_vertex>
         vBldId = aBldId;
         vRoofKind = aRoofKind;
         vRibCoord = aRibCoord;
-        vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+        vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;`);
 
     const fadeCheck = ghost
       ? 'float spotFa = spotBldFade(vBldId); if (spotFa >= 0.995) discard; diffuseColor.a *= spotFa;'
@@ -127,7 +187,7 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
         uniform float uSatMode;
         varying float vRoofKind;
         varying float vRibCoord;
-        varying vec3 vWPos;
+        varying vec3 vWPos, vWNor;
         uniform float uRoofNear;
         ${ROOF_NEAR}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -137,8 +197,8 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
         #ifdef USE_MAP
           if (uRoofNear > 0.5) {
             vec3 rwx = dFdx(vWPos), rwy = dFdy(vWPos); vec2 rmx = dFdx(vMapUv), rmy = dFdy(vMapUv);
-            vec3 rn = cross(rwx, rwy); float rl = length(rn), far = distance(vWPos, cameraPosition);
-            if (rl > 1e-12 && far < 130.0) {
+            vec3 rn = vWNor; float rl = length(rn), far = distance(vWPos, cameraPosition);
+            if (rl > 1e-6 && far < 130.0) {
               // about a metre and about five, whatever the angle and distance: the picture's own scale over the ground
               vec2 tex = vec2(textureSize(map, 0)); float per = max(length(rwx), length(rwy)), grow = max(length(rmx * tex), length(rmy * tex)) / max(1e-5, per);       // dots a metre
               vec2 one = vec2(grow, 0.0) / tex.x, two = vec2(0.0, grow) / tex.y;
@@ -729,7 +789,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
     geo.setAttribute('normal', new THREE.BufferAttribute(data.normal, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2));
     geo.computeBoundingSphere();
-    const mat = new THREE.MeshStandardMaterial({ ...look, side: THREE.DoubleSide });
+    const mat = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...look, side: THREE.DoubleSide }), k === 'steel');
     if (k === 'deck') deckMat = mat;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = mesh.receiveShadow = true;
