@@ -2861,7 +2861,8 @@ HOUSE_ERR_CM, HOUSE_GAIN = 75, 0.65
 # crumpled foil. Real flat surfaces take its place even when they sit this much further off.
 DRAPE_SLACK, DRAPE_OK_M, DRAPE_MORE_M = 1.6, 0.5, 0.35
 LOST_M, LOST_POINTS = 2.5, 8      # ...but never at the price of a tower, a spire or a missing piece...
-FLOOR_SHARE = 0.01      # ...unless the sheet roofs over open ground (a yard, a pitch): then a little may go, by how much ground opens up
+FLOOR_SHARE = 0.01      # ...unless the sheet roofs over open ground (a yard, a pitch): then a little may go there, by how much ground opens up
+FLOOR_NEAR_M = 1.5      # "there": no roof left over it, and the laser reached the ground this close by (it can't under a tower)
 
 
 def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
@@ -2927,7 +2928,8 @@ def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
         spare = max(LOST_POINTS, FLOOR_SHARE * np.count_nonzero(roofed(bs) & ~roofed(parts)))
         i, j = cKDTree(np.c_[lx, lz][clump]).query_pairs(2.0, output_type="ndarray").reshape(-1, 2).T
         _, piece = connected_components(coo_matrix((np.ones(len(i)), (i, j)), (len(clump), len(clump))), directed=False)
-        return np.bincount(piece).max() < spare
+        in_yard = np.isnan(top[clump]) & (cKDTree(np.c_[floor]).query(np.c_[lx, lz][clump])[0] < FLOOR_NEAR_M if len(floor[0]) else False)
+        return np.bincount(piece).max() < spare and np.bincount(piece, ~in_yard).max() < LOST_POINTS
 
     pts = {"x": points.x, "y": points.y, "z": points.z, "cls": points.cls}
     # pointmesh moves the points onto the outline, roofs.py moves the outline onto the points

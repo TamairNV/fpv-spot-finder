@@ -782,8 +782,9 @@ def test_ndsm_fallback_roof(tmp_path: Path, monkeypatch):
 
 
 
-def _swap(tower, yard=False):
-    """A draped 30 x 12 m roof (with a 5 m tower or not, over an open yard or not) offered a clean flat one: is it taken?"""
+def _swap(tower, yard=False, turret=False):
+    """A draped 30 x 12 m roof (with a 5 m tower or not, round an open yard or not) offered a clean flat one: is it taken?
+    turret: 20 returns 9 m above the wing beside the yard, which the flat one leaves out."""
     from unittest import mock
 
     from spotfinder import pointmesh, roofs
@@ -793,32 +794,40 @@ def _swap(tower, yard=False):
     rng = np.random.default_rng(2)
     z0 = np.zeros((160, 160), "float32")
     fr = Frame(425000.0, 564000.0, 320, 2, 0.0, z0, z0, z0.astype("uint8"))
-    n = 1100
+    n = 4400 if yard else 1100
     x, y = rng.uniform(-15, 15, n), rng.uniform(-6, 6, n)
     z = 8 + rng.normal(0, 0.25, n)
     if tower:
         z[(x > 9) & (y > 0)] += 9
+
+    def court(x, y):
+        return yard & (np.abs(x) < 11) & (np.abs(y) < 4)
     cls = np.full(n, 6)
-    if yard:                                         # many more returns from the ground under the sheet, and a few stray ones high up
-        g = 5 * n
-        x, y, cls = np.r_[x, rng.uniform(-12, 12, g)], np.r_[y, rng.uniform(-4, 4, g)], np.r_[cls, np.full(g, 2)]
-        z[(np.abs(x[:n]) < 1) & (np.abs(y[:n]) < 1.5)] += 9
-        z = np.r_[z, np.zeros(g)]
+    if yard:                                         # the yard's own returns are ground, but for a few stray ones high up
+        gx, gy = np.meshgrid(np.arange(5) * 0.4 - 0.8, np.arange(4) * 0.4 - 0.6)
+        clumps = [(0.0, 0.0)] + [(13.0, 0.0)] * turret
+        keep = ~court(x, y)
+        for cx, cy in clumps:
+            keep &= (np.abs(x - cx) > 1.2) | (np.abs(y - cy) > 1.0)
+        x, y, z = x[keep], y[keep], z[keep]
+        for cx, cy in clumps:
+            x, y, z = np.r_[x, cx + gx.ravel()], np.r_[y, cy + gy.ravel()], np.r_[z, np.full(20, 17.0)]
+        g = 9000
+        cls = np.r_[np.full(len(x), 6), np.full(g, 2)]
+        x, y, z = np.r_[x, rng.uniform(-11, 11, g)], np.r_[y, rng.uniform(-4, 4, g)], np.r_[z, np.zeros(g)]
     pts = PointCloud(x=x + 425000.0, y=y + 564000.0, z=z, cls=cls, src="laz", year=2020)
     fp = shapely.box(424985, 563994, 425015, 564006)
     old, new = [{"t": "complex", "k": "", "m": "brick", "err": 20}], [{"t": "flat"}]
-
-    def top(b, lx, lz):
-        if len(lx) != len(z):                        # asked about the ground: only the sheet covers it
-            return np.full(len(lx), 8.0 if b["t"] == "complex" else np.nan)
-        return z + 0.3 * yard if b["t"] == "complex" else np.full(len(lx), 8.0)      # a sheet over a yard fits its edges badly
-    seen = {}
     inside = shapely.contains_xy(fp.buffer(-0.5), pts.x, pts.y) & (cls == 6)
     z = z[inside]
 
+    def top(b, lx, lz):
+        if b["t"] == "flat":
+            return np.where(court(lx, lz), np.nan, 8.0)
+        return z + 0.3 * yard if len(lx) == len(z) else np.full(len(lx), 8.0)      # a sheet over a yard fits its edges badly
+
     def mesh(*a, accept, **k):
-        seen["ok"] = accept(new)
-        return new if seen["ok"] else []
+        return new if accept(new) else []
     with mock.patch.object(roofs, "evaluate_building_roof_y", top), mock.patch.object(pointmesh, "mesh_building", mesh):
         return roofs._detail_if_better(old, fp, fp, pts, fr, (0.0, 0.0), False)[0]["t"]
 
@@ -831,3 +840,4 @@ def test_draped_roof_gives_way_to_a_clean_one_but_not_a_tower():
 def test_a_sheet_over_an_open_yard_gives_way_even_if_a_few_stray_points_are_lost():
     assert _swap(tower=False, yard=True) == "flat"
     assert _swap(tower=True, yard=True) == "complex"      # a real tower still stays
+    assert _swap(tower=False, yard=True, turret=True) == "complex"      # and so does a small one, however big the yard
