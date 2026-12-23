@@ -4,6 +4,7 @@
 export const LATE = 0.024;             // a frame longer than this is a late one (under ~42 a second)
 const FINE = 0.0185;                   // on a 60 Hz screen: nothing missed
 const GIVE_UP = 0.6;                   // this share of late frames, over about a second, and something has to go
+const DULL = 1.25;                     // never really late but always behind: frames this much longer than the screen's own, over some 4 seconds
 const REST = 20;                       // seconds without a hitch before trying one step back up
 // The processor is the slow part: fewer things to draw. The graphics card is: fewer pixels first. How far the country goes on
 // hardly shows; lighter trees do, close to.
@@ -15,9 +16,10 @@ export class Pace {
   taken = [];                          // steps given up, last one last
   shut = new Set();                    // steps that failed to come back: not tried again at this place
   late = 0; busy = 0; seen = 0; good = 0; trial = null;
+  tick = 1 / 60; mean = 0; known = 0;  // the screen's own frame, as near as it shows; the average one here
 
   /** Another place: what didn't fit there may fit here */
-  moved() { this.shut.clear(); this.trial = null; this.late = this.busy = this.seen = this.good = 0; }
+  moved() { this.shut.clear(); this.trial = null; this.late = this.busy = this.seen = this.good = this.mean = this.known = 0; }
 
   /** dt: since the last picture, s; work: what our own code took of it, s; can: the steps that make a difference right now.
    *  True when level changed */
@@ -28,13 +30,16 @@ export class Pace {
     this.seen = this.seen * 0.98 + 0.02;           // how much of an average that is yet
     this.good = dt > LATE ? Math.max(0, this.good - 1) : dt <= FINE ? this.good + dt : this.good + dt / 2;
     if (this.trial && can[this.trial.step] && (this.trial.left -= dt) <= 0) this.trial = null;
-    if (this.late >= GIVE_UP) return this.down(can);
+    this.tick = Math.max(1 / 61, Math.min(dt, this.tick + 0.0001));
+    const slow = Math.min(dt, 0.05);               // one hiccup isn't a slow machine
+    this.mean = this.mean * 0.995 + slow * 0.005; this.known = this.known * 0.995 + 0.005;
+    if (this.late >= GIVE_UP || (this.known > 0.65 && this.mean > DULL * this.tick * this.known)) return this.down(can);
     if (this.good >= REST && !this.trial) return this.up(can);
     return false;
   }
 
   down(can) {
-    this.late = 0; this.good = 0;
+    this.late = this.good = this.mean = this.known = 0;
     const t = this.trial;
     if (t && can[t.step]) { this.trial = null; this.shut.add(t.key); return this.take(t.step); }
     const n = {}, step = ORDER[this.busy > 0.6 * this.seen ? 'cpu' : 'gpu'].find((s) => { n[s] = (n[s] || 0) + 1; return can[s] && this.level[s] < n[s]; });

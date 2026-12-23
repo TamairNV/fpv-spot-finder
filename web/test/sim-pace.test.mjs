@@ -41,7 +41,7 @@ test('no hunting up and down: a step that fails once is not tried again', () => 
 test('a few late frames and a hidden page do nothing, and it stops at the bottom', () => {
   const p = new Pace();
   let n = 0;
-  for (let i = 0; i < 3000; i++) if (p.frame(i % 5 ? 1 / 60 : 0.05, 0.005)) n++;
+  for (let i = 0; i < 3000; i++) if (p.frame(i % 12 ? 1 / 60 : 0.05, 0.005)) n++;
   for (let i = 0; i < 100; i++) if (p.frame(3, 0.01)) n++;
   assert.equal(n, 0);
   run(p, 60, () => 0.08, 0.5);
@@ -73,4 +73,14 @@ test('only what makes a difference is given up, or tried again', () => {
   assert.deepEqual(q.taken, ['pixels']);
   for (let i = 0; i < 9000; i++) q.frame(1 / 60, 0.005, chase);
   assert.deepEqual(q.taken, ['pixels'], 'pixels wait for the goggles');
+});
+
+test('always a bit behind the screen counts as slow; keeping up with a slower screen, or one hiccup, does not', () => {
+  const fly = (dts, s) => { const p = new Pace(); let n = 0; for (let t = 0, i = 0; t < s; i++) { const dt = dts[i % dts.length]; t += dt; if (p.frame(dt, dt * 0.8)) n++; } return n; };
+  assert.ok(fly([0.0167, 0.0333, 0.0167], 12) >= 1);          // 45 a second on a 60 Hz screen
+  assert.ok(fly([0.0166, 0.0218, 0.0236, 0.0218], 12) >= 1);
+  assert.equal(fly([0.0201, 0.0199, 0.02], 30), 0);           // 50 Hz
+  assert.equal(fly([1 / 60], 30), 0);
+  assert.equal(fly([1 / 75], 30), 0);
+  assert.equal(fly([...Array(300).fill(1 / 60), 0.4], 30), 0);
 });
