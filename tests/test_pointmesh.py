@@ -153,3 +153,15 @@ def test_no_surface_at_all_still_gives_a_roof():
     rng = np.random.default_rng(4)
     p = np.c_[rng.uniform(0, 12, 300), rng.uniform(0, 12, 300), rng.uniform(3, 9, 300)]
     assert sum(g.area for g, _ in pm.surfaces(p, np.zeros((0, 3)), box(0, 0, 12, 12), 2.1, rubble=False)) > 120
+
+
+def test_a_spire_is_not_part_of_the_nave():
+    """What stands well clear of every surface keeps its own height, also with rubble=False."""
+    rng = np.random.default_rng(5)
+    x, y = rng.uniform(0, 40, 1500), rng.uniform(0, 12, 1500)
+    z = 10 - np.abs(y - 6) * 0.8 + rng.normal(0, 0.05, 1500)
+    r = np.hypot(x - 5, y - 6)
+    z = np.where(r < 3.5, 30 - 4.5 * r, z)
+    parts = pm.surfaces(np.c_[x, y, z], np.zeros((0, 3)), box(0, 0, 40, 12), 3.1, rubble=False)
+    top = max(float(w[0] * 5 + w[1] * 6 + w[2]) for g, w in parts if g.buffer(0.3).contains(shapely.Point(5, 6)))
+    assert top > 16

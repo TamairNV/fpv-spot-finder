@@ -780,3 +780,39 @@ def test_ndsm_fallback_roof(tmp_path: Path, monkeypatch):
     assert abs(b["eave"] / 100.0 - 8.0) < 0.35
     assert abs(b["ridge"] / 100.0 - (8.0 + 5.0 * s)) < 0.35
 
+
+
+def _swap(tower):
+    """A draped 30 x 12 m roof (with a 5 m tower or not) offered a clean flat one: is it taken?"""
+    from unittest import mock
+
+    from spotfinder import pointmesh, roofs
+    from spotfinder.laz_points import PointCloud
+    from spotfinder.scene_frame import Frame
+
+    rng = np.random.default_rng(2)
+    z0 = np.zeros((160, 160), "float32")
+    fr = Frame(425000.0, 564000.0, 320, 2, 0.0, z0, z0, z0.astype("uint8"))
+    n = 1100
+    x, y = rng.uniform(-15, 15, n), rng.uniform(-6, 6, n)
+    z = 8 + rng.normal(0, 0.25, n)
+    if tower:
+        z[(x > 9) & (y > 0)] += 9
+    pts = PointCloud(x=x + 425000.0, y=y + 564000.0, z=z, cls=np.full(n, 6), src="laz", year=2020)
+    fp = shapely.box(424985, 563994, 425015, 564006)
+    old, new = [{"t": "complex", "k": "", "m": "brick", "err": 20}], [{"t": "flat"}]
+    top = lambda b, lx, lz: z.copy()[: len(lx)] if b["t"] == "complex" else np.full(len(lx), 8.0)
+    seen = {}
+    inside = shapely.contains_xy(fp.buffer(-0.5), pts.x, pts.y)
+    z = z[inside]
+
+    def mesh(*a, accept, **k):
+        seen["ok"] = accept(new)
+        return new if seen["ok"] else []
+    with mock.patch.object(roofs, "evaluate_building_roof_y", top), mock.patch.object(pointmesh, "mesh_building", mesh):
+        return roofs._detail_if_better(old, fp, fp, pts, fr, (0.0, 0.0), False)[0]["t"]
+
+
+def test_draped_roof_gives_way_to_a_clean_one_but_not_a_tower():
+    assert _swap(tower=False) == "flat"
+    assert _swap(tower=True) == "complex"

@@ -261,7 +261,11 @@ def register(p: np.ndarray, fp, reach: float = 2.0) -> tuple[float, float]:
     return at
 
 
-def _tidy(cell, planes, at, z):
+TIDY = 1.3           # m; a chimney, a dormer or an aerial stands this far off its slope. More is a tower or a spire...
+TIDY_CELLS = 24      # ...unless it's smaller than this (6 m2)
+
+
+def _tidy(cell, planes, at, z, ij, shape):
     """A roof that still stands isn't rubble: cells whose points fit no surface (chimneys, dormers, aerials, noise) go to
     the surface that passes closest among those near them. Changes `cell` in place."""
     ids, known = np.flatnonzero(cell == -1), np.flatnonzero(cell >= 0)
@@ -271,7 +275,15 @@ def _tidy(cell, planes, at, z):
     d, own = d.reshape(len(ids), -1), cell[known[i]].reshape(len(ids), -1)
     w = np.array(planes)[own]
     miss = np.abs(w[..., 0] * at[ids, :1] + w[..., 1] * at[ids, 1:] + w[..., 2] - z[ids, None])
-    cell[ids] = own[np.arange(len(ids)), np.argmin(np.minimum(miss, 3.0) + 0.25 * d, axis=1)]
+    best = np.argmin(np.minimum(miss, 3.0) + 0.25 * d, axis=1)
+    row = np.arange(len(ids))
+    far = (miss[row, best] > TIDY) | (d[row, best] > 6.0)
+    grid = np.zeros(shape, bool)
+    grid[ij[0][ids], ij[1][ids]] = far
+    comp, _ = ndimage.label(grid, np.ones((3, 3)))
+    size = np.bincount(comp.ravel())
+    stays = far & (size[comp[ij[0][ids], ij[1][ids]]] >= TIDY_CELLS)
+    cell[ids[~stays]] = own[row, best][~stays]
 
 
 def surfaces(p: np.ndarray, low: np.ndarray, fp, density: float, *, padded=None, roof_tree=None, rubble=True):
@@ -298,7 +310,7 @@ def surfaces(p: np.ndarray, low: np.ndarray, fp, density: float, *, padded=None,
         np.add.at(votes, (np.arange(len(cx)), lab[nroof[:, q]] + 1), 1 / (0.3 + droof[:, q]))
     cell = votes.argmax(axis=1) - 1
     if not rubble and planes and (cell == -1).any():
-        _tidy(cell, planes, centres, np.median(p[nroof, 2], axis=1))
+        _tidy(cell, planes, centres, np.median(p[nroof, 2], axis=1), (ii, jj), (h, w))
     # rubble: facets of ROUGH metres, each with its own plane
     loose = cell == -1
     if loose.any():

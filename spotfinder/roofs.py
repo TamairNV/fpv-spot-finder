@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import rasterio.features
 import shapely
+from scipy.spatial import cKDTree
 from rasterio.transform import from_origin
 from scipy.fft import irfft2, next_fast_len, rfft2
 from scipy.ndimage import distance_transform_edt, label as cc_label
@@ -2856,7 +2857,8 @@ HOUSE_M2 = 220.0        # a house: a clean roof reads better than many small pie
 HOUSE_ERR_CM, HOUSE_GAIN = 75, 0.65
 # A "complex" roof is a fine sheet laid over the points: close to them because it follows the noise too, and it looks like
 # crumpled foil. Real flat surfaces take its place even when they sit this much further off.
-DRAPE_SLACK, DRAPE_OK_M = 1.6, 0.5
+DRAPE_SLACK, DRAPE_OK_M, DRAPE_MORE_M = 1.6, 0.5, 0.35
+LOST_M, LOST_POINTS = 2.5, 8      # ...but never at the price of a tower, a spire or a missing piece
 
 
 def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
@@ -2866,7 +2868,7 @@ def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
         return bs
     small = geom.area < HOUSE_M2 and not is_ruin
     worst = max(b.get("err", 0) for b in bs)
-    draped = not is_ruin and any(b["t"] == "complex" for b in bs)
+    draped = not is_ruin and any(b["t"] == "complex" for b in bs) and not any("est" in b for b in bs)
     if not (is_ruin or draped or worst > (HOUSE_ERR_CM if small else DETAIL_ERR_CM)):
         return bs
     x0, y0, x1, y1 = geom.bounds
@@ -2880,20 +2882,37 @@ def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
     lx, lz = frame.to_local(x[m], y[m])
     y_true = z[m] - frame.ground_min
 
-    def off(parts):
+    def tops(parts):
         top = np.full(len(lx), np.nan)
         for b in parts:
             top = np.fmax(top, evaluate_building_roof_y(b, lx, lz))
+        return top
+
+    def off(top):
         # a roof point with no roof under it is a miss too, not a free pass
         return float(np.sqrt(np.mean(np.where(np.isfinite(top), np.clip(top - y_true, -3, 3), 2.0) ** 2)))
 
-    gain = HOUSE_GAIN if small else DETAIL_GAIN
-    now = off(bs)
-    limit = max(now * DRAPE_SLACK, DRAPE_OK_M) if draped else gain * now
+    was = tops(bs)
+    now = off(was)
+    gain = (HOUSE_GAIN if small else DETAIL_GAIN) * now
+    held = np.abs(was - y_true) < 1.25
+    _, near = cKDTree(np.c_[lx, lz]).query(np.c_[lx, lz], k=min(7, len(lx)))
+
+    def accept(parts):
+        top = tops(parts)
+        err = off(top)
+        if err < gain or not draped:
+            return err < gain
+        if err >= min(max(now * DRAPE_SLACK, DRAPE_OK_M), now + DRAPE_MORE_M):
+            return False
+        # points along an edge miss by a storey for a few centimetres sideways; a lost tower is a clump of them
+        lost = held & ~(np.abs(top - y_true) < LOST_M)
+        return np.count_nonzero(lost & (lost[near].mean(axis=1) > 0.7)) < LOST_POINTS
+
     pts = {"x": points.x, "y": points.y, "z": points.z, "cls": points.cls}
     # pointmesh moves the points onto the outline, roofs.py moves the outline onto the points
     alt = pointmesh.mesh_building(pts, geom, frame, bs[0]["k"], bs[0]["m"], shift=(-shift[0], -shift[1]),
-                                  accept=lambda parts: off(parts) < limit, rubble=is_ruin)
+                                  accept=accept, rubble=is_ruin)
     return alt or bs
 
 
