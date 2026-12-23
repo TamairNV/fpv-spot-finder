@@ -36,18 +36,23 @@ def test_an_island_in_a_car_park_stays_open():
     assert not shapely.union_all(parts).buffer(-0.01).contains(shapely.Point(15, 15))
 
 
+def segs(**lines):
+    return gpd.GeoDataFrame({"id": list(lines)}, geometry=[shapely.LineString(c) for c in lines.values()], crs="EPSG:27700")
+
+
 def test_a_line_in_a_tunnel_is_not_painted_on_the_street_above():
-    metro = shapely.LineString([(0, 0), (1000, 0)])
-    under = shapely.LineString([(300, 0.4), (700, 0.4)])                      # another release of the map: not to the millimetre
-    over = shapely.LineString([(500, -100), (500, 100)])                      # a railway that only crosses above
-    a, b = roads.on_ground([metro, over], [under])
-    assert abs(a.length - 600) < 1 and a.distance(shapely.Point(500, 0)) > 199
-    assert b.equals(over)
-    subway = shapely.LineString([(496, 50), (504, 50)])                       # a short one: the path through it goes, the road over it stays
-    path = shapely.LineString([(450, 50), (550, 50)])
-    a, b = roads.on_ground([path, over], [subway])
-    assert abs(a.length - 92) < 1 and b.equals(over)
-    assert roads.on_ground([metro], []) == [metro]
+    s = segs(metro=[(0, 0), (1000, 0)], beside=[(0, 0.5), (1000, 0.5)], slanting=[(300, -5), (400, 5)], passage=[(0, 9), (100, 9)])
+    off = segs(metro=[(300, 0.2), (700, 0.2)], passage=[(20, 9), (24, 9)], gone=[(0, 0), (1000, 0)])
+    metro, beside, slanting, passage = roads.on_ground(s, off)
+    assert abs(metro.length - 600) < 1 and metro.distance(shapely.Point(500, 0)) > 199
+    assert beside.equals(s.geometry[1]) and slanting.equals(s.geometry[2])                  # they only share the place
+    assert abs(passage.length - 96) < 0.1
+    assert roads.on_ground(s, off.iloc[:0]) == list(s.geometry)
+
+
+def test_nothing_left_is_nothing():
+    a, = roads.on_ground(segs(a=[(0, 0), (50, 0)]), segs(a=[(0, 0), (50, 0)]))
+    assert a.is_empty and cut(net((roads.RAIL, 3.4, False, a))) == []
 
 
 def test_only_the_flagged_part_of_a_line_is_off_the_ground():

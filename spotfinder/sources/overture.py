@@ -137,18 +137,19 @@ def off_ground(geometry, flags, which: set[str]) -> list:
     return out
 
 
-def load_off_ground(region: Region) -> gpd.GeoDataFrame:
-    """subtype + geometry of every such stretch, cached like a layer."""
+def load_off_ground(region: Region, refresh: bool = False) -> gpd.GeoDataFrame:
+    """id of the segment + geometry of every such stretch, cached like a layer."""
     cache = region.cache_dir / "overture_offground.parquet"
-    if cache.exists():
+    if cache.exists() and not refresh:
         return gpd.read_parquet(cache)
     df = _read(region, "transportation", "segment", ["subtype", "road_flags", "rail_flags"])
-    kind, geom = [], []
-    for sub, g, road, rail in zip(df["subtype"], shapely.from_wkb(df["geometry"]), df["road_flags"], df["rail_flags"]):
+    lines = gpd.GeoSeries(shapely.from_wkb(df["geometry"]), crs="EPSG:4326").to_crs(BNG)      # metres first: the shares are of the real length
+    ids, geom = [], []
+    for i, sub, g, road, rail in zip(df["id"], df["subtype"], lines, df["road_flags"], df["rail_flags"]):
         parts = off_ground(g, rail, OFF_RAIL) if sub == "rail" else off_ground(g, road, OFF_ROAD) if sub == "road" else []
-        kind += [sub] * len(parts)
+        ids += [i] * len(parts)
         geom += parts
-    out = gpd.GeoDataFrame({"subtype": kind}, geometry=geom, crs="EPSG:4326").to_crs(BNG)
+    out = gpd.GeoDataFrame({"id": ids}, geometry=geom, crs=BNG)
     out.to_parquet(cache)
     log.info("Overture: %d stretches off the ground", len(out))
     return out
@@ -157,3 +158,4 @@ def load_off_ground(region: Region) -> gpd.GeoDataFrame:
 def fetch_all(region: Region, refresh: bool = False) -> None:
     for layer in LAYERS:
         fetch_layer(region, layer, refresh=refresh)
+    load_off_ground(region, refresh=refresh)
