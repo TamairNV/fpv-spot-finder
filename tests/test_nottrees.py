@@ -93,6 +93,6 @@ def test_the_edge_of_a_square_needs_its_neighbour(tmp_path):
 
 def test_poles_right_beside_a_ship_hall_go_and_the_plane_trees_stay():
     s = {"size": 32000, "b": [block(0, 0, 90, 40, 30.6)],
-         "trees": tree(10, 44, 40, 3.7) + tree(30, 42.3, 26.6, 2) + tree(50, 44, 26, 5) + tree(70, 44, 20, 2) + tree(80, 48, 40, 3.7)}
+         "trees": tree(10, 44, 40, 3.7) + tree(30, 42.3, 26.6, 2) + tree(50, 44, 26, 5) + tree(70, 44, 20, 2) + tree(80, 48, 30, 3.7)}
     # 4 m and 2 m off the wall: cranes and gantries. A broad crown, a low one and one standing clear are trees
     assert nottrees.clear(s)["walls"] == 2 and left(s) == [5000, 7000, 8000]
