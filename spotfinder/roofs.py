@@ -16,6 +16,8 @@ import numpy as np
 import pandas as pd
 import rasterio.features
 import shapely
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from rasterio.transform import from_origin
 from scipy.fft import irfft2, next_fast_len, rfft2
@@ -2896,18 +2898,23 @@ def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
     now = off(was)
     gain = (HOUSE_GAIN if small else DETAIL_GAIN) * now
     held = np.abs(was - y_true) < 1.25
-    _, near = cKDTree(np.c_[lx, lz]).query(np.c_[lx, lz], k=min(7, len(lx)))
+    apart, near = cKDTree(np.c_[lx, lz]).query(np.c_[lx, lz], k=min(7, len(lx)))
 
     def accept(parts):
         top = tops(parts)
         err = off(top)
-        if err < gain or not draped:
+        if not draped:
             return err < gain
-        if err >= min(max(now * DRAPE_SLACK, DRAPE_OK_M), now + DRAPE_MORE_M):
+        if err >= max(gain, min(max(now * DRAPE_SLACK, DRAPE_OK_M), now + DRAPE_MORE_M)):
             return False
         # points along an edge miss by a storey for a few centimetres sideways; a lost tower is a clump of them
         lost = held & ~(np.abs(top - y_true) < LOST_M)
-        return np.count_nonzero(lost & (lost[near].mean(axis=1) > 0.7)) < LOST_POINTS
+        clump = np.flatnonzero(lost & (np.where(apart < 2.5, lost[near], False).mean(axis=1) > 0.7))
+        if len(clump) < LOST_POINTS:
+            return True
+        i, j = cKDTree(np.c_[lx, lz][clump]).query_pairs(2.0, output_type="ndarray").reshape(-1, 2).T
+        _, piece = connected_components(coo_matrix((np.ones(len(i)), (i, j)), (len(clump), len(clump))), directed=False)
+        return np.bincount(piece).max() < LOST_POINTS
 
     pts = {"x": points.x, "y": points.y, "z": points.z, "cls": points.cls}
     # pointmesh moves the points onto the outline, roofs.py moves the outline onto the points
