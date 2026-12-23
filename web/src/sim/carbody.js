@@ -162,10 +162,13 @@ export class NearCars {
     const near = [], reach = light ? 35 : REACH, most = light ? 50 : MOST;
     for (const [o, ox, oy, oz] of lots) { const m = o.instanceMatrix.array; for (let i = 0; i < o.count; i++) { const k = i * 16; if (!m[k + 5]) continue; const d = Math.hypot(m[k + 12] + ox - x, m[k + 14] + oz - z); if (d < reach) near.push([d, o, i, ox, oy, oz]); } }
     near.sort((a, b) => a[0] - b[0]);
-    this.u.value.set(x, z, near.length > most ? near[most][0] : reach);
+    // the plain ones stop at the same line: between two cars, never on one
+    let cut = Math.min(near.length, most);
+    if (near.length > most) while (cut > 0 && near[cut][0] - near[cut - 1][0] < 0.02) cut--;
+    this.u.value.set(x, z, near.length <= most ? reach : cut ? (near[cut][0] + near[cut - 1][0]) / 2 : 0);
     let n = 0;
     const count = KINDS.map(() => 0), M = new THREE.Matrix4(), c = new THREE.Color();
-    for (const [, o, i, ox, oy, oz] of near.slice(0, most)) {
+    for (const [, o, i, ox, oy, oz] of near.slice(0, cut)) {
       o.getMatrixAt(i, M); const e = M.elements, kind = kindFor(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.abs(Math.sin(e[12] * 12.9898 + e[14] * 78.233) * 43758.5453) % 1), to = this.meshes[kind];
       e[12] += ox; e[13] += oy; e[14] += oz; to.setMatrixAt(count[kind], M);
       if (this.under) { e[12] += sx; e[14] += sz; this.under.setMatrixAt(n++, M); } o.getColorAt(i, c); to.setColorAt(count[kind]++, c);

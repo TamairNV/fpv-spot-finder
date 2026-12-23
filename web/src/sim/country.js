@@ -215,7 +215,7 @@ export class Country {
     if (parked) {
       const where = { wet: (x, z) => !Number.isNaN(this.world.water(x, z)), room: carRoom(this.roadsNear(0, 0, 340), 2 * E), ground: (x, z) => this.world.groundAt(x, z),
         under: (x, z) => Boolean(p.spans?.has(Math.floor((z + p.half) / p.res) * p.n + Math.floor((x + p.half) / p.res))) };
-      cars.forEach((c, i) => { if (this.hard(c[0], c[1]) === RAILS || !realCar(c, where)) parked.setMatrixAt(i, none); }); parked.instanceMatrix.needsUpdate = true; this.nearCars.again();
+      cars.forEach((c, i) => { if (this.hard(c[0], c[1]) === RAILS || !realCar(c, where)) parked.setMatrixAt(i, none); }); parked.instanceMatrix.needsUpdate = true; this.nearCars.again(); p.markShadowsDirty();
     }
     const wet = byWater((u, v) => !Number.isNaN(this.world.water(u, v)));
     let any = false;
@@ -525,7 +525,7 @@ export class Country {
     t.shown = true; t.state = 'shown';
     this.cover(t, 1);
     this.detail(t);
-    if (t.cars && t.d < CARS) this.nearCars.again();
+    if (t.cars && t.d < CARS + 30) this.nearCars.again();
     if (t.d < SUN_REACH) this.shadowDue = Math.min(this.shadowDue, performance.now() + 150);          // squares come in bunches: one new set of shadows for all
     this.joinUp();
     this.onNews();
@@ -694,12 +694,6 @@ export class Country {
     if (this.surf && this.settled) this.combSurf();
     this.eye.copy(eye);
     if (Math.hypot(eye.x - this.at[0], eye.z - this.at[1]) > 25) this.look(eye.x, eye.z);
-    if (this.nearCars.due(eye.x, eye.z, this.light)) {
-      const lots = this.homeCars?.[0] ? [[this.homeCars[0], 0, 0, 0]] : [];
-      for (const t of this.tiles.values()) if (t.shown && t.cars && t.d < CARS + 30) lots.push([t.cars, t.x, this.drop, t.z]);
-      const s = this.p.sun.position.clone().sub(this.p.sun.target.position), k = 0.4 / Math.max(0.4 * s.length(), s.y);          // what the shadow map leaves out so low down
-      this.nearCars.gather(lots, eye.x, eye.z, this.light, [-s.x * k, -s.z * k]);
-    }
     this.feed();
     this.later = [];
     const t0 = performance.now(), most = this.rush ? 1e8 : 1.2e6;          // bytes: the card takes them in its own time, which no clock here sees
@@ -707,8 +701,19 @@ export class Country {
     while (this.queue.length && this.sent < most && performance.now() - t0 < (this.rush ? 45 : 3)) this.queue.shift()();
     if (performance.now() > this.shadowDue) this.p.markShadowsDirty(), this.shadowDue = Infinity;
     this.queue.push(...this.later);
+    this.cars(eye);
     this.shade(eye);
     this.pave(eye);
+  }
+
+  // The cars round you, properly. After the queue: a square that came in just now has cars too
+  cars(eye) {
+    const dir = this.p.skyUniforms.uSunDir.value;
+    if (this.carSun !== dir.x) { this.carSun = dir.x; this.nearCars.again(); }
+    if (!this.nearCars.due(eye.x, eye.z, this.light)) return;
+    const lots = this.homeCars?.[0] ? [[this.homeCars[0], 0, 0, 0]] : [], k = 0.4 / Math.max(0.4, dir.y);          // what the shadow map leaves out so low down
+    for (const t of this.tiles.values()) if (t.shown && t.cars && t.d < CARS + 30) lots.push([t.cars, t.x, this.drop, t.z]);
+    this.nearCars.gather(lots, eye.x, eye.z, this.light, [-dir.x * k, -dir.z * k]);
   }
 
   shadowSize(px) { const s = this.p.sun.shadow; if (s.mapSize.x === px && s.map) return; s.mapSize.set(px, px); s.map?.dispose(); s.map = null; this.p.markShadowsDirty(); }
@@ -735,7 +740,7 @@ export class Country {
     this.tiles.clear();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }

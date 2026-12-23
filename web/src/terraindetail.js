@@ -81,12 +81,12 @@ export function nearDetail(mat, uDetail, cut = null) {
           if (gd < 60.0) a1 = dot(textureGrad(uGrain, gp * 0.42, gdx * 0.42, gdy * 0.42).rgb, kind);
           if (gd < 150.0) a2 = dot(textureGrad(uGrain, t2 * gp, t2 * gdx, t2 * gdy).rgb, kind);
           if (gd < 320.0) a3 = dot(textureGrad(uGrain, t3 * gp, t3 * gdx, t3 * gdy).rgb, kind);       // no repeats to be seen from higher up
-          float far = 1.0 - smoothstep(90.0, 260.0, gd), tuft = 0.0;
-          if (grassy > 0.01 && far > 0.0) {          // tussocks and longer patches: what goes by under you from ten metres up
+          float far = 1.0 - smoothstep(90.0, 260.0, gd), tuft = 0.0, turf = smoothstep(0.03, 0.12, (diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.98) / (hi + 0.01));          // green itself, not tarmac that's a shade off grey
+          if (turf > 0.01 && far > 0.0) {          // tussocks and longer patches: what goes by under you from ten metres up
             float p1 = gNoise(gp * 0.085), p2 = gNoise(gp * 0.27 + 7.3), t1 = gNoise(gp * 0.8 + 3.1), t2 = gNoise(gp * 1.9 + 11.7);
             float rough = smoothstep(0.35, 0.75, p1 * 0.6 + p2 * 0.4);          // some of it long, some of it short
-            tuft = smoothstep(0.42, 0.9, t1 * 0.62 + t2 * 0.38) * (0.35 + 0.65 * rough) * grassy * uDetail;
-            float show = far * grassy * uDetail;
+            tuft = smoothstep(0.42, 0.9, t1 * 0.62 + t2 * 0.38) * (0.35 + 0.65 * rough) * turf * uDetail;
+            float show = far * turf * uDetail;
             diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.90, 0.97, 0.90), vec3(1.16, 1.03, 0.98), p2 * 0.6 + p1 * 0.4), show);
             diffuseColor.rgb *= 1.0 + show * (0.30 * tuft - 0.16 * (1.0 - smoothstep(0.2, 0.5, t1)) * (0.4 + 0.6 * rough));
           }

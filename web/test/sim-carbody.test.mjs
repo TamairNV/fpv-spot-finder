@@ -21,5 +21,7 @@ test('cars close by are drawn once: properly, and left out of the plain ones', (
   assert.equal(all(), 89); assert.equal(u.value.z, 90); assert.equal(near.due(104, 0, false), false); assert.equal(near.due(110, 0, false), true);       // 0 to 89 but the one taken away
   near.meshes.find((m) => m.count).getMatrixAt(0, M); assert.equal(M.elements[13], 2); assert.ok(M.elements[12] >= 100);
   near.gather([[o, 0, 0, 0], [o, 0, 0, 3]], 45, 0, false);
-  assert.equal(all(), 160); assert.ok(u.value.z < 90);            // no more than the card should have, the rest stay plain
+  assert.ok(all() > 150 && all() <= 160 && u.value.z < 90);            // no more than the card should have, the rest stay plain
+  let inside = 0; for (const z of [0, 3]) for (let i = 0; i < 300; i++) if (i !== 5 && Math.hypot(i - 45, z) < u.value.z) inside++;
+  assert.equal(all(), inside);            // each one once
 });
