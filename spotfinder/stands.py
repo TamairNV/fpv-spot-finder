@@ -27,6 +27,7 @@ THICK_M = 1.3
 SUNK_M = 0.5
 RAKE, FRONT_M, HEAD_M = 0.58, 1.3, 3.5      # seats: rise per metre, wall at the pitch, room under the roof
 CELL_M = 4.0
+SLIVER_M2 = 8.0
 
 
 def bowls_in(geom) -> tuple[list, object | None]:
@@ -279,3 +280,75 @@ def sweep(scene: dict, geom, frame: Frame) -> None:
             scene[key] = [q for q, g in zip(scene[key], np.repeat(gone, n)) if not g]
             if key == "trees" and scene.get("tk"):
                 scene["tk"] = [q for q, g in zip(scene["tk"], gone) if not g]
+
+
+def round_about(geom, box) -> bool:
+    """Is this stadium near enough to a square or spot for its loose edges to be in there?"""
+    return geom.distance(box) < BEYOND_M + 10
+
+
+def dress(scene: dict, bowls: list, to_bng, mapped=()) -> int:
+    """Lift towers, stairs and edges of a stand the laser saw outside its outline came out as buildings nobody mapped, in brick with
+    windows. They are the stadium: same walls. Slivers of them go. mapped: outlines of the other buildings the maps do know (many without a kind):
+    what's in one of those stays. to_bng(x, z) -> easting, northing. -> parts changed."""
+    out, n = [], 0
+    round_ = shapely.union_all([shapely.Polygon(p.exterior) for g in bowls for p in bowls_in(g)[0]]).buffer(BEYOND_M + 10)
+    known = shapely.union_all([g for g in mapped if g.intersects(round_)]) if len(mapped) else shapely.Polygon()
+    for p in scene.get("b", []):
+        top = max(p["eave"], p["ridge"]) - p["base"]
+        if p["k"] == "" and top > 1200:
+            v = np.asarray(p["v"], dtype="float64").reshape(-1, 3) / 100
+            at = shapely.Point(*to_bng(*v[:, [0, 2]].mean(0)))
+            if round_.contains(at) and not known.contains(at):
+                n += 1
+                w = [shapely.Polygon(np.asarray(r, dtype="float64").reshape(-1, 3)[:, :2] / 100) for r in p["w"] if len(r) >= 9]
+                if sum(q.area for q in w) < SLIVER_M2:
+                    continue
+                p = {**p, "k": "stadium", "m": "metal"}
+        out.append(p)
+    if n:
+        scene["b"] = out
+    return n
+
+
+def main(argv=None) -> None:
+    """On finished files: python -m spotfinder.stands <region> <dir> [--web <web data dir>, for the spots' files]. Before borders.py."""
+    import argparse
+    import json
+    from pathlib import Path
+
+    from .config import load_region
+    from .rooftops import square_frame
+    from .scene3d import discover_previews
+    from .sources import overture
+    ap = argparse.ArgumentParser()
+    ap.add_argument("region")
+    ap.add_argument("dir", type=Path)
+    ap.add_argument("--web", type=Path)
+    a = ap.parse_args(argv)
+    b = overture.load_layer(load_region(a.region), "buildings")
+    ours = np.array([c == "stadium" and is_stadium(g, "stadium") for g, c in zip(b.geometry, b["class"])])
+    bowls, others = list(b.geometry[ours]), b.geometry[~ours]
+    if a.web:
+        frames = {k: Frame.from_preview(s.png, s.preview, s.cx, s.cy) for k, s in discover_previews(a.web).items()}
+    else:
+        frames = {f.stem: square_frame(*map(int, f.stem.split("_"))) for f in a.dir.glob("[0-9]*_*.json")}
+    done = 0
+    for k, frame in sorted(frames.items()):
+        f = a.dir / f"{k}.json"
+        near = [g for g in bowls if round_about(g, shapely.box(*frame.bounds))]
+        if not near or not f.exists():
+            continue
+        s = json.loads(f.read_text())
+        n = dress(s, near, frame.to_bng, others.iloc[others.sindex.query(shapely.box(*frame.bounds))].values)
+        if n:
+            tmp = f.with_name(f".{f.name}.tmp")
+            tmp.write_text(json.dumps(s, separators=(",", ":"), allow_nan=False))
+            tmp.replace(f)
+            print(k, n, "parts", flush=True)
+            done += n
+    print("DONE", done)
+
+
+if __name__ == "__main__":
+    main()

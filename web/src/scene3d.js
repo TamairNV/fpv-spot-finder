@@ -7,7 +7,7 @@ import { calmRoof } from './calmroof.js';
 const CM = 0.01;
 
 export const ROOF_KIND = { NORMAL: 0, METAL: 1, RUIN: 2 };
-export const WIN_MODE = { NORMAL: 0, METAL: 1, GLASS: 2, RUIN: 3, NONE: 4 };
+export const WIN_MODE = { NORMAL: 0, METAL: 1, GLASS: 2, RUIN: 3, NONE: 4, STADIUM: 5 };
 
 // Convert a preview PNG URL to its matching scene JSON URL, only for `previews/` paths when enabled.
 export function sceneUrlFor(previewUrl, enabled) {
@@ -392,6 +392,7 @@ export function roofColorSrgb(b, h0, h1) {
 
 /** h0, h1: 0..1, the building's own; street: 0..1, shared by the houses round it; tall: its tallest wall */
 export function wallColorSrgb(b, h0, h1, street = 0, tall = 99) {
+  if (b.k === 'stadium') return hexToSrgb(0xd3d7da);          // one ground, one colour, however many pieces it's in
   let list = WALL_PALETTE[b.m] || WALL_PALETTE.brick;
   if (list === WALL_PALETTE.brick) {
     list = BRICKS[Math.min(4, Math.floor(street * 5))];
@@ -680,7 +681,8 @@ function computeParapetInset(ring, widthM = 0.28) {
 
 // Group consecutive colinear horizontal edges in a closed wall ring into continuous facade spans
 // so a gable end split at its ridge point keeps its full wallWidth and continuous horizontal u.
-export function buildRingFacadeSpans(ring) {
+/** bend: how straight on two edges must run to share one front (cosine) */
+export function buildRingFacadeSpans(ring, bend = 0.995) {
   const m = ring.length / 3;
   const edges = [];
   for (let i = 0; i < m; i++) {
@@ -696,7 +698,7 @@ export function buildRingFacadeSpans(ring) {
 
   // Assign group IDs to consecutive edges with nearly identical horizontal direction
   const E = edges.length;
-  const colinear = (a, b) => a.dx * b.dx + a.dz * b.dz > 0.995;
+  const colinear = (a, b) => a.dx * b.dx + a.dz * b.dz > bend;
 
   // Find a non-colinear boundary to start from (so wrap-around at index 0 stays in one span)
   let start = 0;
@@ -774,13 +776,14 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 
     const eaveH = Math.max(0, b.eave - b.base);
     let wMode = WIN_MODE.NORMAL;
-    if (b.m === 'metal') wMode = WIN_MODE.METAL;
+    if (b.k === 'stadium') wMode = WIN_MODE.STADIUM;
+    else if (b.m === 'metal') wMode = WIN_MODE.METAL;
     else if (b.m === 'glass') wMode = WIN_MODE.GLASS;
     else if (b.m === 'ruin') wMode = WIN_MODE.RUIN;
     else if (eaveH < 2.2) wMode = WIN_MODE.NONE;
 
     const spacing = wMode === WIN_MODE.METAL ? 5.5 : wMode === WIN_MODE.GLASS ? 2.8 : 2.5 + h0 * 1.0;
-    const seed = Math.floor(h1 * 97) + 1;
+    const seed = b.k === 'stadium' ? 7 : Math.floor(h1 * 97) + 1;
 
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -795,7 +798,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 
     for (let ri = 0; ri < b.w.length; ri++) {
       const ring = b.w[ri];
-      const edges = buildRingFacadeSpans(ring);
+      const edges = buildRingFacadeSpans(ring, wMode === WIN_MODE.STADIUM ? 0.9 : undefined);
       if (!edges.length) continue;
 
       const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && eaveH >= 2.2;

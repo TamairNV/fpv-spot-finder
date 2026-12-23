@@ -80,3 +80,20 @@ def test_too_little_laser_and_the_sweep():
     scene = {"trees": [0, 0, 900, 200, 100, 12000, 0, 900, 200, 100, 8800, 0, 2600, 200, 900], "tk": [1, 0, 0], "blk": [6000, 0, 200], "bush": [80, 80, 9, 159, 80, 9]}
     S.sweep(scene, geom, fr)
     assert scene == {"trees": [12000, 0, 900, 200, 100], "tk": [0], "blk": [], "bush": [159, 80, 9]}
+
+
+def test_loose_edges_of_a_stand_get_the_stadiums_walls():
+    import shapely
+
+    from spotfinder import stands
+    ground = shapely.box(-60, -30, 100, 130).difference(shapely.box(-30, 0, 70, 100))
+
+    def part(x, y, side, top, k=""):
+        w = [int(v * 100) for p in ((x, -y), (x + side, -y), (x + side, -y - side), (x, -y - side)) for v in (*p, top)]
+        return {"t": "flat", "k": k, "m": "concrete", "base": 0, "eave": top * 100, "ridge": top * 100, "v": [w[0], top * 100, w[1], w[3], top * 100, w[4], w[6], top * 100, w[7]], "f": [0, 1, 2], "w": [w]}
+    scene = {"b": [part(104, 50, 5, 25), part(104, 20, 2, 25), part(104, 80, 5, 8), part(150, 50, 5, 25), part(104, 60, 5, 25, "hotel")]}
+    assert stands.dress(scene, [ground], lambda x, z: (x, -z)) == 2
+    assert [p["k"] for p in scene["b"]] == ["stadium", "", "", "hotel"]          # the sliver is gone; low, far and known ones stay
+    assert stands.dress(scene, [ground], lambda x, z: (x, -z)) == 0
+    scene, hut = {"b": [part(104, 50, 5, 25), part(215, 50, 5, 25)]}, shapely.box(200, 50, 210, 60)
+    assert stands.dress(scene, [shapely.MultiPolygon([ground, hut])], lambda x, z: (x, -z), [shapely.box(103, 49, 110, 56)]) == 0          # mapped; by a hut that belongs to the ground

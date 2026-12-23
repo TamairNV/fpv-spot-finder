@@ -222,6 +222,12 @@ def build_scene_with_stats(
         nottrees.clear(scene)
         for g in grounds:
             stands.sweep(scene, g, frame)
+        if "class" in footprints and points.src == "laz":
+            box = shapely.box(*frame.bounds)
+            around = footprints.iloc[footprints.sindex.query(box.buffer(stands.BEYOND_M + 10))]
+            ours = np.array([c == "stadium" and stands.is_stadium(g, "stadium") and stands.round_about(g, box) for g, c in zip(around.geometry, around["class"])], bool)
+            if ours.any():
+                stands.dress(scene, list(around.geometry[ours]), frame.to_bng, around.geometry[~ours].values)
         t = np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
         if len(t):
             x, y = frame.to_bng(t[:, 0], t[:, 1])

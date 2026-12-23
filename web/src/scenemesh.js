@@ -115,7 +115,10 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float d, float fw, bool mapped) {
 #endif
 #if BRIDGE_KIND == 3
   o *= 0.93 + 0.12 * big;                   // sheet roofing: ribs along the slope's lie
-  { float q = abs(fract((p.x + p.z) * 0.7) - 0.5); o *= 1.0 - 0.16 * (1.0 - smoothstep(0.03, 0.03 + fw, q)) * fine; if (n.y < -0.5) o *= 0.62; return mix(c, o, k); }
+  { float q = abs(fract((p.x + p.z) * 0.7) - 0.5); o *= 1.0 - 0.16 * (1.0 - smoothstep(0.03, 0.03 + fw, q)) * fine;
+    float g = abs(fract((p.x - p.z) / 9.0) - 0.5) * 9.0, a = 1.0 - smoothstep(0.3, 1.2, fw);          // girders: a line on top, dark steel underneath
+    o *= 1.0 + (n.y < -0.5 ? -0.5 : 0.16) * (1.0 - smoothstep(0.22, 0.22 + fw * 1.5, g)) * a;
+    if (n.y > 0.5) o *= 0.9 + 0.16 * mid * fine + 0.08 * big; if (n.y < -0.5) o *= 0.62; return mix(c, o, k); }
 #endif
   if (abs(n.y) > 0.75) {                    // tarmac, or the walkway on a girder
     float l = dot(c, vec3(0.3, 0.55, 0.15));
@@ -322,7 +325,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           // What the wall is made of, close to: brick courses where it's brick-coloured, blocks and stains elsewhere
           float wallNear = 1.0 - smoothstep(0.012, 0.045, max(fwU, fwH));
           float reddish = smoothstep(1.35, 1.9, diffuseColor.r / max(diffuseColor.g, 0.001));
-          if (wMode < 0.5 || wMode > 2.5) {
+          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5)) {
             vec2 bs = mix(vec2(0.45, 0.225), vec2(0.225, 0.075), step(0.5, reddish));
             vec2 bq = vec2(u, h) / bs; bq.x += 0.5 * mod(floor(bq.y), 2.0);
             vec2 bf = fract(bq) * bs; float bh = spotWinHash(floor(bq) + seed);
@@ -336,6 +339,29 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           { float st = spotWinHash(vec2(floor(u * 1.7), seed)) * 0.6 + sin(u * 0.9 + seed) * 0.4;          // rain stains, damp at the foot
             diffuseColor.rgb *= 1.0 - 0.10 * st * smoothstep(0.35, 1.0, h / max(eaveH, 1.0)) - 0.14 * (1.0 - smoothstep(0.0, 1.1, h + 0.25 * st)); }
 
+          if (wMode > 4.5) {          // a football ground: concourse behind glass at the foot, cladding above it between steel columns, bands of glazing
+            float fu = 1.0 - smoothstep(0.15, 0.7, fwU), fh = 1.0 - smoothstep(0.2, 0.9, fwH);
+            float cu = abs(fract(u / 7.2 + 0.5) - 0.5) * 7.2, column = (1.0 - smoothstep(0.28, 0.28 + fwU * 1.5, cu)) * fu;
+            float foot = 1.0 - smoothstep(4.0, 4.0 + fwH, h), fascia = (1.0 - foot) * (1.0 - smoothstep(5.0, 5.0 + fwH, h));
+            float band = 0.0;
+            if (eaveH > 13.0) band = smoothstep(8.6, 8.6 + fwH, h) * (1.0 - smoothstep(11.2, 11.2 + fwH, h));
+            if (eaveH > 24.0) band = max(band, smoothstep(17.0, 17.0 + fwH, h) * (1.0 - smoothstep(18.6, 18.6 + fwH, h)));
+            vec2 pq = vec2(u / 2.4, h / 0.9), pf = abs(fract(pq) - 0.5); float panel = spotWinHash(floor(pq) + 3.0);
+            float seam = max(1.0 - smoothstep(0.02, 0.02 + fwU * 1.5, (0.5 - pf.x) * 2.4), 1.0 - smoothstep(0.02, 0.02 + fwH * 1.5, (0.5 - pf.y) * 0.9)) * (1.0 - smoothstep(0.05, 0.22, max(fwU, fwH)));
+            diffuseColor.rgb *= (0.95 + 0.09 * panel * fu) * (1.0 - 0.3 * seam);
+            float mull = max(1.0 - smoothstep(0.04, 0.04 + fwU, abs(fract(u / 1.2) - 0.5) * 1.2), 1.0 - smoothstep(0.04, 0.04 + fwH, abs(fract(h / 1.3) - 0.5) * 1.3)) * (1.0 - smoothstep(0.08, 0.4, max(fwU, fwH)));
+            float bay = floor(u / 7.2 + 0.5), shut = step(0.62, spotWinHash(vec2(bay, seed)));          // some bays are roller shutters
+            vec3 glass = mix(vec3(0.030, 0.045, 0.060), vec3(0.10, 0.12, 0.14), spotWinHash(floor(vec2(u / 1.2, h / 1.3))) * 0.5);
+            vec3 low = mix(glass, vec3(0.20, 0.22, 0.24) * (0.9 + 0.12 * sin(h * 42.0) * (1.0 - smoothstep(0.03, 0.1, fwH))), shut);
+            low = mix(low, vec3(0.30), step(h, 0.35));
+            float glazed = max(foot * (1.0 - shut) * step(0.35, h), band) * (1.0 - column);
+            diffuseColor.rgb = mix(diffuseColor.rgb, low, foot);
+            diffuseColor.rgb = mix(diffuseColor.rgb, glass, band);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.40, 0.42, 0.44), mull * glazed * 0.8);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.05, 0.055), fascia);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.65, 0.68), column);
+            spotWinGlass = glazed * (1.0 - mull);
+          }
           if (wMode < 0.5 && eaveH > 9.0 && wallW > 9.0) {          // floor lines, panel joints and a coping on big blocks
             float far = 1.0 - smoothstep(0.10, 0.5, fwH), fl = fract((h - 0.15) / 3.3) * 3.3;
             float lineH = 1.0 - smoothstep(0.05, 0.05 + fwH * 1.5, min(fl, 3.3 - fl)), jx = fract(u / 6.0) * 6.0, lineU = 1.0 - smoothstep(0.02, 0.02 + fwU * 1.5, min(jx, 6.0 - jx));
