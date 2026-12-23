@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { outside } from '../src/sim/cutout.js';
+import { outside, facesOutside } from '../src/sim/cutout.js';
+import { buildTile } from '../src/sim/tilebuild.js';
 import { buildWallArrays, buildingAnchors, isCut, parseScene } from '../src/scene3d.js';
 
 const box = (x0, z0, x1, z1, y = 10) => ({ t: 'flat', k: '', m: 'brick', base: 0, eave: y, ridge: y, v: [x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1], f: [0, 2, 1, 0, 3, 2], w: [[x0, z1, y, x1, z1, y, x1, z0, y, x0, z0, y]] });
@@ -37,4 +38,14 @@ test('pieces of one building share its colours', () => {
   const cm = (b, s) => ({ ...b, base: 0, eave: 1000, ridge: 1000, v: b.v.map((q) => q * 100), w: b.w.map((r) => r.map((q) => q * 100)), ...(s ? { s } : {}) });
   const { scene } = parseScene({ v: 1, size: 32000, b: [cm(box(-160, 0, -150, 10), [15000, 200, 1000]), cm(box(0, 0, 5, 5))] });
   assert.deepEqual(buildingAnchors(scene.b).map((a) => a.map(Math.round)), [[150, 2, 10], [3, 3, 10]]);
+});
+
+test('in a square: a stadium roof is cut at the spot, a shed that ends at the border keeps its wall', () => {
+  const d = facesOutside({ v: [-2, 5, 0, -2, 5, 4, 2, 5, 0], f: [0, 1, 2] }, [-320, -320, 0, 320]);
+  assert.ok(Math.abs(area(d) - 2) < 1e-6);
+  const cm = (b) => ({ ...b, eave: 1000, ridge: 1000, v: b.v.map((q) => q * 100), w: b.w.map((r) => r.map((q) => q * 100)) }), g = Array(65 * 65).fill(0), uv = [0.5, 1 / 320, 0, 0.5, 0, -1 / 320];
+  const shed = cm(box(150, 0, 160, 10)), whole = buildTile({ v: 1, size: 32000, g, b: [shed] }, { uv }), piece = buildTile({ v: 1, size: 32000, g, b: [{ ...shed, s: [15500, 500, 1000] }] }, { uv });
+  assert.ok(piece.walls.vertexCount < whole.walls.vertexCount);
+  const rows = [box(0, -20, 10, -10), box(-10, -20, 0, 0), box(-10, 0, 0, 10)].map(cm), t = buildTile({ v: 1, size: 32000, g, b: rows }, { uv, hole: [-320, -320, 0, 0] });
+  assert.equal(new Set(t.tint.map((w) => w.c.join())).size, 1, 'one colour');
 });

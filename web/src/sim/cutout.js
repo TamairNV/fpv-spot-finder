@@ -43,12 +43,30 @@ function clipRings(rings, axis, at, sign) {
   return out;
 }
 
+const areas = ([x0, z0, x1, z1]) => [[[0, x0, -1]], [[0, x1, 1]], [[0, x0, 1], [0, x1, -1], [1, z0, -1]], [[0, x0, 1], [0, x1, -1], [1, z1, 1]]];
+
+/** The same for a loose mesh (a stadium's roof or seats): { v, f } outside the hole. */
+export function facesOutside({ v, f }, hole) {
+  const out = { v: [], f: [] };
+  for (let q = 0; q < f.length; q += 3) {
+    const t0 = [0, 1, 2].map((k) => { const o = f[q + k] * 3; return [v[o], v[o + 2], v[o + 1]]; });
+    for (const cuts of areas(hole)) {
+      let t = t0;
+      for (const [axis, at, sign] of cuts) t = clipFace(t, axis, at, sign);
+      if (t.length < 3) continue;
+      const n = out.v.length / 3;
+      for (const [x, z, y] of t) out.v.push(x, y, z);
+      for (let k = 1; k + 1 < t.length; k++) out.f.push(n, n + k, n + k + 1);
+    }
+  }
+  return out;
+}
+
 /** b: one part; hole: [x0, z0, x1, z1]. -> parts outside it (none if it stands inside), their cut sides marked for buildWallArrays. */
 export function outside(b, hole, sliver = 1) {
   const [x0, z0, x1, z1] = hole, out = [];
-  const areas = [[[0, x0, -1]], [[0, x1, 1]], [[0, x0, 1], [0, x1, -1], [1, z0, -1]], [[0, x0, 1], [0, x1, -1], [1, z1, 1]]];
   const rings = b.w.map((r) => { const p = []; for (let q = 0; q < r.length; q += 3) p.push([r[q], r[q + 1], r[q + 2]]); return p; });
-  for (const cuts of areas) {
+  for (const cuts of areas(hole)) {
     const v = [], f = [];
     let area = 0;
     for (let q = 0; q < b.f.length; q += 3) {

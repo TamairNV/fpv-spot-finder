@@ -2868,7 +2868,7 @@ HOUSE_ERR_CM, HOUSE_GAIN = 75, 0.65
 DRAPE_SLACK, DRAPE_OK_M, DRAPE_MORE_M = 1.6, 0.5, 0.35
 LOST_M, LOST_POINTS = 2.5, 8      # ...but never at the price of a tower, a spire or a missing piece...
 FLOOR_SHARE = 0.01      # ...unless the sheet roofs over open ground (a yard, a pitch): then a little may go there, by how much ground opens up
-FLOOR_NEAR_M = 1.5      # "there": no roof left over it, and the laser reached the ground this close by (it can't under a tower)
+FLOOR_NEAR_M = 1.5      # points with bare ground this close by are strays over the yard: the laser can't reach the ground under a tower
 
 
 def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
@@ -2934,8 +2934,14 @@ def _detail_if_better(bs, geom, clipped, points, frame, shift, is_ruin):
         spare = max(LOST_POINTS, FLOOR_SHARE * np.count_nonzero(roofed(bs) & ~roofed(parts)))
         i, j = cKDTree(np.c_[lx, lz][clump]).query_pairs(2.0, output_type="ndarray").reshape(-1, 2).T
         _, piece = connected_components(coo_matrix((np.ones(len(i)), (i, j)), (len(clump), len(clump))), directed=False)
-        in_yard = np.isnan(top[clump]) & (cKDTree(np.c_[floor]).query(np.c_[lx, lz][clump])[0] < FLOOR_NEAR_M if len(floor[0]) else False)
-        return np.bincount(piece).max() < spare and np.bincount(piece, ~in_yard).max() < LOST_POINTS
+        # a tower stands above what takes its place, or, where nothing does, above the roof around it: none of those may go
+        rest = np.setdiff1d(np.arange(len(lx)), clump)
+        d, j = cKDTree(np.c_[lx, lz][rest]).query(np.c_[lx, lz][clump], k=min(12, len(rest)), distance_upper_bound=8.0)
+        around = np.nanmedian(np.where(np.isfinite(d), y_true[rest][np.minimum(j, len(rest) - 1)], np.nan), axis=1) if len(rest) > 11 else np.full(len(clump), -np.inf)
+        bare = cKDTree(np.c_[floor]).query(np.c_[lx, lz][clump])[0] < FLOOR_NEAR_M if len(floor[0]) else np.zeros(len(clump), bool)
+        gone = np.isnan(top[clump])
+        tower = np.where(gone, ~bare & ~(y_true[clump] < around + LOST_M), top[clump] < y_true[clump])
+        return np.bincount(piece).max() < spare and np.bincount(piece, tower).max() < LOST_POINTS
 
     pts = {"x": points.x, "y": points.y, "z": points.z, "cls": points.cls}
     # pointmesh moves the points onto the outline, roofs.py moves the outline onto the points

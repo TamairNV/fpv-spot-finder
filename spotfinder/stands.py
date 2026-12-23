@@ -27,9 +27,16 @@ RAKE, FRONT_M, HEAD_M = 0.58, 1.3, 3.5      # seats: rise per metre, wall at the
 CELL_M = 4.0
 
 
+def bowls_in(geom) -> tuple[list, object | None]:
+    """The parts of an outline that stand round a pitch, and what else belongs to it."""
+    parts = [p for p in shapely.get_parts(geom) if p.geom_type == "Polygon"]
+    bowl = [p for p in parts if any(shapely.Polygon(r).area >= PITCH_M2 for r in p.interiors)]
+    rest = [p for p in parts if not any(p is q for q in bowl)]
+    return bowl, shapely.MultiPolygon(rest) if rest else None
+
+
 def is_stadium(geom, cls) -> bool:
-    return str(cls or "") == "stadium" and any(shapely.Polygon(r).area >= PITCH_M2 for p in shapely.get_parts(geom)
-                                               if p.geom_type == "Polygon" for r in p.interiors)
+    return str(cls or "") == "stadium" and bool(bowls_in(geom)[0])
 
 
 def _cells(poly, turn: float, step: float = CELL_M) -> list:
@@ -84,8 +91,8 @@ def _curtain(ring, top, low, frame: Frame, out: tuple[list, list]):
 
 
 def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict], list[dict]] | None:
-    """The stadium in the scene's axes, or None where the laser saw too little of it."""
-    poly = max((p for p in shapely.get_parts(geom) if p.geom_type == "Polygon"), key=lambda p: p.area).simplify(0.5)
+    """One outline round a pitch (bowls_in) in the scene's axes, or None where the laser saw too little of it."""
+    poly = geom.simplify(0.5)
     pitch = max((shapely.Polygon(r) for r in poly.interiors), key=lambda p: p.area)
     whole = shapely.Polygon(poly.exterior)
     ring = whole.difference(pitch)

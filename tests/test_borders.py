@@ -74,3 +74,9 @@ def test_a_stadium_roof_is_shared_too(tmp_path):
     B.main([str(a), str(out)])
     here, there = (json.loads((out / f"{k}.json").read_text())["br"] for k in ("5_5", "6_5"))
     assert here[0] == deck and area(here[1]) == area(there[0]) == 1000 * 1000 and min(there[0]["v"][::3]) == -16000
+
+
+def test_a_hair_over_the_border_is_left_alone():
+    p = part(15000, 0, 16004, 1000)
+    stay, go = B.share([p])
+    assert stay == [p] and not go

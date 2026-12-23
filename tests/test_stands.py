@@ -50,6 +50,14 @@ def test_a_stadium_is_open_to_the_pitch():
     assert ((n[flat, 1] > 0) == (t[flat, :, 1].mean(1) > np.where(t[flat, :, 2].mean(1) < -3100, 3930, 1530))).mean() > 0.97
 
 
+def test_what_else_is_in_the_outline_stays_a_building():
+    geom, _, _ = ground()
+    hut = shapely.box(1200, 1000, 1400, 1100)             # bigger than the stands themselves
+    bowl, rest = S.bowls_in(shapely.MultiPolygon([hut, geom]))
+    assert len(bowl) == 1 and bowl[0].equals(geom) and rest.equals(hut)
+    assert S.bowls_in(geom)[1] is None and S.bowls_in(hut)[0] == []
+
+
 def test_too_little_laser_and_the_sweep():
     geom, pts, fr = ground()
     few = PointCloud(x=pts.x[::30], y=pts.y[::30], z=pts.z[::30], cls=pts.cls[::30], src="laz", year=2020)

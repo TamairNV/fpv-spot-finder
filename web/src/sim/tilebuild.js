@@ -4,12 +4,12 @@
 import { findCars, isSurf, byWater } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
-import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid } from '../scene3d.js';
+import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
 import { waterLevels, waterArrays } from '../waterarrays.js';
 import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
 import { flat } from './flat.js';
-import { outside } from './cutout.js';
+import { outside, facesOutside } from './cutout.js';
 import { strokes, hardCells, greenPark, PARK, RAILS } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
@@ -65,7 +65,8 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
 
   // buildings: the spot draws what stands in its square, this one the rest
   const reaches = (b) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let q = 0; q < b.v.length; q += 3) { x0 = Math.min(x0, b.v[q]); x1 = Math.max(x1, b.v[q]); z0 = Math.min(z0, b.v[q + 2]); z1 = Math.max(z1, b.v[q + 2]); } return x1 > hole[0] && x0 < hole[2] && z1 > hole[1] && z0 < hole[3]; };
-  for (const b of s.b) b.cut = { x: [-half, half], z: [-half, half] };       // the neighbours have the other pieces
+  if (hole) { const all = buildingAnchors(s.b).map((a) => [...a]); s.b.forEach((b, k) => { b.part = !!b.seed; b.seed = all[k]; }); }      // what's cut off keeps its colours
+  for (const b of s.b) if (hole ? b.part : b.seed) b.cut = { x: [-half, half], z: [-half, half] };       // the neighbours have the other pieces
   if (hole) s.b = s.b.flatMap((b) => (reaches(b) ? outside(b, hole) : [b]));
   const at = { n, res: RES, half }, roofs = buildRoofArrays(s.b, at), walls = buildWallArrays(s.b, lowAlong, at);
   for (let k = 0; k < roofs.vertexCount; k++) { const x = roofs.position[k * 3], z = roofs.position[k * 3 + 2]; roofs.uv[k * 2] = U(x, z); roofs.uv[k * 2 + 1] = V(x, z); }
@@ -77,6 +78,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
 
   const bridges = {}, kinds = {};
   for (const r of s.br) {
+    if (hole && (r.k === 'canopy' || r.k === 'seats')) { const d = facesOutside(r, hole); if (d.f.length) (kinds[r.k] ||= []).push(d); continue; }
     const keep = [];
     for (let q = 0; q < r.f.length; q += 3) { const c = [0, 2].map((o) => (r.v[r.f[q] * 3 + o] + r.v[r.f[q + 1] * 3 + o] + r.v[r.f[q + 2] * 3 + o]) / 3); if (!inHole(...c)) keep.push(r.f[q], r.f[q + 1], r.f[q + 2]); }
     if (!keep.length) continue;

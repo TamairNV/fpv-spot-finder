@@ -338,6 +338,10 @@ def iter_spot_points(
     missing_tiles: dict[str, list[tuple[float, float, float, float]]] = defaultdict(list)
     no_laz_spots: list[str] = []
 
+    def reach(sid: str) -> float:
+        b, a = spots[sid].bounds, (also or {}).get(sid)
+        return pad_m if a is None else max(pad_m, b[0] - a[0], b[1] - a[1], a[2] - b[2], a[3] - b[3])
+
     for sid, frame in spots.items():
         x0, y0, x1, y1 = frame.bounds
         padded = (x0 - pad_m, y0 - pad_m, x1 + pad_m, y1 + pad_m)
@@ -357,7 +361,7 @@ def iter_spot_points(
 
     # Spots with no LAZ coverage yield immediately via nDSM fallback
     for sid in no_laz_spots:
-        yield sid, ndsm_points(region, spots[sid], pad_m=pad_m)
+        yield sid, ndsm_points(region, spots[sid], pad_m=reach(sid))
 
     if not tile_to_spots:
         return
@@ -389,7 +393,7 @@ def iter_spot_points(
                 spot_years = years.pop(sid, [])
                 # If a spot straddled a missing LAZ tile, fill only the missing tile slice from nDSM
                 if sid in missing_tiles and region is not None:
-                    fb = ndsm_points(region, spots[sid], pad_m=pad_m)
+                    fb = ndsm_points(region, spots[sid], pad_m=reach(sid))
                     if len(fb) > 0:
                         in_miss = np.zeros(len(fb), dtype=bool)
                         for mx0, my0, mx1, my1 in missing_tiles[sid]:
@@ -404,5 +408,5 @@ def iter_spot_points(
                             )
                 merged = _merge_clouds(parts, src="laz", years=spot_years)
                 if len(merged) == 0:
-                    merged = ndsm_points(region, spots[sid], pad_m=pad_m)
+                    merged = ndsm_points(region, spots[sid], pad_m=reach(sid))
                 yield sid, merged

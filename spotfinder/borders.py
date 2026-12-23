@@ -19,7 +19,8 @@ import numpy as np
 import shapely
 
 HALF = 16000            # cm
-SLIVER_CM2 = 5000       # 0.5 m2: less than this isn't worth a piece
+SLIVER_CM2 = 5000       # 0.5 m2: a building that reaches out by less than this isn't cut
+CRUMB_CM2 = 100
 
 
 def anchors(b: list[dict]) -> list[list[int]]:
@@ -81,7 +82,7 @@ def piece(part: dict, box) -> list[dict]:
         return []
     whole = shapely.make_valid(shapely.Polygon(rings[0][:, :2], [r[:, :2] for r in rings[1:]]))
     left = shapely.get_parts(shapely.set_precision(whole.intersection(shapely.box(*box)), 1.0))
-    left = [q for q in left if q.geom_type == "Polygon" and q.area >= SLIVER_CM2]
+    left = [q for q in left if q.geom_type == "Polygon" and q.area >= CRUMB_CM2]
     if not left:
         return []
     ccw = shapely.is_ccw(shapely.LinearRing(rings[0][:, :2]))
@@ -153,6 +154,18 @@ def moved(part: dict, dx: int, dz: int) -> dict:
     return out
 
 
+def beyond(part: dict) -> float:
+    """How much of its roof reaches out of the square, cm2."""
+    v = np.asarray(part["v"], dtype="float64").reshape(-1, 3)
+    out = 0.0
+    for t in v[np.asarray(part["f"], dtype=int).reshape(-1, 3)]:
+        if (np.abs(t[:, [0, 2]]) > HALF).any():
+            for q, sign in ((t, 1), (clip(t, (-HALF, -HALF, HALF, HALF)), -1)):
+                x, z = (q[:, 0], q[:, 2]) if len(q) > 2 else (np.zeros(1), np.zeros(1))
+                out += sign * abs(np.dot(x, np.roll(z, -1)) - np.dot(z, np.roll(x, -1))) / 2
+    return out
+
+
 def share_loose(br: list[dict]) -> tuple[list[dict], dict[tuple[int, int], list[dict]]]:
     """A stadium's roof and seats, likewise. (Bridges are cut to their square already.)"""
     stay, go = [], defaultdict(list)
@@ -180,7 +193,7 @@ def share(b: list[dict]) -> tuple[list[dict], dict[tuple[int, int], list[dict]]]
     for n, p in enumerate(b):
         v = np.asarray(p["v"], dtype="int64").reshape(-1, 3)[:, [0, 2]]
         lo, hi = v.min(0), v.max(0)
-        if (np.abs(v) <= HALF).all():
+        if (np.abs(v) <= HALF).all() or beyond(p) < SLIVER_CM2:
             stay.append(p)
             continue
         seeds = seeds or anchors(b)

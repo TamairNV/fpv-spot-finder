@@ -167,13 +167,17 @@ def build_scene_with_stats(
     if points.src == "laz" and "class" in roof_prints:
         near = shapely.intersects(roof_prints.geometry.values, shapely.box(*roof_frame.bounds)) & (roof_prints["class"] == "stadium").to_numpy()
         for i in np.flatnonzero(near):
-            g = roof_prints.geometry.values[i]
-            if stands.is_stadium(g, "stadium") and (got := stands.build(g, roof_points, roof_frame)):
-                bowls.append((i, g))
-                b_stadium += got[0]
-                br_stadium += got[1]
-        if bowls:
-            roof_prints = roof_prints.drop(index=roof_prints.index[[i for i, _ in bowls]])
+            bowl, rest = stands.bowls_in(roof_prints.geometry.values[i])
+            got = [stands.build(g, roof_points, roof_frame) for g in bowl]
+            if bowl and all(got):
+                bowls.append((i, rest))
+                b_stadium += [p for b, _ in got for p in b]
+                br_stadium += [p for _, br in got for p in br]
+        if bowls:                                 # what else is in the outline is fitted like any building
+            left = roof_prints.geometry.copy()
+            left.iloc[[i for i, _ in bowls]] = gpd.GeoSeries([r for _, r in bowls], crs=left.crs).values
+            roof_prints = roof_prints.set_geometry(left)
+            roof_prints = roof_prints[roof_prints.geometry.notna()].reset_index(drop=True)
         if bowls and not own:                      # a spot's view ends at its square
             h = round(frame.half * 100)
             b_stadium = [q for p in b_stadium for q in borders.piece(p, (-h, -h, h, h))]
