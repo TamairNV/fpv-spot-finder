@@ -48,3 +48,8 @@ test('without a road map the laser decides, but not in the water', async () => {
   const { realCar } = await import('../src/sim/cars.js'), { carRoom } = await import('../src/sim/roads.js'), at = { room: carRoom([], 320), wet: (x) => x > 10, under: () => true };
   assert.ok(realCar([5, 0], at)); assert.ok(!realCar([12, 0], at));
 });
+
+test('nobody parks on a cliff', async () => {
+  const { realCar } = await import('../src/sim/cars.js'), at = { room: () => true, wet: () => false, under: () => false };
+  assert.ok(realCar([0, 0], { ...at, ground: (x) => x * 0.2 })); assert.ok(!realCar([0, 0], { ...at, ground: (x, z) => z * 0.5 }));
+});

@@ -1,0 +1,164 @@
+"""Rock faces the laser saw that came out as buildings, posts and thin trees.
+
+The ground model is a 5 m one and rounds a cliff off, so hits on the face and its edge read as things standing metres above the
+ground. What gives them away: nobody mapped them, the ground beside them climbs steeply, and they end where the cliff top does.
+
+On finished files, squares or spots, before stands and borders:
+`python -m spotfinder.cliffs <region> <dir> [--web <web data dir>, for the spots' files] [--write]`; without --write it only counts."""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from pathlib import Path
+
+import numpy as np
+import shapely
+from scipy import ndimage
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+
+log = logging.getLogger("spotfinder.cliffs")
+NEAR_M = 15.0          # the cliff top is at most this far off
+RISE_M = 5.0           # and at least this much higher
+OVER_M, OVER = 2.0, 0.6     # the thing reaches no further above it than this, plus this share of the climb: the model has cliff tops too low as well
+THIN = 0.25            # crown radius for its height: among removed rubble (within BY_M) such a tree is rock too; woods on a slope stay
+BY_M = 12.0
+LUMP_M = 6.0           # a lump this high that ends where the cliff does is rock wherever it stands
+PIECE_M2 = 25.0        # rubble comes in small pieces, a roof nobody mapped in a few big ones
+SMALL_M2 = 60.0        # one or two pieces no bigger than this don't have to prove it
+TOUCH_M = 0.7
+STEEP_SHARE, ROCK_SHARE = 0.75, 0.6
+KEYS = ("b", "blk", "trees", "poles")
+
+
+class Ground:
+    def __init__(self, dtm: np.ndarray, bbox, res: float = 5.0):
+        bad = ~np.isfinite(dtm)
+        self.low = ndimage.uniform_filter(np.where(bad, 0, dtm).astype("float32"), size=3, mode="nearest")
+        k = int(np.ceil(NEAR_M / res))
+        i, j = np.mgrid[-k:k + 1, -k:k + 1]
+        self.top = ndimage.maximum_filter(np.where(bad, -99, dtm).astype("float32"), footprint=np.hypot(i, j) * res <= NEAR_M, mode="nearest")
+        self.x0, self.y1, self.res = bbox[0], bbox[3], res
+
+    def rise(self, x, y) -> np.ndarray:
+        """How far the highest ground nearby lies above the (smoothed) ground here."""
+        c, r = (np.asarray(x, dtype="float64") - self.x0) / self.res - 0.5, (self.y1 - np.asarray(y, dtype="float64")) / self.res - 0.5
+        return (ndimage.map_coordinates(self.top, [r, c], order=0, mode="nearest") - ndimage.map_coordinates(self.low, [r, c], order=1, mode="nearest"))
+
+
+def rock(h, rise) -> np.ndarray:
+    return (np.asarray(rise) >= RISE_M) & (np.asarray(h) <= np.asarray(rise) * (1 + OVER) + OVER_M)
+
+
+def clear(scene: dict, ground: Ground, to_bng, known=None) -> dict:
+    """Takes them out. known(polygons in BNG) -> which touch a building the maps know. to_bng(x, z) -> easting, northing."""
+    got = dict.fromkeys(KEYS, 0)
+
+    def at(x, z):
+        e, n = to_bng(np.asarray(x, dtype="float64"), np.asarray(z, dtype="float64"))
+        return np.asarray(e), np.asarray(n)
+    b = scene.get("b") or []
+    loose, rubble = [i for i, p in enumerate(b) if p["k"] == "" and p["v"]], None
+    if loose:
+        # what touches belongs together: a rock face goes as a whole, a building stays as a whole
+        v = [np.asarray(b[i]["v"], dtype="float64").reshape(-1, 3)[:, [0, 2]] / 100 for i in loose]
+        g = np.array([shapely.convex_hull(shapely.multipoints(q)) for q in v], dtype=object)
+        i, j = shapely.STRtree(g).query(g, predicate="dwithin", distance=TOUCH_M)
+        n, group = connected_components(coo_matrix((np.ones(len(i)), (i, j)), shape=(len(g), len(g))), directed=False)
+        c = shapely.centroid(g)
+        rise = ground.rise(*at(shapely.get_x(c), shapely.get_y(c)))
+        h = np.array([max(b[i]["eave"], b[i]["ridge"]) - b[i]["base"] for i in loose]) / 100
+        w = np.maximum(shapely.area(g), 0.2)
+        area, parts = np.bincount(group, w, n), np.bincount(group, minlength=n)
+        steep, low = np.bincount(group, w * (rise >= RISE_M), n) / area, np.bincount(group, w * rock(h, rise), n) / area
+        out = (steep >= STEEP_SHARE) & (low >= ROCK_SHARE) & ((area < SMALL_M2) | (area / parts < PIECE_M2))
+        if known is not None and out.any():
+            real = known(shapely.transform(g, lambda q: np.column_stack(at(q[:, 0], q[:, 1]))))
+            out &= np.bincount(group, real, n) == 0
+        gone = {loose[q] for q in np.flatnonzero(out[group])}
+        got["b"] = len(gone)
+        if gone:
+            rubble = shapely.STRtree(g[out[group]])
+            scene["b"] = [p for i, p in enumerate(b) if i not in gone]
+    for key, n in (("blk", 3), ("trees", 5)):
+        r = np.asarray(scene.get(key) or [], dtype="float64").reshape(-1, n)
+        if not len(r):
+            continue
+        out = rock(r[:, 2] / 100, ground.rise(*at(r[:, 0] / 100, r[:, 1] / 100)))
+        if key == "trees":
+            out &= r[:, 3] < THIN * r[:, 2]
+        by = np.zeros(len(r), bool)
+        if rubble is not None:
+            by[rubble.query(shapely.points(r[:, 0] / 100, r[:, 1] / 100), predicate="dwithin", distance=BY_M)[0]] = True
+        if key == "blk":
+            by |= r[:, 2] / 100 > LUMP_M
+        out &= by
+        got[key] = int(out.sum())
+        if out.any():
+            scene[key] = [q for q, o in zip(scene[key], np.repeat(out, n)) if not o]
+            if key == "trees" and scene.get("tk"):
+                scene["tk"] = [q for q, o in zip(scene["tk"], out) if not o]
+    poles = scene.get("poles") or []
+    masts = [p for p in poles if p["k"] == "mast"]          # nottrees.py's: slim trees taken for masts
+    if masts:
+        out = rock([p["h"] / 100 for p in masts], ground.rise(*at([p["x"] / 100 for p in masts], [p["z"] / 100 for p in masts])))
+        gone = {id(p) for p, o in zip(masts, out) if o}
+        got["poles"] = len(gone)
+        if gone:
+            scene["poles"] = [p for p in poles if id(p) not in gone]
+    return got
+
+
+class Known:
+    def __init__(self, polygons):
+        self.tree = shapely.STRtree(polygons)
+
+    def __call__(self, g) -> np.ndarray:
+        hit = np.zeros(len(g), bool)
+        hit[self.tree.query(g, predicate="dwithin", distance=1.0)[0]] = True
+        return hit
+
+
+def main(argv=None) -> None:
+    from .config import load_region
+    from .context import load_dtm
+    from .scene_frame import Frame
+    from .rooftops import square_frame
+    from .scene3d import discover_previews
+    from .sources import overture
+    ap = argparse.ArgumentParser()
+    ap.add_argument("region")
+    ap.add_argument("dir", type=Path)
+    ap.add_argument("--web", type=Path)
+    ap.add_argument("--write", action="store_true")
+    a = ap.parse_args(argv)
+    region = load_region(a.region)
+    ground = Ground(load_dtm(region)[0], region.bbox)
+    known = Known(overture.load_layer(region, "buildings").geometry.values)
+    if a.web:
+        frames = {k: Frame.from_preview(s.png, s.preview, s.cx, s.cy) for k, s in discover_previews(a.web).items()}
+    else:
+        frames = {f.stem: square_frame(*map(int, f.stem.split("_"))) for f in a.dir.glob("[0-9]*_*.json")}
+    total, most = dict.fromkeys(KEYS, 0), []
+    for k, frame in sorted(frames.items()):
+        f = a.dir / f"{k}.json"
+        if not f.exists():
+            continue
+        s = json.loads(f.read_text())
+        got = clear(s, ground, frame.to_bng, known)
+        if not sum(got.values()):
+            continue
+        most.append((sum(got.values()), k, tuple(got.values())))
+        for key in KEYS:
+            total[key] += got[key]
+        if a.write:
+            tmp = f.with_name(f".{f.name}.tmp")
+            tmp.write_text(json.dumps(s, separators=(",", ":"), allow_nan=False))
+            tmp.replace(f)
+    print(len(most), "files changed", total)
+    print(sorted(most, reverse=True)[:12])
+
+
+if __name__ == "__main__":
+    main()

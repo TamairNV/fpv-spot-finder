@@ -45,6 +45,12 @@ building runs into a spot's own square it draws what's left outside (`web/src/si
 
 ORDER: world -> nottrees -> roads -> rooftops -> borders. Keep `<built>`: a rebuilt square goes in there, then borders runs again.
 
+## Cliffs
+
+`python -m spotfinder.cliffs <region> <dir> [--web <web data dir>] --write`, after stands and before waterside: groups of small unmapped
+building pieces that end where the ground beside them does are rock faces (the ground model rounds cliffs off) and go, with the thin
+trees and lumps among them. A group that touches a mapped building stays whole.
+
 ## Water, piers
 
 `python -m spotfinder.waterside <region> <dir> [--web <web data dir>] --write`, after stands and before borders. `water` becomes the map's
