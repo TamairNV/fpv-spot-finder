@@ -36,6 +36,9 @@ export const BRIDGE_LOOK = {
   pier: { color: 0x9b958a, roughness: 0.92, metalness: 0 },
   steel: { color: 0x6f8580, roughness: 0.6, metalness: 0.25 },
   canopy: { color: 0xa9afb5, roughness: 0.55, metalness: 0.15 },
+  jetty: { color: 0x75695a, roughness: 0.95, metalness: 0 },
+  hull: { color: 0xe4e6e4, roughness: 0.35, metalness: 0 },
+  cabin: { color: 0x39444d, roughness: 0.25, metalness: 0.1 },
   seats: { color: 0x59606a, roughness: 0.9, metalness: 0 },
 };
 
@@ -120,6 +123,17 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float d, float fw, bool mapped) {
     o *= 1.0 + (n.y < -0.5 ? -0.5 : 0.16) * (1.0 - smoothstep(0.22, 0.22 + fw * 1.5, g)) * a;
     if (n.y > 0.5) o *= 0.9 + 0.16 * mid * fine + 0.08 * big; if (n.y < -0.5) o *= 0.62; return mix(c, o, k); }
 #endif
+#if BRIDGE_KIND == 4
+  {                                         // timber: planks with gaps on top, grain down the posts
+    float a = fract(p.x / 0.16), row = floor(p.x / 0.16), show = 1.0 - smoothstep(0.02, 0.09, fw);
+    if (abs(n.y) > 0.75) o *= mix(1.0, (0.8 + 0.36 * rfHash(vec2(row, floor(p.z / 3.1 + rfHash(vec2(row, 3.0)))))) * (0.45 + 0.55 * smoothstep(0.0, 0.1, min(a, 1.0 - a))), show);
+    else o *= 0.72 + 0.4 * rfNoise(vec2((p.x + p.z) * 14.0, p.y * 0.7));
+    o *= (0.86 + 0.24 * big) * (n.y < -0.5 ? 0.6 : 1.0); return mix(c, o, k);
+  }
+#endif
+#if BRIDGE_KIND == 5
+  return c * (0.95 + 0.07 * mid);
+#endif
   if (abs(n.y) > 0.75) {                    // tarmac, or the walkway on a girder
     float l = dot(c, vec3(0.3, 0.55, 0.15));
     if (n.y < 0.0) { if (mapped) o = vec3(0.26, 0.25, 0.23); }          // from below: concrete, not the picture of the road on top
@@ -146,7 +160,7 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float d, float fw, bool mapped) {
 `;
 
 export function patchBridgeMaterial(mat, kind) {
-  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3 }[kind] || 0 };
+  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5 }[kind] || 0 };
   mat.customProgramCacheKey = () => 'spotter-bridge';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uSat = uSat; sh.uniforms.uSatNear = uSatNear; sh.uniforms.uRoofNear = uRoofNear;

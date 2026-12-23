@@ -55,7 +55,7 @@ export function worldToTerrainUv(x, z, n, res, half) {
 
 // ---------- validation & decoding
 
-export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier', 'canopy', 'seats'];      // the last two: stadiums (spotfinder/stands.py)
+export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier', 'canopy', 'seats', 'jetty', 'hull', 'cabin'];      // canopy, seats: stadiums (stands.py); the last three: afloat.py
 
 function isFin(x) {
   return typeof x === 'number' && Number.isFinite(x);
@@ -397,6 +397,7 @@ export function roofColorSrgb(b, h0, h1) {
 export function wallColorSrgb(b, h0, h1, street = 0, tall = 99) {
   if (b.k === 'stadium') return hexToSrgb(0xd3d7da);          // one ground, one colour, however many pieces it's in
   if (b.k === 'pier') return shiftSrgb(hexToSrgb(0x9c978c), (h1 - 0.5) * 0.04);
+  if (b.k === 'ship') return hexToSrgb([0x23384f, 0x6d2f2a, 0x4a5157, 0x2e4a45][Math.floor(street * 4) % 4]);
   let list = WALL_PALETTE[b.m] || WALL_PALETTE.brick;
   if (list === WALL_PALETTE.brick) {
     list = BRICKS[Math.min(4, Math.floor(street * 5))];
@@ -781,7 +782,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     const eaveH = Math.max(0, b.eave - b.base);
     let wMode = WIN_MODE.NORMAL;
     if (b.k === 'stadium') wMode = WIN_MODE.STADIUM;
-    else if (b.k === 'pier') wMode = WIN_MODE.NONE;
+    else if (b.k === 'pier' || b.k === 'ship') wMode = WIN_MODE.NONE;
     else if (b.m === 'metal') wMode = WIN_MODE.METAL;
     else if (b.m === 'glass') wMode = WIN_MODE.GLASS;
     else if (b.m === 'ruin') wMode = WIN_MODE.RUIN;

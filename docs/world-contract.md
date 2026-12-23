@@ -57,7 +57,15 @@ stopped at borders or stepped there. Buildings and lumps a square had made of a 
 building pieces that end where the ground beside them does are rock faces (the ground model rounds cliffs off) and go, with the thin
 trees and lumps among them. A group that touches a mapped building stays whole.
 
-## Water, piers
+## Afloat
+
+In the water away from bridges (`spotfinder/afloat.py`, part of waterside): flat groups become `br` parts of kind `jetty` (planks on posts,
+open underneath; in the open sea they stay stone), boat-sized ones `hull` + `cabin`, big tall ones buildings of kind `ship`. Place, size
+and height are measured; hulls, posts and which end is the bow are typical ones.
+
+## Water, piers, sea walls
+
+The map draws a pier or quay as land: big low things nobody mapped at the sea or a river's edge, and all on a mapped pier, are kind `pier`.
 
 `python -m spotfinder.waterside <region> <dir> [--web <web data dir>] --write`, after stands and before borders. `water` becomes the map's
 whole water, also under decks, crowns and piers (a grid cell has one class); spot files get the same key on the preview's grid. Building

@@ -23,7 +23,7 @@ def test_piers_and_shops_under_a_deck():
         box(70, -4, 80, 4, 5, 60, "apartments"),                                         # a block the deck runs into
         box(30, 20, 40, 30, 5, 29), box(-5, 30, 5, 40, 1, 6), box(-5, 50, 5, 60, 1, 6, "commercial")]}
     got = W.clear(s, river, lambda x, z: np.full(np.shape(x), 5.0))
-    assert [b["k"] for b in s["b"]] == ["pier", "pier", "pier", "", "retail", "", "pier", "apartments", "", "pier", "commercial"]
+    assert [b["k"] for b in s["b"]] == ["pier", "pier", "pier", "", "retail", "", "pier", "apartments", "", "commercial"] and s["br"][-1]["k"] == "jetty"
     assert got["piers"] == 4 and got["in water"] == 1 and "o" not in s["b"][0]
 
 
@@ -43,3 +43,9 @@ def test_a_mapped_building_without_a_kind_stays():
     s = {"br": [deck(-100, -5, 100, 5, 30)], "b": [box(-5, 30, 5, 40, 1, 6), box(82, -1, 84, 1, 5, 7), box(30, -4, 40, 4, 5, 29)]}
     got = W.clear(s, river, lambda x, z: np.zeros(np.shape(x)), lambda g: np.ones(len(g), bool))
     assert [b["k"] for b in s["b"]] == ["", "", "pier"] and got["piers"] == 1
+
+
+def test_a_harbour_wall_is_no_row_of_houses():
+    s = {"b": [box(100, q * 12, 112, q * 12 + 12, 0, 6) for q in range(3)] + [box(112, 5, 114, 7, 0, 8), box(130, 0, 138, 8, 0, 5), box(100, 60, 130, 90, 0, 20), box(140, 40, 143, 43, 0, 4)]}
+    got = W.clear(s, river, lambda x, z: np.zeros(np.shape(x)), harbour=lambda g: np.array([2 if q.centroid.x > 139 else 1 for q in g]))
+    assert [b["k"] for b in s["b"]] == ["pier"] * 4 + ["", "", "pier"] and got["sea walls"] == 5           # a kiosk and a tower block stay

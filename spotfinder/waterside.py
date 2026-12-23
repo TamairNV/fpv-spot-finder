@@ -3,6 +3,7 @@
 The laser's "building" points under a deck are piers and towers, those in the river jetties and the feet of piers; they came out
 with windows. Thin "trees" there are the same piers, masts and cables. Kind `pier` makes a part plain masonry.
 And the grid keeps one class per cell, so decks, crowns and piers left strips of dry land across the river: `water` is the map's whole.
+Away from bridges, what's in the water becomes a jetty on posts, a boat or a ship (afloat.py).
 
 On finished files, squares or spots, after rooftops and before borders:
 `python -m spotfinder.waterside <region> <dir> [--web <web data dir>, for the spots' files] [--write]`; without --write it only counts."""
@@ -15,7 +16,12 @@ from pathlib import Path
 import numpy as np
 import rasterio
 import shapely
+
 from rasterio.windows import Window
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+
+from . import afloat
 
 BESIDE_M = 3.0         # a pier is a little wider than its deck
 SHARE = 0.6            # this much of a part is under the deck, or in the water
@@ -24,7 +30,25 @@ FOOT_M = 4.0           # and starts at least this far below it
 THIN = 0.14            # crown radius for its height: on land beside a deck only a pole this slim that reaches up to it goes
 THIN_WET = 0.28        # with its foot in the water
 LUMP_M2 = 40.0         # nobody's mapped it, it's under a deck and smaller than this: not a workshop
-KEYS = ("piers", "in water", "trees")
+KEYS = ("piers", "in water", "sea walls", "trees", "jetties", "boats", "ships")
+
+
+WALL_TOP_M = 11.0      # by the sea a big thing nobody mapped, lower than this, is a quay or a breakwater
+WALL_M2 = 250.0
+PIERS = ("pier", "breakwater", "groyne", "quay")
+
+
+def sea_walls(g, high, loose, harbour) -> np.ndarray:
+    """Which parts (outlines g, heights) belong to a pier or quay: the map says so, or they hang together in something big and low
+    at the sea. The map draws a pier as land, so it isn't "in the water". harbour(outlines) -> 2 on a mapped pier, 1 near the sea or right at a river."""
+    at = np.zeros(len(g), int)
+    at[loose] = harbour(g[loose])
+    out, maybe = at == 2, np.flatnonzero((at > 0) & (high < WALL_TOP_M))
+    if len(maybe):
+        i, j = shapely.STRtree(g[maybe]).query(g[maybe], predicate="dwithin", distance=afloat.TOUCH_M)
+        n, lab = connected_components(coo_matrix((np.ones(len(i)), (i, j)), shape=(len(maybe),) * 2), directed=False)
+        out[maybe] |= (np.bincount(lab, shapely.area(g[maybe]), n) > WALL_M2)[lab]
+    return out
 
 
 class Decks:
@@ -58,13 +82,19 @@ def outline(p: dict):
     return shapely.convex_hull(shapely.multipoints(v))
 
 
-def clear(scene: dict, wet, ground, known=None) -> dict:
+def clear(scene: dict, wet, ground, known=None, sea=lambda p: False, half: float = 160.0, harbour=None) -> dict:
     """wet(x, z) -> which points lie in water by the map; ground(x, z) -> height in the scene's own metres;
     known(polygons in the scene's metres) -> which touch a building the maps know: one without a kind has k == "" as well."""
     got, decks = dict.fromkeys(KEYS, 0), Decks(scene.get("br"))
     b = scene.get("b") or []
     plain = [i for i, p in enumerate(b) if p["k"] == "" and p["v"]]
     named = {i for i, q in zip(plain, known(np.array([outline(b[i]) for i in plain], dtype=object))) if q} if known is not None and plain else set()
+    away, wall = [], set()
+    free = [i for i in plain if i not in named]
+    if harbour is not None and free:
+        o = np.array([outline(b[i]) for i in free], dtype=object)
+        high = np.array([(max(b[i]["eave"], b[i]["ridge"]) - b[i]["base"]) / 100 for i in free])
+        wall = {free[q] for q in np.flatnonzero(sea_walls(o, high, np.ones(len(free), bool), harbour))}
     for i, p in enumerate(b):
         if not p["v"] or p["k"] in ("stadium", "pier"):
             continue
@@ -72,6 +102,10 @@ def clear(scene: dict, wet, ground, known=None) -> dict:
         mapped = p["k"] != "" or i in named
         if wet(v[:, 0], v[:, 2]).mean() > SHARE and not mapped:
             key = "in water"
+            if not decks.near.intersects(outline(p)):
+                away.append(i)
+        elif i in wall:
+            key = "sea walls"
         else:
             g = outline(p)
             if g.area < 0.5 or not decks.near.intersects(g) or g.intersection(decks.near).area < SHARE * g.area:
@@ -85,6 +119,9 @@ def clear(scene: dict, wet, ground, known=None) -> dict:
         p["k"], p["m"] = "pier", "stone"
         p.pop("o", None)
         got[key] += 1
+    got.update(afloat.dress(scene, away, ground, sea, half, wet))
+    stone = shapely.union_all([shapely.buffer(outline(b[i]), 1.5) for i in wall]) if wall else shapely.Polygon()
+    shapely.prepare(stone)
     t = np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
     if len(t):
         slim, x, z = t[:, 3] / t[:, 2], t[:, 0], t[:, 1]
@@ -92,7 +129,7 @@ def clear(scene: dict, wet, ground, known=None) -> dict:
         for i in np.flatnonzero((slim < THIN) & shapely.contains_xy(decks.near, x, z)):
             level[i] = decks.level(shapely.Point(x[i], z[i]))
         deep = np.all([wet(x + a, z + b) for a, b in ((0, 0), (3, 0), (-3, 0), (0, 3), (0, -3))], axis=0)
-        out = deep | ((slim < THIN_WET) & wet(x, z)) | (ground(x, z) + t[:, 2] > level - 2 * REACH_M)
+        out = deep | shapely.contains_xy(stone, x, z) | ((slim < THIN_WET) & wet(x, z)) | (ground(x, z) + t[:, 2] > level - 2 * REACH_M)
         got["trees"] = int(out.sum())
         if out.any():
             scene["trees"] = [q for q, o in zip(scene["trees"], np.repeat(out, 5)) if not o]
@@ -133,7 +170,7 @@ def wet_in(frame, grid: np.ndarray):
 def main(argv=None) -> None:
     from .cliffs import Known, squares
     from .config import load_region
-    from .sources import overture
+    from .sources import osm, overture
     from .scene_frame import Frame
     from .world import runs
     from .rooftops import square_frame
@@ -151,6 +188,20 @@ def main(argv=None) -> None:
     total, files = {**dict.fromkeys(KEYS, 0), "water cells": 0}, 0
     region = load_region(a.region)
     ds, known = rasterio.open(region.cache_dir / "water_1m.tif"), Known(overture.load_layer(region, "buildings").geometry.values)
+    w = overture.load_layer(region, "water")
+    sea = shapely.union_all(w.geometry[w["subtype"].isin(["ocean"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].values)
+    shapely.prepare(sea)
+    o = osm.extract(region)
+    piers = [g for k in ("areas", "lines") for t, g in zip(o[k]["tags"], o[k].geometry) if t.get("man_made") in PIERS]
+    d = overture.load_layer(region, "infrastructure")
+    piers = shapely.union_all([shapely.buffer(g, 2 if "Polygon" in g.geom_type else 6) for g in [*piers, *d.geometry[d["class"].isin(PIERS)]]])
+    shapely.prepare(piers)
+    river = shapely.union_all(w.geometry[w["class"].isin(["river", "dock"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].values)
+    shapely.prepare(river)
+
+    def harbour(g) -> np.ndarray:
+        return np.where(shapely.area(shapely.intersection(g, piers)) > 0.5 * shapely.area(g), 2, np.where(shapely.dwithin(sea, g, 60) | shapely.dwithin(river, g, 4), 1, 0))
+
     for k, frame in sorted(frames.items()):
         f = a.dir / f"{k}.json"
         if not f.exists():
@@ -160,7 +211,8 @@ def main(argv=None) -> None:
         if not grid.any() and not s.get("br") and not s.get("water"):
             continue
         got, had = clear(s, wet_in(frame, grid), ground_in(frame, None if a.web else s["g"]),
-                         lambda g: known(shapely.transform(g, lambda q: np.column_stack(frame.to_bng(q[:, 0], q[:, 1]))))), s.get("water") or []
+                         lambda g: known(shapely.transform(g, lambda q: np.column_stack(frame.to_bng(q[:, 0], q[:, 1])))),
+                         lambda p: shapely.dwithin(sea, shapely.Point(*frame.to_bng(*p)), 25), frame.half, lambda g: harbour(shapely.transform(g, lambda q: np.column_stack(frame.to_bng(q[:, 0], q[:, 1]))))), s.get("water") or []
         got["water cells"] = int(grid.sum() - (sum(had[2::3]) if had or not a.web else (frame.cls == 1).sum()))
         now = [] if a.web and np.array_equal(grid, frame.cls == 1) else runs(grid)          # a spot's preview may have it all
         if now != had:
