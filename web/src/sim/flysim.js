@@ -1178,7 +1178,7 @@ export class FlySim {
     if (q.armed && !this.wasArmed && this.radio && !this.map.sprung) { this.ready = true; this.sound?.ready(); }
     this.wasArmed = q.armed;
     if (this.ready) {                                                // until the throttle comes up
-      if (q.armed && this.sticks.throttle < LOW * 1.5) { this.say('Ready', 'ready', 'Throttle up to take off'); return; }
+      if (q.armed && this.sticks.throttle < LOW * 1.5 && q.speed < 1) { this.say('Ready', 'ready', 'Throttle up to take off'); return; }
       this.ready = false;
     }
     this.sayFor = Math.max(0, (this.sayFor || 0) - dt);
