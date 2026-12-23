@@ -180,7 +180,7 @@ export class Goggles {
     const w = Math.round(Math.min(2048, clean ? Math.max(1280, sw * 1.25) : 1360) * this.scale), h = Math.round(w / this.aspect);
     if (this.sceneRT?.width === w && this.sceneRT.height === h) return this.sceneRT;
     this.sceneRT?.dispose();
-    this.sceneRT = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.scale > 0.7 ? 4 : 0, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.sceneRT = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.scale > 0.7 ? 4 : 0, resolveDepthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     return this.sceneRT;
   }
 
@@ -196,13 +196,15 @@ export class Goggles {
     const { r, cam } = this, { near, far } = cam, back = scene.background;
     if (this.farRT?.width !== rt.width || this.farRT.height !== rt.height || this.farRT.samples !== rt.samples) {
       this.farRT?.dispose();
-      this.farRT = new THREE.WebGLRenderTarget(rt.width, rt.height, { type: THREE.HalfFloatType, samples: rt.samples, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      this.farRT = new THREE.WebGLRenderTarget(rt.width, rt.height, { type: THREE.HalfFloatType, samples: rt.samples, resolveDepthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     }
     const lens = (a, b) => { cam.near = a; cam.far = b; cam.updateProjectionMatrix(); };
     try {
       lens(this.split, 16000);
+      const grass = this.close?.visible;          // ends long before the split
+      if (grass) this.close.visible = false;
       r.setRenderTarget(this.farRT);
-      r.render(scene, cam);
+      try { r.render(scene, cam); } finally { if (grass) this.close.visible = true; }
       lens(near, this.split * 1.2);
       if (this.sky) this.sky.visible = false;
       scene.background = this.farRT.texture;

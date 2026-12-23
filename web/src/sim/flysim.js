@@ -45,7 +45,7 @@ const EYE = 1.7;
 const FIELD_MS = 10.5;
 const VIEWS = ['goggles', 'chase', 'pilot'];
 const VIEW_LABEL = { goggles: 'Goggles', chase: 'Chase', pilot: 'From the ground' };
-const HIT_NAME = { ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
+const HIT_NAME = { car: 'a car', ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
 const TEACH = {
   rest: ['Hands off', 'Throttle all the way down, let the other stick sit in the middle.'],
   throttle: ['Throttle up', 'Push the throttle all the way up, hold it a moment, then pull it right down.'],
@@ -120,11 +120,18 @@ export class FlySim {
     this.applyGuides();
     this.timeWas = p.time;
     this.applyLight();
+    this.loading = { t0: performance.now(), part: 0 };
     this.buildUI();
     this.onKeyDown = (e) => this.key_(e, true);
     this.onKeyUp = (e) => this.key_(e, false);
-    this.onBlur = () => { this.keys.clear(); if (document.hidden && this.state === 'fly') this.pause(); };
-    this.onFull = () => { if (!document.fullscreenElement && this.wentFull && this.state === 'fly') this.pause(); };
+    // going full screen makes some systems hide the page for a moment: only a page that stays hidden is somebody leaving.
+    // Nothing moves meanwhile, there are no frames
+    this.onBlur = () => {
+      this.keys.clear();
+      clearTimeout(this.away);
+      if (document.hidden && this.state === 'fly') this.away = setTimeout(() => { if (document.hidden) this.pause(); }, 1200);
+    };
+    this.onFull = () => { if (document.fullscreenElement) return; if (this.wentFull && this.state === 'fly') this.pause(); this.wentFull = false; };
     window.addEventListener('keydown', this.onKeyDown, true);
     window.addEventListener('keyup', this.onKeyUp, true);
     window.addEventListener('blur', this.onBlur);
@@ -133,7 +140,7 @@ export class FlySim {
     p.wrap.classList.add('simming');
     this.last = performance.now();
     this.raf = requestAnimationFrame((now) => this.loop(now));
-    this.goOut().then(() => this.warmUp());
+    this.goOut().catch((e) => console.warn('country', e)).then(() => this.warmUp());
   }
 
   // The country around the spot, where the region has it: flying on past the spot's edge
@@ -154,8 +161,12 @@ export class FlySim {
     this.applyLight();
     c.parkHome(this.bushes);
     c.rush = true;
-    const until = performance.now() + 9000;
-    while (this.on && !c.settled && performance.now() < until) await new Promise((ok) => setTimeout(ok, 50));
+    // all you can see from here, or on a slow line what's close by
+    const t0 = performance.now(), full = () => c.progress() === 1, near = () => c.settled;
+    for (let t = 0; this.on && !full() && !(t > 14000 && near()) && t < 20000; t = performance.now() - t0) {
+      this.load(0.05 + 0.8 * c.progress(), 'Building the area');
+      await new Promise((ok) => setTimeout(ok, 60));
+    }
     c.rush = false;
     if (this.on) this.easeOff();
     this.drawCard();
@@ -167,10 +178,33 @@ export class FlySim {
     this.padHeading = Math.hypot(this.padX, this.padZ) > 6 ? (Math.atan2(-this.padX, this.padZ) * 180) / Math.PI : 0;
   }
 
+  // The loading screen: nothing behind it is drawn, so that all of the machine goes into getting ready
+  load(part, what) {
+    const l = this.loading; if (!l) return;
+    l.part = Math.max(l.part, part);
+    if (!l.el) return;
+    l.bar.style.transform = `scaleX(${l.part.toFixed(3)})`;
+    l.el.setAttribute('aria-valuenow', String(Math.round(l.part * 100)));
+    if (what) l.what.textContent = what;
+  }
+
+  loadScreen() {
+    const l = this.loading; if (!l) return null;
+    const name = this.p.spotName || document.querySelector('#view-spot h2')?.textContent || 'this spot';
+    l.bar = el('i', {}); l.what = el('span', {}, 'Fetching the map');
+    l.el = el('div', { class: 'sim-load', role: 'progressbar', 'aria-label': 'Loading the simulator', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' },
+      el('b', {}, name), el('div', { class: 'sim-load-bar' }, l.bar), l.what,
+      el('button', { class: 'sim-x', 'aria-label': 'Leave the simulator', html: svgMarkup('close'), onclick: () => this.close() }));
+    return l.el;
+  }
+
   // The goggle picture is drawn off screen, which needs its own build of every shader: do it behind the menu
   async warmUp() {
     if (!this.on) return;
-    const r = this.p.renderer;
+    const r = this.p.renderer, wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    this.load(0.88, 'Warming up');
+    await wait(30);
+    if (!this.on) return;
     try {
       this.goggles.setLens(this.tune.hfov, this.aspect());
       this.showCourse();
@@ -182,7 +216,24 @@ export class FlySim {
         for (const m of jobs) { const g = r.properties.get(m).currentProgram; if (!g || g.isReady()) jobs.delete(m); }
         await new Promise((ok) => setTimeout(ok, 20));
       }
-    } catch { r.setRenderTarget(null); }
+      // one goggle picture for real, so that nothing is made for the first time in the air. The menu is drawn over it at once
+      // All the way round, or the first turn does it
+      const q = this.quad, was = [...q.q];
+      for (let k = 0; k < 4 && this.on; k++) {
+        const a = Math.PI * k / 4; q.q = [0, Math.sin(a), 0, Math.cos(a)];
+        this.goggleFrame(performance.now() / 1000, 1 / 60); this.menuFrame(performance.now() / 1000);
+        q.q = [...was];
+        this.load(0.9 + k * 0.02);
+        await wait(0);
+      }
+      // then a few frames at their proper pace before the curtain goes up
+      if (this.loading) { this.loading.show = true; this.loading.calm = 0; }
+      for (const t = performance.now(); this.on && this.loading.calm < 12 && performance.now() - t < 2500;) await wait(30);
+    } catch (e) { console.warn('warm-up', e); r.setRenderTarget(null); }
+    if (!this.on) return;
+    this.load(1);
+    const done = this.loading.el; this.loading = null; this.root?.classList.remove('sim-loading');
+    done?.classList.add('off'); setTimeout(() => done?.remove(), 450);
     this.warm = true;
     this.syncGo();
   }
@@ -194,6 +245,7 @@ export class FlySim {
     cancelAnimationFrame(this.raf);
     window.removeEventListener('keydown', this.onKeyDown, true);
     window.removeEventListener('keyup', this.onKeyUp, true);
+    clearTimeout(this.away);
     window.removeEventListener('blur', this.onBlur);
     document.removeEventListener('visibilitychange', this.onBlur);
     document.removeEventListener('fullscreenchange', this.onFull);
@@ -497,7 +549,7 @@ export class FlySim {
       el('button', { class: 'p3d-pill', html: `${svgMarkup('pause')}<span>Menu</span>`, title: 'Pause (Esc)', onclick: () => this.pause() }),
       this.viewBtn = el('button', { class: 'p3d-pill', title: 'Change view (V)', onclick: () => this.nextView() }),
       el('button', { class: 'p3d-pill', html: `${svgMarkup('rotl')}<span>Reset</span>`, title: 'Back to take-off (R)', onclick: () => this.respawn() }));
-    this.root = el('div', { class: 'sim' }, this.card, this.hud, this.credit, this.msg);
+    this.root = el('div', { class: `sim${this.loading ? ' sim-loading' : ''}` }, this.card, this.hud, this.credit, this.msg, this.loadScreen());
     this.p.wrap.append(this.root);
     this.drawCard();
   }
@@ -828,6 +880,7 @@ export class FlySim {
       this.slider('Satellite picture', Math.round(uSat.value * 100), { min: 0, max: 100, step: 5, unit: '%' }, (v) => setSatMix(v / 100)),
       el('p', { class: 'sim-note' }, 'All of it is the photo, none of it is a painted version. The [ and ] keys change it while you fly.'),
       this.toggle('Paint the ground close to you', 'nearPaint', () => simPicture(true, s.nearPaint)),
+      ...(this.country ? [this.toggle('Moving cars', 'traffic', () => this.country?.noCars(!s.traffic))] : []),
       this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; this.pace.giveBack('grass'); }),
       this.toggle('Numbers on screen (OSD)', 'osd'),
       this.toggle('Full screen when flying', 'fullscreen'),
@@ -857,12 +910,18 @@ export class FlySim {
     let pad = null;
     try { pad = pickPad(navigator.getGamepads?.()); } catch { /* blocked by the browser: keyboard only */ }
     const key = pad ? radioKey(pad.id) : null;
+    // browsers lose sight of a controller for a moment when the window changes (full screen): the sticks hold where they were
+    if (!pad && this.padKey && this.state === 'fly' && (this.blind = (this.blind || 0) + dt) < 1.2) return;
+    this.blind = 0;
     this.pad = pad;
     if (key !== this.padKey) {
       this.padKey = key;
       this.teacher = this.finder = null;
       this.held = {};
       this.map = pad ? this.set.radios[key]?.map || (pad.mapping === 'standard' ? JSON.parse(JSON.stringify(PAD_MAP)) : null) : null;
+      // a radio only shows itself once a stick or a button moves, which may be just after take-off was pressed
+      if (this.state === 'fly' && this.map && !this.wasPad && !this.quad.flightT) { this.wasPad = true; this.drawCard(); return; }
+      if (pad) this.wasPad = true;
       if (this.state !== 'menu') this.restart = true;            // whatever comes back starts from the ground, disarmed
       if (this.state === 'fly') this.pause(pad ? 'A different controller took over.' : 'The radio was unplugged.');
       else if (this.state !== 'fly') { if (pad && !this.map) this.tab = 'controls'; this.drawCard(); }
@@ -1112,12 +1171,14 @@ export class FlySim {
     if (this.country) {
       const at = this.state === 'fly' || this.state === 'paused' ? this.quad.p : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
       this.country.update(eye);
+      if (this.set.traffic && !this.loading && this.state !== 'paused') this.country.drive(dt, eye);
       if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = now / 1000;
       this.p.skyMesh.position.copy(eye);
       this.haze();
       this.findTour();
       this.beacons?.show(this.tourRun.next, this.cam.position);
     }
+    if (this.loading) { if (!this.loading.show) return; this.loading.calm = dt < 0.03 ? this.loading.calm + 1 : 0; }
     if (this.state !== 'fly') { this.menuFrame(now / 1000); return; }
 
     const q = this.quad;
@@ -1137,6 +1198,14 @@ export class FlySim {
       if (race) this.stepRun(STEP); else if (tour) this.stepTour(STEP);
       this.acc -= STEP;
     }
+    const cars = this.set.traffic && this.country?.traffic, i = cars ? cars.hit(q.p[0], q.p[1], q.p[2], this.spec.arm[0] * 1.3) : -1;
+    if (i >= 0 && i !== this.carHit) {
+      const e = i * 4, d = cars.dir, y = 2 * (d[e] * d[e + 2] - d[e + 3] * d[e + 1]), x = 1 - 2 * (d[e + 1] ** 2 + d[e + 2] ** 2), v = cars.speed[i], along = [x * v, 0, y * v];
+      const hard = Math.hypot(q.v[0] - along[0], q.v[1], q.v[2] - along[2]);
+      for (let k = 0; k < 3; k++) q.v[k] = along[k] * 0.8 - (q.v[k] - along[k]) * 0.25 + (k === 1 ? 1.5 : 0);        // thrown off it
+      if (!q.crashed && hard > this.spec.crash) q.crash('car', hard);
+    }
+    this.carHit = i;
     this.placeGhost();
     this.bounds();
     if (q.hit) { this.sound?.knock(q.hit.speed); q.hit = null; }
@@ -1232,6 +1301,7 @@ export class FlySim {
     }, t) : null;
     p.sceneMeshes?.setResolution(1000, 750);
     this.followLine(cam);
+    this.goggles.close = this.grass?.mesh;
     this.goggles.render(p.scene, { link, osd, exposure: this.exposure, view: this.viewSize() });
   }
 

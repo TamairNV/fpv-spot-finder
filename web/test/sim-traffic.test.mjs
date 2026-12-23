@@ -1,0 +1,134 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Roads, Traffic, trafficMesh, place } from '../src/sim/traffic.js';
+import { MAJOR, MINOR, SERVICE } from '../src/sim/roads.js';
+
+const road = (...p) => ({ kind: MAJOR, w: 7, p });
+function town(n, size) {
+  const list = [];
+  for (let i = 0; i <= n; i++) for (let j = 0; j < n; j++) {
+    const x = (i - n / 2) * size, z = (j - n / 2) * size;
+    list.push(road(x, z, x, z + size), road(z, x, z + size, x));
+  }
+  return list;
+}
+function start(list, groundAt = () => 0) {
+  const t = new Traffic({ groundAt });
+  t.setRoads(list); t.step(0, 0, 0);
+  return t;
+}
+
+test('ends join the middle, service roads stay out, bends leading to loose ends count', () => {
+  const { lanes } = new Roads([road(-100, 0, 100, 0), road(0, 1.4, 0, 30, 10, 50), { ...road(0, 0, 0, -100), kind: SERVICE }]);
+  assert.equal(lanes.length, 8);
+  assert.equal(lanes[0].b.out.length, 3);
+  assert.ok(lanes[0].b.out.every(l => l.loose));
+});
+
+test('left of the line, nose uphill, height held over missing ground, hits and paint', () => {
+  let missing = false;
+  const t = start([road(-500, 0, 500, 0)], x => missing ? NaN : 20 + x / 10);
+  assert.equal(t.n, 7);
+  for (let i = 0; i < t.n; i++) {
+    const q = i * 4, dx = 1 - 2 * (t.dir[q + 1] ** 2 + t.dir[q + 2] ** 2);
+    assert.equal(t.pos[i * 3 + 2], -Math.sign(dx) * 1.75);
+    assert.ok(Math.abs(dx) > 0.99 && Math.abs(dx) < 1);
+  }
+  const [x, y, z] = t.pos;
+  assert.equal(t.hit(x, y + 1, z, 0), 0);
+  assert.equal(t.hit(x, y + 1, z + 1, 0.12), 0);
+  assert.equal(t.hit(x, y + 1, z + 1, 0.05), -1);
+  assert.equal(t.hit(x, y + 2, z, 0.2), -1);
+  const mesh = trafficMesh(60);
+  place(mesh, t);
+  const version = mesh.instanceColor.version;
+  missing = true; t.step(1 / 60, 0, 0); place(mesh, t);
+  assert.equal(t.pos[1], y); assert.equal(mesh.count, t.n);
+  assert.equal(mesh.instanceColor.version, version);
+  const narrow = start([{ ...road(-200, 0, 200, 0), w: 4, kind: MINOR }]);
+  assert.equal(narrow.n, 2); assert.equal(narrow.pos[2], 0);
+});
+
+function run(t, frames, fly = false) {
+  const before = new Map();
+  let arrivals = 0, distance = 0;
+  for (let k = 0; k < frames; k++) {
+    const eye = fly ? k / 6 : 0;
+    t.step(1 / 60, eye, 0);
+    for (let i = 0; i < t.n; i++) {
+      const c = t.cars[i], q = i * 4;
+      let p = before.get(c);
+      if (!p) { p = {}; before.set(c, p); }
+      const d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z);
+      if (k && (p.frame !== k - 1 || p.pace !== c.pace)) {
+        assert.ok(Math.hypot(c.x - eye, c.z) >= 190); arrivals++;
+      } else if (k) {
+        assert.ok(d < 0.5, 'jump ' + d);
+        distance += d;
+        const dot = p.a * t.dir[q] + p.b * t.dir[q + 1] + p.c * t.dir[q + 2] + p.d * t.dir[q + 3];
+        assert.ok(Math.abs(dot) > Math.cos(Math.PI / 60));
+      }
+      p.frame = k; p.x = c.x; p.y = c.y; p.z = c.z; p.pace = c.pace;
+      p.a = t.dir[q]; p.b = t.dir[q + 1]; p.c = t.dir[q + 2]; p.d = t.dir[q + 3];
+      for (let j = 0; j < i; j++) {
+        const b = t.cars[j], dx = b.x - c.x, dz = b.z - c.z;
+        if (dx * dx + dz * dz > 25 || Math.cos(c.yaw - b.yaw) < 0.9) continue;
+        const u = Math.cos(c.yaw), v = Math.sin(c.yaw);
+        if (Math.abs(dx * v - dz * u) < 1.78 && Math.abs(dx * u + dz * v) < 4.34) assert.fail('overlap at ' + [k, i, j, c.x, c.z, b.x, b.z]);
+      }
+    }
+  }
+  if (fly) assert.ok(arrivals > 10);
+  return distance;
+}
+
+test('five minutes in town, with queues, crossings and turns', () => {
+  const list = town(12, 50), t = start(list);
+  assert.equal(t.n, 60);
+  assert.ok(run(t, 18000) > 40000);
+  const pos = t.pos.slice(), dir = t.dir.slice();
+  t.setRoads(list); t.step(0, 0, 0);
+  assert.deepEqual(t.pos, pos); assert.deepEqual(t.dir, dir);
+});
+
+test('new cars stay out of sight as the eye moves', () => run(start(town(30, 55)), 3600, true));
+
+test('cars turn back at loose ends', () => {
+  const t = start([road(-70, 0, 70, 0)]);
+  assert.ok(run(t, 3600) > 700);
+});
+
+test('60 cars and 600 strokes, with room for a busy machine', t => {
+  const list = town(17, 45).slice(0, 600), traffic = start(list);
+  assert.equal(traffic.n, 60);
+  const time = (n, f) => {
+    for (let i = 0; i < 20; i++) f();
+    const a = performance.now();
+    for (let i = 0; i < n; i++) f();
+    return (performance.now() - a) / n;
+  };
+  const build = time(100, () => traffic.setRoads(list)), step = time(3000, () => traffic.step(1 / 60, 0, 0));
+  t.diagnostic('setRoads ' + build.toFixed(3) + ' ms, step ' + step.toFixed(3) + ' ms');
+  assert.ok(build < 20 && step < 0.75);
+});
+
+test('shared square edges do not add lanes and drivers avoid the spur off a loop', () => {
+  const loop = road(-90, -90, 90, -90, 90, 90, -90, 90, -90, -90);
+  const list = [loop, road(0, -90, 0, -160), road(0, -160, 0, -90)];
+  const t = start(list);
+  assert.equal(t.lanes.length, 12);
+  for (let k = 0; k < 3600; k++) {
+    t.step(1 / 60, 0, 0);
+    for (let i = 0; i < t.n; i++) assert.ok(!t.cars[i].next.loose);
+  }
+});
+
+test('reloading the town preserves routes as well as positions', () => {
+  const list = town(8, 40), a = start(list), b = start(list);
+  for (let k = 0; k < 1200; k++) {
+    if (k % 180 === 0) b.setRoads(list);
+    a.step(1 / 60, 0, 0); b.step(1 / 60, 0, 0);
+    assert.deepEqual(b.pos, a.pos);
+    assert.deepEqual(b.dir, a.dir);
+  }
+});

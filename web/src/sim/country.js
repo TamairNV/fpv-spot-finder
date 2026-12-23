@@ -12,6 +12,7 @@ import { carGeometry, findCars, isSurf, byWater, PAINT } from './cars.js';
 import { nearDetail, uRoad, uRoadAt, uShut, uShutAt, noRoads } from '../terraindetail.js';
 import { SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { SHUT_SPAN } from './shadeground.js';
+import { Traffic, trafficMesh, place } from './traffic.js';
 import { shimmer } from '../preview3d.js';
 
 const REACH = 1150, NEAR = 650, KEEP = 350;   // metres to a square's nearest edge: fetched (all of it, a slow machine), and let go of this much further out
@@ -26,6 +27,15 @@ const ROAD_STEP = 28;                         // metres flown before the roads a
 
 const attr = (geo, name, a, n) => { if (a) geo.setAttribute(name, new THREE.BufferAttribute(a, n)); return geo; };
 const freed = function () { this.array = null; };          // on the card: the page needn't keep its own copy
+
+const ONE = new THREE.Vector3(1, 1, 1);
+// Dark in the middle, nothing at the edge
+function blob() {
+  const n = 32, d = new Uint8Array(n * n * 4);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = Math.abs((j + 0.5) / n * 2 - 1), y = Math.abs((i + 0.5) / n * 2 - 1), e = (v, a) => Math.min(1, Math.max(0, (1 - v) / a)); d[(i * n + j) * 4 + 3] = 165 * e(x, 0.4) * e(y, 0.55); }
+  const t = new THREE.DataTexture(d, n, n); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+  return new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+}
 
 export class Country {
   /** p: Preview3D; base: its SimWorld; url: the region's world/ folder; small: a machine to go easy on */
@@ -62,6 +72,7 @@ export class Country {
       w.busy = 0;
       return w;
     });
+    this.sentTo = new WeakSet(); this.sent = 0; this.shadowDue = Infinity;
     this.materials();
     p.scene.add(this.group);
     this.fogWas = p.scene.fog;
@@ -81,6 +92,13 @@ export class Country {
 
   // Everything within a few hundred metres is standing: time to take off without seeing the world arrive
   get settled() { return this.ready || (this.ready = !this.atlas.near(this.eye.x, this.eye.z, 260).some((t) => !this.tiles.get(t.key)?.shown && !this.tiles.get(t.key)?.bad)); }
+
+  /** How much of the country round here is standing, 0..1; `all`: as far as you can see, not just close by */
+  progress(all = true) {
+    let n = 0, up = 0;
+    for (const t of this.order || []) if (all || t.d < 260) { n++; if (t.shown || t.bad) up++; }
+    return n ? up / n : 0;
+  }
 
   ask(msg, move = []) {
     const w = this.workers.reduce((a, b) => (b.busy < a.busy ? b : a)), id = ++this.next;
@@ -103,7 +121,7 @@ export class Country {
       stone: std({ vertexColors: true, roughness: 0.92, metalness: 0.02 }),
       fence: std({ vertexColors: true, roughness: 0.85, metalness: 0.12 }),
       hedge: std({ vertexColors: true, roughness: 0.9, flatShading: true }),
-      water: std({ vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+      water: std({ forceSinglePass: true, vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
       trunk: std({ roughness: 0.95, side: THREE.DoubleSide }),
       leaf: leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })),
       block: std({ roughness: 0.8, color: 0x8f8678 }),
@@ -133,14 +151,19 @@ export class Country {
     const bit = (names) => { const o = new THREE.BufferGeometry(), size = { uv: 2, aRoofKind: 1, aRibCoord: 1, aWallUV: 4, aWallStyle: 4 }; for (const k of ['position', 'normal', ...names]) o.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * (size[k] || 3)), size[k] || 3)); return o; };
     const put = (names, mat) => { const o = new THREE.Mesh(bit(names), mat); o.receiveShadow = true; g.add(o); }, many = (geo, mat, tint) => { const o = new THREE.InstancedMesh(geo, mat, 1); if (tint) o.setColorAt(0, new THREE.Color(1, 1, 1)); o.receiveShadow = true; g.add(o); };
     const roof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, map: px }), deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide, map: px })), land = this.ground(), cut = this.ground();
-    patchRoofMaterial(roof, this.fades, false); cut.map = px;
+    const bareRoof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, vertexColors: true }), bareDeck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide }));
+    patchRoofMaterial(roof, this.fades, false); patchRoofMaterial(bareRoof, this.fades, false); cut.map = px;
+    put(['uv', 'color', 'aRoofKind', 'aRibCoord'], bareRoof); put(['uv'], bareDeck);
     put(['uv'], land); put(['uv'], cut); put(['uv', 'aRoofKind', 'aRibCoord'], roof); put(['uv'], deck); put(['color', 'aWallUV', 'aWallStyle'], m.wall);
     for (const k of ['stone', 'fence', 'hedge', 'water']) put(['color'], m[k]);
     for (const k of Object.keys(m)) if (k.startsWith('br_')) put([], m[k]);
     many(this.crowns[0][0], m.bough, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeo, m.car, true); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
     g.add(new THREE.LineSegments(bit([]), m.wire));
-    g.visible = false; g.userData.own = [roof, deck, land, cut, px];
+    g.visible = false; g.userData.own = [roof, deck, land, cut, px, bareRoof, bareDeck];
     this.p.scene.add(g);
+    for (const o of g.children) this.upload(o);
+    // every make of tree is there before the first one changes from one to another
+    for (const geo of this.crowns.flat().concat(this.trunks, this.bushGeo)) this.upload(new THREE.Mesh(geo, this.m.leaf));
   }
 
   ground(hole = true) {
@@ -166,7 +189,8 @@ export class Country {
   leaves() { for (const [o, shape] of this.own || []) { const k = this.light ? 1 : 0; o.geometry = this.crowns[shape][k]; o.material = k ? this.m.leaf : this.m.bough; } }
 
   /** On a slow machine: trees 1 = lighter ones, near 1 = less of the country at a time */
-  ease({ trees, near }) {
+  ease({ trees, near, pixels = 0 }) {
+    this.shadowSize(this.small || pixels > 1 ? 2048 : 4096);
     const light = this.small || trees > 0, reach = this.small || near > 0 ? NEAR : REACH;
     if (light === this.light && reach === this.reach) return;
     if (light !== this.light) { this.light = light; this.leaves(); this.p.markShadowsDirty(); }
@@ -395,6 +419,24 @@ export class Country {
     for (const m of [t.skin.ground, t.skin.roof, t.skin.deck]) if (m) { const fresh = !m.map; m.map = best; m.color.set(0xffffff); m.vertexColors = false; if (fresh) m.needsUpdate = true; }
   }
 
+  // To the graphics card before it's shown, one thing at a time: three.js would send a whole square at once in the first
+  // picture it's in. Drawn as a single triangle on a target of one dot.
+  upload(o) {
+    const r = this.p.renderer, { material: mat, frustumCulled: cull, geometry: geo } = o, { start, count } = geo.drawRange, was = r.getRenderTarget();
+    const size = (a) => a?.array.byteLength || 0;
+    for (const a of [...Object.values(geo.attributes), geo.index]) if (a && !this.sentTo.has(a)) { this.sentTo.add(a); this.sent += size(a); }
+    this.sent += size(o.instanceMatrix) + size(o.instanceColor);
+    this.dot ||= { rt: new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }), mat: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }), cam: new THREE.Camera() };
+    try {
+      o.material = this.dot.mat; o.frustumCulled = false; geo.setDrawRange(0, 3);
+      r.setRenderTarget(this.dot.rt);
+      r.render(o, this.dot.cam);
+    } finally {
+      o.material = mat; o.frustumCulled = cull; geo.setDrawRange(start, count);
+      r.setRenderTarget(was);
+    }
+  }
+
   // In small steps, one a frame's spare time: a whole square at once is a stutter
   stand(t) {
     const todo = [], step = (f) => todo.push(f);
@@ -435,7 +477,9 @@ export class Country {
     this.plant(t, g, step);
     step(() => {
       g.updateMatrixWorld(true);
-      g.traverse((o) => { o.matrixAutoUpdate = false; });
+      const up = [];
+      g.traverse((o) => { o.matrixAutoUpdate = false; if (o.geometry) up.push(() => this.upload(o)); });
+      todo.unshift(...up);
       t.data = null;
       this.wear(t);
     });
@@ -467,7 +511,7 @@ export class Country {
     t.shown = true; t.state = 'shown';
     this.cover(t, 1);
     this.detail(t);
-    if (t.d < SUN_REACH) this.p.markShadowsDirty();
+    if (t.d < SUN_REACH) this.shadowDue = Math.min(this.shadowDue, performance.now() + 150);          // squares come in bunches: one new set of shadows for all
     this.joinUp();
     this.onNews();
   }
@@ -481,7 +525,9 @@ export class Country {
     t.crowns = []; t.trunks = null;
     const trunks = n ? new THREE.InstancedMesh(this.trunks[1], this.m.trunk, n) : null;
     let k = 0;
-    by.forEach((list, shape) => list.length && step(() => {
+    // a wood in quarters: what's behind you isn't drawn, and only the quarter you're in needs every leaf
+    const cut = (list) => (list.length < 90 ? [list] : [0, 1, 2, 3].map((c) => list.filter((a) => (a.x > 0) + 2 * (a.z > 0) === c)).filter((l) => l.length));
+    by.forEach((all, shape) => cut(all).forEach((list) => list.length && step(() => {
       const o = new THREE.InstancedMesh(this.crowns[shape][1], this.m.leaf, list.length);
       list.forEach((a, i) => {
         const { R } = a, yaw = R() * 6.283, squash = 0.93 + R() * 0.07;
@@ -492,9 +538,11 @@ export class Country {
         trunks.setMatrixAt(k, M.compose(p.set(a.x, a.y - 0.4, a.z), q, s.set(thick, a.c + (a.h - a.c) * top + 0.4, thick)));
         trunks.setColorAt(k++, (shape === CONIFER ? PINE : shape === 2 ? PALE : BARK).clone().offsetHSL(0, 0, (R() - 0.5) * 0.06));
       });
-      o.receiveShadow = true; o.computeBoundingSphere(); o.userData.shape = shape; o.userData.lod = 1;
+      o.receiveShadow = true; o.computeBoundingSphere(); o.boundingSphere.radius += 3;          // leaves reach further out close to, and the wind moves them
+      o.userData.shape = shape; o.userData.lod = 1;
+      const xs = list.map((a) => a.x), zs = list.map((a) => a.z); o.userData.box = [Math.min(...xs) + t.x, Math.max(...xs) + t.x, Math.min(...zs) + t.z, Math.max(...zs) + t.z];
       g.add(o); t.crowns.push(o);
-    }));
+    })));
     if (trunks) step(() => { trunks.receiveShadow = true; trunks.computeBoundingSphere(); g.add(trunks); t.trunks = trunks; });
     const B = t.data.bushes, nb = B.length / 4, skip = Math.max(1, nb / BUSH_MOST), m = Math.floor(nb / skip);
     if (m) step(() => {
@@ -510,8 +558,9 @@ export class Country {
 
   // How closely a square's trees are drawn, by how far off it is
   detail(t) {
-    const lod = t.d < LEAFY && !this.light ? 0 : t.d < LIGHT ? 1 : 2, near = t.d < SUN_REACH + 40;
+    const at = (d) => (d < LEAFY && !this.light ? 0 : d < LIGHT ? 1 : 2), lod = at(t.d), near = t.d < SUN_REACH + 40, [x, z] = this.at;
     for (const o of t.crowns) {
+      const b = o.userData.box, lod = at(Math.hypot(Math.max(0, b[0] - x, x - b[1]), Math.max(0, b[2] - z, z - b[3])));
       o.castShadow = near;
       if (o.userData.lod !== lod) { o.userData.lod = lod; o.geometry = this.crowns[o.userData.shape][lod]; o.material = [this.m.bough, this.m.leaf, this.m.flat][lod]; }
     }
@@ -557,16 +606,47 @@ export class Country {
     return h[c(z - t.z) * n + c(x - t.x)];
   }
 
+  // Cars on the move. Shadows are drawn once for a whole patch, so these bring a soft one of their own
+  drive(dt, eye) {
+    if (!this.settled) return;
+    if (!this.traffic) {
+      const n = this.small ? 24 : 60, at = (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN);
+      this.traffic = new Traffic({ groundAt: at, max: n });
+      this.moving = trafficMesh(n, this.m.car); this.moving.castShadow = false;
+      this.under = new THREE.InstancedMesh(new THREE.PlaneGeometry(5.6, 3.0).rotateX(-Math.PI / 2), blob(), n);
+      this.under.frustumCulled = false; this.under.count = 0; this.under.renderOrder = 1;
+      this.group.add(this.moving, this.under);
+    }
+    if (this.lanesNew || !this.laneAt || Math.hypot(eye.x - this.laneAt[0], eye.z - this.laneAt[1]) > 60) {
+      this.lanesNew = false; this.laneAt = [eye.x, eye.z];
+      this.traffic.setRoads(this.roadsNear(eye.x, eye.z, 340));
+    }
+    this.traffic.step(dt, eye.x, eye.z);
+    place(this.moving, this.traffic);
+    const { n, pos, dir } = this.traffic, M = this.blobM ||= new THREE.Matrix4(), p = this.blobP ||= new THREE.Vector3(), q = this.blobQ ||= new THREE.Quaternion();
+    this.under.count = n;
+    for (let i = 0; i < n; i++) this.under.setMatrixAt(i, M.compose(p.set(pos[i * 3], pos[i * 3 + 1] + 0.05, pos[i * 3 + 2]), q.fromArray(dir, i * 4), ONE));
+    this.under.instanceMatrix.needsUpdate = true;
+  }
+
+  noCars(off) { if (this.moving) this.moving.visible = this.under.visible = !off; }
+
+  roadsNear(x, z, reach) {
+    const list = [];
+    for (const t of this.tiles.values()) if (t.roads?.length && Math.abs(t.x - x) < reach && Math.abs(t.z - z) < reach)
+      for (const r of t.roads) { const p = r.p.slice(); for (let q = 0; q < p.length; q += 2) { p[q] += t.x; p[q + 1] += t.z; } list.push({ ...r, p }); }
+    return list;
+  }
+
   // The picture of the roads round you: painted anew when you've moved on, or when a square with roads has come in
   async pave(eye) {
     const far = !this.roadAt || Math.hypot(eye.x - this.roadAt[0], eye.z - this.roadAt[1]) > ROAD_STEP;
     if (this.paving || !(far || this.roadsNew)) return;
     this.paving = true;
     if (this.roadsNew) this.p.sim?.grass?.again();
+    if (this.roadsNew) this.lanesNew = true;
     this.roadsNew = false;
-    const x = eye.x, z = eye.z, reach = ROAD_SPAN / 2 + this.atlas.size / 2 + 8, list = [];
-    for (const t of this.tiles.values()) if (t.roads?.length && Math.abs(t.x - x) < reach && Math.abs(t.z - z) < reach)
-      for (const r of t.roads) { const p = r.p.slice(); for (let q = 0; q < p.length; q += 2) { p[q] += t.x; p[q + 1] += t.z; } list.push({ ...r, p }); }
+    const x = eye.x, z = eye.z, list = this.roadsNear(x, z, ROAD_SPAN / 2 + this.atlas.size / 2 + 8);
     const wide = SHUT_SPAN / 2 + this.atlas.size / 2, shut = [];
     for (const t of this.tiles.values()) if (t.shut && Math.abs(t.x - x) < wide && Math.abs(t.z - z) < wide) shut.push({ x: t.x, z: t.z, ...t.shut });
     try {
@@ -601,20 +681,22 @@ export class Country {
     if (Math.hypot(eye.x - this.at[0], eye.z - this.at[1]) > 25) this.look(eye.x, eye.z);
     this.feed();
     this.later = [];
-    const t0 = performance.now();
-    while (this.queue.length && performance.now() - t0 < (this.rush ? 12 : 3)) this.queue.shift()();
+    const t0 = performance.now(), most = this.rush ? 1e8 : 1.2e6;          // bytes: the card takes them in its own time, which no clock here sees
+    this.sent = 0;
+    while (this.queue.length && this.sent < most && performance.now() - t0 < (this.rush ? 45 : 3)) this.queue.shift()();
+    if (performance.now() > this.shadowDue) this.p.markShadowsDirty(), this.shadowDue = Infinity;
     this.queue.push(...this.later);
     this.shade(eye);
     this.pave(eye);
   }
 
-  shadowSize(px) { const s = this.p.sun.shadow; s.mapSize.set(px, px); s.map?.dispose(); s.map = null; this.p.markShadowsDirty(); }
+  shadowSize(px) { const s = this.p.sun.shadow; if (s.mapSize.x === px && s.map) return; s.mapSize.set(px, px); s.map?.dispose(); s.map = null; this.p.markShadowsDirty(); }
 
   // The sun's shadows are drawn once for a patch around you, and again when you've moved on
   shade(eye) {
     const { p } = this, x = Math.round(eye.x / SUN_STEP) * SUN_STEP, z = Math.round(eye.z / SUN_STEP) * SUN_STEP;
     if (this.sunAt?.[0] === x && this.sunAt[1] === z) return;
-    this.sunAt = [x, z];
+    this.sunAt = [x, z]; this.shadowDue = Infinity;
     const y = this.world.groundAt(x, z), dir = p.skyUniforms.uSunDir.value;
     p.sun.target.position.set(x, y, z);
     p.sun.position.copy(p.sun.target.position).addScaledVector(dir, 500);
@@ -632,7 +714,7 @@ export class Country {
     this.tiles.clear();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.geometry.dispose(); this.moving?.dispose(); this.under?.geometry.dispose(); this.under?.material.map.dispose(); this.under?.material.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }

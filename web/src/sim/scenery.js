@@ -66,6 +66,7 @@ export class Grass {
     this.mesh.receiveShadow = true;
     this.cell = new Int32Array(N * N * 2).fill(1 << 30);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.instanceColor.onUpload(() => { this.whole = false; });          // the second of the two
     this.m = new THREE.Matrix4();
     this.c = new THREE.Color();
   }
@@ -102,7 +103,8 @@ export class Grass {
     const ci = Math.floor(eye.x / GAP), cj = Math.floor(eye.z / GAP);
     if (ci === this.ci && cj === this.cj && !this.waiting) return;
     this.ci = ci; this.cj = cj;
-    let changed = false, waiting = 0;
+    let changed = 0, waiting = 0;
+    const { instanceMatrix: im, instanceColor: ic } = mesh;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const gx = ci - ((((ci - i) % N) + N) % N) + (N >> 1), gz = cj - ((((cj - j) % N) + N) % N) + (N >> 1), k = j * N + i;
       if (cell[k * 2] === gx && cell[k * 2 + 1] === gz) continue;
@@ -116,9 +118,12 @@ export class Grass {
         mesh.setColorAt(k, col.offsetHSL(0, 0, (b - 0.5) * 0.07));
       } else m.makeScale(0, 0, 0);
       mesh.setMatrixAt(k, m);
-      changed = true;
+      // a row or a column at a time, not the whole meadow
+      if (++changed < 400 && !this.whole) { im.addUpdateRange(k * 16, 16); ic.addUpdateRange(k * 3, 3); }
     }
     this.waiting = waiting > 0;
+    if (changed >= 400) this.whole = true;          // until it has gone to the card
+    if (this.whole) { im.clearUpdateRanges(); ic.clearUpdateRanges(); }
     if (changed) { mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; }
   }
 

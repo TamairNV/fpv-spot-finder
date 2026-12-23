@@ -47,6 +47,7 @@ export function cleanSettings(raw = {}, kit = {}) {
     flip: s.flip !== false,
     ghost: s.ghost !== false,
     grass: s.grass !== false,
+    traffic: s.traffic !== false,
     nearPaint: s.nearPaint !== false,
     guides: Boolean(s.guides),
     fullscreen: s.fullscreen !== false,

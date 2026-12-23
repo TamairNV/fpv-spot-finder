@@ -1,0 +1,382 @@
+import * as THREE from 'three';
+import { carGeometry, PAINT } from './cars.js';
+import { MAJOR, MINOR } from './roads.js';
+
+const cell = x => Math.floor(x / 24);
+const key = (i, j) => i * 100003 + j;
+const clamp = (v, r) => Math.max(-r, Math.min(r, v));
+const dot = (a, b) => a.dx * b.dx + a.dz * b.dz;
+
+function node(x, z) {
+  return { x, z, out: [], owner: null, until: 0 };
+}
+
+function lane(a, b, road, len) {
+  const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len, side = road.w < 4.5 ? 0 : road.w * (road.w < 6.5 ? 0.18 : 0.25);          // clear of what's parked along the kerb
+  const l = { a, b, dx, dz, len, side, x: a.x + dz * side, z: a.z - dx * side,
+    major: road.kind === MAJOR, back: null, through: null, wait: 0, lead: null, loose: false, weight: 0, lo: 0, hi: 0 };
+  a.out.push(l);
+  return l;
+}
+
+export class Roads {
+  constructor(list) {
+    const grid = new Map(), ends = [], lanes = this.lanes = [];
+    // Index just the ends. Look for those lying on each segment, including T junctions.
+    for (const s of list) {
+      if ((s.kind !== MAJOR && s.kind !== MINOR) || s.p.length < 4) continue;
+      for (let i = 0; i < s.p.length; i += s.p.length - 2) {
+        const x = s.p[i], z = s.p[i + 1];
+        let best = null, d = 2.25;
+        for (let u = cell(x - 1.5); u <= cell(x + 1.5); u++) {
+          for (let v = cell(z - 1.5); v <= cell(z + 1.5); v++) {
+            const bucket = grid.get(key(u, v));
+            if (bucket) for (const n of bucket) {
+              const r = (x - n.x) ** 2 + (z - n.z) ** 2;
+              if (r <= d) { best = n; d = r; }
+            }
+          }
+        }
+        if (!best) {
+          best = node(x, z);
+          const k = key(cell(x), cell(z));
+          if (!grid.has(k)) grid.set(k, []);
+          grid.get(k).push(best);
+        }
+        ends.push(best);
+      }
+    }
+    let e = 0;
+    for (const s of list) {
+      if ((s.kind !== MAJOR && s.kind !== MINOR) || s.p.length < 4) continue;
+      const p = s.p;
+      let a = ends[e++], last = ends[e++];
+      for (let i = 2; i < p.length; i += 2) {
+        let b = i === p.length - 2 ? last : node(p[i], p[i + 1]);
+        const x = a.x, z = a.z, dx = b.x - x, dz = b.z - z, ll = dx * dx + dz * dz;
+        if (!ll) continue;
+        const cuts = [], low = Math.min(z, b.z) - 1.5, high = Math.max(z, b.z) + 1.5;
+        for (let u = cell(Math.min(x, b.x) - 1.5); u <= cell(Math.max(x, b.x) + 1.5); u++) {
+          for (let v = cell(low); v <= cell(high); v++) {
+            const bucket = grid.get(key(u, v));
+            if (!bucket) continue;
+            for (const n of bucket) {
+              if (n === a || n === b) continue;
+              const t = ((n.x - x) * dx + (n.z - z) * dz) / ll;
+              if (t <= 0) continue;
+              if (b !== last && (n.x - b.x) ** 2 + (n.z - b.z) ** 2 <= 2.25) b = n;
+              else if (t < 1 && (n.x - x - t * dx) ** 2 + (n.z - z - t * dz) ** 2 <= 2.25) cuts.push({ n, t });
+            }
+          }
+        }
+        if (cuts.length) cuts.sort((a, b) => a.t - b.t);
+        for (let j = 0; j <= cuts.length; j++) {
+          const n = j === cuts.length ? b : cuts[j].n, len = Math.sqrt((n.x - a.x) ** 2 + (n.z - a.z) ** 2);
+          if (len < 0.01) continue;
+          if (a.out.some(l => l.b === n)) { a = n; continue; }
+          const f = lane(a, n, s, len), r = lane(n, a, s, len);
+          f.back = r; r.back = f; lanes.push(f, r); a = n;
+        }
+      }
+    }
+    for (const l of lanes) {
+      const out = l.b.out;
+      if (out.length > 2) {
+        l.wait = Math.min(4, Math.max(0, l.len - 10));
+        for (const n of out) if (n !== l.back && dot(n, l.back) > 0.85) l.wait = 6;
+      }
+      if (out.length === 2) l.through = out[0] === l.back ? out[1] : out[0];
+    }
+    // A cul-de-sac can have several bends before the end.
+    for (const l of lanes) if (l.b.out.length === 1) {
+      let p = l;
+      while (p) {
+        p.loose = true;
+        const out = p.a.out;
+        p = out.length === 2 ? (out[0] === p ? out[1] : out[0]).back : null;
+      }
+    }
+  }
+}
+
+function choose(l, random) {
+  if (l.through) return l.through;
+  const out = l.b.out;
+  let pick = null, total = 0, loose = true;
+  for (let i = 0; i < out.length; i++) {
+    const n = out[i];
+    if (n === l.back || (!loose && n.loose)) continue;
+    if (loose && !n.loose) { loose = false; total = 0; }
+    const w = 0.05 + (1 + dot(l, n)) ** 2;
+    total += w;
+    if (random() * total < w) pick = n;
+  }
+  return pick || l.back;
+}
+
+function trim(l, n) {
+  return Math.min(l.len * 0.48, n.len * 0.48, n === l.back ? Math.max(1, l.side * Math.PI / 2) : 6);
+}
+
+function corner(l, n) {
+  if (n === l.back) return 1.8;
+  const bend = Math.sqrt(Math.max(0, (1 - dot(l, n)) / 2));
+  return Math.max(1, Math.sqrt(2.5 * trim(l, n) * (1 - bend * bend) / Math.max(0.001, bend)));
+}
+
+// Round the last and first few metres of a pair of lanes together.
+function pose(c, dt, ground) {
+  let l = c.l, n = c.next, s = c.s - l.len;
+  if (c.s < trim(c.prev, l)) { n = l; l = c.prev; s = c.s; }
+  const r = trim(l, n);
+  let x = c.l.x + c.s * c.l.dx, z = c.l.z + c.s * c.l.dz, yaw = Math.atan2(c.l.dz, c.l.dx);
+  if (Math.abs(s) < r) {
+    const t = (s + r) / (2 * r), u = 1 - t;
+    if (n === l.back) {
+      const angle = t * Math.PI, along = l.len - r + l.side * Math.sin(angle), across = l.side * (1 - Math.cos(angle));
+      x = l.x + along * l.dx - across * l.dz; z = l.z + along * l.dz + across * l.dx;
+      yaw = Math.atan2(l.dz, l.dx) + angle;
+    } else {
+      const ax = l.x + l.len * l.dx, az = l.z + l.len * l.dz;
+      const blend = t * t * (3 - 2 * t);
+      x = ax + blend * (n.x - ax) + r * (t * t * n.dx - u * u * l.dx);
+      z = az + blend * (n.z - az) + r * (t * t * n.dz - u * u * l.dz);
+      yaw = Math.atan2(u * l.dz + t * n.dz, u * l.dx + t * n.dx);
+    }
+  }
+  const delta = yaw - c.yaw;
+  c.yaw = dt ? c.yaw + clamp(Math.atan2(Math.sin(delta), Math.cos(delta)), dt * 2.4) : yaw;
+  // A newly loaded square can move a join or turn a dead end into a through road.
+  const travel = dt * 18, dist = Math.sqrt((x - c.x) ** 2 + (z - c.z) ** 2);
+  if (dt && dist > travel) { x = c.x + (x - c.x) * travel / dist; z = c.z + (z - c.z) * travel / dist; }
+  c.x = x; c.z = z;
+  const dx = Math.cos(c.yaw) * 1.4, dz = Math.sin(c.yaw) * 1.4;
+  const y = ground(x, z), slope = Math.atan2(ground(x + dx, z + dz) - ground(x - dx, z - dz), 2.8);
+  if (Number.isFinite(y)) c.y = dt ? c.y + clamp((y - c.y) * Math.min(1, dt * 15), dt * 6) : y;
+  if (Number.isFinite(slope)) c.pitch = dt ? c.pitch + clamp(slope - c.pitch, dt) : slope;
+}
+
+export class Traffic {
+  constructor({ groundAt, seed = 9, max = 60 }) {
+    this.ground = groundAt;
+    this.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    this.n = this.time = 0;
+    this.first = true; this.lanes = []; this.pool = []; this.refresh = 0;
+    this.pos = new Float32Array(max * 3); this.dir = new Float32Array(max * 4);
+    this.tint = new Uint8Array(max); this.speed = new Float32Array(max);
+    this.cars = Array.from({ length: max }, () => ({ l: null, prev: null, next: null, s: 0, v: 0, pace: 0,
+      x: 0, y: 0, z: 0, yaw: 0, pitch: 0, colour: 0, junction: null, exit: null, ticket: Infinity, stop: 0, wait: 0, behind: null, advance: 0, withdrawn: false }));
+  }
+
+  setRoads(list) {
+    const { lanes } = new Roads(list);
+    this.lanes = lanes; this.pool = new Array(lanes.length); this.refresh = 0;
+    for (let i = 0; i < this.n; i++) {
+      const c = this.cars[i], old = c.l;
+      const x = old.x + c.s * old.dx, z = old.z + c.s * old.dz;
+      let best = 4, found = null, along = c.s;
+      for (const l of lanes) {
+        if (l.x === old.x && l.z === old.z && l.len === old.len && l.dx === old.dx && l.dz === old.dz) {
+          found = l; along = c.s; break;
+        }
+        if (dot(old, l) < 0.9) continue;
+        const s = Math.max(0, Math.min(l.len, (x - l.x) * l.dx + (z - l.z) * l.dz));
+        const d = (x - l.x - s * l.dx) ** 2 + (z - l.z - s * l.dz) ** 2;
+        if (d < best) { found = l; best = d; along = s; }
+      }
+      // Let a car on a withdrawn square finish out of sight.
+      c.withdrawn = !found;
+      if (!found) continue;
+      c.l = found; c.s = along;
+      const next = found.b.out.find(l => l.b.x === c.next.b.x && l.b.z === c.next.b.z);
+      c.next = next && next !== found.back && (!next.loose || found.b.out.every(l => l === found.back || l.loose)) ? next : choose(found, this.random);
+      c.prev = found.a.out.find(l => l.b.x === c.prev.a.x && l.b.z === c.prev.a.z)?.back || choose(found.back, this.random).back;
+      if (c.junction) {
+        let approach = found, d = found.len - c.s;
+        while (approach.through && d < 36) { approach = approach.through; d += approach.len; }
+        if (approach.b.x !== c.junction.x || approach.b.z !== c.junction.z) c.junction = null;
+        else {
+          if (c.junction.owner === c) { approach.b.owner = c; approach.b.until = c.junction.until; }
+          const exit = c.exit;
+          c.junction = approach.b;
+          c.exit = approach === found ? c.next : approach.b.out.find(l => l.b.x === exit.b.x && l.b.z === exit.b.z) || choose(approach, this.random);
+        }
+      }
+      if (old.b.owner === c) { found.b.owner = c; found.b.until = old.b.until; }
+      if (old.a.owner === c) { found.a.owner = c; found.a.until = old.a.until; }
+    }
+  }
+
+  nearby(x, z) {
+    let total = 0, count = 0;
+    for (let i = 0; i < this.lanes.length; i++) {
+      const l = this.lanes[i], dx = x - l.x, dz = z - l.z, t = dx * l.dx + dz * l.dz;
+      const r = Math.sqrt(260 ** 2 - (dx * l.dz - dz * l.dx) ** 2);
+      l.lo = Math.max(0, t - r); l.hi = Math.min(l.len, t + r);
+      if (!(l.hi > l.lo)) continue;
+      total += (l.hi - l.lo) / (l.major ? 140 : 360);
+      l.weight = total; this.pool[count++] = l;
+    }
+    this.count = count; this.total = total; this.refresh = this.time + 0.4;
+    this.eyeX = x; this.eyeZ = z;
+  }
+
+  fill(x, z) {
+    const random = this.random, want = Math.min(this.cars.length, Math.round(this.total));
+    for (let tries = this.first ? want * 12 : 8; this.n < want && tries > 0; tries--) {
+      const w = random() * this.total;
+      let a = 0, b = this.count - 1;
+      while (a < b) { const m = (a + b) >> 1; if (this.pool[m].weight < w) a = m + 1; else b = m; }
+      const c = this.cars[this.n], l = this.pool[a];
+      c.s = l.lo + random() * (l.hi - l.lo);
+      if ((l.a.out.length !== 2 && c.s < 7) || (l.b.out.length !== 2 && l.len - c.s < 7)) continue;
+      c.l = l; c.next = choose(l, random); c.prev = choose(l.back, random).back;
+      c.pitch = c.y = 0;
+      pose(c, 0, this.ground);
+      const d = (c.x - x) ** 2 + (c.z - z) ** 2;
+      if (d > 260 ** 2 || (!this.first && d < 200 ** 2) || !Number.isFinite(this.ground(c.x, c.z))) continue;
+      let free = true;
+      for (let j = 0; j < this.n; j++) {
+        const p = this.cars[j];
+        if ((p.x - c.x) ** 2 + (p.z - c.z) ** 2 < 12 ** 2) { free = false; break; }
+      }
+      if (!free) continue;
+      c.colour = Math.floor(random() ** 1.3 * PAINT.length);
+      c.pace = 0.9 + random() * 0.2;
+      c.v = Math.min(5 * c.pace, corner(l, c.next), corner(c.prev, l));
+      c.ticket = Infinity; c.junction = null; c.withdrawn = false;
+      this.write(this.n++);
+    }
+    if (this.n) this.first = false;
+  }
+
+  write(i) {
+    const c = this.cars[i], p = i * 3, q = i * 4;
+    this.pos[p] = c.x; this.pos[p + 1] = c.y; this.pos[p + 2] = c.z;
+    const a = Math.sin(-c.yaw / 2), b = Math.cos(c.yaw / 2), h = Math.sin(c.pitch / 2), k = Math.cos(c.pitch / 2);
+    this.dir[q] = a * h; this.dir[q + 1] = a * k; this.dir[q + 2] = b * h; this.dir[q + 3] = b * k;
+    this.tint[i] = c.colour; this.speed[i] = c.v;
+  }
+
+  step(dt, x, z) {
+    this.time += dt;
+    if (this.time >= this.refresh || (x - this.eyeX) ** 2 + (z - this.eyeZ) ** 2 > 100) this.nearby(x, z);
+    // Chain cars on each occupied lane. Look through short pieces of road to the next junction.
+    for (let i = 0; i < this.n; i++) {
+      const c = this.cars[i], l = c.l;
+      if ((c.x - x) ** 2 + (c.z - z) ** 2 > (c.withdrawn ? 200 : 260) ** 2) {
+        if (c.junction?.owner === c) c.junction.owner = null;
+        this.cars[i] = this.cars[--this.n]; this.cars[this.n] = c; i--; continue;
+      }
+      c.behind = l.lead; l.lead = c;
+      let p = l, d = l.len - c.s;
+      while (p.through && d < 36) { p = p.through; d += p.len; }
+      const junction = d < 36 && p.b.out.length > 2 ? p.b : null;
+      if (junction !== c.junction) {
+        c.junction = junction; c.ticket = junction ? this.time : Infinity;
+        c.exit = !junction ? null : p === l ? c.next : choose(p, this.random);
+      }
+      c.stop = d; c.wait = p.wait;
+    }
+    for (let i = 0; i < this.n; i++) {
+      const c = this.cars[i], l = c.l, n = c.next, end = c.junction;
+      let gap = Infinity, target = c.pace * (l.major ? 13 : 8.5);
+      if (c.s < trim(c.prev, l)) target = Math.min(target, corner(c.prev, l));
+      let p = l, next = n, d = -c.s;
+      while (d < 40) {
+        for (let b = p.lead; b; b = b.behind) {
+          if (b !== c && b.s + d > 0) gap = Math.min(gap, b.s + d);
+        }
+        d += p.len;
+        if (!next) break;
+        const limit = Math.min(corner(p, next), c.pace * (next.major ? 13 : 8.5));
+        target = Math.min(target, Math.sqrt(limit ** 2 + 6 * Math.max(0, d - trim(p, next))));
+        p = next; next = p.through || (p.b === end ? c.exit : null);
+      }
+      // At a shallow fork the two approaches can share tarmac for several metres.
+      const u = Math.cos(c.yaw), v = Math.sin(c.yaw);
+      for (let j = 0; j < this.n; j++) {
+        const b = this.cars[j], dx = b.x - c.x, dz = b.z - c.z;
+        if (dx * dx + dz * dz > 144 || Math.abs(dx * v - dz * u) > 2.1) continue;
+        const ahead = dx * u + dz * v;
+        if (ahead > 0 && Math.cos(b.yaw - c.yaw) > 0.85) gap = Math.min(gap, ahead + 1.5);
+      }
+      // Reserve the crossing until the tail clears it. Expire stalled claims and old tickets.
+      if (end) {
+        const owner = end.owner;
+        if (end.until < this.time || (owner && owner.junction !== end && (owner.x - end.x) ** 2 + (owner.z - end.z) ** 2 > 36)) end.owner = null;
+        if (!end.owner && gap > 6.6) {
+          let first = true;
+          for (let j = 0; j < this.n; j++) {
+            const b = this.cars[j];
+            if (b.junction === end && this.time - b.ticket < 8 && (b.ticket < c.ticket || (b.ticket === c.ticket && b.stop < c.stop))) { first = false; break; }
+          }
+          if (first) { end.owner = c; end.until = this.time + 10; }
+        }
+        if (end.owner !== c) gap = Math.min(gap, c.stop - c.wait);
+      }
+      const room = Math.max(0, gap - 6.5);
+      target = Math.min(target, Math.sqrt(6 * room), room * 1.5);
+      c.v += Math.max(-4 * dt, Math.min(2.3 * dt, target - c.v));
+      c.advance = Math.min(room, dt * c.v);
+    }
+    for (let i = 0; i < this.n; i++) {
+      const c = this.cars[i];
+      c.l.lead = null;
+      c.s += c.advance;
+      while (c.s >= c.l.len) {
+        c.s -= c.l.len; c.prev = c.l; c.l = c.next;
+        c.next = c.l.b === c.junction ? c.exit : choose(c.l, this.random);
+      }
+      if (dt) pose(c, dt, this.ground);
+      this.write(i);
+    }
+    this.fill(x, z);
+  }
+
+  hit(x, y, z, r) {
+    for (let i = 0; i < this.n; i++) {
+      const c = this.cars[i], dx = x - c.x, dy = y - c.y, dz = z - c.z;
+      const a = Math.cos(c.yaw), b = Math.sin(c.yaw), u = a * dx + b * dz;
+      const h = Math.sin(c.pitch), k = Math.cos(c.pitch);
+      const ex = Math.max(0, Math.abs(k * u + h * dy) - 2.17), ey = Math.max(0, Math.abs(k * dy - h * u - 0.75) - 0.75);
+      const ez = Math.max(0, Math.abs(a * dz - b * dx) - 0.89);
+      if (ex * ex + ey * ey + ez * ez <= r * r) return i;
+    }
+    return -1;
+  }
+}
+
+export function trafficMesh(max, mat) {
+  const mesh = new THREE.InstancedMesh(carGeometry(), mat, max);
+  mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.count = 0;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.userData.tint = new Uint8Array(max).fill(255);
+  mesh.userData.pose = new Float32Array(max * 7).fill(NaN);
+  return mesh;
+}
+
+const matrix = new THREE.Matrix4(), rotation = new THREE.Quaternion(), centre = new THREE.Vector3();
+const size = new THREE.Vector3(4.3, 1.5, 1.78), colour = new THREE.Color();
+
+export function place(mesh, { n, pos, dir, tint }) {
+  const cache = mesh.userData;
+  mesh.count = n;
+  let moved = false, painted = false;
+  for (let i = 0; i < n; i++) {
+    let changed = false;
+    for (let j = 0; j < 7; j++) {
+      const v = j < 3 ? pos[i * 3 + j] : dir[i * 4 + j - 3], k = i * 7 + j;
+      if (cache.pose[k] !== v) { cache.pose[k] = v; changed = true; }
+    }
+    if (changed) {
+      mesh.setMatrixAt(i, matrix.compose(centre.fromArray(pos, i * 3), rotation.fromArray(dir, i * 4), size));
+      moved = true;
+    }
+    if (cache.tint[i] !== tint[i]) {
+      cache.tint[i] = tint[i]; mesh.setColorAt(i, colour.set(PAINT[tint[i]])); painted = true;
+    }
+  }
+  if (moved) mesh.instanceMatrix.needsUpdate = true;
+  if (painted) mesh.instanceColor.needsUpdate = true;
+}

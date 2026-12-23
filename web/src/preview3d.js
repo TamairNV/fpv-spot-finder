@@ -209,8 +209,10 @@ export function shimmer(mat, uniforms, { sky = null } = {}) {
       .replace('#include <opaque_fragment>', `{
           vec3 V = normalize(vWPos - cameraPosition); float away = length(vWPos - cameraPosition); vec2 p = vWPos.xz;
           // ripples of several lengths; the short ones melt into a rougher shine further off
-          vec2 s = wv(mat2(0.8, 0.6, -0.6, 0.8) * p, 0.35, vec2(0.25, 0.1)) * 0.5 + wv(p.yx, 0.9, vec2(-0.3, 0.42)) * 0.55 * (1.0 - smoothstep(120.0, 420.0, away))
-            + wv(mat2(0.6, -0.8, 0.8, 0.6) * p, 2.3, vec2(0.8, 0.3)) * 0.5 * (1.0 - smoothstep(40.0, 160.0, away)) + wv(p, 6.1, vec2(-1.1, 1.4)) * 0.35 * (1.0 - smoothstep(10.0, 50.0, away));
+          vec2 s = wv(mat2(0.8, 0.6, -0.6, 0.8) * p, 0.35, vec2(0.25, 0.1)) * 0.5;
+          if (away < 420.0) s += wv(p.yx, 0.9, vec2(-0.3, 0.42)) * 0.55 * (1.0 - smoothstep(120.0, 420.0, away));
+          if (away < 160.0) s += wv(mat2(0.6, -0.8, 0.8, 0.6) * p, 2.3, vec2(0.8, 0.3)) * 0.5 * (1.0 - smoothstep(40.0, 160.0, away));
+          if (away < 50.0) s += wv(p, 6.1, vec2(-1.1, 1.4)) * 0.35 * (1.0 - smoothstep(10.0, 50.0, away));
           s *= 0.04 + 0.13 * ruffled(p);
           vec3 N = normalize(vec3(-s.x, 1.0, -s.y)), r = reflect(V, N); r.y = abs(r.y);
           float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(-V, N), 0.0, 1.0), 5.0);
@@ -715,6 +717,7 @@ export class Preview3D {
       `,
     });
     this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1800, 32, 20), mat);
+    this.skyMesh.renderOrder = 1000;          // after everything solid: no clouds worked out behind a hill
     this.scene.add(this.skyMesh);
   }
 
