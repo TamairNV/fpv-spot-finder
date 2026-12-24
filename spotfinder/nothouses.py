@@ -14,6 +14,7 @@ wide and not flat-roofed (or very large) are warehouses, factories and shops of 
 
 And extensions: what the laser saw against a house and no map has (kitchens, porches, garages) is part of the house. It takes the house's material, and
 both get `s`, the name wall colours come from (buildingAnchors in scene3d.js, anchors in borders.py). Its kind stays empty: it isn't mapped.
+The same against a metal shed, of any size up to the shed's own: of 40 on satellite pictures 36 were bays, canopies or edges of it that the map's outline leaves out.
 
 On finished scenes, after waterside and before borders (whole buildings): python -m spotfinder.nothouses <region> <dir> [--web ..] [--write]"""
 
@@ -48,6 +49,7 @@ HOMES, HOME_M2 = ("house", "residential", "detached", "semidetached_house", "ter
 TALL = ("tank", "silo", "tower", "chimney", "church", "chapel", "cathedral", "lighthouse", "monument", "mast", "windmill", "cooling", "stadium")
 
 EXTRA_M2, BESIDE_M, OVER_M = 60.0, 1.0, 0.7          # an extension: up to this big, this near its house, no higher than this over it
+OVER_SHED_M = 1.5
 WALLS, NOT_HOMES = ("brick", "render", "stone"), ("pier", "rock", "stadium", "ship")
 HOUSE_CM = 1500         # taller ones are named by borders.towers()
 
@@ -333,7 +335,7 @@ def lean(p: dict, house, others) -> bool:
 
 
 def extensions(scene: dict) -> int:
-    """Small unmapped parts against a building become part of it. Running it again changes nothing"""
+    """Unmapped parts against a building become part of it. Running it again changes nothing, but for a rare one about as big as its shed"""
     b = scene.get("b") or []
     loose = [k for k, p in enumerate(b) if p["m"] == "concrete" and not p.get("k") and not p.get("est")]
     if not loose or len(loose) == len(b):
@@ -341,12 +343,18 @@ def extensions(scene: dict) -> int:
     g = np.array([plan(p) for p in b], dtype=object)
     area, top = shapely.area(g), np.array([max(p["v"][1::3]) for p in b]) / 100
     homes = {k for k, p in enumerate(b) if p["m"] in WALLS and (p.get("k") or "") not in NOT_HOMES and p["eave"] - p["base"] <= HOUSE_CM}
-    small = {k for k in loose if 0 < area[k] <= EXTRA_M2}
+    halls = {k for k, p in enumerate(b) if p["m"] == "metal" and (p.get("k") or "") not in NOT_HOMES}
+    some = {k for k in loose if area[k] > 0}
     tree, joins = shapely.STRtree(g), {}
+
+    def takes(j, k):
+        if j in halls:
+            return area[k] <= area[joins.get(j, j)] and top[k] <= top[j] + OVER_SHED_M
+        return j in homes and area[k] <= EXTRA_M2 and top[k] <= top[j] + OVER_M
     while True:          # a porch on an extension on a house
         new = {}
-        for k in sorted(small - joins.keys()):
-            near = [int(j) for j in tree.query(g[k], predicate="dwithin", distance=BESIDE_M) if int(j) in homes and top[k] <= top[j] + OVER_M]
+        for k in sorted(some - joins.keys()):
+            near = [int(j) for j in tree.query(g[k], predicate="dwithin", distance=BESIDE_M) if takes(int(j), k)]
             if near:
                 beside = g[k].buffer(BESIDE_M)
                 new[k] = max(near, key=lambda j: (beside.intersection(g[j]).area, -j))          # the one it leans on most
@@ -356,7 +364,8 @@ def extensions(scene: dict) -> int:
             joins[k] = joins.get(j, j)
             if lean(b[k], g[j], [g[int(o)] for o in tree.query(g[k], predicate="dwithin", distance=BESIDE_M * 3) if int(o) not in (j, k)]):
                 g[k] = plan(b[k])
-        homes |= new.keys()
+        for k, j in new.items():
+            (halls if j in halls else homes).add(k)
         tree = shapely.STRtree(g)          # what stands against these goes by their new places
     if joins:
         seeds = anchors(b)
@@ -365,6 +374,10 @@ def extensions(scene: dict) -> int:
         for k, p in enumerate(b):
             if k in joins:
                 p["m"], p["s"] = b[joins[k]]["m"], list(name[joins[k]])
+                if p["m"] == "metal" and p.get("o"):          # no chimneys on a shed
+                    p["o"] = [o for o in p["o"] if o[0] != CHIMNEY]
+                    if not p["o"]:
+                        del p["o"]
             elif tuple(seeds[k]) in named:
                 p["s"] = list(seeds[k])          # rounded here: the page would work it out a hair differently
     return len(joins)

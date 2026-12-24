@@ -128,6 +128,15 @@ def test_a_long_row_of_sheds_goes_with_the_house_at_once():
     assert (N.extensions(s), N.extensions(s)) == (6, 0)
 
 
+def test_a_bay_on_a_metal_shed_is_metal_too():
+    def part(x0, z0, x1, z1, up, m="concrete", k=""):
+        return {**box(x0, z0, x1, z1, up, k), "m": m}
+    s = {"size": 32000, "b": [part(0, 0, 40, 30, 9, "metal"), {**part(0, 30, 40, 34, 9), "o": [[N.CHIMNEY, 0, 0, 1, 1]]}, part(0, 34, 20, 44, 8), part(40, 0, 44, 4, 14), part(-60, 0, -0.5, 30, 9), part(70, 0, 74, 4, 5)]}
+    assert (N.extensions(s), N.extensions(s)) == (2, 0)          # the long edge and the bay behind it; not the tower, what's bigger than the shed, or what stands apart
+    assert [p["m"] for p in s["b"]] == ["metal"] * 3 + ["concrete"] * 3 and "o" not in s["b"][1]
+    assert s["b"][0]["s"] == s["b"][1]["s"] == s["b"][2]["s"]
+
+
 def test_a_given_name_stays_next_to_a_tower():
     from spotfinder.borders import anchors
     s = {"size": 32000, "b": [box(150, 0, 156, 8, 7, "house"), {**box(156, 1, 161, 5, 3), "m": "concrete"}, box(156, 5, 162, 11, 22), box(162, 5, 168, 11, 22)]}
