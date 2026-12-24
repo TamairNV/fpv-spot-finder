@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { waterArrays, waterLevels } from '../src/waterarrays.js';
+import { waterArrays, waterLevels, shoreBeyond } from '../src/waterarrays.js';
 
 const grid = (n, wet) => { const c = new Uint8Array(n * n); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) c[i * n + j] = wet(i, j) ? 1 : 0; return c; };
 const make = (cls, n, res, o) => waterArrays(cls, waterLevels(cls, new Float32Array(n * n), n), n, res, (n * res) / 2, o);
@@ -20,4 +20,36 @@ test('the distance from the shore carries on across a border', () => {
 test('what is cut away is not a shore', () => {
   const n = 40, cut = grid(n, (i, j) => i > 10 && i < 30 && j > 10 && j < 30), w = make(grid(n, () => true), n, 2, { cut });
   assert.ok(w.aShore.every((v) => v === 24)); assert.ok(w.position.length < make(grid(n, () => true), n, 2).position.length);
+});
+
+test('a diagonal shore is a line, not a saw', () => {
+  const n = 60, res = 2, cls = new Uint8Array(n * n), wl = new Float32Array(n * n).fill(NaN);
+  const slope = 0.45, line = (i) => 20 + i * slope;                       // water to the left of it
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (j + 0.5 < line(i + 0.5)) { cls[i * n + j] = 1; wl[i * n + j] = 5; }
+  const p = waterArrays(cls, wl, n, res, 60).position, off = [];
+  // the furthest the water comes on each row of corners, against the true line
+  for (let i = 8; i < n - 8; i++) { let x = -Infinity; for (let q = 0; q < p.length; q += 3) if (Math.abs(p[q + 2] - (i * res - 60)) < 1e-3) x = Math.max(x, p[q]); off.push(x + 60 - line(i) * res); }
+  const mid = off.reduce((a, b) => a + b) / off.length;
+  assert.ok(Math.max(...off.map((v) => Math.abs(v - mid))) < 0.45, `${off.map((v) => v.toFixed(2))}`);
+  assert.ok(Math.abs(mid) < 1.2); for (let q = 1; q < p.length; q += 3) assert.equal(p[q], 5);
+});
+
+test('a stream one cell wide is still there', () => {
+  const n = 60, cls = new Uint8Array(n * n), wl = new Float32Array(n * n).fill(NaN);
+  for (let i = 0; i < n; i++) { cls[i * n + 30] = 1; wl[i * n + 30] = 2; }
+  const p = waterArrays(cls, wl, n, 2, 60).position, rows = new Set(); for (let q = 2; q < p.length; q += 3) rows.add(Math.round(p[q])); assert.ok(rows.size > 55);
+});
+
+test('the sea lies flat up to the beach, a hill stream keeps its slope', () => {
+  const n = 80, sea = grid(n, (i, j) => j < 50), g = new Float32Array(n * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g[i * n + j] = Math.max(-1, (j - 42) * 0.3);          // the sand climbs 2.4 m before the mapped shore
+  const wl = waterLevels(sea, g, n); for (let j = 10; j < 50; j++) assert.ok(Math.abs(wl[40 * n + j] + 0.88) < 0.02, `${j} ${wl[40 * n + j]}`);
+  const burn = grid(n, (i, j) => j > 36 && j < 44); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g[i * n + j] = i * 0.2;
+  const w2 = waterLevels(burn, g, n); assert.ok(w2[70 * n + 40] - w2[10 * n + 40] > 11);
+});
+
+test('a shore outside the square is found, and only there', () => {
+  const n = 20, b = shoreBeyond((i, j) => j < 23, n, 12);
+  assert.equal(b.length / 2, n + 24); for (let q = 0; q < b.length; q += 2) assert.equal(b[q + 1], 23);
+  assert.deepEqual(shoreBeyond((i, j) => j < 10, n, 3).length, 2 * 2 * 3);          // the shore inside is the square's own business
 });

@@ -55,7 +55,7 @@ stopped at borders or stepped there. Buildings and lumps a square had made of a 
 
 `python -m spotfinder.cliffs <region> <dir> [--web <web data dir>] --write`, after stands and before waterside: groups of small unmapped
 building pieces that end where the ground beside them does are rock faces (the ground model rounds cliffs off) and go, with the thin
-trees and lumps among them. A group that touches a mapped building stays whole.
+trees and lumps among them. A group that touches a mapped building stays whole. On slopes by the open sea (within 70 m, steeper ones to 150 m) lumps and trees go too, unless the trees stand in a wood the maps know: there they are cliff edges, sea walls and boulders.
 
 ## Afloat
 

@@ -720,6 +720,7 @@ export class Country {
 
   update(eye) {
     if (this.surf && this.settled) this.combSurf();
+    if (this.settled && !this.carried) { this.carried = true; this.p.carryShore((x, z) => !this.world.known(x, z) || !Number.isNaN(this.world.water(x, z))); }
     this.eye.copy(eye);
     if (Math.hypot(eye.x - this.at[0], eye.z - this.at[1]) > 25) this.look(eye.x, eye.z);
     this.feed();

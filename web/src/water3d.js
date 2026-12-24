@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { waterArrays } from './waterarrays.js';
 
-export { waterLevels } from './waterarrays.js';
+export { waterLevels, shoreBeyond, SURF_M } from './waterarrays.js';
 
 export function waterGeometry(...a) {
   const w = waterArrays(...a);

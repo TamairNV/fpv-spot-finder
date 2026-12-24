@@ -39,3 +39,18 @@ def test_only_what_stands_in_the_rubble_goes_with_it():
     assert got["trees"] == 1 and s["tk"] == [1, 1] and got["blk"] == 1
     s, got = run([], blk=[9200, 12000, 1500, 9200, 9000, 300, 2000, 5000, 1500]); assert got["blk"] == 1 and s["blk"][0:3] == [9200, 9000, 300]
     s, got = run([], trees=list(trees)); assert got["trees"] == 0 and len(s["trees"]) == 15
+
+
+def test_by_the_open_sea_slopes_carry_no_lumps_or_lone_trees():
+    sea = shapely.box(105, -2000, 4000, 2000)                 # 5 m beyond the cliff foot's far side
+    wood = np.array([shapely.box(80, 0, 100, 60)], dtype=object)
+    coast = C.Coast(sea, wood)
+    g = cliff()
+    trees = [int(v * 100) for v in (92, 270, 6, 2, 2,  92, 100, 6, 2, 2,  40, 100, 6, 2, 2)]       # in the wood (z 270 is north 30), on the slope, on the flat
+    s = {"trees": trees, "tk": [0, 1, 0], "blk": [9200, 10000, 400, 4000, 10000, 400]}
+    assert C.by_the_sea(s, g, to_bng, coast) == {"blk": 1, "trees": 1}
+    assert s["trees"] == trees[:5] + trees[10:] and s["tk"] == [0, 0] and s["blk"] == [4000, 10000, 400]
+    # a harbour 200 m wide is no open sea
+    s = {"trees": list(trees), "blk": []}
+    assert C.by_the_sea(s, g, to_bng, C.Coast(shapely.box(105, -2000, 305, 2000), wood)) == {}
+    assert coast.near((0, 0, 300, 300)) and not coast.near((-900, 0, -600, 300))

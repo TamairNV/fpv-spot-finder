@@ -32,6 +32,11 @@ SMALL_M2 = 60.0        # one or two pieces no bigger than this don't have to pro
 TOUCH_M = 0.7
 STEEP_SHARE, ROCK_SHARE = 0.75, 0.6
 KEYS = ("b", "blk", "trees", "poles")
+# By the open sea: how far off, and how much the ground climbs there. Looked at on satellite pictures, 72 of 76 such lumps and trees
+# outside a mapped wood were cliff edges, sea walls, promenades or boulders; all 12 in a mapped wood were trees.
+COAST = ((70.0, 1.5), (150.0, 3.0))
+SEA_WIDE_M = 250.0     # narrower water (harbours, estuaries) has gardens and parks beside it
+WOOD_M = 6.0
 
 
 class Ground:
@@ -115,6 +120,46 @@ def clear(scene: dict, ground: Ground, to_bng, known=None) -> dict:
     return got
 
 
+class Coast:
+    """Which points stand on a slope by the open sea, outside any wood the maps know."""
+
+    def __init__(self, sea, woods):
+        wide = shapely.buffer(shapely.buffer(sea, -SEA_WIDE_M), SEA_WIDE_M)
+        self.bands = [(shapely.buffer(wide, d), rise) for d, rise in COAST]
+        for g, _ in self.bands:
+            shapely.prepare(g)
+        self.woods = shapely.STRtree(woods)
+
+    def near(self, bbox) -> bool:
+        return bool(shapely.intersects(self.bands[-1][0], shapely.box(*bbox)))
+
+    def __call__(self, e, n, rise) -> np.ndarray:
+        out = np.zeros(len(e), bool)
+        for g, least in self.bands:
+            out |= (rise >= least) & shapely.contains_xy(g, e, n)
+        if out.any():
+            i = np.flatnonzero(out)
+            out[i[self.woods.query(shapely.points(e[i], n[i]), predicate="dwithin", distance=WOOD_M)[0]]] = False
+        return out
+
+
+def by_the_sea(scene: dict, ground: Ground, to_bng, coast: Coast) -> dict:
+    """Takes out the lumps and trees that are really the edge of a cliff or a sea wall."""
+    got = {}
+    for key, n in (("blk", 3), ("trees", 5)):
+        r = np.asarray(scene.get(key) or [], dtype="float64").reshape(-1, n)
+        if not len(r):
+            continue
+        e, nn = (np.asarray(v, dtype="float64") for v in to_bng(r[:, 0] / 100, r[:, 1] / 100))
+        out = coast(e, nn, ground.rise(e, nn))
+        if out.any():
+            got[key] = int(out.sum())
+            scene[key] = [q for q, o in zip(scene[key], np.repeat(out, n)) if not o]
+            if key == "trees" and scene.get("tk"):
+                scene["tk"] = [q for q, o in zip(scene["tk"], out) if not o]
+    return got
+
+
 class Known:
     def __init__(self, polygons):
         self.tree = shapely.STRtree(polygons)
@@ -145,6 +190,10 @@ def main(argv=None) -> None:
     region = load_region(a.region)
     ground = Ground(load_dtm(region)[0], region.bbox)
     known = Known(overture.load_layer(region, "buildings").geometry.values)
+    water, land = overture.load_layer(region, "water"), overture.load_layer(region, "land")
+    flat = ["Polygon", "MultiPolygon"]
+    sea = shapely.union_all(water.geometry[water["subtype"].isin(["ocean"]) & water.geometry.geom_type.isin(flat)].values)
+    coast = Coast(sea, land.geometry[land["subtype"].isin(["forest", "shrub"]) & land.geometry.geom_type.isin(flat)].values)
     if a.web:
         frames = {k: Frame.from_preview(s.png, s.preview, s.cx, s.cy) for k, s in discover_previews(a.web).items()}
     else:
@@ -156,6 +205,11 @@ def main(argv=None) -> None:
             continue
         s = json.loads(f.read_text())
         got = clear(s, ground, frame.to_bng, known)
+        half = s["size"] / 200
+        e, n = frame.to_bng(np.array([-half, half]), np.array([-half, half]))
+        if coast.near((min(e), min(n), max(e), max(n))):
+            for key, more in by_the_sea(s, ground, frame.to_bng, coast).items():
+                got[key] += more
         if not sum(got.values()):
             continue
         most.append((sum(got.values()), k, tuple(got.values())))

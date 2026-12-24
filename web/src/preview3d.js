@@ -31,7 +31,7 @@ import { LineEditor } from './lineeditor.js';
 import { toCustom, encodeLine } from './lineedit.js';
 import { myLine, saveMyLine, forgetSharedLink } from './mylines.js';
 import { videoSupport } from './videoplan.js';
-import { waterLevels, waterGeometry } from './water3d.js';
+import { waterLevels, waterGeometry, shoreBeyond, SURF_M } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
 import { bridgeSpans, DECK, DECK_T, topFor } from './spans.js';
 import { decodeCls, fillWater, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
@@ -961,7 +961,17 @@ export class Preview3D {
     const water = new THREE.Mesh(geo, mat);
     water.receiveShadow = true;
     water.renderOrder = 1;
-    this.scene.add(water);
+    this.scene.add(this.waterMesh = water);
+  }
+
+  // The simulator knows the water next door too: then surf and shallows carry on across the spot's edge. wet(x, z) -> boolean
+  carryShore(wet) {
+    const { n, res, half } = this;
+    if (!this.waterMesh) return;
+    const beyond = shoreBeyond((i, j) => (i >= 0 && j >= 0 && i < n && j < n ? this.wet[i * n + j] === 1 : wet((j + 0.5) * res - half, (i + 0.5) * res - half)), n, Math.ceil(SURF_M / res));
+    if (!beyond.length) return;
+    const geo = waterGeometry(this.wet, this.waterLevel, n, res, half, { beyond });
+    if (geo) { this.waterMesh.geometry.dispose(); this.waterMesh.geometry = geo; }
   }
 
   buildObjects() {
