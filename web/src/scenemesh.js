@@ -229,15 +229,19 @@ vec3 barrier(vec3 c, vec3 p, vec3 n, float fw, out vec3 bump) {
 export function panelMaterial() {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide, alphaToCoverage: true });
   mat.customProgramCacheKey = () => 'spotter-panel';
+  const uDots = { value: 0 };          // where the picture has one sample a pixel, half there = every other pixel
+  mat.onBeforeRender = (r) => { const t = r.getRenderTarget(); uDots.value = (t ? t.samples > 0 : r.getContextAttributes()?.antialias) ? 0 : 1; };
   mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uDots = uDots;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNor;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        varying vec3 vWPos, vWNor;
+        varying vec3 vWPos, vWNor; uniform float uDots;
         float wire(float q, float pitch, float w) { float f = max(fwidth(q), 1e-5), d = abs(fract(q / pitch) - 0.5) * pitch; return mix(clamp((w * 0.5 - d) / f + 0.5, 0.0, 1.0) * min(1.0, w / f + 0.35), w / pitch, smoothstep(0.35, 0.9, f / pitch)); }`)
       .replace('#include <alphatest_fragment>', `{ vec2 h = normalize(vWNor.xz + vec2(1e-5, 0.0)); float u = dot(vWPos.xz, vec2(-h.y, h.x));
           diffuseColor.a = vColor.r < 0.1 ? max(wire(u, 0.05, 0.007), wire(vWPos.y, 0.2, 0.009)) : wire(u, 0.155, 0.07);          // dark paint: welded mesh
-          if (diffuseColor.a < 0.04) discard; }`);
+          if (uDots > 0.5) { if (diffuseColor.a <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard; diffuseColor.a = 1.0; }
+          else if (diffuseColor.a < 0.04) discard; }`);
   };
   return mat;
 }
@@ -251,7 +255,7 @@ export function patchBarrierMaterial(mat, hedge) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWPos, vWNor;\n${NOISE}${BARRIER}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 barrierBump; diffuseColor.rgb = barrier(diffuseColor.rgb, vWPos, normalize(vWNor), max(length(dFdx(vWPos)), length(dFdy(vWPos))), barrierBump);`)
-      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal + barrierBump);');
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal + mat3(viewMatrix) * barrierBump);');
   };
   return mat;
 }
