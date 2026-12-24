@@ -703,7 +703,8 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
 
   // Assign group IDs to consecutive edges with nearly identical horizontal direction
   const E = edges.length;
-  const colinear = (a, b) => a.dx * b.dx + a.dz * b.dz > bend;
+  // the short pieces of a rounded front are one front, though each turns a little
+  const colinear = (a, b) => a.dx * b.dx + a.dz * b.dz > (Math.min(a.len, b.len) < 3.2 && Math.max(a.len, b.len) < 6 ? Math.min(bend, 0.93) : bend);
 
   // Find a non-colinear boundary to start from (so wrap-around at index 0 stays in one span)
   let start = 0;
