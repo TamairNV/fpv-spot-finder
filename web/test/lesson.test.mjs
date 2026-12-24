@@ -32,6 +32,6 @@ test('which way to turn', () => {
 });
 
 test('the light stands where the way is free', () => {
-  assert.deepEqual(openWay([0, 0], 0, () => true).map(Math.round), [0, -42]);
-  const p = openWay([0, 0], 0, (x, z) => z > -10); assert.ok(p[1] > -10); assert.equal(openWay([0, 0], 0, () => false), null);
+  assert.deepEqual(openWay([0, 0], 0, () => true).map(Math.round), [0, -42, 4]);
+  const p = openWay([0, 0], 0, (x, z) => z > -10); assert.ok(p[1] > -10 && p[2] === 4); assert.equal(openWay([0, 0], 0, (x, z, up) => up > 10)[2], 16); assert.equal(openWay([0, 0], 0, () => false), null);
 });
