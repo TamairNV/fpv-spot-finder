@@ -410,7 +410,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), pipe * 0.8 * (1.0 - smoothstep(0.04, 0.15, fwU)) * step(h, eaveH - 0.1));
           }
           if (fract(vWallStyle.z) > 0.1 && fract(vWallStyle.z) < 0.4) {          // fascia board, gutter and the shade under them
-            float at = eaveH - h, board = (1.0 - smoothstep(0.23 - fwH * 0.5, 0.23 + fwH * 0.5, at)) * step(-0.05, at), pipe = (1.0 - smoothstep(0.10 - fwH * 0.5, 0.10 + fwH * 0.5, at)) * step(-0.05, at);
+            float at = eaveH + (fract(vWallStyle.z) - 0.25) / 0.3 - h, board = (1.0 - smoothstep(0.23 - fwH * 0.5, 0.23 + fwH * 0.5, at)) * step(-0.05, at), pipe = (1.0 - smoothstep(0.10 - fwH * 0.5, 0.10 + fwH * 0.5, at)) * step(-0.05, at);
             float under = smoothstep(0.2, 0.24, at) * (1.0 - smoothstep(0.24, 0.6, at)), sort = fract(seed * 0.613);
             vec3 wood = sort < 0.68 ? vec3(0.62, 0.62, 0.59) : sort < 0.86 ? vec3(0.035) : vec3(0.10, 0.055, 0.035);
             diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.38 * under * (1.0 - smoothstep(0.2, 0.7, fwH))), wood, board * (1.0 - smoothstep(0.25, 0.8, fwH)));
@@ -510,7 +510,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                   winY = (rowM - winCY) / winHH;
                   float sill = (1.0 - smoothstep(-fwU, fwU, dx - 0.09)) * (1.0 - smoothstep(-fwH, fwH, abs(rowM - (winCY - winHH - 0.06)) - 0.055));
                   float lintel = (1.0 - smoothstep(-fwU, fwU, dx - 0.13)) * (1.0 - smoothstep(-fwH, fwH, abs(rowM - (winCY + winHH + 0.1)) - 0.09));
-                  frameMask = max(sill * (1.0 - door), lintel * step(0.4, vWallStyle.z / 98.0)) * distFade * (1.0 - isRuin) * (1.0 - isGlass) * keep;
+                  frameMask = max(sill * (1.0 - door), lintel * step(0.4, seed / 98.0)) * distFade * (1.0 - isRuin) * (1.0 - isGlass) * keep;
                 }
               }
             }
