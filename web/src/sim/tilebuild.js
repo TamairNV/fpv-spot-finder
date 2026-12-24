@@ -13,6 +13,7 @@ import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
 import { flat } from './flat.js';
 import { outside, facesOutside } from './cutout.js';
+import { balance, carLumps, fillBays, layBays } from './bays.js';
 import { deckTops, overDecks } from './deckroads.js';
 import { strokes, hardCells, greenPark, carRoom, PARK, RAILS } from './roads.js';
 
@@ -109,14 +110,30 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     trees.push(t.x, y, t.z, h, r, under, t.kind ? 1 : 0);
     hits.push({ x: t.x, z: t.z, g: y, r, y0: y + under, y1: y + h, thick: Math.max(0.07, h / 56) });
   }
-  const bushes = [], boxes = [], lumps = [], parked = [];
+  const bushes = [], boxes = [], lumps = [], parked = [], spots = [], own = [];
   for (let q = 0; q + 2 < (raw.bush?.length || 0); q += 3) {
     const x = (raw.bush[q] + 0.5) * RES - half, z = (raw.bush[q + 1] + 0.5) * RES - half;
-    if (!inHole(x, z)) lumps.push([x, z, raw.bush[q + 2] / 10]);
+    if (!inHole(x, z)) { lumps.push([x, z, raw.bush[q + 2] / 10]); own.push(spots.length); }
+    spots.push([x, z, raw.bush[q + 2] / 10]);          // with the ones in the hole: the bays of a car park on its edge must fit them too
   }
-  const found = rgb ? findCars(lumps, RES, (x, z) => rgb(U(x, z), V(x, z))) : { cars: [], rest: lumps.keys() }, cars = [];
+  const cars = [];
   const roads = strokes(raw.rd).filter((r) => r.kind !== PARK || !rgb || !greenPark(r, size, (x, z) => rgb(U(x, z), V(x, z)))), hard = hardCells(roads, n, size);
-  found.cars = found.cars.filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
+  // the picture, with the tarmac in it made grey
+  const lit = new Set(spots.map(([x, z]) => Math.floor((z + half) / RES) * n + Math.floor((x + half) / RES))), tar = [];
+  if (rgb && spots.length) for (let k = 0; k < n * n; k += 3) if (hard[k] === 1 && !lit.has(k)) tar.push([(k % n + 0.5) * RES - half, (Math.floor(k / n) + 0.5) * RES - half]);
+  const shade = rgb && balance((x, z) => rgb(U(x, z), V(x, z)), tar);
+  const done = new Set(), stood = [];
+  for (const r of roads) if (r.kind === PARK) {
+    const fit = shade ? carLumps(r.p, spots, RES, shade).filter((k) => !done.has(k)) : [];
+    r.bays = layBays(r.p, fit.map((k) => spots[k]), roads);
+    if (!shade || !r.bays.length) continue;
+    const { cars: got, used } = fillBays(r.bays, spots, fit, RES);
+    // on the edge of the spot: the side the car's middle is on draws it (homeLumps in country.js), if it can see any of it
+    stood.push(...got.filter((c) => !inHole(c[0], c[1]) || !c.from.some((k) => inHole(spots[k][0], spots[k][1])))); for (const k of used) done.add(k);
+  }
+  const left = [...lumps.keys()].filter((k) => !done.has(own[k])), found = shade ? findCars(left.map((k) => lumps[k]), RES, shade) : { cars: [], rest: left.keys() };
+  found.rest = [...found.rest].map((k) => left[k]);
+  found.cars = [...found.cars, ...stood].filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
   const cell = (x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1; };
   const inWater = (x, z) => { const k = level ? cell(x, z) : -1; return k >= 0 && level[k] === level[k]; }, wet = byWater(inWater);
   const decks = strokes(raw.bd), top = deckTops(decks.length ? s.br : null), over = decks.length ? overDecks(decks.filter((r) => r.kind < 3), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z))) : [];

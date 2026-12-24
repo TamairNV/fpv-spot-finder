@@ -33,6 +33,14 @@ export class WideWorld {
     this.squares.set(key, { x, z, g, gn, size, w, level, paved: quay && quayFloor(quay) });
   }
 
+  /** More things to hit, in the spot's own axes but for the height: [x0, y0, z0, x1, y1, z1, ...], y above the sea */
+  extra(key, boxes) {
+    if (!boxes.length) { this.squares.delete(key); return; }
+    const none = new Float32Array(0), w = new SimWorld({ half: this.edge + 4, groundAt: () => -1e9, tris: none, boxes: Float32Array.from(boxes), trees: [], bushes: none, wires: none });
+    w.pool = this.pool;
+    this.squares.set(key, { x: 0, z: 0, w });
+  }
+
   remove(key) { this.squares.delete(key); }
 
   known(x, z) { return Math.max(Math.abs(x), Math.abs(z)) <= this.edge || this.squares.has(this.keyAt(x, z)); }

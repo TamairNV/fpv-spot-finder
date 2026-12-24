@@ -14,6 +14,8 @@ import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.j
 import { Nightfall } from './nightfall.js';
 import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
 import { floorAt } from './castshadow.js';
+import { balance, carLumps, fillBays } from './bays.js';
+import { SimWorld } from './world.js';
 import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place } from './traffic.js';
@@ -266,21 +268,28 @@ export class Country {
   }
 
   combSurf() {
+    this.homeLumps(this.roadsNear(0, 0, 340)); this.nearCars.again();
     const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;
     this.surf = null;
     const [parked, cars] = this.homeCars || [];           // nobody parks on the railway, or in the river
     if (parked) {
       const where = { wet: (x, z) => !Number.isNaN(this.world.water(x, z)), room: carRoom(this.roadsNear(0, 0, 340), 2 * E), ground: (x, z) => this.world.groundAt(x, z),
         under: (x, z) => Boolean(p.spans?.has(Math.floor((z + p.half) / p.res) * p.n + Math.floor((x + p.half) / p.res))) };
-      cars.forEach((c, i) => { if (this.hard(c[0], c[1]) === RAILS || !realCar(c, where)) parked.setMatrixAt(i, none); }); parked.instanceMatrix.needsUpdate = true; this.nearCars.again(); p.markShadowsDirty();
+      const hit = [], { padX = 1e9, padZ = 1e9 } = p.sim || {};
+      cars.forEach((c, i) => {
+        if (Math.hypot(c[0] - padX, c[1] - padZ) < 4 || this.hard(c[0], c[1]) === RAILS || !realCar(c, where)) { parked.setMatrixAt(i, none); return; }
+        const [x, z, yaw, l, , h] = c, y = this.world.groundAt(x, z) - this.drop;
+        for (const k of [-0.24, 0.24]) { const a = x + Math.cos(yaw) * l * k, b = z + Math.sin(yaw) * l * k; hit.push(a - 0.9, y, b - 0.9, a + 0.9, y + h, b + 0.9); }
+      });
+      this.world.extra('cars at home', hit); parked.instanceMatrix.needsUpdate = true; this.nearCars.again(); p.markShadowsDirty();
     }
     const wet = byWater((u, v) => !Number.isNaN(this.world.water(u, v)));
-    let any = false;
     cells.forEach(([x, z], i) => {
       if (!keep.has(i) || !isSurf(x, z, this.world.groundAt(x, z) - this.drop, p.sat.sampleRGB((x + E) / (2 * E), (E - z) / (2 * E)), wet)) return;
-      bushes.setMatrixAt(i, none); if (soft) soft[i * 5 + 3] = 1e-3; any = true;
+      bushes.setMatrixAt(i, none); if (soft) soft[i * 5 + 3] = 1e-3;
     });
-    if (any) { this.thicket.again(); p.markShadowsDirty(); }
+    bushes.instanceMatrix.needsUpdate = true;
+    this.thicket.again(); p.markShadowsDirty();
   }
 
   // ... its lumps on tarmac as cars, and its wires as wires (dashes and thick lines are for the hazard view)
@@ -291,18 +300,40 @@ export class Country {
     if (src?.count && p.sat?.sampleRGB && bushes) {
       const M = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), cells = [], E = this.edge;
       for (let i = 0; i < src.count; i++) { src.getMatrixAt(i, M); M.decompose(at, q, s); cells.push([(Math.floor(at.x / p.res) + 0.5) * p.res, (Math.floor(at.z / p.res) + 0.5) * p.res, s.y]); }
-      const { cars, rest } = findCars(cells, p.res, (x, z) => p.sat.sampleRGB((x + E) / (2 * E), (E - z) / (2 * E)));
-      const keep = new Set(rest);
-      this.surf = { bushes, cells, keep };          // looked at again once the sea next door is in
-      if (keep.size < src.count) {
-        const none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === src.count * 5 ? b : null;       // nor leaves in the way of the radio
-        for (let i = 0; i < src.count; i++) if (!keep.has(i)) { bushes.setMatrixAt(i, none); if (soft) soft[i * 5 + 3] = 1e-3; }
-        bushes.instanceMatrix.needsUpdate = true;
-        this.homeCars = [this.park(new Float32Array(cars.flatMap(([x, z, yaw, l, w, h]) => { const c = Math.cos(yaw) * 1.4, d = Math.sin(yaw) * 1.4, g = (a, b) => this.world.groundAt(a, b); return [x, g(x, z), z, yaw, l, w, h, Math.atan2(g(x + c, z + d) - g(x - c, z - d), 2.8)]; })), this.group), cars];
-      }
+      this.surf = { bushes, cells, keep: null };          // looked at again once the squares round it are in
+      this.homeLumps([]);
     }
     this.wires = [];
     p.sceneMeshes?.group.traverse((o) => { if (!o.material?.isLineMaterial || !o.visible) return; const m = o.material; this.wires.push([m, m.dashed, m.linewidth]); m.dashed = false; m.linewidth = 1; m.needsUpdate = true; });
+  }
+
+  // Which of the spot's lumps are cars. roads: the map's, once they're there: then the picture's cast is known, and the bays of the car parks
+  homeLumps(roads) {
+    const { p } = this, { bushes, cells } = this.surf, E = this.edge, M = new THREE.Matrix4();
+    let rgb = (x, z) => p.sat.sampleRGB((x + E) / (2 * E), (E - z) / (2 * E));
+    const cars = [], done = new Set();
+    if (roads.length) {
+      const lit = new Set(cells.map(([x, z]) => `${Math.floor(x / 2)},${Math.floor(z / 2)}`)), tar = [];
+      for (let z = -E + 1; z < E; z += 4) for (let x = -E + 1; x < E; x += 4) if (this.hard(x, z) === 1 && !lit.has(`${Math.floor(x / 2)},${Math.floor(z / 2)}`)) tar.push([x, z]);
+      rgb = balance(rgb, tar);
+      for (const r of roads) if (r.bays?.length) {
+        const { cars: got, used } = fillBays(r.bays, cells, carLumps(r.p, cells, p.res, rgb).filter((k) => !done.has(k)), p.res);
+        cars.push(...got.filter((c) => Math.max(Math.abs(c[0]), Math.abs(c[1])) <= E)); for (const k of used) done.add(k);          // the rest are the next square's
+      }
+    }
+    const left = [...cells.keys()].filter((k) => !done.has(k)), found = findCars(left.map((k) => cells[k]), p.res, rgb), keep = new Set([...found.rest].map((k) => left[k]));
+    cars.push(...found.cars);
+    this.surf.keep = keep;
+    const none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;       // nor leaves in the way of the radio
+    const was = (this.surf.was ||= { at: bushes.instanceMatrix.array.slice(), soft: soft?.slice() });
+    for (let i = 0; i < cells.length; i++) {
+      bushes.setMatrixAt(i, keep.has(i) ? M.fromArray(was.at, i * 16) : none);
+      if (soft) soft[i * 5 + 3] = keep.has(i) ? was.soft[i * 5 + 3] : 1e-3;
+    }
+    bushes.instanceMatrix.needsUpdate = true;
+    if (this.homeCars?.[0]) { this.homeCars[0].removeFromParent(); this.homeCars[0].dispose(); }
+    const g = (a, b) => this.world.groundAt(a, b);
+    this.homeCars = [this.park(new Float32Array(cars.flatMap(([x, z, yaw, l, w, h]) => { const c = Math.cos(yaw) * 1.4, d = Math.sin(yaw) * 1.4; return [x, g(x, z), z, yaw, l, w, h, Math.atan2(g(x + c, z + d) - g(x - c, z - d), 2.8)]; })), this.group), cars];
   }
 
   // Trees too far off to show a leaf: three crossed pictures of the real crown, lit as if it were round
@@ -764,7 +795,7 @@ export class Country {
   roadsNear(x, z, reach, kind = 'roads') {
     const list = [];
     for (const t of this.tiles.values()) if (t[kind]?.length && Math.abs(t.x - x) < reach && Math.abs(t.z - z) < reach)
-      for (const r of t[kind]) { const p = r.p.slice(); for (let q = 0; q < p.length; q += 2) { p[q] += t.x; p[q + 1] += t.z; } list.push(r.y ? { ...r, p, y: r.y.map((v) => v + this.drop) } : { ...r, p }); }
+      for (const r of t[kind]) { const p = r.p.slice(); for (let q = 0; q < p.length; q += 2) { p[q] += t.x; p[q + 1] += t.z; } const bays = r.bays && r.bays.map((v, q) => (q % 3 === 2 ? v : q % 3 ? v + t.z : v + t.x)); list.push(r.y ? { ...r, p, y: r.y.map((v) => v + this.drop) } : bays ? { ...r, p, bays } : { ...r, p }); }
     return list;
   }
 

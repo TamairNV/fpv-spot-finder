@@ -150,7 +150,7 @@ export function corners(nodes, out = 0) {
       if (sin < 0.42 || (out && !(a.pave && b.pave))) return;          // under 25 or over 155 degrees: no corner to speak of
       const half = Math.sqrt((1 - cos) / (1 + cos)), r = Math.max(0.4, (a.kind <= MINOR && b.kind <= MINOR ? 5 : 2.2) - out), t = Math.min(7, r / half);
       const p = (b.w / 2 + out) / sin, q = (a.w / 2 + out) / sin, cx = x + a.dx * p + b.dx * q, cz = z + a.dz * p + b.dz * q;
-      list.push([[cx + a.dx * t, cz + a.dz * t], [cx, cz], [cx + b.dx * t, cz + b.dz * t]]);
+      list.push(Object.assign([[cx + a.dx * t, cz + a.dz * t], [cx, cz], [cx + b.dx * t, cz + b.dz * t]], { kerb: Boolean(a.pave && b.pave) }));
     });
   }
   return list;
@@ -184,13 +184,21 @@ export function paint(g, list, x, z, px, span = SPAN, onDeck = false) {
   g.fillStyle = TAR; g.setLineDash([]);
   for (const s of list) if (s.kind === PARK) { g.beginPath(); for (let q = 0; q < s.p.length; q += 2) g.lineTo(s.p[q], s.p[q + 1]); g.closePath(); g.fill(); }
   run(ROAD, EDGE, (s) => s.pave && s.w + KERB * 2);
-  g.strokeStyle = EDGE; g.lineWidth = KERB * 2; for (const [a, c, b] of kerb) { g.beginPath(); g.moveTo(...a); g.quadraticCurveTo(...c, ...b); g.stroke(); }
+  g.strokeStyle = EDGE; g.lineWidth = KERB * 2; for (const { kerb: k, 0: a, 1: c, 2: b } of kerb) if (k) { g.beginPath(); g.moveTo(...a); g.quadraticCurveTo(...c, ...b); g.stroke(); }
   g.fillStyle = TAR; for (const c of kerb) { round(c); g.fill(); }
   run([SERVICE], TAR, (s) => s.w);
   run(ROAD, TAR, (s) => s.w);
   run([MAJOR], '#f0f', () => 0.13, { cap: 'butt', dash: [4, 2] });
   g.strokeStyle = '#f0f'; g.lineCap = 'butt'; g.lineWidth = 0.2; g.setLineDash([0.6, 0.3]); g.lineDashOffset = 0;
   for (const [ax, az, bx, bz, dx, dz] of giveWays(nodes)) for (const o of [0, 0.4]) { g.beginPath(); g.moveTo(ax - dx * o, az - dz * o); g.lineTo(bx - dx * o, bz - dz * o); g.stroke(); }
+  // parking bays: a line down each side
+  g.strokeStyle = '#f0f'; g.lineWidth = 0.1; g.setLineDash([]); g.beginPath();
+  for (const { bays } of list) for (let q = 0; q < (bays?.length || 0); q += 3) {
+    const c = Math.cos(bays[q + 2]) * 2.4, d = Math.sin(bays[q + 2]) * 2.4, bx = bays[q], bz = bays[q + 1];
+    if (Math.abs(bx - x) > span / 2 + 4 || Math.abs(bz - z) > span / 2 + 4) continue;
+    for (const e of [-1.25 / 2.4, 1.25 / 2.4]) { g.moveTo(bx - c - d * e, bz - d + c * e); g.lineTo(bx + c - d * e, bz + d + c * e); }
+  }
+  g.stroke();
   run([RAIL], '#ff0', (s) => s.w, { cap: 'butt' });
   // sleepers, then two rails: a wide light line with the bed put back between them
   run([RAIL], '#ffff68', () => 2.4, { cap: 'butt', dash: [0.28, 0.42] });
