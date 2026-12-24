@@ -1014,7 +1014,7 @@ export class FlySim {
   }
 
   choice(name, options, value, on) {
-    return el('div', { class: 'sim-seg', role: 'radiogroup', 'aria-label': name }, options.map(([v, l]) => el('button', {
+    return el('div', { class: options.length > 4 ? 'sim-seg two' : 'sim-seg', role: 'radiogroup', 'aria-label': name }, options.map(([v, l]) => el('button', {
       role: 'radio', 'aria-checked': String(v === value), onclick: () => on(v),
     }, l)));
   }
@@ -1621,7 +1621,7 @@ export class FlySim {
     this.model.spin(q.n, dt);
     g.visible = this.view !== 'goggles';
     const { p } = this, dir = p.skyUniforms?.uSunDir.value;
-    if (!dir) { this.under.mesh.visible = false; return; }
+    if (!dir) { this.under.mesh.visible = this.under.under.visible = false; return; }
     this.groundUnder ||= (x, z) => (Math.max(Math.abs(x), Math.abs(z)) < p.half - 1 ? p.drawnGroundAt(x, z) : this.world.groundAt(x, z));
     this.under.update(g, dir, this.groundUnder, this.world, this.model.blurred);
     if (this.pilotShape && this.pilotFig) { this.pilotFig.updateMatrixWorld(); this.pilotShade.cast(this.pilotShape, this.pilotFig.matrixWorld, dir, this.groundUnder, this.world); }
@@ -1754,7 +1754,7 @@ export class FlySim {
     cam.fov = this.menuFov;
     cam.lookAt(this.menuLook);
     this.grass.mesh.visible = this.grassy;
-    if (this.grassy) this.grass.update(cam.position);
+    if (this.grassy) { this.grass.update(cam.position); this.grass.around(!tour && cam.position.distanceTo(at) < 4 ? at : null); }
     this.followLine(cam);
     // keep the quad in the space the card leaves
     cam.setViewOffset(v.w, v.h, wide ? -v.w * 0.16 : 0, wide ? 0 : v.h * 0.3, v.w, v.h);

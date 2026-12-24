@@ -1,6 +1,6 @@
 // Things worth drawing only when you're a hand's width off the ground: leafy bushes and grass around the camera.
 import { sway } from './sway.js';
-import { RINGS, Turf } from './turf.js';
+import { LAWN, RINGS, Turf } from './turf.js';
 import * as THREE from 'three';
 import { boughMaterial, sprayTexture } from './boughs.js';
 import { bushColour, bushGeometry, lightBush } from './bushes.js';
@@ -72,15 +72,23 @@ export class Grass {
     this.m = new THREE.Matrix4();
     this.c = new THREE.Color();
     this.ground = (x, z) => { const w = this.sim?.country?.world; return w ? w.groundAt(x, z) : p.drawnGroundAt(x, z); };
-    this.turf = RINGS.map((r) => new Turf(this.ground, (x, z) => (this.trodden(x, z) ? null : this.tint(x, z)), r));
+    this.turf = RINGS.map((r) => new Turf(this.ground, (x, z) => this.tint(x, z), r, clear));
     this.mesh = new THREE.Group();
+    this.lawn = null;          // made when it's first looked at
     this.mesh.add(this.tufts, ...this.turf.map((t) => t.mesh));
   }
 
   /** What's known of the ground has changed: look at every blade's place again */
   trodden(x, z) { return Math.hypot(x - this.clear[0], z - this.clear[1]) < 0.55; }
 
-  again() { this.turf.forEach((t) => t.again()); this.cell.fill(1 << 30); this.waiting = 1; }
+  /** A thick patch round the quad at `at` (null: none) */
+  around(at) {
+    if (!at) return;
+    if (!this.lawn) { this.lawn = new Turf(this.ground, (x, z) => this.tint(x, z), LAWN, this.clear); this.mesh.add(this.lawn.mesh); }
+    this.lawn.update(at);
+  }
+
+  again() { this.turf.forEach((t) => t.again()); this.lawn?.again(); this.cell.fill(1 << 30); this.waiting = 1; }
 
   // Bright green ground on the picture (or grass by class, without one)
   tint(x, z) {
@@ -108,6 +116,7 @@ export class Grass {
     const { ground } = this, dial = `${uSat.value * uSatNear.value} ${Boolean(p.sat)} ${p.satMode}`;
     if (dial !== this.dial) { this.dial = dial; this.again(); }
     this.turf.forEach((t) => t.update(eye));
+    if (this.lawn) this.lawn.mesh.visible = false;          // around() asks for it every time
     mesh.visible = eye.y - ground(eye.x, eye.z) < REACH;
     if (!mesh.visible) return;
     const ci = Math.floor(eye.x / GAP), cj = Math.floor(eye.z / GAP);
@@ -137,6 +146,6 @@ export class Grass {
     if (changed) { mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; }
   }
 
-  dispose() { this.tufts.geometry.dispose(); this.tufts.material.dispose(); this.tufts.dispose(); this.turf.forEach((t) => t.dispose()); this.mesh.removeFromParent(); }
+  dispose() { this.tufts.geometry.dispose(); this.tufts.material.dispose(); this.tufts.dispose(); this.turf.forEach((t) => t.dispose()); this.lawn?.dispose(); this.mesh.removeFromParent(); }
 }
 const V = new THREE.Vector3();

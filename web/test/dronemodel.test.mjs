@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { QUADS } from '../src/sim/quads.js';
 import { blade, DroneModel } from '../src/sim/dronemodel.js';
-import { fall, inSun } from '../src/sim/castshadow.js';
+import { contact, fall, floorAt, inSun, QuadShadow } from '../src/sim/castshadow.js';
 
 // the labels are painted on a canvas: here, one that does nothing
 const g2d = new Proxy({}, { get: (t, k) => (k === 'createImageData' ? (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) : k === 'createLinearGradient' ? () => ({ addColorStop() {} }) : () => {}), set: () => true });
@@ -55,4 +55,22 @@ test('in the sun, behind a wall, under leaves, behind a hill', () => {
   assert.equal(inSun({ ...open, sweep: (ax, ay, az, bx) => (ax < 8 && bx >= 8 ? { t: 0.5 } : null) }, 0, 0.1, 0, dir), 0);
   const leaves = inSun({ ...open, foliage: (x) => (x > 4 && x < 5.5 ? 0.6 : 0) }, 0, 0.1, 0, dir); assert.ok(leaves > 0.2 && leaves < 0.95);
   assert.equal(inSun({ ...open, groundAt: (x) => (x > 20 ? 60 : 0) }, 0, 0.1, 0, dir), 0);
+});
+
+test('the shadow lands on a roof, not on the ground under it, and stops at its edge', () => {
+  // a flat roof 5 m up, west of x = 0.1
+  const world = { groundAt: () => 0, foliage: () => 0, sweep: (ax, ay, az, bx, by, bz) => (bx < 0.1 && Math.max(ay, by) > 5 && Math.min(ay, by) < 5 ? { t: (ay - 5) / (ay - by) } : null) };
+  const ground = () => 0;
+  assert.equal(floorAt(world, ground, -1, 6, 0), 5); assert.equal(floorAt(world, ground, 1, 6, 0), 0); assert.equal(floorAt(world, ground, -1, 3, 0), 0);
+  assert.equal(contact(0.03), 1); assert.equal(contact(0.7), 0);
+  const scene = new THREE.Scene(), s = new QuadShadow(Object.values(QUADS)[0], scene), g = new THREE.Object3D(); g.position.set(0, 5.05, 0);
+  s.update(g, new THREE.Vector3(0, 1, 0), ground, world, false);
+  for (const m of [s.mesh, s.under]) {
+    assert.ok(m.visible);
+    const p = m.geometry.attributes.position, on = m.geometry.attributes.aOn;
+    for (let i = 0; i < p.count; i++) { assert.equal(on.getX(i), p.getX(i) < 0.1 ? 1 : 0); assert.ok(p.getY(i) > 5 && p.getY(i) < 5.1); }
+  }
+  g.position.set(-1, 9, 0); s.update(g, new THREE.Vector3(0, 1, 0), ground, world, false);
+  assert.ok(!s.under.visible && s.mesh.visible);
+  s.dispose(); assert.equal(scene.children.length, 0);
 });

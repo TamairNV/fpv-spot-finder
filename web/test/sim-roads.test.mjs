@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { strokes, hardCells, greenPark, paint, SPAN, MAJOR, MINOR, PARK, RAIL } from '../src/sim/roads.js';
+import { strokes, hardCells, greenPark, paint, SPAN, MAJOR, MINOR, PARK, RAIL, corners, giveWays, junctions } from '../src/sim/roads.js';
 
 test('a square\'s roads come out in metres, broken ones are left out', () => {
   const s = strokes([[MAJOR, 73, 1, -1600, 0, 1600, 0], [MINOR, 56, 0, 5], 'x', [MINOR, 56, 0, 0, 0, 1], [MINOR, 56, 0, 0, NaN, 1, 1]], 1000, -50);
@@ -18,7 +18,7 @@ test('no grass on the road, its pavements or in a car park; grass right next to 
 });
 
 test('painted in order: pavements under roads, markings on top', () => {
-  const log = [], g = { setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, setLineDash() {}, fill() { log.push(['fill', this.fillStyle]); }, stroke() { log.push([this.strokeStyle, +this.lineWidth.toFixed(2)]); } };
+  const log = [], g = { setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, closePath() {}, setLineDash() {}, fill() { log.push(['fill', this.fillStyle]); }, stroke() { log.push([this.strokeStyle, +this.lineWidth.toFixed(2)]); } };
   paint(g, strokes([[MAJOR, 73, 1, -1600, 0, 1600, 0], [MINOR, 56, 0, 0, 0, 0, 900], [PARK, 0, 0, 0, 0, 90, 0, 90, 90, 0, 0], [RAIL, 34, 0, 0, 0, 5, 5]]), 0, 0, 1024, SPAN);
   const i = (c, w) => log.findIndex(([a, b]) => a === c && (w === undefined || b === w));
   assert.ok(i('#0f0', 11.1) < i('fill') && i('fill') < i('#00ff60') && i('#00ff60') < i('#f00', 7.3) && i('#f00', 7.3) < i('#f0f'));
@@ -32,4 +32,40 @@ test('a railway is told from a road, a field from a car park', () => {
   const [p] = strokes([[PARK, 0, 0, 0, 0, 400, 0, 400, 400, 0, 400, 0, 0]]);
   assert.equal(greenPark(p, 320, () => [0.3, 0.42, 0.25]), true);
   assert.equal(greenPark(p, 320, () => [0.4, 0.4, 0.4]), false);
+});
+
+test('side roads give way where they meet a road that runs on, on the left half of the road', () => {
+  const road = (kind, ...p) => ({ kind, w: 6, pave: 1, p });
+  const ways = (list, x, z, r) => giveWays(junctions(list, x, z, r));
+  const main = road(MAJOR, -50, 0, 50, 0), side = road(MINOR, 0, 40, 0, 0);          // comes from the south, heading north
+  const one = ways([main, side], 0, 0, 30);
+  assert.equal(one.length, 1);
+  const [ax, az, bx, bz] = one[0];
+  assert.ok(Math.abs(ax) < 1e-9 && Math.abs(az - 3.15) < 1e-9, 'at the edge of the main road');
+  assert.ok(bx < -2.5 && Math.abs(bz - az) < 1e-9, 'to the west: people drive on the left');
+  assert.equal(ways([main, road(MINOR, 0, 0, 0, 40)], 0, 0, 30).length, 1, 'whichever way the map drew it');
+  assert.equal(ways([road(MAJOR, -50, 0, 0, 0), road(MAJOR, 0, 0, 50, 0), side], 0, 0, 30).length, 1, 'the main road in two pieces');
+  assert.equal(ways([road(MAJOR, 0, -50, 0, 0), side], 0, 0, 30).length, 0, 'a road that changes class just runs on');
+  assert.equal(ways([road(MINOR, 0, 0, 50, 0), side], 0, 0, 30).length, 0, 'a bend');
+  assert.equal(ways([road(MINOR, -50, 0, 50, 0), side], 0, 0, 30).length, 1, 'a side road of a side road');
+  assert.equal(ways([road(MINOR, -50, 0, 0, 0), road(MINOR, 0, 0, 50, 0), side], 0, 0, 30).length, 1, 'three side roads: the two in line run on');
+  assert.equal(ways([road(MINOR, -50, -50, 0, 0), road(MINOR, 0, 0, 50, -50), side], 0, 0, 30).length, 0, 'a fork: nobody can say');
+  for (const x of [-30, 30]) {          // at 45 degrees it lies along the main road's edge, clear of it
+    const [[a, b, c, d]] = ways([main, road(MINOR, x, 30, 0, 0)], 0, 0, 40);
+    assert.ok(Math.abs(b - 3.15) < 1e-6 && Math.abs(d - 3.15) < 1e-6 && c < a - 2.9, `${[a, b, c, d]}`);
+  }
+  assert.equal(ways([main, side], 100, 100, 30).length, 0, 'out of reach');
+});
+
+test('kerbs run round the corners where roads meet', () => {
+  const road = (kind, w, ...p) => ({ kind, w, pave: 1, p }), n = junctions([road(MAJOR, 8, -50, 0, 50, 0), road(MINOR, 6, 0, 40, 0, 0)], 0, 0, 30);
+  assert.equal(n.length, 1); assert.equal(n[0].arms.length, 3);
+  const c = corners(n);
+  assert.equal(c.length, 2, 'none on the far side of the main road');
+  for (const [a, m, b] of c) {
+    assert.ok(Math.abs(Math.abs(m[0]) - 3) < 1e-6 && Math.abs(m[1] - 4) < 1e-6, 'where the two kerbs would cross');
+    for (const e of [a, b]) assert.ok(Math.abs(Math.hypot(e[0] - m[0], e[1] - m[1]) - 5) < 1e-6);
+  }
+  assert.ok(corners(n, 1.9).every(([, m]) => Math.abs(Math.abs(m[0]) - 4.9) < 1e-6 && Math.abs(m[1] - 5.9) < 1e-6), 'the back of the pavement');
+  assert.equal(junctions([road(MAJOR, 8, -50, 0, 0, 0), road(MAJOR, 8, 0, 0, 50, 5)], 0, 0, 30).length, 0, 'a road in two pieces is no junction');
 });

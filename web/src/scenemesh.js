@@ -6,7 +6,7 @@
 // - Ground-following stone walls, post+rail fences, lumpy flat-shaded hedges, and instanced poles
 import * as THREE from 'three';
 import { uSat, uSatNear, uLift, SAT_ROOF } from './satmix.js';
-import { ROAD_TOP, uDeck, uDeckAt, uRoad, uRoadAt } from './terraindetail.js';
+import { ROAD_TOP, uDeck, uDeckAt, uGrain, uNear, uNearAt, uRoad, uRoadAt } from './terraindetail.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -317,13 +317,13 @@ export function patchBridgeMaterial(mat, kind) {
   mat.customProgramCacheKey = () => 'spotter-bridge';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uSat = uSat; sh.uniforms.uSatNear = uSatNear; sh.uniforms.uRoofNear = uRoofNear;
-    if (painted) { sh.uniforms.uRoad = over ? uDeck : uRoad; sh.uniforms.uRoadAt = over ? uDeckAt : uRoadAt; }
+    if (painted) { sh.uniforms.uRoad = over ? uDeck : uRoad; sh.uniforms.uRoadAt = over ? uDeckAt : uRoadAt; sh.uniforms.uNear = uNear; sh.uniforms.uNearAt = uNearAt; sh.uniforms.uGrain = uGrain; }
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNor;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
         varying vec3 vWPos, vWNor;
         uniform float uRoofNear, uSat, uSatNear;
-        ${painted ? `uniform sampler2D uRoad; uniform vec4 uRoadAt;${ROAD_TOP}` : ''}
+        ${painted ? `uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uGrain;${ROAD_TOP}` : ''}
         ${NOISE}${BRIDGE_NEAR}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         { vec3 bx = dFdx(vWPos), by = dFdy(vWPos), bn = vWNor; float bl = length(bn);
@@ -342,10 +342,10 @@ export function patchBridgeMaterial(mat, kind) {
               vec2 ru = (vWPos.xz - uRoadAt.xy) / uRoadAt.z;          // a road along a quay runs over its paving, as it does over the ground; the ones on bridges have a picture of their own
               float rk = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru))) * smoothstep(0.88, 0.935, bn.y / bl);
               if (rk > 0.0) {
-                vec3 rd = textureGrad(uRoad, ru + 0.5, bx.xz / uRoadAt.z, by.xz / uRoadAt.z).rgb;
-                rd = mix(rd, smoothstep(0.22, 0.78, rd), 1.0 - smoothstep(12.0, 40.0, distance(vWPos, cameraPosition)));
-                float hard = min(1.0, rd.r + rd.g);
-                if (hard > 0.002) diffuseColor.rgb = mix(diffuseColor.rgb, roadTop(rd, hard, 1.0, rfNoise(vWPos.xz * 0.31) * 0.6 + rfNoise(vWPos.xz * 1.7) * 0.4), hard * rk);
+                float rgd = distance(vWPos, cameraPosition);
+                vec3 rd = roadHere(uRoad, uRoadAt, vWPos.xz, bx.xz, by.xz, rgd, uNearAt.w == ${over ? '2.0' : '1.0'} ? 1.0 : 0.0);
+                float hard = min(1.0, rd.r + rd.g), grit = (textureGrad(uGrain, vWPos.xz * 0.42, bx.xz * 0.42, by.xz * 0.42).g - 0.5) * (1.0 - smoothstep(20.0, 60.0, rgd));
+                if (hard > 0.002) diffuseColor.rgb = mix(diffuseColor.rgb, roadTop(rd, hard, 1.0, rfNoise(vWPos.xz * 0.31) * 0.6 + rfNoise(vWPos.xz * 1.7) * 0.4) * (1.0 + 0.55 * grit), hard * rk);
               }
             #endif
           } }`);

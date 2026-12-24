@@ -13,6 +13,16 @@ const none = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 none.needsUpdate = true;
 /** What the road picture's colours stand for (red tarmac, green pavement, both ballast, blue paint): on the ground here, on a quay in scenemesh.js */
 export const ROAD_TOP = `
+  uniform sampler2D uNear; uniform vec4 uNearAt;
+  // the road picture, and right under you the sharper one. on: is that one of these roads (the ground's, or the decks')
+  vec3 roadHere(sampler2D pic, vec4 at, vec2 g, vec2 gx, vec2 gy, float d, float on) {
+    vec3 rd = textureGrad(pic, (g - at.xy) / at.z + 0.5, gx / at.z, gy / at.z).rgb;
+    rd = mix(rd, smoothstep(0.22, 0.78, rd), 1.0 - smoothstep(12.0, 40.0, d));       // a firm edge where one dot of it fills many on screen
+    vec2 nu = (g - uNearAt.xy) / uNearAt.z;
+    float k = on * (1.0 - smoothstep(0.30, 0.46, length(nu)));
+    if (k > 0.0) { vec3 nr = textureGrad(uNear, nu + 0.5, gx / uNearAt.z, gy / uNearAt.z).rgb; rd = mix(rd, mix(nr, smoothstep(0.22, 0.78, nr), 1.0 - smoothstep(5.0, 18.0, d)), k); }
+    return rd;
+  }
   vec3 roadTop(vec3 rd, float hard, float age, float worn) {
     vec3 tar = vec3(0.128, 0.130, 0.136) * age * (0.86 + 0.28 * worn), slab = vec3(0.285, 0.275, 0.255) * age * (0.9 + 0.2 * worn), stone = vec3(0.135, 0.115, 0.098) * (0.7 + 0.6 * worn);
     float both = min(rd.r, rd.g);
@@ -24,18 +34,21 @@ export const ROAD_TOP = `
 export const uRoad = { value: none }, uRoadAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** The same for the roads on bridges, drawn on their decks (scenemesh.js) */
 export const uDeck = { value: none }, uDeckAt = { value: new THREE.Vector4(0, 0, 1, 0) };
+/** The sharper one: w is 1 for the ground's roads, 2 for the decks', 0 for none */
+export const uNear = { value: none }, uNearAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** What's open to the sky round you (sim/shadeground.js): dark along walls and under trees. Same layout */
 export const uShut = { value: none }, uShutAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** The open sea round you (spotfinder/shore.py, set by sim/country.js): the map, where it lies, and how high the tide comes */
 export const uSea = { value: none }, uSeaAt = { value: new THREE.Vector4() }, uTide = { value: -1e6 };
 export function noDecks() { uDeck.value = none; uDeckAt.value.w = 0; }
-export function noRoads() { uRoad.value = uDeck.value = uShut.value = uSea.value = none; uDeckAt.value.w = uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
+export function noNear() { uNear.value = none; uNearAt.value.w = 0; }
+export function noRoads() { noNear(); uRoad.value = uDeck.value = uShut.value = uSea.value = none; uDeckAt.value.w = uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
 
 export function nearDetail(mat, uDetail, cut = null) {
   mat.customProgramCacheKey = () => `spotter-ground-detail${cut ? (cut.uMask ? '-hills' : '-hole') : ''}`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = uDetail;
-    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt; sh.uniforms.uSea = uSea; sh.uniforms.uSeaAt = uSeaAt; sh.uniforms.uTide = uTide;
+    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uNear = uNear; sh.uniforms.uNearAt = uNearAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt; sh.uniforms.uSea = uSea; sh.uniforms.uSeaAt = uSeaAt; sh.uniforms.uTide = uTide;
     satUniforms(sh, mat); Object.assign(sh.uniforms, cut);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos; varying vec3 vGN;')
@@ -88,8 +101,7 @@ export function nearDetail(mat, uDetail, cut = null) {
           }
           float rk = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru))) * smoothstep(0.88, 0.935, gn.y);
           if (rk > 0.0) {
-            vec3 rd = textureGrad(uRoad, ru + 0.5, gdx / uRoadAt.z, gdy / uRoadAt.z).rgb;
-            rd = mix(rd, smoothstep(0.22, 0.78, rd), 1.0 - smoothstep(12.0, 40.0, gd));       // a firm edge where one dot of it fills many on screen
+            vec3 rd = roadHere(uRoad, uRoadAt, gp, gdx, gdy, gd, uNearAt.w == 1.0 ? 1.0 : 0.0);
             float hard = min(1.0, rd.r + rd.g);
             if (hard > 0.002) {
               float tone = 0.17;          // how light or dark it is hereabouts, parked cars averaged away
@@ -121,6 +133,9 @@ export function nearDetail(mat, uDetail, cut = null) {
           float a1 = 0.5, a2 = 0.5, a3 = 0.5; vec3 mid = vec3(0.5);
           mat2 t2 = mat2(0.8, -0.6, 0.6, 0.8) * 0.127, t3 = mat2(0.28, 0.96, -0.96, 0.28) * 0.031;
           if (gd < 60.0) a1 = dot(textureGrad(uGrain, gp * 0.42, gdx * 0.42, gdy * 0.42).rgb, kind);
+          float nigh = 1.0 - smoothstep(2.0, 8.0, gd);          // right under your nose its dots would fill several on screen: a finer one takes over
+          mat2 t0 = mat2(0.6, 0.8, -0.8, 0.6) * 2.1; vec3 tiny = vec3(0.5);
+          if (nigh > 0.0) { tiny = textureGrad(uGrain, t0 * gp, t0 * gdx, t0 * gdy).rgb; a1 = mix(a1, 0.5 + (a1 - 0.5) * 0.35 + (dot(tiny, kind) - 0.5) * 0.8, nigh); }
           if (gd < 150.0) { mid = textureGrad(uGrain, t2 * gp, t2 * gdx, t2 * gdy).rgb; a2 = dot(mid, kind); }
           if (gd < 320.0) a3 = dot(textureGrad(uGrain, t3 * gp, t3 * gdx, t3 * gdy).rgb, kind);       // no repeats to be seen from higher up
           float far = 1.0 - smoothstep(90.0, 260.0, gd), tuft = 0.0, lush = (diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.98) / (hi + 0.01), turf = smoothstep(0.03, 0.12, lush);          // green itself, not tarmac that's a shade off grey
@@ -137,7 +152,7 @@ export function nearDetail(mat, uDetail, cut = null) {
           diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
           // Bumps: shapes, and apart from them how strong each is. Slopes are only taken of the shapes: strengths come from the colours of the
           // picture, which go in steps, and the slope of a step is a black speck. The grain is softened to a few dots on screen for the same reason
-          if (gd < 26.0) gFine = textureGrad(uGrain, gp * 0.42, gdx * 1.5, gdy * 1.5).rgb + 0.6 * mid;
+          if (gd < 26.0) gFine = textureGrad(uGrain, gp * 0.42, gdx * 1.5, gdy * 1.5).rgb * (1.0 - 0.8 * nigh) + 0.6 * mid + textureGrad(uGrain, t0 * gp, t0 * gdx * 3.0, t0 * gdy * 3.0).rgb * nigh * 0.22;
           gFineK = kind * vec3(0.05, 0.008, 0.035) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd)) * smoothstep(0.2, 0.9, length(gdx) * 215.0);      // not where one dot of the picture fills many on screen
           gWideK.x = turf * uDetail * 0.16 * (1.0 - steep) * (1.0 - smoothstep(45.0, 130.0, gd));
           gWide.y = bed; gWideK.y = steep * 0.55 * (1.0 - smoothstep(40.0, 140.0, gd));

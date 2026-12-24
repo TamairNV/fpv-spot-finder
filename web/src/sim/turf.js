@@ -6,6 +6,8 @@ import { uWind } from './sway.js';
 
 /** sq: metres of a square, n: squares a side, each: blades in one, wide: half a blade (m), tall: against the thin one, full: where it starts to thin out */
 export const RINGS = [{ sq: 0.5, n: 32, each: 100, wide: 0.0021, tall: 1, full: 0.4 }, { sq: 0.14, n: 36, each: 46, wide: 0.0015, tall: 0.68, full: 0.5 }];
+/** Round the quad itself while you look at it from close by; never in flight */
+export const LAWN = { sq: 0.07, n: 38, each: 64, wide: 0.0012, tall: 0.8, full: 0.55 };
 
 const rnd = (n) => { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
 
@@ -20,8 +22,8 @@ function blades(EACH) {
 }
 
 export class Turf {
-  /** ground(x, z) -> height; tint(x, z) -> THREE.Color, null (no grass) or undefined (not known yet) */
-  constructor(ground, tint, ring = RINGS[0]) {
+  /** mown: [x, z] of the take-off spot; ground(x, z) -> height; tint(x, z) -> THREE.Color, null (no grass) or undefined (not known yet) */
+  constructor(ground, tint, ring = RINGS[0], mown = [1e6, 1e6]) {
     const { sq: SQ, n: N } = ring, REACH = (SQ * N) / 2;
     this.ground = ground; this.tint = tint; this.ring = ring; this.reach = REACH;
     const g = new THREE.InstancedBufferGeometry(), { pos, blade, idx } = blades(ring.each), n = N * N;
@@ -38,9 +40,9 @@ export class Turf {
     const mat = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide });
     mat.customProgramCacheKey = () => `spotter-turf-${SQ}`;
     mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uEye = this.eye; sh.uniforms.uWind = uWind;
+      sh.uniforms.uEye = this.eye; sh.uniforms.uWind = uWind; sh.uniforms.uMown = { value: new THREE.Vector2(...mown) };
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
-          uniform vec3 uEye; uniform vec4 uWind;
+          uniform vec3 uEye; uniform vec4 uWind; uniform vec2 uMown;
           attribute vec4 aBlade, iHigh, iCol0, iCol1, iCol2, iCol3; attribute vec2 iAt;
           varying vec3 vGrass;
           float tHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -58,7 +60,7 @@ export class Turf {
           float away = distance(vec3(root.x, ground, root.y), uEye);
           float some = smoothstep(0.35, 0.8, c.a) * (1.0 - smoothstep(${(REACH * ring.full).toFixed(2)}, ${(REACH * 0.93).toFixed(2)}, away)) * (1.0 - smoothstep(0.7, 0.95, length(max(abs(iHigh.yz - iHigh.xx), abs(iHigh.ww - iHigh.zy))) / ${SQ.toFixed(2)}));      // none on rock faces
           float lush = tNoise(root * 0.9) * 0.6 + tNoise(root * 3.1 + 7.0) * 0.4;
-          float tall = step(r2, some) * (0.028 + 0.075 * lush * (0.45 + r1 * r1)) * (0.7 + 0.3 * some) * ${ring.tall.toFixed(2)};
+          float tall = step(r2, some) * (0.028 + 0.075 * lush * (0.45 + r1 * r1)) * (0.7 + 0.3 * some) * ${ring.tall.toFixed(2)} * mix(0.5, 1.0, smoothstep(0.3, 1.3, distance(root, uMown)));          // kept short where you take off
           vec2 lean = vec2(cos(turn), sin(turn)) * (0.35 + 0.75 * r1);
           vec3 objectNormal = normalize(vec3(lean.x * 0.35, 1.0, lean.y * 0.35));`)
         .replace('#include <begin_vertex>', `

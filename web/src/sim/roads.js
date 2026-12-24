@@ -4,6 +4,7 @@
 export const MAJOR = 0, MINOR = 1, SERVICE = 2, WALK = 3, PARK = 4, RAIL = 5;
 export const RAILS = 2;                     // hardCells: a railway
 export const SPAN = 256;                    // metres the picture covers
+export const NEAR = 60;                     // the sharper one right under you
 const PAVE = 1.9, KERB = 0.16;
 
 /** A square's `rd` -> strokes in the simulator's metres: { kind, w, pave, p: [x, z, ...] } */
@@ -41,6 +42,9 @@ export function hardCells(list, n, size) {
       }
     }
   }
+  // the rounded corners of junctions
+  const nodes = junctions(list, 0, 0, half), mark = (x, z) => { const i = Math.floor((z + half) / res), j = Math.floor((x + half) / res); if (i >= 0 && j >= 0 && i < n && j < n) out[i * n + j] ||= 1; };
+  for (const [a, c, b] of [...corners(nodes), ...corners(nodes, PAVE)]) { mark(...c); mark((a[0] + 2 * c[0] + b[0]) / 4, (a[1] + 2 * c[1] + b[1]) / 4); }
   return out;
 }
 
@@ -80,8 +84,81 @@ export function greenPark({ p }, size, rgb) {
   return n > 0 && green > 0.6 * n;
 }
 
-/** Paints strokes round (x, z) on a 2D canvas px wide. Red: tarmac, green: paving, both: ballast; blue: paint, kerbs, rails */
-export function paint(g, list, x, z, px, span = SPAN) {
+/** Where roads meet, up to `reach` from (x, z): { x, z, arms: [{ dx, dz (outwards), w, kind, pave, run (one stroke right through) }] } */
+export function junctions(list, x, z, reach) {
+  const out = [], roads = list.filter((s) => s.kind <= SERVICE), seen = new Map();
+  for (const s of roads) for (const e of [0, s.p.length - 2]) {
+    const px = s.p[e], pz = s.p[e + 1], kx = Math.round(px / 1.2), kz = Math.round(pz / 1.2);
+    if (Math.abs(px - x) > reach || Math.abs(pz - z) > reach) continue;
+    let known = false;
+    for (let i = -1; i < 2 && !known; i++) for (let j = -1; j < 2 && !known; j++) known = (seen.get(`${kx + i},${kz + j}`) || []).some((n) => Math.hypot(n.x - px, n.z - pz) < 0.6);
+    if (known) continue;
+    const node = { x: px, z: pz, arms: [] }, key = `${kx},${kz}`;
+    seen.has(key) ? seen.get(key).push(node) : seen.set(key, [node]);
+    // outwards along o from its point t of segment q: 4 m on, so that a tiny first piece doesn't set the direction
+    const arm = (o, q, step, run) => {
+      let dx = 0, dz = 0, l = 0;
+      for (let i = q; i >= 0 && i < o.p.length && l < 4; i += step) { dx = o.p[i] - px; dz = o.p[i + 1] - pz; l = Math.hypot(dx, dz); }
+      if (l < 2) return;
+      dx /= l; dz /= l;
+      const same = node.arms.find((a) => a.dx * dx + a.dz * dz > 0.99);          // the same road from the next square, or drawn twice
+      if (same) { same.w = Math.max(same.w, o.w); same.kind = Math.min(same.kind, o.kind); same.run ||= run; same.pave ||= o.pave; } else node.arms.push({ dx, dz, w: o.w, kind: o.kind, pave: o.pave, run });
+    };
+    for (const o of roads) for (let q = 0; q + 3 < o.p.length; q += 2) {
+      const ax = o.p[q], az = o.p[q + 1], ux = o.p[q + 2] - ax, uz = o.p[q + 3] - az, u2 = ux * ux + uz * uz;
+      if (!u2 || Math.min(ax, ax + ux) > px + 1 || Math.max(ax, ax + ux) < px - 1 || Math.min(az, az + uz) > pz + 1 || Math.max(az, az + uz) < pz - 1) continue;
+      const t = Math.max(0, Math.min(1, ((px - ax) * ux + (pz - az) * uz) / u2)), u = Math.sqrt(u2);
+      if (Math.hypot(px - ax - t * ux, pz - az - t * uz) > 0.6) continue;
+      const first = q === 0 && t * u < 0.6, last = q + 4 === o.p.length && (1 - t) * u < 0.6;
+      if (!first) arm(o, q, -2, !last);
+      if (!last) arm(o, q + 2, 2, !first);
+      break;
+    }
+    if (node.arms.length > 2) out.push(node);
+  }
+  return out;
+}
+
+/** Where side roads give way at them: lines across the left half of the road, [ax, az, bx, bz, and the way you'd be driving] */
+export function giveWays(nodes) {
+  const out = [];
+  for (const { x, z, arms } of nodes) for (const s of arms) {
+    if (s.kind !== MINOR || s.w < 3.5) continue;
+    const on = arms.some((o) => o !== s && o.kind === MINOR && o.dx * s.dx + o.dz * s.dz < -0.85);          // it runs on itself
+    let wide = 0, u = null;
+    for (const a of arms) for (const b of arms) {
+      if (a === b || a === s || b === s || a.kind > MINOR || b.kind > MINOR || (a.kind === MINOR && a.w < 3.5)) continue;
+      if ([a, b].some((o) => Math.abs(o.dx * s.dx + o.dz * s.dz) > 0.8)) continue;
+      const main = a.kind === MAJOR && b.kind === MAJOR, line = a.kind === b.kind && a.dx * b.dx + a.dz * b.dz < -0.85;
+      if (main || (a.run && b.run) || (line && !on)) if (Math.max(a.w, b.w) > wide) { wide = Math.max(a.w, b.w); u = a; }
+    }
+    if (!wide) continue;
+    // along the edge of the main road, whatever the angle: how far back from it at the middle of the road, and at its left kerb
+    const dx = -s.dx, dz = -s.dz, sin = u.dx * s.dz - u.dz * s.dx, h = s.w / 2 - 0.1, off = (wide / 2 + 0.15) * Math.sign(sin), at = (k) => { const b = (off - k * (u.dx * -dx - u.dz * dz)) / sin; return [x + dz * k - dx * b, z - dx * k - dz * b]; };
+    out.push([...at(0), ...at(h), dx, dz]);
+  }
+  return out;
+}
+
+/** The corners between neighbouring arms: [a, c, b] = [x, z] each, where the round part starts, the sharp corner, where it ends. out: metres outside the kerb */
+export function corners(nodes, out = 0) {
+  const list = [];
+  for (const { x, z, arms } of nodes) {
+    const by = [...arms].sort((a, b) => Math.atan2(a.dz, a.dx) - Math.atan2(b.dz, b.dx));
+    by.forEach((a, i) => {
+      const b = by[(i + 1) % by.length], cos = a.dx * b.dx + a.dz * b.dz, sin = a.dx * b.dz - a.dz * b.dx;
+      if (sin < 0.42 || (out && !(a.pave && b.pave))) return;          // under 25 or over 155 degrees: no corner to speak of
+      const half = Math.sqrt((1 - cos) / (1 + cos)), r = Math.max(0.4, (a.kind <= MINOR && b.kind <= MINOR ? 5 : 2.2) - out), t = Math.min(7, r / half);
+      const p = (b.w / 2 + out) / sin, q = (a.w / 2 + out) / sin, cx = x + a.dx * p + b.dx * q, cz = z + a.dz * p + b.dz * q;
+      list.push([[cx + a.dx * t, cz + a.dz * t], [cx, cz], [cx + b.dx * t, cz + b.dz * t]]);
+    });
+  }
+  return list;
+}
+
+/** onDeck: on a bridge, where the paving runs from the kerb to the parapet.
+ *  Paints strokes round (x, z) on a 2D canvas px wide. Red: tarmac, green: paving, both: ballast; blue: paint, kerbs, rails */
+export function paint(g, list, x, z, px, span = SPAN, onDeck = false) {
   const k = px / span;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalCompositeOperation = 'source-over';
@@ -99,14 +176,21 @@ export function paint(g, list, x, z, px, span = SPAN) {
   };
   const ROAD = [MAJOR, MINOR], TAR = '#f00', SLAB = '#0f0', EDGE = '#00ff60';
   // the lowest first; every road over every pavement, so that junctions join up
+  if (onDeck) { run([WALK], SLAB, (s) => s.w + 5, { cap: 'butt' }); run(ROAD, SLAB, (s) => s.pave && s.w + 7, { cap: 'butt' }); }
   run([WALK], SLAB, (s) => s.w);
   run(ROAD, SLAB, (s) => s.pave && s.w + PAVE * 2);
+  const nodes = junctions(list, x, z, span / 2 + 10), kerb = corners(nodes), round = ([a, c, b]) => { g.beginPath(); g.moveTo(...a); g.lineTo(...c); g.lineTo(...b); g.quadraticCurveTo(...c, ...a); g.closePath(); };
+  g.fillStyle = SLAB; for (const c of corners(nodes, PAVE)) { round(c); g.fill(); }
   g.fillStyle = TAR; g.setLineDash([]);
   for (const s of list) if (s.kind === PARK) { g.beginPath(); for (let q = 0; q < s.p.length; q += 2) g.lineTo(s.p[q], s.p[q + 1]); g.closePath(); g.fill(); }
   run(ROAD, EDGE, (s) => s.pave && s.w + KERB * 2);
+  g.strokeStyle = EDGE; g.lineWidth = KERB * 2; for (const [a, c, b] of kerb) { g.beginPath(); g.moveTo(...a); g.quadraticCurveTo(...c, ...b); g.stroke(); }
+  g.fillStyle = TAR; for (const c of kerb) { round(c); g.fill(); }
   run([SERVICE], TAR, (s) => s.w);
   run(ROAD, TAR, (s) => s.w);
   run([MAJOR], '#f0f', () => 0.13, { cap: 'butt', dash: [4, 2] });
+  g.strokeStyle = '#f0f'; g.lineCap = 'butt'; g.lineWidth = 0.2; g.setLineDash([0.6, 0.3]); g.lineDashOffset = 0;
+  for (const [ax, az, bx, bz, dx, dz] of giveWays(nodes)) for (const o of [0, 0.4]) { g.beginPath(); g.moveTo(ax - dx * o, az - dz * o); g.lineTo(bx - dx * o, bz - dz * o); g.stroke(); }
   run([RAIL], '#ff0', (s) => s.w, { cap: 'butt' });
   // sleepers, then two rails: a wide light line with the bed put back between them
   run([RAIL], '#ffff68', () => 2.4, { cap: 'butt', dash: [0.28, 0.42] });

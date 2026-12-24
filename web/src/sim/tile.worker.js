@@ -60,12 +60,20 @@ async function roads({ list, decks, shut, x, z, px, span, deckPx }) {
   const sh = await createImageBitmap(dim.canvas);
   if (!decks?.length) return [{ im, sh }, [im, sh]];
   deck ||= new OffscreenCanvas(deckPx, deckPx).getContext('2d', { alpha: false });          // the roads on bridges have a picture of their own: others run underneath
-  paint(deck, decks, x, z, deckPx, span);
+  paint(deck, decks, x, z, deckPx, span, true);
   const up = await createImageBitmap(deck.canvas);
   return [{ im, sh, up }, [im, sh, up]];
 }
 
-const JOBS = { tile, picture, roads };
+let close = null;
+async function near({ list, x, z, px, span, up }) {
+  if (close?.canvas.width !== px) close = new OffscreenCanvas(px, px).getContext('2d', { alpha: false });
+  paint(close, list, x, z, px, span, up);
+  const im = await createImageBitmap(close.canvas);
+  return [{ im }, [im]];
+}
+
+const JOBS = { tile, picture, roads, near };
 self.onmessage = async ({ data }) => {
   const { id, job } = data;
   if (job === 'stop') { stop.get(id)?.abort(); return; }

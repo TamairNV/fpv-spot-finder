@@ -12,8 +12,9 @@ import { bushColour, Thicket } from './bushes.js';
 import { bark } from './bark.js';
 import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall } from './nightfall.js';
-import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uDeck, uDeckAt, noDecks, noRoads } from '../terraindetail.js';
-import { carRoom, dryRoads, SPAN as ROAD_SPAN, RAILS } from './roads.js';
+import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
+import { floorAt } from './castshadow.js';
+import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place } from './traffic.js';
 import { joinDecks } from './deckroads.js';
@@ -773,7 +774,7 @@ export class Country {
     if (this.paving || !(far || this.roadsNew)) return;
     this.paving = true;
     if (this.roadsNew) this.p.sim?.grass?.again();
-    this.roadsNew = false;
+    this.roadsNew = false; this.roadRound = (this.roadRound || 0) + 1;
     const x = eye.x, z = eye.z, reach = ROAD_SPAN / 2 + this.atlas.size / 2 + 8, list = this.roadsNear(x, z, reach), decks = this.roadsNear(x, z, reach, 'decks').filter(({ p, w }) => overlaps(p, x, z, ROAD_SPAN / 2 + w));
     const wide = SHUT_SPAN / 2 + this.atlas.size / 2, shut = [];
     for (const t of this.tiles.values()) if (t.shut && Math.abs(t.x - x) < wide && Math.abs(t.z - z) < wide) shut.push({ x: t.x, z: t.z, ...t.shut });
@@ -798,6 +799,36 @@ export class Country {
       });
     } catch { /* the satellite picture is still there */ }
     this.roadAt = [x, z]; this.paving = false;
+  }
+
+  // The sharper picture under you, while you're low: of the roads on a bridge if you're over one, otherwise of the ground's
+  async paveNear(eye) {
+    if (this.small || this.nearing || !this.roadAt) return;
+    const now = performance.now(), { x, z } = eye, was = this.nearAt;
+    if (was && now - was.t < 350) return;
+    const g = this.world.groundAt(x, z), floor = floorAt(this.world, () => g, x, eye.y, z);
+    if (!(eye.y - floor < 28)) return;
+    const reach = NEAR_SPAN / 2 + this.atlas.size / 2 + 8, near = (k) => this.roadsNear(x, z, reach, k).filter(({ p, w }) => overlaps(p, x, z, NEAR_SPAN / 2 + w + 2));
+    const high = floor > g + 2.5;
+    if (was && was.high === high && was.round === this.roadRound && Math.hypot(x - was.x, z - was.z) < 7) return;
+    let up = high, list = up ? near('decks') : null;
+    if (!list?.length) { up = false; list = near('roads'); }          // a roof, then
+    const mine = this.nearAt = { x, z, high, t: now, round: this.roadRound };
+    if (!list.length) { noNear(); this.nearTex?.dispose(); this.nearTex = null; return; }
+    this.nearing = true;
+    try {
+      const { im } = await this.ask({ job: 'near', up, list, x, z, span: NEAR_SPAN, px: 1024 });
+      if (this.dead) { im.close(); return; }
+      const tex = this.texture(im); tex.colorSpace = THREE.NoColorSpace; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      this.queue.push(() => {
+        if (this.dead || this.nearAt !== mine) { tex.dispose(); return; }          // there's a later answer already
+        this.p.renderer.initTexture(tex);
+        const old = this.nearTex; this.nearTex = tex;
+        uNear.value = tex; uNearAt.value.set(x, z, NEAR_SPAN, up ? 2 : 1);
+        old?.dispose();
+      });
+    } catch { mine.round = -1; /* the wider one is still there; try again in a moment */ }
+    this.nearing = false;
   }
 
   /** 'here', 'coming' or 'none': can you fly over (x, z)? */
@@ -832,6 +863,7 @@ export class Country {
     }
     this.shade(eye);
     this.pave(eye);
+    this.paveNear(eye);
   }
 
   /** Right before a picture: bushes are thinned out by how far they are from the camera, which may be nowhere near the quad */
@@ -877,7 +909,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); this.deckTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }

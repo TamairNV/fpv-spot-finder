@@ -68,6 +68,9 @@
 .sim-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 12px 0; border: 1px solid rgba(251, 243, 228, .3); border-radius: var(--radius-pill, 999px); overflow: hidden; }
 .sim-seg button { border: 0; background: none; min-height: 40px; font-weight: 700; }
 .sim-seg button[aria-checked="true"] { background: var(--signal); color: #201d1a; }
+.sim-seg.two { grid-auto-flow: row; grid-template-columns: repeat(6, 1fr); border-radius: 20px; }
+.sim-seg.two button { grid-column: span 2; }
+.sim-seg.two button:nth-child(n + 4) { grid-column: span 3; border-top: 1px solid rgba(251, 243, 228, .3); }
 .sim-quads { display: grid; gap: 6px; }
 .sim-quads button { text-align: left; padding: 9px 12px; border: 1px solid rgba(251, 243, 228, .22); background: none; border-radius: 10px; }
 .sim-quads button[aria-checked="true"] { border-color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); }
