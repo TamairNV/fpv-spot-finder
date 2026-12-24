@@ -12,6 +12,7 @@ with config/us/us_land_rules.toml. Neither knows temporary restrictions (TFRs) o
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import json
 import logging
 import time
@@ -155,3 +156,21 @@ def land(region: Region) -> gpd.GeoDataFrame:
     local = g["Mang_Type"].isin(["LOC", "DIST"]) | g["Mang_Name"].isin(["CITY", "CNTY", "REG"])
     g["shown"] = g["Unit_Nm"].where(~local & g["Unit_Nm"].notna(), g["Loc_Mang"]).fillna(g["Unit_Nm"]).fillna("Protected land").astype(str)
     return g
+
+
+@functools.lru_cache(maxsize=2)
+def _bans(region_key: str) -> gpd.GeoDataFrame:
+    from .config import load_region
+
+    g = land(load_region(region_key))
+    return g[g["verdict"] == "banned"].reset_index(drop=True)
+
+
+def nearest_ban(region: Region, x: float, y: float, within_m: float) -> tuple[str, int] | None:
+    """Who bans drones on the nearest banned land, and how far off it is in metres (None if further than within_m)."""
+    return _nearest(_bans(region.key), x, y, within_m)
+
+
+def _nearest(bans: gpd.GeoDataFrame, x: float, y: float, within_m: float) -> tuple[str, int] | None:
+    hit, dist = bans.sindex.nearest(shapely.Point(x, y), return_all=False, max_distance=within_m, return_distance=True)
+    return (bans["shown"].iloc[hit[1][0]], max(5, 5 * round(float(dist[0]) / 5))) if len(dist) else None

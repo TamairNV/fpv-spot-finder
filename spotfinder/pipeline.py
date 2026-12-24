@@ -373,6 +373,8 @@ def score_region(region: Region, n_spots: int = 250, strict: bool = False, set_s
                              >= profile.legal_window_min)
         else:  # anywhere outside flight restriction zones
             eligible = land & (cells["a1_frac"] >= 0.9) & ~keep_out
+        if COUNTRY == "us":
+            eligible &= scoring.ban_free(cells_h["a1_frac"], profile.radius_cells)[core]
         eligible &= mine
         if "inst_frac" in cells:  # never a spot on a school, hospital or prison's grounds
             eligible &= cells["inst_frac"] < scoring.INSTITUTION_MAX

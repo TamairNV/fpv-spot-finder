@@ -58,6 +58,11 @@ def win_mean(a, r):
     return ndimage.uniform_filter(a.astype("float64"), size=2 * r + 1, mode="nearest")
 
 
+def ban_free(a1_frac, r):
+    """Cells whose spot (radius r) is mostly outside banned land and air."""
+    return win_mean(a1_frac, r) >= BAN_FREE_MIN
+
+
 def win_max(a, r):
     return ndimage.maximum_filter(a, size=2 * r + 1, mode="nearest")
 
@@ -169,6 +174,10 @@ PROFILES = {
         flow_overlap={"gaps": 0.5},
     ),
 }
+
+# The US bans drones parcel by parcel, so there are slivers of unbanned land between bans. A spot there is one gust
+# from trouble: this much of the area it covers must be free.
+BAN_FREE_MIN = 0.8
 
 if COUNTRY == "us":     # no A3 or A1 there: the map's grey is land that isn't confirmed open (legal_us.py), for every drone
     for _p in PROFILES.values():

@@ -140,3 +140,26 @@ def test_lines_keep_off_banned_land():
     land = np.zeros((4, 4), "uint8")
     land[1, 2] = rasterize.BANNED_CODE
     assert lines.keep_out(land, None, None, lines.FREESTYLE).sum() == 1
+
+
+def test_no_spot_in_a_gap_between_bans():
+    from spotfinder import scoring
+
+    free = np.ones((9, 9), "float32")
+    free[:, :4], free[:, 5:] = 0, 0                      # a strip one cell wide between two bans
+    assert not scoring.ban_free(free, 2)[4, 4]
+    free[:] = 1
+    free[:, 0] = 0                                       # a ban that only touches the edge of its area
+    assert scoring.ban_free(free, 2)[4, 2]
+
+
+def test_a_ban_next_door_is_named():
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from spotfinder import export, legal_us
+
+    bans = gpd.GeoDataFrame({"shown": ["Far Park", "Canyon Park"]}, geometry=[box(900, 0, 999, 99), box(130, 0, 200, 99)], crs=32613)
+    assert legal_us._nearest(bans, 100, 50, 150) == ("Canyon Park", 30)
+    assert legal_us._nearest(bans, 500, 50, 150) is None
+    assert "banned on the land next to it (Canyon Park, 30 m" in export._us_text(0, 0, "cine85", ("Canyon Park", 30))

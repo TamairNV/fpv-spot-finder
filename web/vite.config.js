@@ -14,7 +14,8 @@ const homePage = {
     .replace(/<title>.*?<\/title>/, '<title>Spotter: US test area</title>')
     .replace(/(<p class="ob-sub">).*?(<\/p>)/, `$1${process.env.HOME_INTRO}$2`)
     .replace('Spotter: FPV drone spots in the UK</h1>', 'Spotter: FPV drone spots, US test area</h1>')
-    .replace('<head>', '<head>\n  <meta name="robots" content="noindex" />')),
+    .replace('<head>', '<head>\n  <meta name="robots" content="noindex" />')
+    .replace(/postcode(s?)/g, 'ZIP code$1')),
 };
 
 export default defineConfig({

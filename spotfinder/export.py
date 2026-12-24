@@ -20,7 +20,7 @@ from PIL import Image
 from shapely import STRtree
 from shapely.geometry import LineString, Point, mapping
 
-from . import legal, scoring
+from . import legal, legal_us, scoring
 from . import bandos as bando_mod
 from .rasterize import VIADUCT_CODE
 from . import parks as park_mod
@@ -1322,7 +1322,7 @@ def _flags_text(flag_bits: int) -> list[str]:
     return [txt for bit, txt in legal.FLAG_TEXT.items() if flag_bits & bit and bit != legal.FLAG_COMMON]
 
 
-def _us_text(open_share: float, flags: int, key: str) -> str:
+def _us_text(open_share: float, flags: int, key: str, ban: tuple[str, int] | None = None) -> str:
     """The one-line verdict for a US spot: land first, then the airport, then registration."""
     if open_share >= 0.9:
         t = "On public land where hobby flying is allowed as far as we know."
@@ -1334,6 +1334,8 @@ def _us_text(open_share: float, flags: int, key: str) -> str:
         t = "Not on land we know is open: ask the owner first."
     if flags & legal.US_LAANC:
         t += " Near an airport, so get LAANC approval before you fly (free, usually at once)."
+    if ban:
+        t += f" Drones are banned on the land next to it ({ban[0]}, {ban[1]} m from the middle): keep clear."
     return t + ("" if key == "cine85" else " Over 250 g it must be registered and have Remote ID.")
 
 
@@ -1602,7 +1604,7 @@ def spot_feature(ctx: SpotContext, key: str, res: dict, cells: dict, r: int, c: 
     gr = os_grid_ref(x, y)
     a3_clear = wm("a3_frac")
     if COUNTRY == "us":
-        a_txt = _us_text(a3_clear, flag_bits, profile.key)
+        a_txt = _us_text(a3_clear, flag_bits, profile.key, legal_us.nearest_ban(region, x, y, (R + 0.5) * CELL + 50))
     elif profile.legal_key == "a3_frac":
         if a3_clear >= 0.9:
             a_txt = ("Open A3: clear of the A3 distances (150 m from houses, businesses and parks; 50 m from "
