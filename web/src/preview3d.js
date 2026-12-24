@@ -213,7 +213,7 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           #ifdef USE_COLOR
             edge = smoothstep(0.02, 0.3, vColor.g);
           #endif
-          diffuseColor.rgb = mix(vec3(0.013, 0.030, 0.030), vec3(0.075, 0.075, 0.042), edge);
+          diffuseColor.rgb = mix(vec3(0.024, 0.032, 0.026), vec3(0.075, 0.075, 0.042), edge);
         }
         #include <normal_fragment_begin>`)
       .replace('#include <opaque_fragment>', `{
@@ -228,6 +228,7 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(-V, N), 0.0, 1.0), 5.0);
           vec3 low = pow(uHorizon, vec3(2.2)) * 1.6, high = pow(uZenith, vec3(2.2)) * 1.6;
           vec3 mirror = mix(low, high, pow(clamp(r.y, 0.0, 1.0), 0.55)) * mix(0.55, 1.0, max(smoothstep(0.02, 0.16, r.y), ${sea ? 'vSurf.y' : '0.0'}));      // banks and trees along the edge of the sky, not out at sea
+          mirror = mix(mirror, dot(mirror, vec3(0.25, 0.6, 0.15)) * vec3(1.0, 1.02, 0.98), ${sea ? 'mix(0.6, 0.25, vSurf.y)' : '0.6'});          // rivers carry silt: the sky in them is greyer
           float glint = pow(max(dot(r, uSunDir), 0.0), mix(900.0, 160.0, smoothstep(20.0, 400.0, away)));
           outgoingLight = mix(outgoingLight * 0.62, mirror, f) + vec3(1.0, 0.9, 0.72) * glint * mix(9.0, 2.2, smoothstep(20.0, 400.0, away)) * step(0.0, uSunDir.y);
           float rim = 0.0;

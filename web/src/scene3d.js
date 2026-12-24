@@ -183,7 +183,7 @@ export function parseScene(raw) {
         v: verts,
         f: faces,
         w: rings,
-        tops: roofTops(rb.o),
+        tops: rb.k === 'stadium' ? [] : roofTops(rb.o),          // floodlights and vents there, never chimneys
         ...(checkNumArray(rb.s, 3, 3) ? { seed: rb.s.map((q) => q * CM), piece: rb.x === 1 } : {}),      // a piece of a building cut at a square's border: what the whole is coloured by
       });
     }

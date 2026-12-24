@@ -131,3 +131,6 @@ measured thinner than 0.16 of their height that much crown (a guess: 95% of tree
 `spotfinder/lumps.py`: columns (`blk`) over 3 m, drawn as bare slabs, are sorted: among trees (tree-height map) -> tree; within 5 m of a wall and no higher -> gone;
 at a high-voltage cable or a pylon's foot -> gone; one or two in the open -> one pole of kind `mast`; bigger heaps stay. Newcastle: 17,549 -> ~2,400. Known: at a square's
 border two trees can end up 2 m apart, and a post can go missing where a cable is involved.
+
+`Landmark.old`: areas where buildings are old stone or ruins (Tynemouth Priory and Castle): material only, the shapes stay measured. The Glasshouse's roof is
+smoothed within ~6 m of its edge, where the laser frays. The Tyne Bridge towers' pilasters and mouldings are typical, not measured.

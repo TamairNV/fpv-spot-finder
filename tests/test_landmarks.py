@@ -86,6 +86,16 @@ class Landmarks(unittest.TestCase):
         self.assertFalse(L.put(ship, a, 1000, 1000, 0.0))
         self.assertEqual(ship["b"][0]["k"], "ship")
 
+    def test_an_old_place_is_stone_and_ruins_have_no_chimneys(self):
+        def house(x, k=""):
+            return {"k": k, "m": "brick", "t": "flat", "base": 0, "eave": 500, "v": [x, 500, 0, x + 400, 500, 0, x + 400, 500, 400], "f": [0, 1, 2], "o": [1, 2, 3]}
+        s = {"size": 32000, "b": [house(0), house(2000), house(9000), house(0, "rock")]}
+        a = [L.Landmark("p", None, shapely.Point(), old=((shapely.box(1000, 990, 1010, 1001), "ruin"), (shapely.box(1000, 990, 1040, 1001), "stone")))]
+        self.assertTrue(L.put(s, a, 1000, 1000, 0.0))
+        self.assertEqual([p["m"] for p in s["b"]], ["ruin", "stone", "brick", "brick"])
+        self.assertEqual(["o" in p for p in s["b"]], [False, True, True, True])
+        self.assertFalse(L.put(s, a, 1000, 1000, 0.0))
+
     def test_the_staiths_leave_the_burnt_gap_and_stand_in_the_river(self):
         m = L.Mesh()
         L.staiths(m)

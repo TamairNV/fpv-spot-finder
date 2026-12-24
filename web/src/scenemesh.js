@@ -161,7 +161,8 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, vec3 m, float d, float fw, bool mapped) 
 #endif
 #if BRIDGE_KIND == 6
   {                                         // a shell of steel panels; where it stands upright, glass between bars
-    vec2 h = normalize(m.xz + vec2(1e-9, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x)), show = 1.0 - smoothstep(0.05, 0.4, fw), up = abs(m.y) / max(1e-9, length(m));
+    // bars run straight in each of 16 directions: following the bend exactly would smear them
+    float turn = floor(atan(m.z, m.x + 1e-9) / 0.3927 + 0.5) * 0.3927, u = dot(p.xz, vec2(-sin(turn), cos(turn))), show = 1.0 - smoothstep(0.05, 0.4, fw), up = abs(m.y) / max(1e-9, length(m));
     vec2 g = abs(fract(vec2(p.x * 0.89 + p.z * 0.45, p.x * -0.45 + p.z * 0.89) / vec2(1.3, 2.9)) - 0.5) * vec2(1.3, 2.9);
     vec2 cell = floor(vec2(p.x * 0.89 + p.z * 0.45, p.x * -0.45 + p.z * 0.89) / vec2(1.3, 2.9));
     float seam = max(1.0 - smoothstep(0.02, 0.02 + fw * 1.5, 0.65 - g.x), 1.0 - smoothstep(0.02, 0.02 + fw * 1.5, 1.45 - g.y));
@@ -169,7 +170,8 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, vec3 m, float d, float fw, bool mapped) 
     vec2 w = abs(fract(vec2(u / 1.5, p.y / 2.4)) - 0.5) * vec2(1.5, 2.4);
     float bar = max(1.0 - smoothstep(0.05, 0.05 + fw * 1.5, 0.75 - w.x), 1.0 - smoothstep(0.05, 0.05 + fw * 1.5, 1.2 - w.y));
     vec3 glass = mix(vec3(0.045, 0.07, 0.085) * (0.8 + 0.5 * rfHash(floor(vec2(u / 1.5, p.y / 2.4)))), vec3(0.34, 0.36, 0.38), bar);
-    return mix(c, mix(glass, roof, smoothstep(0.2, 0.34, up)), k * show);
+    float over = smoothstep(0.2, 0.34, up);
+    return mix(mix(vec3(0.10, 0.125, 0.14), c, over), mix(glass, roof, over), k * show);          // from afar it's still glass
   }
 #endif
 #if BRIDGE_KIND == 8

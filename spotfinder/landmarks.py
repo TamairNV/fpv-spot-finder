@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 import shapely
+from scipy import ndimage
 
 from .borders import faces_in
 from .scene_frame import Frame
@@ -96,6 +97,7 @@ class Landmark:
     title: str = ""                         # for the simulator's Places tab
     gone: tuple = ()                        # kinds of bridge parts that go from there too: they're drawn here
     pier: shapely.Geometry | None = None    # low buildings mostly in here are really a pier in the river, and nothing grows on it
+    old: tuple = ()                         # (area, material): buildings with their middle in there are of that, and a ruin has no windows or chimneys
     parts: dict = field(default_factory=dict)
 
     def mesh(self):
@@ -282,6 +284,16 @@ def tyne(m: Mesh):
             m.block("granite", at, TYNE_U, 11.4, 6.6, 3.0, 39.6, 0.965)
             m.block("granite", at, TYNE_U, 11.6, 6.8, 39.6, 40.3)
             m.block("granite", at, TYNE_U, 9.4, 5.0, 40.3, 42.9)
+            m.block("granite", at, TYNE_U, 9.8, 5.4, 42.9, 43.4)
+            # pilasters up the faces and mouldings round them: typical, not measured
+            for z, out, tall in ((30.2, 0.9, 0.9), (36.6, 0.5, 0.6), (39.0, 0.7, 0.6)):
+                m.block("granite", at, TYNE_U, 11.3 + out, 6.5 + out, z, z + tall)
+            for a in (-4.95, -1.65, 1.65, 4.95):
+                for b in (-3.05, 3.05):
+                    m.block("granite", at + TYNE_U * a + v * b, TYNE_U, 1.3, 0.9, 3.0, 39.0)
+            for a in (-5.45, 5.45):
+                for b in (-2.55, 0.0, 2.55):
+                    m.block("granite", at + TYNE_U * a + v * b, TYNE_U, 0.9, 1.1, 3.0, 39.0)
 
 
 WEAR, WEAR_U = np.array([439660.0, 557413.5]) + np.array([-0.1197, 0.9928]) * 2.0 - np.array([0.9928, 0.1197]) * 0.33, np.array([-0.1197, 0.9928])
@@ -351,6 +363,11 @@ def glasshouse(m: Mesh):
     x, y = d["x0"] + np.arange(w) * d["step"], d["y0"] + np.arange(n) * d["step"]
     X, Y = np.meshgrid(x, y)
     on = h > 0
+    # the laser frays along the edge: there the roof takes the smooth run of what's around it, further in it stays as measured
+    inside = ndimage.distance_transform_edt(np.pad(on, 1))[1:-1, 1:-1]
+    calm = ndimage.gaussian_filter(h * on, 1.8) / np.maximum(ndimage.gaussian_filter(on.astype(float), 1.8), 1e-6)
+    share = np.clip((4.5 - inside) / 3.0, 0, 1)
+    h = np.where(on, h + (calm - h) * share, 0)
     q = on[:-1, :-1] & on[1:, :-1] & on[:-1, 1:] & on[1:, 1:]
     i = np.arange(n * w).reshape(n, w)
     a, b, c, e = i[:-1, :-1][q], i[:-1, 1:][q], i[1:, 1:][q], i[1:, :-1][q]
@@ -516,6 +533,8 @@ def newcastle() -> list[Landmark]:
         Landmark("millennium", millennium, _lens(), title="Gateshead Millennium Bridge", gone=("steel",)),
         Landmark("glasshouse", glasshouse, _glass_area(), title="The Glasshouse"),
         Landmark("swing", None, shapely.Point(), pier=shapely.LineString([(425157, 563664), (425222, 563712), (425283, 563762)]).buffer(11)),
+        Landmark("priory", None, P(), old=((shapely.box(437170, 569375, 437216, 569412), "ruin"), (shapely.box(437340, 569380, 437376, 569410), "ruin"),          # the gatehouse and the church
+                                               (shapely.box(437150, 569325, 437345, 569430), "stone"), (shapely.box(437376, 569330, 437465, 569380), "stone"))),
         Landmark("staiths", staiths, _staiths_area(), title="Dunston Staiths", gone=("deck", "side", "stone", "steel", "pier", "jetty", "hull", "cabin")),
     ]
 
@@ -546,11 +565,27 @@ def put(scene: dict, marks: list[Landmark], cx: float, cy: float, zero: float, g
             _clear(scene, a, cx, cy, zero, ground)
         if a.pier is not None and shapely.intersects(a.pier, box):
             any_ |= _pier(scene, a.pier, cx, cy)
+        any_ |= _old(scene, a.old, cx, cy)
         scene["br"] += got
         any_ |= bool(got or near)
     if not scene["br"]:
         del scene["br"]
     return any_ or json.dumps(scene.get("br") or []) != before
+
+
+def _old(scene: dict, areas, cx: float, cy: float) -> bool:
+    did = False
+    for area, m in areas:
+        for p in scene.get("b") or []:
+            if p.get("k") == "rock" or not p.get("v"):
+                continue
+            x, z = ((min(q) + max(q)) / 2 for q in (p["v"][0::3], p["v"][2::3]))          # a cut piece goes by its own middle: areas reach over such a border
+            if area.contains(shapely.Point(cx + x / 100, cy - z / 100)) and p["m"] not in ("ruin", m):
+                p["m"], did = m, True
+                if m == "ruin":
+                    p["k"] = ""
+                    p.pop("o", None)
+    return did
 
 
 LOW_PIER = 350          # cm
@@ -666,8 +701,8 @@ def main(argv=None) -> None:
         tiles = {tuple(int(v) for v in k.split("_")) for k in json.loads((a.dir / "index.json").read_text())["tiles"]}
         want = set()
         for k in marks:
-            if k.pier is not None:
-                x0, y0, x1, y1 = (int(v // 320) for v in k.pier.bounds)
+            for area in ([k.pier] if k.pier is not None else []) + [q[0] for q in k.old]:
+                x0, y0, x1, y1 = (int(v // 320) for v in area.bounds)
                 want |= {(i, j) for i in range(x0, x1 + 1) for j in range(y0, y1 + 1)}
             if not k.mesh():
                 continue
@@ -699,7 +734,7 @@ def main(argv=None) -> None:
             size = p["size"] * p["res"]
             cx, cy = (int(round(c - size / 2)) + size / 2 for c in p["bng"])
             box = shapely.box(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2)
-            if not f.exists() or not any(k.clear.intersects(box) or (k.pier is not None and k.pier.intersects(box)) for k in marks):
+            if not f.exists() or not any(k.clear.intersects(box) or (k.pier is not None and k.pier.intersects(box)) or any(q[0].intersects(box) for q in k.old) for k in marks):
                 continue
             s = json.loads(f.read_text())
             frame = Frame.from_preview(a.web / p["file"], p, *p["bng"])
