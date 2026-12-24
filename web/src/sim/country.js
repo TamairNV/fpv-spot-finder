@@ -10,6 +10,7 @@ import { patchBridgeMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMe
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
 import { bark } from './bark.js';
 import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
+import { Nightfall } from './nightfall.js';
 import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, noRoads } from '../terraindetail.js';
 import { carRoom, dryRoads, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { SHUT_SPAN } from './shadeground.js';
@@ -538,9 +539,26 @@ export class Country {
       this.wear(t);
     });
     // it shows once it has a picture (or there's none to be had): no flash of bare ground
+    if (this.night) step(() => this.lamps(t));
     step(() => this.show(t));
     const run = () => { if (this.tiles.get(t.key) !== t) return; todo.shift()(); if (todo.length) this.queue.unshift(run); };
     this.queue.unshift(run);
+  }
+
+  /** The street lamps and the cars' lights, on or off */
+  nightfall(on) {
+    this.m.body.envMapIntensity = on ? 0.05 : this.bodyShine ??= this.m.body.envMapIntensity;
+    if (!on) { this.tiles.forEach((t) => { if (t.lamps) t.lamps.visible = false; }); if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = false; this.dark = false; return; }
+    this.dark = true;
+    this.night ||= new Nightfall({ groundAt: (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), drop: this.drop, size: this.atlas.size, post: this.m.pole, dense: this.p.scene.fog.density || 2.3e-4 });
+    if (this.night.lights) this.night.lights.visible = this.night.beams.visible = true;
+    this.tiles.forEach((t) => { if (t.lamps) t.lamps.visible = true; else if (t.shown) this.queue.push(() => { if (this.tiles.get(t.key) === t) this.lamps(t); }); });
+  }
+
+  lamps(t) {
+    if (t.lamps || !this.dark || !t.roads?.length) return;
+    t.lamps = this.night.street(t.roads, t.x, t.z);
+    if (t.lamps) t.group.add(t.lamps);
   }
 
   park(cars, g, t) {
@@ -631,6 +649,7 @@ export class Country {
     if (!t.group) return;
     t.group.removeFromParent();
     const shared = new Set([...this.crowns.flat(), ...this.trunks, ...this.bushGeo, this.blockGeo, this.poleGeo, this.carGeo]);
+    if (t.lamps) { this.night.drop_(t.lamps); t.lamps = null; }
     t.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); });
     for (const m of Object.values(t.skin)) m?.dispose();
     t.power?.dispose?.();
@@ -682,6 +701,7 @@ export class Country {
     this.under.count = n;
     for (let i = 0; i < n; i++) this.under.setMatrixAt(i, M.compose(p.set(pos[i * 3], pos[i * 3 + 1] + 0.05, pos[i * 3 + 2]), q.fromArray(dir, i * 4), ONE));
     this.under.instanceMatrix.needsUpdate = true;
+    if (this.dark) this.night.cars(this.traffic, this.group, this.small ? 24 : 60);
   }
 
   // A replay has cars of its own: the real ones wait where they were
@@ -692,7 +712,7 @@ export class Country {
     if (this.traffic && this.moving) this.drive(0, eye);
   }
 
-  noCars(off) { if (this.moving) this.moving.visible = this.under.visible = !off; }
+  noCars(off) { if (this.moving) this.moving.visible = this.under.visible = !off; if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = !off && this.dark; }
 
   roadsNear(x, z, reach) {
     const list = [];
@@ -789,6 +809,7 @@ export class Country {
     this.workers?.forEach((w) => w.terminate());
     this.tiles.forEach((t) => this.drop_(t));
     this.tiles.clear();
+    this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
     this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();

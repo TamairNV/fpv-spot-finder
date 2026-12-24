@@ -37,7 +37,7 @@ export function cleanSettings(raw = {}, kit = {}) {
     range: pick(s.range, ['real', 'free'], 'real'),
     powerMw: pick(s.powerMw, [25, 200, 400, 600, 1000], kit.powerMw || 25),
     antenna: pick(s.antenna, ['stubby', 'pagoda', 'patch', 'combo'], kit.antenna || 'pagoda'),
-    light: pick(s.light, ['summer', 'golden', 'sunset', 'mist', 'grey', 'now'], 'summer'),
+    light: pick(s.light, ['summer', 'golden', 'sunset', 'mist', 'grey', 'night', 'now'], 'summer'),
     osd: s.osd !== false,
     volume: num(s.volume, 0, 1, 0.5),
     endless: Boolean(s.endless),

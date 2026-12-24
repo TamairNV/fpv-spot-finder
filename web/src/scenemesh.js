@@ -67,6 +67,8 @@ float spotBldFade(float id) {
 
 /** 1 in the simulator: slates, ribs and felt on roofs near you, where the satellite picture is a blur (0: the picture as it is) */
 export const uRoofNear = { value: 0 };
+/** 0 by day, 1 at night: lights in the windows (simulator only) */
+export const uNight = { value: 0 };
 const NOISE = /* glsl */`
 float rfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float rfNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -289,7 +291,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
     sh.uniforms.uFadeIds = uniforms.uFadeIds;
     sh.uniforms.uFadeAlphas = uniforms.uFadeAlphas;
     sh.uniforms.uHasFades = uniforms.uHasFades;
-    sh.uniforms.uRoofNear = uRoofNear;
+    sh.uniforms.uRoofNear = uRoofNear; sh.uniforms.uNight = uNight;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute float aBldId;
@@ -315,7 +317,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         varying vec4 vWallUV;
         varying vec4 vWallStyle;
         varying vec3 vWPos;
-        uniform float uRoofNear;
+        uniform float uRoofNear, uNight;
         ${NOISE}${ROCK}
         float spotWinHash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -325,7 +327,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 wallN = cross(dFdx(vWPos), dFdy(vWPos));
         ${fadeCheck}
-        float spotWinGlass = 0.0;
+        float spotWinGlass = 0.0; vec3 spotLamp = vec3(0.0);
         {
           float u = vWallUV.x;
           float wallW = vWallUV.y;
@@ -407,7 +409,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           if (wMode < 3.5 && wallW >= (wMode < 0.5 ? 1.7 : 3.0) && eaveH >= 2.2 && h >= 0.65 && h <= eaveH - 0.3) {
             float winMask = 0.0;
             float frameMask = 0.0;
-            float wSeed = 0.5;
+            float wSeed = 0.5, litShare = 0.2, seen = 1.0; vec3 lampTint = vec3(0.86, 0.95, 1.0);
             float isRuin = step(2.5, wMode);
 
             if (wMode > 0.5 && wMode < 1.5) {
@@ -477,6 +479,10 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                   float distFade = (1.0 - smoothstep(0.26, 0.72, fwU / spacing)) * (1.0 - smoothstep(0.26, 0.72, fwH / storeyH));
                   float areaFrac = (wW / spacing) * (winHH * 2.0 / storeyH);
                   winMask = mix(areaFrac * 0.42, mx * my, distFade) * keep;
+                  seen = distFade;
+                  float office = big * step(1.0, sort);
+                  litShare = mix(mix(0.4, 0.3, office), 0.75, shop) * mix(1.0, step(0.16, spotWinHash(vec2(seed, 4.0))), 1.0 - shop);          // some houses are dark altogether
+                  lampTint = mix(mix(vec3(1.0, 0.52, 0.2), vec3(1.0, 0.74, 0.44), fract(wSeed * 23.7)), vec3(0.86, 0.95, 1.0), max(office, shop) * 0.8);
                   float nearBy = distFade * (1.0 - smoothstep(0.03, 0.12, max(fwU, fwH)));
 
                   // frame, glazing bars, the lintel's shade on the top of the glass, sill and lintel
@@ -507,6 +513,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
               vec3 paint = winRoom.x < 0.3 ? vec3(0.3, 0.028, 0.03) : winRoom.x < 0.55 ? vec3(0.02, 0.05, 0.11) : winRoom.x < 0.75 ? vec3(0.02, 0.085, 0.05) : vec3(0.62, 0.62, 0.6);
               glassCol = mix(glassCol, paint * (1.0 - 0.3 * winPanel), winDoor);
               diffuseColor.rgb = mix(diffuseColor.rgb, glassCol, winMask * 0.94);
+              if (uNight > 0.0) spotLamp = lampTint * mix(litShare * 1.6, step(1.0 - litShare, fract(wSeed * 47.3)) * (0.45 + 0.8 * fract(wSeed * 71.9)) * (0.75 + 0.25 * winY), seen);
               spotWinGlass = winMask * (1.0 - isRuin) * (1.0 - winFrame) * (1.0 - winDoor);
             }
             if (frameMask > 0.001) {
@@ -521,7 +528,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           vec3 V = normalize(vWPos - cameraPosition), N = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
           vec3 r = reflect(V, N); float f = 0.1 + 0.75 * pow(1.0 - abs(dot(V, N)), 4.0);
           vec3 sky = r.y > 0.0 ? mix(vec3(0.5, 0.62, 0.72), vec3(0.1, 0.22, 0.45), min(1.0, r.y * 1.6)) : mix(vec3(0.3, 0.32, 0.3), vec3(0.07, 0.075, 0.06), min(1.0, -r.y * 5.0));
-          totalEmissiveRadiance += sky * f * spotWinGlass;
+          totalEmissiveRadiance += (sky * f * (1.0 - 0.96 * uNight) + spotLamp * 0.7 * uNight) * spotWinGlass;
         }`);
   };
 }

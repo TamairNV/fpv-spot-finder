@@ -693,7 +693,7 @@ export class Preview3D {
       uHorizon: { value: new THREE.Color(0xaed3ee) },
       uSunColor: { value: new THREE.Color(0xfff1c9) },
       uLinear: { value: 0 },        // 1 while the simulator draws into its own linear-light picture
-      uClouds: { value: 0 }, uDrift: { value: new THREE.Vector2() },      // uDrift: which part of the sky, moved by the wind
+      uClouds: { value: 0 }, uDrift: { value: new THREE.Vector2() }, uStars: { value: 0 },      // uDrift: which part of the sky, moved by the wind
       // the simulator's own light (sim/skies.js): glow round a low sun, what lights the clouds, how much of the sky they fill
       uGlow: { value: new THREE.Color(0, 0, 0) }, uCloudLit: { value: new THREE.Color().setRGB(0.97, 0.97, 0.97) }, uCover: { value: 0 }, uThick: { value: 0 }, uLift: { value: 0 },
     };
@@ -714,7 +714,7 @@ export class Preview3D {
         uniform vec3 uZenith;
         uniform vec3 uHorizon;
         uniform vec3 uSunColor;
-        uniform float uLinear, uClouds, uCover, uThick, uLift;
+        uniform float uLinear, uClouds, uCover, uThick, uLift, uStars;
         uniform vec3 uGlow, uCloudLit;
         uniform vec2 uDrift;
         varying vec3 vDir;
@@ -729,7 +729,13 @@ export class Preview3D {
           float sdot = max(dot(d, normalize(uSunDir)), 0.0);
           float lowSun = pow(max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-5), normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + 1e-5)) * 0.5 + 0.5, 1e-4), 4.0);
           sky += uGlow * (lowSun * exp(-h * 5.5) * 0.75 + pow(sdot, 5.0) * 0.5);
-          sky += uSunColor * pow(sdot, 12.0) * 0.42;
+          sky += uSunColor * pow(sdot, mix(12.0, 160.0, uStars)) * mix(0.42, 0.16, uStars);
+          if (uStars > 0.0 && d.y > 0.0) {          // stars in a grid of cells on the sky, a few of them bright; the glow of the city low down
+            vec2 st = vec2(atan(d.z, d.x) * 62.0 * sqrt(max(0.05, 1.0 - d.y * d.y)), asin(d.y) * 62.0), si = floor(st); float sr = cHash(si + 0.5);
+            vec2 so = vec2(cHash(si + 11.3), cHash(si + 27.9)) * 0.7 + 0.15; float sd = length(fract(st) - so), wide = 0.055 + 0.05 * step(0.985, sr);
+            sky += vec3(0.8, 0.87, 1.0) * uStars * step(0.86, sr) * (1.0 - smoothstep(wide * 0.3, wide, sd)) * (0.25 + 0.75 * cHash(si + 3.1)) * smoothstep(0.03, 0.3, d.y);
+            sky += vec3(0.17, 0.11, 0.06) * uStars * exp(-h * 9.0);
+          }
           sky += uSunColor * smoothstep(0.9991, 0.9997, sdot) * 1.45;
           if (uClouds > 0.0 && d.y > 0.0) {      // fair-weather clouds, simulator only: something to judge the horizon by
             vec2 q = d.xz / (d.y + 0.16) * 1.15 + uDrift;

@@ -644,7 +644,8 @@ export class FlySim {
     const { p } = this, sky = SKIES[this.set.light];
     let t = this.timeWas;
     if (this.country) this.country.sunAt = null;          // the patch of shadows round you, from the new side
-    if (sky && p.skyUniforms) { wear(p, sky); p.markShadowsDirty(); return; }
+    if (sky && p.skyUniforms) { wear(p, sky); this.country?.nightfall(Boolean(sky.night)); p.markShadowsDirty(); return; }
+    this.country?.nightfall(false);
     if (p.skyUniforms) bare(p, this.country ? 0x8b8f78 : this.groundWas);
     if (this.set.light === 'summer' && p.center) {
       const june = new Date((p.date || new Date()).getFullYear(), 5, 21, 12);
