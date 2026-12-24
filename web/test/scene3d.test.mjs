@@ -6,7 +6,7 @@ import { lowerCrowns, outdoors,
   srgbToLinear,
   worldToTerrainUv,
   buildFootprintMask,
-  buildRoofArrays,
+  buildRoofArrays, mostlyFlat,
   buildWallArrays,
   storeyHeight,
   buildRingFacadeSpans,
@@ -225,8 +225,8 @@ test('roof and wall colours: est is paler, metal/ruin modes set properly, linear
   // Est roof is brighter (paler) than measured identical roof
   const lum = (arr, vIdx) => arr[vIdx * 3] + arr[vIdx * 3 + 1] + arr[vIdx * 3 + 2];
   assert.ok(lum(roof.color, 6) > lum(roof.color, 0), 'est roof should be paler');
-  assert.equal(roof.aRoofKind[12], ROOF_KIND.METAL);
-  assert.equal(roof.aRoofKind[18], ROOF_KIND.RUIN);
+  assert.equal(Math.floor(roof.aRoofKind[12]), ROOF_KIND.METAL);
+  assert.equal(Math.floor(roof.aRoofKind[18]), ROOF_KIND.RUIN);
   assert.ok(srgbToLinear(0.5) < 0.25 && srgbToLinear(0.5) > 0.2);
 
   const metalVert = walls.wallMeta.find((m) => m.bldId === 2).startVert;
@@ -408,4 +408,13 @@ test('floors fill a wall up to its gutter', () => {
     assert.ok(window <= s + 0.01, `${h}: windows higher than the floor`);
     assert.ok(h >= 5.3 || n === 2, `${h}: ${n} floors`);
   }
+});
+
+test('roofs: the way a building lies and "flat but for a few bits" travel in the decimals of its kind', () => {
+  const box = (y, turn = 0) => [[-10, -4], [10, -4], [10, 4], [-10, 4]].flatMap(([x, z]) => [x * Math.cos(turn) - z * Math.sin(turn), y, x * Math.sin(turn) + z * Math.cos(turn)]);
+  const make = (turn, v, f) => ({ k: 'yes', m: 'brick', base: 0, eave: 5, ridge: 5, v, f, w: [box(0, turn).filter((_, i) => i % 3 !== 1).flatMap((e, i) => (i % 2 ? [e, 5] : [e]))] });
+  const flat = make(0.5, box(5, 0.5), [0, 2, 1, 0, 3, 2]), pitched = make(0, [-10, 5, -4, 10, 5, -4, 10, 8, 0, -10, 8, 0, 10, 5, 4, -10, 5, 4], [0, 2, 1, 0, 3, 2, 3, 4, 2, 3, 5, 4]);
+  assert.equal(mostlyFlat(flat), true); assert.equal(mostlyFlat(pitched), false);
+  const r = buildRoofArrays([flat, pitched], { n: 160, res: 2, half: 160 }), a = r.aRoofKind[0], b = r.aRoofKind[r.vertexCount - 1];
+  assert.ok(Math.abs(a - (0.2 + 40 / 1250)) < 1e-6, String(a)); assert.equal(b, 0);
 });

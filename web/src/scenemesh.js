@@ -108,7 +108,20 @@ vec3 roofNear(vec3 photo, vec3 near, vec3 wide, vec3 far, vec3 p, vec3 n, float 
   vec3 base = hue * clamp(mix(broad, lum, 0.55), 0.045, 0.55);
   float shade = 0.9 + 0.2 * rfNoise(p.xz * 0.7 + p.y);
   if (kind > 1.5) shade *= 0.75 + 0.5 * rfNoise(p.xz * 2.3 + p.y * 1.7);                          // a ruin: rubble and stain
-  else if (slope < 0.12) shade *= mix(1.0, 0.93 + 0.14 * rfNoise(p.xz * 9.0), 1.0 - smoothstep(10.0, 40.0, d));       // felt and chippings
+  else if (slope < (kind > 0.5 ? 0.03 : fract(kind) > 0.1996 ? 0.8 : 0.12)) {          // flat: sheets of felt laid along the building, or chippings; rain stands on it and leaves its rings
+    float lie = mod(floor(fract(kind) * 1250.0 + 0.5), 250.0) / 250.0, turn = lie * 3.14159265, fw = max(length(wx), length(wy));
+    vec2 along = vec2(cos(turn), sin(turn)), q = vec2(dot(p.xz, along), dot(p.xz, vec2(-along.y, along.x)));
+    float seen = 1.0 - smoothstep(0.02, 0.09, fw), fairly = 1.0 - smoothstep(0.25, 0.8, fw), stone = step(0.68, rfHash(vec2(floor(lie * 997.0), 3.0)));
+    float row = floor(q.y), at = q.x / 8.0 + rfHash(vec2(row, 5.0)), sheet = rfHash(vec2(floor(at), row));
+    float side = min(fract(q.y), 1.0 - fract(q.y)), end = min(fract(at), 1.0 - fract(at)) * 8.0, lap = min(side, end);
+    float felt = mix(1.0, 0.92 + 0.16 * sheet, fairly) * (1.0 - (0.08 + 0.26 * smoothstep(0.35, 0.7, rfNoise(q * vec2(0.7, 1.0) + 40.0))) * (1.0 - smoothstep(0.012, 0.03 + fw, lap)) * seen) * (1.0 + 0.10 * smoothstep(0.03, 0.05, lap) * (1.0 - smoothstep(0.05, 0.11, lap)) * seen);
+    felt *= sheet > 0.955 ? 0.74 : 1.0;                    // mended
+    float grit = mix(1.0, 0.84 + 0.32 * rfNoise(p.xz * 23.0), 1.0 - smoothstep(0.012, 0.04, fw)), chips = mix(1.0, 0.62 + 0.76 * rfNoise(p.xz * 17.0), seen) * (0.94 + 0.12 * rfNoise(p.xz * 1.1));
+    float wet = rfNoise(p.xz * 0.16 + lie * 50.0) * 0.72 + rfNoise(p.xz * 0.61) * 0.28, pool = smoothstep(0.60, 0.64, wet), ring = pool * (1.0 - smoothstep(0.64, 0.675, wet));
+    shade *= mix(felt * grit, chips, stone) * (1.0 - 0.20 * pool * (1.0 - 0.6 * stone)) * (1.0 + 0.16 * ring * (1.0 - stone));
+    float moss = smoothstep(0.56, 0.78, rfNoise(p.xz * 0.37 + 11.0) * 0.6 + rfNoise(p.xz * 3.3) * 0.4) * (0.35 + 0.65 * (1.0 - smoothstep(0.0, 0.2, lap)));
+    base = mix(base, vec3(0.62, 0.74, 0.40) * dot(base, vec3(0.3, 0.55, 0.15)), 0.5 * moss);
+  }
   else {
     vec2 down = n.xz / slope, side = vec2(-down.y, down.x);
     float u = dot(p.xz, side), v = dot(p.xz, down) / max(0.2, n.y), fu = abs(dot(wx, side)) + abs(dot(wy, side)), fv = (abs(dot(wx, down)) + abs(dot(wy, down))) / max(0.2, n.y);
@@ -388,7 +401,7 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
             float pl = length(vWNor);
             vec3 wide = satWide(map, vMapUv, rmx, rmy, rwx, rwy, 6.0); float wl = dot(wide, vec3(0.3, 0.55, 0.15));
             diffuseColor.rgb = satLift(diffuseColor.rgb, wl);
-            plain = satRoof(satLift(wide, wl), vRoofKind, pl > 1e-6 ? length(vWNor.xz) / pl : 0.0);
+            plain = satRoof(satLift(wide, wl), vRoofKind, pl > 1e-6 && !(vRoofKind < 0.5 && vRoofKind > 0.1996) ? length(vWNor.xz) / pl : 0.0);
             diffuseColor.rgb = mix(plain, diffuseColor.rgb, shown);
           }
           if (uRoofNear > 0.5) {

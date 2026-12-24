@@ -610,6 +610,19 @@ export function buildFootprintMask(scene, n, res, half, marginM = 2.0) {
 
 // ---------- roof geometry arrays (merged, non-indexed for crisp roof facets)
 
+/** Is at least FLAT_SHARE of this roof, seen from above, as good as level? */
+const FLAT_SHARE = 0.6;
+export function mostlyFlat({ v, f }) {
+  let all = 0, flat = 0;
+  for (let i = 0; i < f.length; i += 3) {
+    const a = f[i] * 3, b = f[i + 1] * 3, c = f[i + 2] * 3, ax = v[b] - v[a], ay = v[b + 1] - v[a + 1], az = v[b + 2] - v[a + 2], bx = v[c] - v[a], by = v[c + 1] - v[a + 1], bz = v[c + 2] - v[a + 2];
+    const x = ay * bz - az * by, y = Math.abs(az * bx - ax * bz), z = ax * by - ay * bx;
+    all += y;
+    if (Math.hypot(x, z) < 0.12 * Math.hypot(x, y, z)) flat += y;
+  }
+  return all > 0 && flat >= FLAT_SHARE * all;
+}
+
 export function buildRoofArrays(buildings, { n, res, half }) {
   let totalTris = 0;
   for (const b of buildings) totalTris += b.f.length / 3;
@@ -637,17 +650,21 @@ export function buildRoofArrays(buildings, { n, res, half }) {
 
     // Pick a stable horizontal axis perpendicular to roof slope (or longest edge) for metal ribs
     let ribDx = 1, ribDz = 0;
-    if (kind === ROOF_KIND.METAL && b.w.length && b.w[0].length >= 6) {
+    if (b.w.length && b.w[0].length >= 6) {
       const r = b.w[0];
       const m = r.length / 3;
       let bestL = 0;
       for (let q = 0; q < m; q++) {
         const nq = (q + 1) % m;
         const dx = r[nq * 3] - r[q * 3], dz = r[nq * 3 + 1] - r[q * 3 + 1];
-        const l = Math.hypot(dx, dz);
-        if (l > bestL) { bestL = l; ribDx = dx / l; ribDz = dz / l; }
+        const l = Math.hypot(dx, dz), cut = (e) => Math.abs(Math.abs(e) - half) < 0.03;
+        if (l > bestL && !(cut(r[q * 3]) && Math.abs(dx) < 0.03) && !(cut(r[q * 3 + 1]) && Math.abs(dz) < 0.03)) { bestL = l; ribDx = dx / l; ribDz = dz / l; }          // not where a square ends
       }
     }
+    // Which way the building lies travels in the kind's decimals (0 to 0.2 for half a turn): roofNear() lays its sheets by it. 0.2 more: a
+    // roof that is flat but for a few tilted bits, which are no tiled gables then. In 250 whole steps, so that rounding on the card can't tip it
+    // over. (The two halves of a building cut by a square's border may choose differently.)
+    const lie = (Math.round(((Math.atan2(ribDz, ribDx) / Math.PI) % 1 + 1) % 1 * 250) % 250) / 1250 + (kind === ROOF_KIND.NORMAL && mostlyFlat(b) ? 0.2 : 0);
 
     const startTri = vc / 3;
     let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -685,7 +702,7 @@ export function buildRoofArrays(buildings, { n, res, half }) {
         const [uu, vv] = worldToTerrainUv(px, pz, n, res, half);
         uv[vc * 2] = uu; uv[vc * 2 + 1] = vv;
         bldId[vc] = bi;
-        roofKind[vc] = kind;
+        roofKind[vc] = kind + lie;
         ribCoord[vc] = px * ribDx + pz * ribDz;
         vc++;
       }
