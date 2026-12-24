@@ -337,7 +337,7 @@ export class FlySim {
     this.ghost?.dispose();
     this.dropCourse();
     this.grass?.dispose();
-    if (this.bushes) { this.bushes.geometry.dispose(); this.bushes.material.map?.dispose(); this.bushes.material.dispose(); this.bushes.dispose(); this.bushes.removeFromParent(); p.bushInst.visible = true; }
+    if (this.bushes) { for (const g of this.bushes.userData.makes) g.dispose(); this.bushes.material.map?.dispose(); this.bushes.material.dispose(); this.bushes.dispose(); this.bushes.removeFromParent(); p.bushInst.visible = true; }
     if (p.skyUniforms) p.skyUniforms.uClouds.value = 0;
     this.dropPilot();
     this.goggles?.dispose();
@@ -389,7 +389,7 @@ export class FlySim {
   scenery() {
     const { p } = this;
     if (p.skyUniforms) { p.skyUniforms.uClouds.value = 1; const [a = 0, b = 0] = p.center || []; this.skyAt = [(a * 977) % 60, (b * 1361) % 60]; this.clouds(0); }
-    this.bushes = leafyBushes(p);
+    this.bushes = leafyBushes(p, (navigator.deviceMemory || 8) < 4);
     if (this.bushes) { p.bushInst.visible = false; p.scene.add(this.bushes); }
     uGrain.value = grain();
     this.grass = new Grass(p, [this.padX, this.padZ], this);

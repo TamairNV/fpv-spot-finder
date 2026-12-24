@@ -225,13 +225,28 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, vec3 m, float d, float fw, bool mapped) 
 
 // Hedges and stone walls, near and far: clumps and leaves, courses of rough stone
 const BARRIER = /* glsl */`
+// Leaves lying over each other, about s metres long: how bright (0 = the dark between them) and which way the top one leans
+vec3 hedgeFace(vec3 p) { vec3 n = cross(dFdx(p), dFdy(p)); float l = length(n); return l > 1e-12 ? n / l : vec3(0.0, 1.0, 0.0); }
+float hedgeLeaves(vec2 q, float s, out vec2 lean) {
+  vec2 c = floor(q / s), f = fract(q / s); float top = -1.0, o = 0.0; lean = vec2(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(float(x), float(y)); float r = rfHash(c + g), r2 = rfHash(c + g + 41.0), a = r * 6.283;
+    vec2 d = f - g - vec2(0.15 + 0.7 * r2, 0.15 + 0.7 * rfHash(c + g + 83.0)), e = vec2(cos(a), sin(a)), l = vec2(dot(d, e), dot(d, vec2(-e.y, e.x)));
+    float w = 0.4 * (1.0 - l.x * l.x / 0.5), high = fract(r2 * 7.31);
+    if (w > 0.0 && abs(l.y) < w && high > top) { top = high; o = 0.55 + 0.55 * high - 0.16 * (1.0 - smoothstep(0.0, 0.05, abs(l.y))); lean = e * (r2 - 0.5) + vec2(-e.y, e.x) * sign(l.y) * 0.3; }
+  }
+  return o;
+}
 vec3 barrier(vec3 c, vec3 p, vec3 n, float fw, out vec3 bump) {
   vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); vec2 q = abs(n.y) > 0.8 ? p.xz : vec2(dot(p.xz, vec2(-h.y, h.x)), p.y);
   bump = vec3(0.0);
 #ifdef HEDGE
-  float clump = rfNoise(q * 1.7 + 31.0), mid = rfNoise(q * 6.0 + 7.0), leaf = rfNoise(q * 23.0), a = 1.0 - smoothstep(0.05, 0.22, fw), b = 1.0 - smoothstep(0.012, 0.05, fw);
-  bump = (vec3(rfNoise(q * 7.0 + 3.0), rfNoise(q * 7.0 + 40.0), rfNoise(q * 7.0 + 80.0)) - 0.5) * 1.5 * a + (vec3(rfHash(floor(q * 24.0)), rfHash(floor(q * 24.0) + 9.0), 0.5) - 0.5) * 1.1 * b;
-  return c * mix(vec3(0.86, 0.9, 0.8), vec3(1.16, 1.1, 0.95), clump) * mix(1.0, 0.42 + 1.12 * mid, 0.85 * a) * mix(1.0, 0.62 + 0.76 * leaf, b);
+  vec3 t1 = vec3(-h.y, 0.0, h.x), t2 = cross(n, t1); q = vec2(dot(p, t1), dot(p, t2));          // along the face, whatever its slope
+  float clump = rfNoise(q * 1.7 + 31.0), mid = rfNoise(q * 5.0 + 7.0), a = 1.0 - smoothstep(0.08, 0.3, fw), b = 1.0 - smoothstep(0.016, 0.055, fw);
+  bump = (vec3(rfNoise(q * 6.0 + 3.0), rfNoise(q * 6.0 + 40.0), rfNoise(q * 6.0 + 80.0)) - 0.5) * 1.3 * a;
+  float leaf = 0.78;
+  if (b > 0.0) { vec2 lean; leaf = mix(leaf, max(0.2, hedgeLeaves(q + rfNoise(q * 3.0) * 0.05, 0.075, lean)), b); bump += (t1 * lean.x + t2 * lean.y) * 0.9 * b; }
+  return c * mix(vec3(0.86, 0.9, 0.8), vec3(1.16, 1.1, 0.95), clump) * mix(1.0, 0.5 + mid, 0.8 * a) * leaf * 1.15;
 #else
   float show = 1.0 - smoothstep(0.03, 0.16, fw), fine = 1.0 - smoothstep(0.008, 0.05, fw), row, along;
   vec2 f;
@@ -269,13 +284,13 @@ export function panelMaterial() {
 
 export function patchBarrierMaterial(mat, hedge) {
   if (hedge) mat.defines = { ...mat.defines, HEDGE: 1 };
-  mat.customProgramCacheKey = () => 'spotter-barrier';
+  mat.customProgramCacheKey = () => (hedge ? 'spotter-hedge' : 'spotter-barrier');
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNor;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWPos, vWNor;\n${NOISE}${BARRIER}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        vec3 barrierBump; diffuseColor.rgb = barrier(diffuseColor.rgb, vWPos, normalize(vWNor), max(length(dFdx(vWPos)), length(dFdy(vWPos))), barrierBump);`)
+        vec3 barrierBump; diffuseColor.rgb = barrier(diffuseColor.rgb, vWPos, ${hedge ? 'hedgeFace(vWPos)' : 'normalize(vWNor)'}, ${hedge ? 'sqrt(length(dFdx(vWPos)) * length(dFdy(vWPos)))' : 'max(length(dFdx(vWPos)), length(dFdy(vWPos)))'}, barrierBump);`)
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal + mat3(viewMatrix) * barrierBump);');
   };
   return mat;

@@ -47,7 +47,7 @@ export function boughGeometry(shape, { sprays = 150, seed = 3 } = {}) {
   return g;
 }
 
-// Two sprays of broad leaves on their twigs and a fir bough. Near-white: the tree's own colour multiplies it.
+// Two sprays of broad leaves on their twigs, a fir bough and a bush's sprig. Near-white: the tree's own colour multiplies it.
 export function sprayTexture(size = 1024) {
   const cv = document.createElement('canvas'); cv.width = cv.height = size;
   const g = cv.getContext('2d'), H = size / 2, R = rng(77);
@@ -94,6 +94,18 @@ export function sprayTexture(size = 1024) {
   }
   twig(H / 2, H * 1.95, -Math.PI / 2, H * 0.89, size / 170);
   g.restore();
+  // a bush's sprig (bushes.js): few leaves, big in the picture, so they're still leaves from a way off; solid in the middle
+  g.save(); g.beginPath(); g.rect(H + 2, H + 2, H - 4, H - 4); g.clip();
+  g.fillStyle = 'rgb(112,122,86)'; g.beginPath(); g.arc(H * 1.5, H * 1.5, H * 0.24, 0, 6.3); g.fill();
+  const sprig = [];
+  for (let k = 0; k < 9; k++) {
+    const a = k * 0.698 + (R() - 0.5) * 0.5, len = H * (0.3 + R() * 0.1);
+    g.strokeStyle = 'rgb(104,88,62)'; g.lineWidth = size / 260; g.beginPath(); g.moveTo(H * 1.5, H * 1.5); g.lineTo(H * 1.5 + Math.cos(a) * len, H * 1.5 + Math.sin(a) * len); g.stroke();
+    for (let q = 1; q <= 8; q++) { const f = q / 8; sprig.push([f + R() * 0.3, H * 1.5 + Math.cos(a) * len * f, H * 1.5 + Math.sin(a) * len * f, H * 0.125 * (1.1 - 0.35 * f) * (0.8 + R() * 0.4), a + (q === 8 ? 0 : (q % 2 ? 1 : -1) * (0.55 + R() * 0.6))]); }
+  }
+  for (let k = 0; k < 46; k++) { const a = R() * 6.283, d = Math.sqrt(R()) * H * 0.2; sprig.push([1.5 + R(), H * 1.5 + Math.cos(a) * d, H * 1.5 + Math.sin(a) * d, H * 0.1, R() * 6.283]); }          // nothing bare in the middle
+  sprig.sort((a, b) => b[0] - a[0]).forEach(([, x, y, l, a], q) => leaf(x, y, l, a, 122 + (q / sprig.length) * 82 + R() * 40));
+  g.restore();
   const im = g.getImageData(0, 0, size, size), d = im.data;
   for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 8) { d[i] = 176; d[i + 1] = 184; d[i + 2] = 142; }          // or the edges darken with distance
   const flipped = new Uint8Array(d.length), row = size * 4;
@@ -103,15 +115,18 @@ export function sprayTexture(size = 1024) {
   return t;
 }
 
-export function boughMaterial(map) {
+export function boughMaterial(map, { bush = false } = {}) {
   const mat = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.78 });
-  mat.customProgramCacheKey = () => 'spotter-boughs';
+  mat.customProgramCacheKey = () => (bush ? 'spotter-bushes' : 'spotter-boughs');
   mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aLean;')
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nattribute vec3 aLean;${bush ? '\nattribute float aRank;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
-          vec3 bs = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-          transformed += aLean * (clamp(mix(bs.x, bs.y * 0.5, 0.3), 0.8, 5.5) / bs - 1.0);
+          vec3 bs = max(vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)), 1e-4);          // some are hidden by a scale of nothing
+          ${bush ? `// further off: a quarter of the sprigs, each wider
+          float keep = 1.0 - 0.72 * smoothstep(16.0, 60.0, distance(cameraPosition, (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz));
+          transformed += aLean * (clamp(mix(bs.x, bs.y, 0.3), 0.8, 2.0) * clamp((keep - aRank) * 12.0, 0.0, 1.0) / sqrt(keep) / bs - 1.0);`
+    : 'transformed += aLean * (clamp(mix(bs.x, bs.y * 0.5, 0.3), 0.8, 5.5) / bs - 1.0);'}
         #endif`);
     // the crown leans, each spray nods on its own twig
     sway(sh, '(0.05 + 0.6 * position.y * position.y) * gust * min(1.0, bs.y / 9.0)', `

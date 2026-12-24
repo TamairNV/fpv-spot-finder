@@ -8,6 +8,7 @@ import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, crownColour, BARK, PALE, PINE } from '../trees3d.js';
 import { patchBridgeMaterial, patchBarrierMaterial, panelMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
+import { bushColour, bushGeometry } from './bushes.js';
 import { bark } from './bark.js';
 import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall } from './nightfall.js';
@@ -149,9 +150,9 @@ export class Country {
     shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }), { sky: this.p.skyUniforms, sea: this.seaMap() });
     this.crowns = SHAPES.map((_, s) => [boughGeometry(s), lightCrownGeometry(s)]);
     this.spray = sprayTexture(this.small ? 512 : 1024);
-    this.m.bough = boughMaterial(this.spray);
+    this.m.bough = boughMaterial(this.spray); this.m.bush = boughMaterial(this.spray, { bush: true });
     this.trunks = [trunkGeometry({ round: 10 }), trunkGeometry({ cheap: true })];
-    this.bushGeo = [boughGeometry(0, { sprays: 44, seed: 5 }), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
+    this.bushGeo = [bushGeometry(), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
     this.carGeo = carGeometry();
     this.nearCars = new NearCars(this.m.body, this.uClose, this.m.shade); this.group.add(this.nearCars.group);
     this.hedges = new NearHedges(this.m.bough); this.group.add(this.hedges.mesh);
@@ -174,7 +175,7 @@ export class Country {
     put(['uv'], land); put(['uv'], cut); put(['uv', 'aRoofKind', 'aRibCoord'], roof); put(['uv'], deck); put(['color', 'aWallUV', 'aWallStyle'], m.wall);
     for (const k of ['stone', 'fence', 'hedge', 'panel', 'water']) put(['color'], m[k]);
     for (const k of Object.keys(m)) if (k.startsWith('br_')) put([], m[k]);
-    many(this.crowns[0][0], m.bough, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeo, m.car, true); for (const o of this.nearCars.meshes) many(o.geometry, m.body, true); many(this.nearCars.under.geometry, m.shade); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
+    many(this.crowns[0][0], m.bough, true); many(this.bushGeo[0], m.bush, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeo, m.car, true); for (const o of this.nearCars.meshes) many(o.geometry, m.body, true); many(this.nearCars.under.geometry, m.shade); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
     g.add(new THREE.LineSegments(bit([]), m.wire));
     g.visible = false; g.userData.own = [roof, deck, land, cut, px, bareRoof, bareDeck, ...bits];
     this.p.scene.add(g);
@@ -218,7 +219,10 @@ export class Country {
     this.leaves();
   }
 
-  leaves() { for (const [o, shape] of this.own || []) { const k = this.light ? 1 : 0; o.geometry = this.crowns[shape][k]; o.material = k ? this.m.leaf : this.m.bough; } }
+  leaves() {
+    if (this.homeBush) this.homeBush.geometry = this.homeBush.userData.makes[this.light ? 1 : 0];
+    for (const [o, shape] of this.own || []) { const k = this.light ? 1 : 0; o.geometry = this.crowns[shape][k]; o.material = k ? this.m.leaf : this.m.bough; }
+  }
 
   /** On a slow machine: trees 1 = lighter ones, near 1 = less of the country at a time */
   ease({ trees, near, pixels = 0 }) {
@@ -259,6 +263,7 @@ export class Country {
 
   // ... its lumps on tarmac as cars, and its wires as wires (dashes and thick lines are for the hazard view)
   parkHome(bushes) {
+    this.homeBush = bushes; this.leaves();
     const { p } = this, src = p.bushInst;
     if (src?.count && p.sat?.sampleRGB && bushes) {
       const M = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), cells = [], E = this.edge;
@@ -624,11 +629,11 @@ export class Country {
     if (trunks) step(() => { trunks.receiveShadow = true; trunks.computeBoundingSphere(); g.add(trunks); t.trunks = trunks; });
     const B = t.data.bushes, nb = B.length / 4, skip = Math.max(1, nb / BUSH_MOST), m = Math.floor(nb / skip);
     if (m) step(() => {
-      const o = (t.bushes = new THREE.InstancedMesh(this.bushGeo[1], this.m.leaf, m)), c = new THREE.Color();
+      const o = (t.bushes = new THREE.InstancedMesh(this.bushGeo[1], this.m.leaf, m));
       for (let i = 0; i < m; i++) {
         const a = Math.floor(i * skip) * 4, R = rng(Math.round(B[a] * 10) * 73856093 ^ Math.round(B[a + 2] * 10) * 19349663), h = Math.max(0.9, B[a + 3]), w = (1.3 + R() * 0.55) * Math.min(1.5, Math.sqrt(skip));
         o.setMatrixAt(i, M.compose(p.set(B[a], B[a + 1] - 0.15 - h * 0.1, B[a + 2]), q.setFromEuler(e.set(0, R() * 6.28, 0)), s.set(w, h * 1.12, w * (0.9 + R() * 0.2))));
-        o.setColorAt(i, c.set([0x68843f, 0x597a3c, 0x788f4c, 0x54713b][i & 3]).offsetHSL(0, 0, R() * 0.08 - 0.04));
+        o.setColorAt(i, bushColour(t.x + B[a], t.z + B[a + 2], R(), R()));
       }
       o.receiveShadow = true; o.computeBoundingSphere(); g.add(o);
     });
@@ -643,7 +648,7 @@ export class Country {
       if (o.userData.lod !== lod) { o.userData.lod = lod; o.geometry = this.crowns[o.userData.shape][lod]; o.material = [this.m.bough, this.m.leaf, this.m.flat][lod]; }
     }
     if (t.trunks) { t.trunks.visible = lod < 2; t.trunks.castShadow = near; t.trunks.geometry = this.trunks[lod ? 1 : 0]; }
-    if (t.bushes) { t.bushes.visible = t.d < BUSH_FAR; t.bushes.castShadow = near && lod === 0; t.bushes.geometry = this.bushGeo[lod ? 1 : 0]; t.bushes.material = lod ? this.m.leaf : this.m.bough; }
+    if (t.bushes) { t.bushes.visible = t.d < BUSH_FAR; t.bushes.castShadow = near && lod === 0; t.bushes.geometry = this.bushGeo[lod ? 1 : 0]; t.bushes.material = lod ? this.m.leaf : this.m.bush; }
   }
 
   drop_(t) {

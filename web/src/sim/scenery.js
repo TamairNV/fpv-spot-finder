@@ -2,25 +2,25 @@
 import { sway } from './sway.js';
 import { RINGS, Turf } from './turf.js';
 import * as THREE from 'three';
-import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
+import { boughMaterial, sprayTexture } from './boughs.js';
+import { bushColour, bushGeometry, lightBush } from './bushes.js';
 import { CLASS_COLOUR } from '../preview3d.js';
 import { grassColour, uSat, uSatNear } from '../satmix.js';
 
-const BUSH = [0x6f8f45, 0x5f8440, 0x7c9a50, 0x587a3e].map((c) => new THREE.Color(c));
-
 // Same places and sizes as the block-shaped bushes of the 3D view
-export function leafyBushes(p) {
+export function leafyBushes(p, light = false) {
   const src = p.bushInst;
   if (!src?.count) return null;
-  const mat = boughMaterial(sprayTexture(512));
-  const mesh = new THREE.InstancedMesh(boughGeometry(0, { sprays: 44, seed: 5 }), mat, src.count);
-  const m = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), c = new THREE.Color();
+  const mat = boughMaterial(sprayTexture(512), { bush: true });
+  const makes = [bushGeometry(), lightBush()], mesh = new THREE.InstancedMesh(makes[light ? 1 : 0], mat, src.count);
+  mesh.userData.makes = makes;          // country.js swaps them on a slow machine
+  const m = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
   for (let i = 0; i < src.count; i++) {
     src.getMatrixAt(i, m); m.decompose(at, q, s);
     const v = ((i * 2654435761) >>> 0) / 4294967296;
     m.compose(at.setY(at.y - s.y * 0.12), q, s.set(s.x * (1.12 + v * 0.2), s.y * 1.45, s.z * (1.32 - v * 0.2)));
     mesh.setMatrixAt(i, m);
-    mesh.setColorAt(i, c.copy(BUSH[i % 4]).offsetHSL(0, 0, v * 0.08 - 0.04));
+    mesh.setColorAt(i, bushColour(at.x, at.z, v, (v * 97) % 1));
   }
   mesh.castShadow = src.castShadow;
   mesh.receiveShadow = true;

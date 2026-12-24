@@ -7,7 +7,7 @@ export const REACH = 58;
 const MOST = 380, STEP = 4;
 
 /** ~2 m of hedge: x -1..1 across, y 0..1 up, z -0.5..0.5 along. aLean as in boughs.js, whose material draws it */
-export function hedgeGeometry({ sprays = 58, seed = 7 } = {}) {
+export function hedgeGeometry({ sprays = 96, seed = 7 } = {}) {
   const R = rng(seed), pos = [], nor = [], uv = [], col = [], lean = [], idx = [];
   const n = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < sprays; i++) {
@@ -17,12 +17,12 @@ export function hedgeGeometry({ sprays = 58, seed = 7 } = {}) {
     if (side) n.set(ox + (R() - 0.5) * 1.1, oy + (R() - 0.5) * 0.9, (R() - 0.5) * 1.1); else n.set((R() - 0.5) * 2, 0.45, (R() - 0.5) * 2);          // on top they stand up: flat ones can't be seen from beside the hedge
     n.normalize();
     u.crossVectors(Math.abs(n.y) > 0.95 ? u.set(1, 0, 0) : up, n).normalize(); v.crossVectors(n, u);
-    const a = R() * 6.283, c = Math.cos(a), s = Math.sin(a), size = 0.22 + R() * 0.1, shade = 0.5 + 0.5 * Math.min(1, y * 1.05), base = pos.length / 3, cu = R() < 0.5 ? 0 : 0.5, flip = R() < 0.5 ? -1 : 1;
+    const a = R() * 6.283, c = Math.cos(a), s = Math.sin(a), size = 0.16 + R() * 0.08, shade = 0.46 + 0.54 * Math.min(1, y * 1.05), base = pos.length / 3, cu = 0.5, flip = R() < 0.5 ? -1 : 1;
     for (const [qx, qy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
       const ex = (qx * c - qy * s) * size, ey = (qx * s + qy * c) * size, lx = u.x * ex + v.x * ey, ly = u.y * ex + v.y * ey, lz = u.z * ex + v.z * ey;
       lean.push(lx, ly, lz); pos.push(x + lx, y + ly, z + lz);
       const nx = ox + n.x * 0.4 + lx, ny = oy + n.y * 0.4, nz = n.z * 0.4 + lz, l = Math.hypot(nx, ny, nz) || 1;
-      nor.push(nx / l, ny / l, nz / l); uv.push(cu + 0.004 + (qx * flip * 0.5 + 0.5) * 0.492, 0.504 + (qy * 0.5 + 0.5) * 0.492); col.push(shade, shade, shade * 0.97);
+      nor.push(nx / l, ny / l, nz / l); uv.push(cu + 0.004 + (qx * flip * 0.5 + 0.5) * 0.492, 0.004 + (qy * 0.5 + 0.5) * 0.492); col.push(shade, shade, shade * 0.97);
     }
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
