@@ -11,6 +11,15 @@ flat.needsUpdate = true;
 export const uGrain = { value: flat };
 const none = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 none.needsUpdate = true;
+/** What the road picture's colours stand for (red tarmac, green pavement, both ballast, blue paint): on the ground here, on a quay in scenemesh.js */
+export const ROAD_TOP = `
+  vec3 roadTop(vec3 rd, float hard, float age, float worn) {
+    vec3 tar = vec3(0.128, 0.130, 0.136) * age * (0.86 + 0.28 * worn), slab = vec3(0.285, 0.275, 0.255) * age * (0.9 + 0.2 * worn), stone = vec3(0.135, 0.115, 0.098) * (0.7 + 0.6 * worn);
+    float both = min(rd.r, rd.g);
+    vec3 top = (tar * (rd.r - both) + slab * (rd.g - both) + stone * both * 2.0) / max(0.001, rd.r + rd.g);
+    return mix(top, mix(vec3(0.62, 0.62, 0.59), vec3(0.27, 0.255, 0.24), smoothstep(0.3, 0.6, both)), clamp(rd.b / hard, 0.0, 1.0) * (0.62 + 0.3 * worn));
+  }`;
+
 /** The roads round you (sim/roads.js, painted by sim/country.js): the picture, its middle [x, z], its width; how much of it shows */
 export const uRoad = { value: none }, uRoadAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** What's open to the sky round you (sim/shadeground.js): dark along walls and under trees. Same layout */
@@ -31,7 +40,8 @@ export function nearDetail(mat, uDetail, cut = null) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos; varying vec3 vGN;
-        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; float gBump = 0.0;${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
+        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; float gBump = 0.0;${ROAD_TOP}
+        ${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
         ${SAT_GROUND}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -84,10 +94,7 @@ export function nearDetail(mat, uDetail, cut = null) {
                 tone = dot(textureGrad(map, vMapUv, mdx, mdy).rgb, vec3(0.3, 0.55, 0.15));
               #endif
               float worn = gNoise(gp * 0.31) * 0.6 + gNoise(gp * 1.7) * 0.4, age = mix(1.0, clamp(tone / 0.17, 0.55, 1.6), 0.45);
-              vec3 tar = vec3(0.128, 0.130, 0.136) * age * (0.86 + 0.28 * worn), slab = vec3(0.285, 0.275, 0.255) * age * (0.9 + 0.2 * worn), stone = vec3(0.135, 0.115, 0.098) * (0.7 + 0.6 * worn);
-              float both = min(rd.r, rd.g);
-              vec3 top = (tar * (rd.r - both) + slab * (rd.g - both) + stone * both * 2.0) / max(0.001, rd.r + rd.g);
-              top = mix(top, mix(vec3(0.62, 0.62, 0.59), vec3(0.27, 0.255, 0.24), smoothstep(0.3, 0.6, both)), clamp(rd.b / hard, 0.0, 1.0) * (0.62 + 0.3 * worn));
+              vec3 top = roadTop(rd, hard, age, worn);
               diffuseColor.rgb = mix(diffuseColor.rgb, top, hard * rk);
             }
           }

@@ -109,6 +109,8 @@ water and ~10 m of paving at the measured height (its back edge runs into the co
 ground: cars, bushes, pads and pilots stand on it. The ground underneath (`earthAt`) stays for what must not see it: house walls' feet, the collar
 round a spot, and the quad's own ground contact, which meets the quay's triangles instead. The stone and the paving pattern are typical, not measured.
 
-ORDER, whole: world -> nottrees -> roads -> rooftops -> stands -> wholebridges -> cliffs -> waterside -> borders (empty folder) -> shore -> landmarks -> quays.
+The same step makes plain buildings up to 10 m that stand mostly in a river kind `pier`, and drops trees over 4 m out from the bank.
+
+ORDER, whole: world -> nottrees -> roads -> rooftops -> stands -> wholebridges -> cliffs -> waterside -> borders (empty folder) -> shore -> landmarks -> quays -> nottrees (again: it also finds slim poles at walls).
 
 A building cut at a square's border carries `s`, the name its colours come from; `towers()` in borders.py and in scene3d.js must stay the same rule.

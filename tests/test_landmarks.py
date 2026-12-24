@@ -82,6 +82,9 @@ class Landmarks(unittest.TestCase):
         self.assertEqual([p["k"] for p in s["b"]], ["pier", "", ""])
         self.assertEqual((s["trees"], s["tk"], s["bush"]), ([5500, 0, 600, 200, 100], [0], [120, 80, 9]))
         self.assertFalse(L.put(s, a, 1000, 1000, 0.0))
+        ship = {"size": 32000, "b": [{**sq(-500, -500, 500, 500, 270), "k": "ship"}]}
+        self.assertFalse(L.put(ship, a, 1000, 1000, 0.0))
+        self.assertEqual(ship["b"][0]["k"], "ship")
 
     def test_the_staiths_leave_the_burnt_gap_and_stand_in_the_river(self):
         m = L.Mesh()

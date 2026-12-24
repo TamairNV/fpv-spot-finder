@@ -211,8 +211,20 @@ def put(scene: dict, meshes, cx: float, cy: float, zero: float) -> bool:
     return got != was
 
 
+IN_RIVER_CM, OUT_M = 1000, 4.0
+
+
+def rivers(region):
+    """The rivers as one area, and that area without the strip under the trees on its banks"""
+    from .sources import overture
+    w = overture.load_layer(region, "water")
+    g = shapely.union_all(w.geometry[w.geometry.geom_type.isin(["Polygon", "MultiPolygon"]) & (w["subtype"] == "river")].values)
+    return g, g.buffer(-OUT_M)
+
+
 def main(argv=None) -> None:
     from .config import load_region
+    from .landmarks import _pier
     from .scene3d import discover_previews
     from .scene_frame import Frame
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -222,28 +234,37 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     if not (a.dir / "index.json").exists() and not a.web:
         ap.error("spots need --web: their centres and ground are there")
-    meshes = region_quays(load_region(a.region))
+    region = load_region(a.region)
+    meshes = region_quays(region)
+    river, open_ = rivers(region)
+    shapely.prepare(river)
     boxes = shapely.STRtree([shapely.box(*v[:, :2].min(0), *v[:, :2].max(0)) for v, _ in meshes])
     if a.web:
         frames = {k: Frame.from_preview(s.png, s.preview, s.cx, s.cy) for k, s in discover_previews(a.web).items()}
         places = [(k, f.cx, f.cy, f.ground_min, f.half) for k, f in frames.items()]
     else:
         places = [(k, *(int(t) * 320 + 160.0 for t in k.split("_")), 0.0, 160.0) for k in json.loads((a.dir / "index.json").read_text())["tiles"]]
-    done = 0
+    done = cleared = 0
     for k, cx, cy, zero, half in sorted(places):
         f = a.dir / f"{k}.json"
         near = boxes.query(shapely.box(cx - half, cy - half, cx + half, cy + half))
+        box = shapely.box(cx - half, cy - half, cx + half, cy + half)
+        wet = river.intersects(box)
         if not f.exists():
             continue
         text = f.read_text()
-        if not len(near) and f'"{KIND}"' not in text:
+        if not wet and not len(near) and f'"{KIND}"' not in text:
             continue
         s = json.loads(text)
-        if put(s, [meshes[i] for i in sorted(near)], cx, cy, zero):
+        new = put(s, [meshes[i] for i in sorted(near)], cx, cy, zero)
+        # what stands out in the river is a dolphin, a dock or a pier, and no wood
+        out = wet and _pier(s, river.intersection(box.buffer(30)), cx, cy, IN_RIVER_CM, open_.intersection(box.buffer(30)))
+        done += new
+        cleared += out
+        if new or out:
             write(f, s)
-            done += 1
     long = sum(len(v) // (len(ACROSS) + 3) * STEP for v, _ in meshes)
-    print(f"{len(meshes)} quays, {long / 1000:.1f} km, in {done} files")
+    print(f"{len(meshes)} quays, {long / 1000:.1f} km, in {done} files; {cleared} files with something out in a river")
 
 
 if __name__ == "__main__":

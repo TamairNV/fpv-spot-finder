@@ -556,19 +556,23 @@ def put(scene: dict, marks: list[Landmark], cx: float, cy: float, zero: float, g
 LOW_PIER = 350          # cm
 
 
-def _pier(scene: dict, area, cx: float, cy: float) -> bool:
+def _pier(scene: dict, area, cx: float, cy: float, low: int = LOW_PIER, bare=None) -> bool:
+    """Buildings up to `low` cm that stand mostly in `area` are stone; nothing grows in `bare`"""
+    bare = area if bare is None else bare
     shapely.prepare(area)
+    shapely.prepare(bare)
     did = False
     for p in scene.get("b") or []:
-        if p.get("k") == "pier" or p["eave"] - p["base"] > LOW_PIER:
+        if p.get("k") or p["eave"] - p["base"] > low:
             continue
         v = np.asarray(p["v"], float).reshape(-1, 3)
-        hull = shapely.convex_hull(shapely.multipoints(np.column_stack([cx + v[:, 0] / 100, cy - v[:, 2] / 100])))
-        if hull.area > 0 and hull.intersection(area).area > 0.6 * hull.area:
+        tri = np.column_stack([cx + v[:, 0] / 100, cy - v[:, 2] / 100])[np.asarray(p["f"], int).reshape(-1, 3)]
+        plan = shapely.union_all(shapely.make_valid(shapely.polygons(tri)))          # not its hull: a yard or an inlet inside it doesn't count
+        if plan.area > 0 and plan.intersection(area).area > 0.6 * plan.area:
             p["k"], p["m"], did = "pier", "stone", True
     t = np.asarray(scene.get("trees") or [], float).reshape(-1, 5)
     if len(t):
-        keep = ~shapely.contains_xy(area, cx + t[:, 0] / 100, cy - t[:, 1] / 100)
+        keep = ~shapely.contains_xy(bare, cx + t[:, 0] / 100, cy - t[:, 1] / 100)
         if not keep.all():
             scene["trees"] = [e for i in np.flatnonzero(keep) for e in scene["trees"][i * 5:i * 5 + 5]]
             if scene.get("tk"):
@@ -576,7 +580,7 @@ def _pier(scene: dict, area, cx: float, cy: float) -> bool:
             did = True
     q = np.asarray(scene.get("bush") or [], float).reshape(-1, 3)
     if len(q):
-        keep = ~shapely.contains_xy(area, cx + (q[:, 0] + 0.5) * 2 - scene["size"] / 200, cy - (q[:, 1] + 0.5) * 2 + scene["size"] / 200)
+        keep = ~shapely.contains_xy(bare, cx + (q[:, 0] + 0.5) * 2 - scene["size"] / 200, cy - (q[:, 1] + 0.5) * 2 + scene["size"] / 200)
         did |= not keep.all()
         scene["bush"] = [e for i in np.flatnonzero(keep) for e in scene["bush"][i * 3:i * 3 + 3]]
     return did

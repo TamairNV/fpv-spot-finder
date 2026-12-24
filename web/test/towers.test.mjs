@@ -26,3 +26,10 @@ test('towers of another kind, and the low houses next door, keep their own colou
   const a = buildingAnchors([part(0, 0, 10, 10, 40), part(50, 0, 60, 10, 8), part(10, 0, 20, 10, 40, 'brick'), part(70, 0, 80, 10, 8), part(0, 10, 12, 20, 9)]);
   assert.equal(new Set(a.map(String)).size, 5);
 });
+
+test('touching is judged in whole centimetres, as the pipeline does', () => {
+  const f = (x) => Math.fround(x), a = buildingAnchors([part(0, 0, 20, 10, 25), part(f(20.3), 0, 31, 10, 25)]);
+  assert.notDeepEqual(a[0], a[1]);
+  const b = buildingAnchors([part(f(0.2), 0, f(10.2), 10, 25), part(f(10.2), 0, f(20.2), 10, 25)]);
+  assert.deepEqual(b[0].slice(0, 1).map((v) => +v.toFixed(1)), [5.2]);
+});

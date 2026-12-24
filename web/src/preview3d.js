@@ -233,7 +233,7 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           #ifdef USE_COLOR
             rim = smoothstep(0.02, 0.3, vColor.g) * (1.0 - smoothstep(25.0, 48.0, away));      // see-through only at the edge and close by
           #endif
-          diffuseColor.a = mix(mix(1.0, 0.8, rim), 1.0, f);
+          diffuseColor.a = mix(mix(1.0, ${sea ? 'mix(0.96, 0.8, vSurf.y)' : '0.96'}, rim), 1.0, f);          // rivers here are murky
           ${sea ? `if (vSurf.y > 0.01 && vSurf.x < 23.5 && away < 700.0) {          // surf: rows of it roll in, break and run out as lace on the sand
             float d = vSurf.x + (wn(p * 0.11) - 0.5) * 6.0, k = fract(d / 9.0 + uTime * 0.12 + wn(p * 0.027) * 1.6);
             float lace = wn(p * 1.7 + vec2(uTime * 0.25, 0.0)) * 0.55 + wn(p * 4.3 - vec2(0.0, uTime * 0.4)) * 0.45;
