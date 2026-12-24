@@ -46,7 +46,7 @@ import {
 } from './scene3d.js';
 import { buildTrees, leafLight } from './trees3d.js';
 import { FrameBudget, treeTriangleBudget } from './detailbudget.js';
-import { buildSceneMeshes } from './scenemesh.js';
+import { buildSceneMeshes, uGlassLow, uGlassHigh } from './scenemesh.js';
 import { buildSignalGrid } from './signalgrid.js';
 import { nearDetail } from './terraindetail.js';
 import { uSat, setSatMix, setPaint, dropPaint } from './satmix.js';
@@ -702,8 +702,7 @@ export class Preview3D {
   buildSky() {
     this.skyUniforms = {
       uSunDir: { value: new THREE.Vector3(0.4, 0.5, -0.5).normalize() },
-      uZenith: { value: new THREE.Color(0x2d6aa6) },
-      uHorizon: { value: new THREE.Color(0xaed3ee) },
+      uZenith: uGlassHigh, uHorizon: uGlassLow,          // one sky at a time, and the windows mirror it
       uSunColor: { value: new THREE.Color(0xfff1c9) },
       uLinear: { value: 0 },        // 1 while the simulator draws into its own linear-light picture
       uClouds: { value: 0 }, uDrift: { value: new THREE.Vector2() }, uStars: { value: 0 },      // uDrift: which part of the sky, moved by the wind

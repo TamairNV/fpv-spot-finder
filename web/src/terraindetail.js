@@ -95,6 +95,12 @@ export function nearDetail(mat, uDetail, cut = null) {
               #endif
               float worn = gNoise(gp * 0.31) * 0.6 + gNoise(gp * 1.7) * 0.4, age = mix(1.0, clamp(tone / 0.17, 0.55, 1.6), 0.45);
               vec3 top = roadTop(rd, hard, age, worn);
+              if (gd < 90.0) {          // where tarmac meets a pavement: a dirty gutter, then the pale kerbstone
+                vec2 wide = vec2(0.55 / uRoadAt.z, 0.0); vec3 round = textureGrad(uRoad, ru + 0.5, wide, wide.yx).rgb;
+                float show = 1.0 - smoothstep(35.0, 90.0, gd), tarmac = smoothstep(0.55, 0.9, rd.r) * (1.0 - smoothstep(0.1, 0.4, rd.g)), paved = smoothstep(0.55, 0.9, rd.g) * (1.0 - smoothstep(0.1, 0.4, rd.r));
+                top *= 1.0 - 0.42 * show * tarmac * smoothstep(0.05, 0.4, round.g);
+                top = mix(top, vec3(0.40, 0.39, 0.37) * age * (0.85 + 0.3 * worn), 0.75 * show * paved * smoothstep(0.22, 0.42, round.r));
+              }
               diffuseColor.rgb = mix(diffuseColor.rgb, top, hard * rk);
             }
           }

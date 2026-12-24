@@ -78,6 +78,8 @@ float spotBldFade(float id) {
 
 /** 1 in the simulator: slates, ribs and felt on roofs near you, where the satellite picture is a blur (0: the picture as it is) */
 export const uRoofNear = { value: 0 };
+/** The sky's colours low down and overhead, as the sky shader has them: what windows mirror */
+export const uGlassLow = { value: new THREE.Color(0xaed3ee) }, uGlassHigh = { value: new THREE.Color(0x2d6aa6) };
 /** 0 by day, 1 at night: lights in the windows (simulator only) */
 export const uNight = { value: 0 };
 const NOISE = /* glsl */`
@@ -441,7 +443,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
     sh.uniforms.uFadeIds = uniforms.uFadeIds;
     sh.uniforms.uFadeAlphas = uniforms.uFadeAlphas;
     sh.uniforms.uHasFades = uniforms.uHasFades;
-    sh.uniforms.uRoofNear = uRoofNear; sh.uniforms.uNight = uNight;
+    sh.uniforms.uRoofNear = uRoofNear; sh.uniforms.uNight = uNight; sh.uniforms.uGlassLow = uGlassLow; sh.uniforms.uGlassHigh = uGlassHigh;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute float aBldId;
@@ -467,7 +469,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         varying vec4 vWallUV;
         varying vec4 vWallStyle;
         varying vec3 vWPos;
-        uniform float uRoofNear, uNight;
+        uniform float uRoofNear, uNight; uniform vec3 uGlassLow, uGlassHigh;
         ${NOISE}${ROCK}
         float spotWinHash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -477,7 +479,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 wallN = cross(dFdx(vWPos), dFdy(vWPos));
         ${fadeCheck}
-        float spotWinGlass = 0.0; vec3 spotLamp = vec3(0.0);
+        float spotWinGlass = 0.0; vec3 spotLamp = vec3(0.0); vec2 spotPane = vec2(0.5);
         {
           float u = vWallUV.x;
           float wallW = vWallUV.y;
@@ -727,7 +729,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
               glassCol = mix(glassCol, paint * (1.0 - 0.3 * winPanel), winDoor);
               diffuseColor.rgb = mix(diffuseColor.rgb, glassCol, winMask * 0.94);
               if (uNight > 0.0) spotLamp = lampTint * mix(litShare * 1.6, step(1.0 - litShare, fract(wSeed * 47.3)) * (0.45 + 0.8 * fract(wSeed * 71.9)) * (0.75 + 0.25 * winY), seen);
-              spotWinGlass = winMask * (1.0 - isRuin) * (1.0 - winFrame) * (1.0 - winDoor);
+              spotPane = winRoom.yz; spotWinGlass = winMask * (1.0 - isRuin) * (1.0 - winFrame) * (1.0 - winDoor);
             }
             if (frameMask > 0.001) {
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.48, 0.43), frameMask * 0.6);
@@ -738,9 +740,23 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         roughnessFactor = mix(roughnessFactor, 0.22, spotWinGlass * 0.85);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if (spotWinGlass > 0.01) {          // glass shows the sky, more of it the flatter you look along it
-          vec3 V = normalize(vWPos - cameraPosition), N = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
-          vec3 r = reflect(V, N); float f = 0.1 + 0.75 * pow(1.0 - abs(dot(V, N)), 4.0);
-          vec3 sky = r.y > 0.0 ? mix(vec3(0.5, 0.62, 0.72), vec3(0.1, 0.22, 0.45), min(1.0, r.y * 1.6)) : mix(vec3(0.3, 0.32, 0.3), vec3(0.07, 0.075, 0.06), min(1.0, -r.y * 5.0));
+          vec3 V = normalize(vWPos - cameraPosition), N = wallN / max(1e-9, length(wallN));          // wallN: from before the discard, outside any branch
+          float near = step(0.5, uRoofNear) * (1.0 - smoothstep(60.0, 220.0, distance(vWPos, cameraPosition))), f = 0.12 + 0.75 * pow(clamp(1.0 - abs(dot(V, N)), 0.0, 1.0), 4.0);
+          if (near > 0.0) {          // no two panes hang quite alike, and old glass ripples
+            vec2 off = spotPane - 0.5 + (vec2(rfNoise(vWallUV.xz * 2.3 + spotPane * 40.0), rfNoise(vWallUV.xz * 1.9 + 9.0)) - 0.5) * 0.35;
+            N = normalize(N + vec3(-N.z * off.x, off.y, N.x * off.x) * 0.07 * near);
+          }
+          vec3 r = reflect(V, N), low = pow(uGlassLow, vec3(2.2)) * 1.15, high = pow(uGlassHigh, vec3(2.2)) * 1.15;
+          vec3 sky = mix(low, high, pow(clamp(r.y, 0.0, 1.0), 0.55));
+          // houses and trees over the way stand in front of the lower sky, the ground below them
+          vec2 way = r.xz / max(1e-4, length(r.xz)) * 9.0 + vWPos.xz * 0.02; float roofs = 0.13 - 0.006 * vWallUV.z; vec3 town = vec3(0.045, 0.047, 0.032);
+          if (near > 0.0) {
+            vec2 cl = r.xz / (0.12 + abs(r.y)); float cloud = smoothstep(0.52, 0.72, rfNoise(cl * 1.3 + 5.0) * 0.65 + rfNoise(cl * 3.1) * 0.35) * smoothstep(0.02, 0.2, r.y);
+            sky = mix(sky, vec3(0.72, 0.74, 0.76) * max(0.25, dot(low, vec3(0.34)) * 1.6), cloud * 0.75 * near);
+            roofs += (0.16 * (rfNoise(way) - 0.5) + 0.05 * (rfNoise(way * 6.0) - 0.5)) * near;
+            town = mix(town, mix(vec3(0.060, 0.050, 0.040), vec3(0.030, 0.045, 0.022), smoothstep(0.4, 0.6, rfNoise(way * 0.7 + 21.0))) * (0.7 + 0.6 * rfNoise(way * 5.0 + r.y * 30.0)), near);
+          }
+          sky = mix(sky, mix(vec3(0.075, 0.078, 0.07), town, smoothstep(-0.12, -0.02, r.y)), 1.0 - smoothstep(roofs - 0.012, roofs + 0.012, r.y));
           totalEmissiveRadiance += (sky * f * (1.0 - 0.96 * uNight) + spotLamp * 0.7 * uNight) * spotWinGlass;
         }`);
   };
