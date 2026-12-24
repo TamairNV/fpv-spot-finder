@@ -27,6 +27,16 @@ class Landmarks(unittest.TestCase):
         x, y = self.all[name].clear.centroid.coords[0]
         return int(x // 320), int(y // 320)
 
+    def test_the_castle_gate_is_open_right_through(self):
+        a = self.all["castle"]
+        v, f = a.mesh()["ashlar"]
+        u, n = L.CASTLE_U, np.array([-L.CASTLE_U[1], L.CASTLE_U[0]])
+        q = np.column_stack([(v[:, :2] - L.CASTLE) @ u, (v[:, :2] - L.CASTLE) @ n, v[:, 2]])
+        for i in range(0, len(q), 8):          # every block has 8 corners: none reaches into the way through, 1.8 m over the road and 2 m wide
+            lo, hi = q[i:i + 8].min(0), q[i:i + 8].max(0)
+            self.assertFalse(lo[1] < 2.3 and hi[1] > 0.3 and lo[2] < 34 and hi[2] > 32 and hi[0] > -17 and lo[0] < 16, (lo, hi))
+        self.assertAlmostEqual(v[:, 2].max(), 49.1)
+
     def test_into_a_square_and_again(self):
         i, j = self.square("angel")
         cx, cy = i * 320 + 160.0, j * 320 + 160.0

@@ -487,7 +487,38 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             laid = mix(laid, mix(diffuseColor.rgb * 0.8, vec3(0.36, 0.33, 0.29), reddish), joint * mix(0.35, 0.7, reddish));
             diffuseColor.rgb = mix(diffuseColor.rgb, laid, wallNear);
           } else if (wMode < 1.5) {          // profiled metal sheet
-            diffuseColor.rgb *= 1.0 + 0.13 * sin(u * 25.1) * (1.0 - smoothstep(0.03, 0.12, fwU));
+            float ribs = 1.0 + 0.13 * sin(u * 25.1) * (1.0 - smoothstep(0.03, 0.12, fwU));
+            diffuseColor.rgb *= ribs;
+            if (wMode > 1.1) {          // a unit on an estate: brick foot, trim in the firm's colour, roller doors. Typical ones, nobody measured them
+              float sort = fract(seed * 0.377), sort2 = fract(seed * 0.713), fine = 1.0 - smoothstep(0.25, 1.0, max(fwU, fwH));
+              vec3 trim = sort < 0.3 ? vec3(0.035, 0.10, 0.24) : sort < 0.45 ? vec3(0.03, 0.13, 0.08) : sort < 0.58 ? vec3(0.30, 0.03, 0.025) : sort < 0.8 ? vec3(0.07, 0.08, 0.09) : vec3(0.62, 0.64, 0.65);
+              if (sort2 < 0.6 && eaveH > 4.5) {
+                float foot = 1.0 - smoothstep(2.1, 2.1 + fwH, h);
+                vec2 bq = vec2(u / 0.225, h / 0.075); bq.x += 0.5 * mod(floor(bq.y), 2.0); vec2 bf = fract(bq);
+                float joint = max(step(bf.x, 0.045), step(bf.y, 0.13)), bh = spotWinHash(floor(bq) + seed);
+                vec3 brick = sort2 < 0.35 ? vec3(0.27, 0.105, 0.065) : vec3(0.36, 0.25, 0.15);
+                brick *= mix(1.0, mix(0.75 + 0.5 * bh, 1.25, joint * 0.8), wallNear);
+                diffuseColor.rgb = mix(diffuseColor.rgb, brick * gAo, foot * mix(0.6, 1.0, fine));
+                diffuseColor.rgb = mix(diffuseColor.rgb, trim, (1.0 - smoothstep(0.05, 0.05 + fwH, abs(h - 2.15))) * fine);
+              }
+              float edge = max(1.0 - smoothstep(0.42, 0.42 + fwH, eaveH - h), (1.0 - smoothstep(0.16, 0.16 + fwU, min(u, wallW - u))) * step(6.0, wallW) * step(wMode, 1.35));
+              diffuseColor.rgb = mix(diffuseColor.rgb, trim, edge * mix(0.35, 0.92, fine) * step(h, eaveH + 0.05));
+              if (wallW > 11.0) {
+                float n = floor((wallW - 1.5) / 7.0), at = (u - 0.5 * (wallW - n * 7.0)) / 7.0, bay = floor(at), luck = spotWinHash(vec2(bay + 0.5, seed + floor(wallW * 3.0)));
+                float x = abs(fract(at) - 0.5) * 7.0, top = min(4.6, eaveH - 1.7), inside = step(0.0, at) * step(at, n) * fine;
+                if (luck < 0.36 && top > 2.4) {          // a roller door and its frame
+                  float frame = (1.0 - smoothstep(2.12, 2.12 + fwU, x)) * (1.0 - smoothstep(top + 0.14, top + 0.14 + fwH, h)), leaf = (1.0 - smoothstep(1.95, 1.95 + fwU, x)) * (1.0 - smoothstep(top, top + fwH, h));
+                  vec3 slats = (luck < 0.12 ? trim * 1.15 + 0.02 : luck < 0.28 ? vec3(0.42, 0.44, 0.45) : vec3(0.60, 0.61, 0.59)) * (1.0 + 0.16 * sin(h * 62.8) * (1.0 - smoothstep(0.02, 0.06, fwH)));
+                  slats *= 1.0 - 0.25 * smoothstep(top - 0.5, top, h);
+                  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10), frame * inside);
+                  diffuseColor.rgb = mix(diffuseColor.rgb, slats * gAo, leaf * inside);
+                } else if (luck > 0.8) {          // a door for people
+                  float frame = (1.0 - smoothstep(0.56, 0.56 + fwU, x)) * (1.0 - smoothstep(2.18, 2.18 + fwH, h)), leaf = (1.0 - smoothstep(0.47, 0.47 + fwU, x)) * (1.0 - smoothstep(2.08, 2.08 + fwH, h));
+                  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55), frame * inside);
+                  diffuseColor.rgb = mix(diffuseColor.rgb, trim * 0.8 + 0.02, leaf * inside);
+                }
+              }
+            }
           }
           if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5)) {          // no wall is one colour: patches of other bricks, streaks down from the top. Seen from further off than the bricks
             float patchy = rfNoise(vec2(u * 0.55 + seed, h * 0.8)) * 0.6 + rfNoise(vec2(u * 2.1, h * 2.9 + seed)) * 0.4, streak = rfNoise(vec2(u * 3.3 + seed * 1.7, h * 0.22));
@@ -496,6 +527,26 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           { float st = spotWinHash(vec2(floor(u * 1.7), seed)) * 0.6 + sin(u * 0.9 + seed) * 0.4;          // rain stains, damp at the foot
             diffuseColor.rgb *= 1.0 - 0.10 * st * smoothstep(0.35, 1.0, h / max(eaveH, 1.0)) - 0.14 * (1.0 - smoothstep(0.0, 1.1, h + 0.25 * st)); }
 
+          if (wMode > 4.1 && wMode < 4.45) {          // a garden shed (4.2, boards) or a garage (4.3): typical doors, nobody measured them
+            float sort = fract(seed * 0.377), fine = 1.0 - smoothstep(0.15, 0.6, max(fwU, fwH)), row = step(7.0, wallW), garage = step(4.25, wMode);
+            if (garage < 0.5) {
+              vec3 wood = sort < 0.3 ? vec3(0.33, 0.19, 0.095) : sort < 0.5 ? vec3(0.15, 0.19, 0.105) : sort < 0.78 ? vec3(0.34, 0.31, 0.265) : sort < 0.9 ? vec3(0.17, 0.11, 0.075) : vec3(0.15, 0.22, 0.27);
+              float b = h / 0.14, lap = fract(b);
+              wood *= 0.86 + 0.28 * rfNoise(vec2(u * 0.9 + floor(b) * 7.3, floor(b) + seed)) - 0.34 * (1.0 - smoothstep(0.0, 0.16, lap)) * (1.0 - smoothstep(0.03, 0.09, fwH));
+              diffuseColor.rgb = wood * gAo * eaveAo;
+            }
+            float sp = garage > 0.5 ? 2.75 : 40.0, n = row > 0.5 ? floor((wallW - 0.4) / sp) : 1.0, wide = n > 1.5 ? sp : wallW, at = (u - 0.5 * (wallW - max(n, 1.0) * wide)) / wide;
+            float x = abs(fract(at) - 0.5) * wide, inside = step(0.0, at) * step(at, max(n, 1.0)) * fine;
+            float half_ = garage > 0.5 ? 1.08 : 0.42, top = min(garage > 0.5 ? 2.05 : 1.85, eaveH - 0.12), front = step(garage > 0.5 ? 2.5 : 1.5, wallW) * step(spotWinHash(vec2(floor(wallW * 7.0), seed)), garage > 0.5 ? 0.62 : 0.5);
+            if (garage > 0.5 && row > 0.5) front = step(0.0, (dot(wallN, vec3(0.83, 0.0, 0.56)) > 0.0 ? 1.0 : -1.0) * (fract(seed * 0.29) - 0.5));          // a row has its doors along one side
+            float frame = (1.0 - smoothstep(half_ + 0.07, half_ + 0.07 + fwU, x)) * (1.0 - smoothstep(top + 0.07, top + 0.07 + fwH, h)), leaf = (1.0 - smoothstep(half_, half_ + fwU, x)) * (1.0 - smoothstep(top, top + fwH, h));
+            float pick = spotWinHash(vec2(floor(at) + 0.5, seed));
+            vec3 door = garage > 0.5 ? (pick < 0.35 ? vec3(0.58, 0.58, 0.55) : pick < 0.55 ? vec3(0.10, 0.045, 0.03) : pick < 0.7 ? vec3(0.03, 0.09, 0.06) : pick < 0.85 ? vec3(0.035, 0.07, 0.16) : vec3(0.27, 0.28, 0.28)) : diffuseColor.rgb * 0.8;
+            float rib = garage > 0.5 ? smoothstep(0.0, 0.03, abs(fract(u / 0.16) - 0.5) * 0.16) : 1.0;
+            door *= 1.0 - 0.3 * (1.0 - rib) * (1.0 - smoothstep(0.02, 0.06, fwU));
+            diffuseColor.rgb = mix(diffuseColor.rgb, garage > 0.5 ? vec3(0.36) : diffuseColor.rgb * 0.45, frame * inside * front);
+            diffuseColor.rgb = mix(diffuseColor.rgb, door * gAo, leaf * inside * front);
+          }
           if (wMode > 5.5) {
             diffuseColor.rgb = rockFace(vWPos, wallN / max(1e-9, length(wallN)), 0.17);
           } else if (wMode > 4.5) {          // a football ground: concourse behind glass at the foot, cladding above it between steel columns, bands of glazing

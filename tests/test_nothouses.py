@@ -116,7 +116,7 @@ def test_an_extension_is_part_of_its_house():
     assert N.extensions(s) == 2
     assert [p["m"] for p in s["b"]] == ["render", "render", "brick", "render", "render"] + ["concrete"] * 3          # its porch and the kitchen; not the shed, the tower, the hall
     assert [p.get("s") for p in s["b"]] == [[400, 400, 900]] * 2 + [None] + [[400, 400, 900]] * 2 + [None] * 3
-    assert [str(p["v"]) for p in s["b"]] == was and [p["k"] for p in s["b"]] == ["house"] * 3 + [""] * 5
+    assert [str(p["v"]) for p in s["b"]][:4] == was[:4] and s["b"][4]["v"][2] == 800 and [p["k"] for p in s["b"]] == ["house"] * 3 + [""] * 5
     assert N.extensions(s) == 0
     from spotfinder.borders import anchors
     assert [anchors(s["b"])[k] for k in (0, 1, 3, 4)] == [[400, 400, 900]] * 4
@@ -133,3 +133,120 @@ def test_a_given_name_stays_next_to_a_tower():
     s = {"size": 32000, "b": [box(150, 0, 156, 8, 7, "house"), {**box(156, 1, 161, 5, 3), "m": "concrete"}, box(156, 5, 162, 11, 22), box(162, 5, 168, 11, 22)]}
     assert N.extensions(s) == 1
     assert [round(a) for a in anchors(s["b"])[1]] == s["b"][1]["s"] == [15300, 400, 700]
+
+
+def test_an_extension_a_little_way_off_is_pulled_up_to_its_house():
+    away = {**box(8.6, 2, 12, 6, 3), "m": "concrete"}
+    away["v"] = [round(q) for q in away["v"]]
+    away["w"] = [[860, 200, 1300, 1200, 200, 1300, 1200, 600, 1300, 860, 600, 1300]]
+    s = {"size": 32000, "b": [box(0, 0, 8, 8, 7, "house"), away]}
+    assert N.extensions(s) == 1
+    p = s["b"][1]
+    assert p["v"][0::3] == [800, 1200, 1200, 800] and p["v"][2::3] == [200, 200, 600, 600] and p["v"][1::3] == [1300] * 4
+    assert p["w"][0] == [800, 200, 1300, 1200, 200, 1300, 1200, 600, 1300, 800, 600, 1300]
+
+
+def test_pulling_up_folds_nothing_and_pushes_into_nothing():
+    import shapely
+    house = shapely.box(0, 0, 8, 8)
+
+    def ext(v, f, w):
+        return {"k": "", "m": "concrete", "t": "flat", "base": 0, "eave": 300, "v": [q for x, z in v for q in (x, 300, z)], "f": f, "w": [[q for x, z in w for q in (x, z, 300)]]}
+    c = [(860, 600), (1200, 600), (1200, 1000), (860, 1000)]
+    fan = ext([*c, (880, 800)], [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4], c)
+    loose = ext(c, [0, 1, 2, 0, 2, 3], [*c, (860, 800)])
+    plain = [(860, 200), (1200, 200), (1200, 600), (860, 600)]
+    for p, others in ((fan, []), (loose, []), (ext(plain, [0, 1, 2, 0, 2, 3], plain), [shapely.box(8.1, 4, 8.5, 9)])):
+        was = str(p)
+        assert not N.lean(p, house, others) and str(p) == was
+    assert N.lean(ext(plain, [0, 1, 2, 0, 2, 3], plain), house, [])
+    house, c, f = shapely.box(-5, -5, 0, 0), [(80, -300), (300, -300), (300, 70), (80, 70)], [0, 1, 2, 0, 2, 3]
+    flat, loose = ext([*c, (80, 10)], [0, 1, 2, 0, 2, 4, 4, 2, 3], c), ext(c, f, [*c[:3], (175, 70), c[3]])
+    for p, others in ((flat, []), (loose, []), (ext(c, f, c), [shapely.box(0.01, 0.01, 3.5, 2)])):
+        was = str(p)
+        assert not N.lean(p, house, others) and str(p) == was
+    assert N.lean(ext(c, f, c), house, [])
+
+
+def test_what_comes_within_reach_is_seen_to_at_once():
+    part = lambda x0, z0, x1, z1, up: {**box(x0, z0, x1, z1, up), "m": "concrete", "v": [round(q) for q in box(x0, z0, x1, z1, up)["v"]]}  # noqa: E731
+    s = {"size": 32000, "b": [box(0, 0, 8, 8, 7, "house"), part(8.9, 4, 12, 8, 7.5), part(6, 8.9, 8.3, 11, 8)]}
+    assert (N.extensions(s), N.extensions(s)) == (2, 0)
+
+
+def test_big_low_buildings_of_no_known_sort_are_sheds():
+    import shapely
+    ground = [(0, 0, 40, 30), (50, 0, 90, 30), (100, 0, 160, 50), (170, 0, 230, 14), (240, 0, 280, 30), (290, 0, 330, 30), (340, 0, 380, 30), (400, 0, 440, 30)]
+    maps = N.Footprints([shapely.box(x0, -z1, x1, -z0) for x0, z0, x1, z1 in ground])
+    make = lambda i, up, t, kind="", m="concrete": {**box(*ground[i], up, kind), "t": t, "m": m, "eave": 1000 + up * 100, "base": 1000}  # noqa: E731
+    b = [make(0, 8, "gable"), make(1, 8, "flat"), make(2, 8, "flat"), make(3, 8, "gable"), make(4, 16, "gable"), make(5, 8, "gable", "school", "brick"), make(6, 11, "hip", "retail", "brick"), make(7, 8, "gable")]
+    b[7]["o"] = [[N.CHIMNEY, x, 1, 1, 1, 1, 1] for x in range(8)]
+    b[2]["o"] = [[N.CHIMNEY, 1, 1, 1, 1, 1, 1], [1, 5, 5, 1, 1, 1, 1]]
+    s = {"size": 80000, "b": b}
+    at = lambda x, z: (x, -z)  # noqa: E731
+    ids = N.shed_ids(s, at, maps)
+    assert ids == {0, 2}
+    strip = {"size": 80000, "b": [{**make(2, 8, "flat"), "v": box(100, 0, 103, 50)["v"], "o": [[N.CHIMNEY, 1, 1, 1, 1, 1, 1]]}]}
+    assert N.sheds(strip, at, maps, ids) == 1 and "o" not in strip["b"][0]          # a spot that sees a strip of it goes by the whole
+    assert N.sheds(s, at, maps, ids) == 2
+    # a gabled shed, and a very large flat one; not a flat one of office size, a narrow block, a tall one, a school, a tall shop, one full of chimneys
+    assert [p["m"] for p in b] == ["metal", "concrete", "metal", "concrete", "concrete", "brick", "brick", "concrete"]
+    assert b[2]["o"] == [[1, 5, 5, 1, 1, 1, 1]]          # its chimneys went, the plant on its roof didn't
+    assert N.sheds(s, at, maps, ids) == 0
+
+
+def test_a_second_run_changes_no_shed():
+    import shapely
+    part = lambda x0, z0, x1, z1, up, t: {**box(x0, z0, x1, z1, up), "m": "concrete", "t": t, "v": [round(q) for q in box(x0, z0, x1, z1, up)["v"]]}  # noqa: E731
+    s = {"size": 80000, "b": [box(-8, 0, 0, 12, 7, "house"), part(0.9, 1, 5.4, 11, 3, "gable"), part(5.4, 1, 10.4, 11, 3, "flat")]}
+    at, maps, was = (lambda x, z: (x, -z)), N.Footprints([shapely.box(0, -30, 40, 0)]), None
+    for _ in range(2):
+        N.sheds(s, at, maps, N.shed_ids(s, at, maps))
+        N.extensions(s)
+        assert was in (None, str(s))
+        was = str(s)
+
+
+def test_pulling_up_goes_round_what_sticks_out_of_the_house():
+    import shapely
+    house = shapely.union_all([shapely.box(0, 0, 8, 8), shapely.box(8, 3, 8.3, 5)])
+    p = {**box(8.8, 2, 12, 6, 3), "v": [round(q) for q in box(8.8, 2, 12, 6, 3)["v"]]}
+    assert not N.lean(p, house, [])
+
+
+def test_a_metal_hall_in_pieces_has_one_colour():
+    import shapely
+    b = [{**box(x, 0, x + 15, 40, up), "m": "metal"} for x, up in ((10, 8), (25, 9), (60, 8))]
+    s, maps = {"size": 80000, "b": b}, N.Footprints([shapely.box(10, -40, 40, 0), shapely.box(60, -40, 82, 0)])
+    assert N.one_colour(s, lambda x, z: (x, -z), maps) == 2 and N.one_colour(s, lambda x, z: (x, -z), maps) == 0
+    assert b[0]["s"] == b[1]["s"] == [2500, 2000, 900] and "s" not in b[2]
+
+
+def test_a_rejected_hall_stays_rejected():
+    import shapely
+    part = lambda x0, z0, x1, z1, up, t: {**box(x0, z0, x1, z1, up), "m": "concrete", "t": t, "v": [round(q) for q in box(x0, z0, x1, z1, up)["v"]]}  # noqa: E731
+    small = {**part(0, 10, 4, 20, 5, "flat"), "o": [[N.CHIMNEY, 1, 1, 1, 1, 1, 1]]}
+    s = {"size": 80000, "b": [box(-8, 8, 0, 22, 8, "house"), small, part(4, 0, 40, 30, 8, "gable")]}
+    at, maps = (lambda x, z: (x, -z)), N.Footprints([shapely.box(0, -30, 40, 0)])
+    for m in ("brick", "stone"):
+        s["b"][0]["m"], small["m"] = m, "concrete"
+        small.pop("s", 0)
+        for _ in range(2):
+            assert N.shed_ids(s, at, maps) == set()
+            N.extensions(s)
+        assert small["s"] and small["m"] == m
+
+
+def test_what_nobody_knows_or_measured_is_a_hut_away_from_new_homes():
+    import shapely
+    make = lambda x, k="", up=7: {**box(x, 0, x + 9, 9, up, k), "est": 1, "eave": 1000 + up * 100, "ridge": 1000 + up * 100, "v": [round(q) for q in box(x, 0, x + 9, 9, up)["v"]]}  # noqa: E731
+    at, maps = (lambda x, z: (x, -z)), N.Footprints([shapely.box(x, -9, x + 9, 0) for x in (0, 30, 50, 62, 200)])
+    s = {"size": 80000, "b": [make(0), make(30, "house", 8), make(50, "house", 8), make(62), make(200)]}
+    homes = N.new_homes(s, at)
+    assert len(homes) == 2
+    estate = lambda e, n: sum(np.hypot(e - q[0], n - q[1]) < N.ESTATE_M for q in homes) >= N.ESTATE_N  # noqa: E731
+    ground = lambda x, z: np.full(len(x), 1000)  # noqa: E731
+    assert N.huts(s, at, maps, ground, estate) == 2 and N.huts(s, at, maps, ground, estate) == 0
+    assert [p["eave"] for p in s["b"]] == [1300, 1800, 1800, 1700, 1300]
+    told = N.Footprints(maps.g, [True] * 5)
+    assert N.huts({"size": 80000, "b": [make(0, "", 7.5)]}, at, told, ground, estate) == 0          # the maps say two floors

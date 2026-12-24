@@ -520,6 +520,68 @@ def staiths(m: Mesh):
                 beam(np.r_[q, STAITHS_FOOT], np.r_[q + rnd.normal(0, 0.15, 2), rnd.uniform(1.6, 3.9)], 0.32, 0.32)
 
 
+# ---------- Tynemouth Castle: the gatehouse, a hollow keep over a vaulted passage. Walls and heights are the laser's, openings are typical
+
+CASTLE, CASTLE_U = np.array([437194.0, 569396.0]), np.array([0.99929, -0.03769])
+
+
+def castle(m: Mesh):
+    v = np.array([-CASTLE_U[1], CASTLE_U[0]])
+
+    def box(x0, x1, y0, y1, z0, z1):          # metres east and north of the middle of the gate, along its walls
+        m.block("ashlar", CASTLE + CASTLE_U * (x0 + x1) / 2 + v * (y0 + y1) / 2, CASTLE_U, x1 - x0, y1 - y0, z0, z1)
+
+    def wall(x0, x1, y0, y1, z0, z1, holes=()):
+        """A wall along its longer side, with holes (from, to, sill, head)"""
+        along_x = x1 - x0 > y1 - y0
+        a, b = (x0, x1) if along_x else (y0, y1)
+        put = (lambda p, q, lo, hi: box(p, q, y0, y1, lo, hi)) if along_x else (lambda p, q, lo, hi: box(x0, x1, p, q, lo, hi))
+        for p, q, lo, hi in sorted(holes):
+            put(a, p, z0, z1)
+            if lo > z0:
+                put(p, q, z0, lo)
+            put(p, q, hi, z1)
+            a = q
+        put(a, b, z0, z1)
+    low, high = -0.6, 3.2          # the passage, south and north side
+    # the tower in front: two solid halves, the way through between them, a parapet
+    for y0, y1 in ((-4.6, low), (high, 6.6)):
+        box(-16.5, -4.9, y0, y1, 27.5, 34.4)
+    box(-15.6, -4.9, low - 0.1, high + 0.1, 34.4, 36.0)
+    for y0, y1 in ((-4.6, low - 0.1), (high + 0.1, 6.6)):
+        box(-16.5, -4.9, y0, y1, 34.4, 36.0)
+    wall(-16.5, -4.9, 5.7, 6.6, 36.0, 38.2)
+    wall(-16.5, -4.9, -4.6, -3.7, 36.0, 38.1)
+    wall(-15.6, -14.8, -3.7, 5.7, 36.0, 37.9)
+    # an open yard between its two side walls
+    box(-4.9, 0.0, 5.0, 6.6, 28.0, 37.6)
+    box(-4.9, 0.0, -4.6, -2.4, 28.0, 36.6)
+    # the keep: the vault it stands on, four walls 3 m thick and no roof
+    for y0, y1 in ((-9.0, low), (high, 8.3)):
+        box(0.0, 12.0, y0, y1, 27.5, 35.0)
+    box(0.0, 12.0, -9.0, 8.3, 35.0, 36.1)
+    window = lambda at, wide, lo, hi: (at - wide / 2, at + wide / 2, lo, hi)  # noqa: E731
+    wall(0.0, 2.9, -9.0, 8.3, 36.1, 47.9, [window(1.3, 2.2, 38.2, 42.0), window(-4.5, 1.2, 41.5, 44.0)])
+    wall(9.1, 12.0, -9.0, 8.3, 36.1, 47.9, [window(1.3, 2.4, 38.2, 42.4), window(5.2, 1.2, 41.5, 44.0)])
+    wall(2.9, 9.1, 6.8, 8.3, 36.1, 47.8, [window(6.0, 1.4, 40.0, 43.0)])
+    wall(2.9, 9.1, -9.0, -6.2, 36.1, 47.2, [window(6.0, 1.2, 36.2, 38.4)])
+    for x0, x1, y0, y1, top in ((-0.6, 2.4, 6.2, 8.9, 49.1), (9.6, 12.6, 6.2, 8.9, 48.6), (-0.6, 2.4, -9.6, -7.0, 48.5), (9.6, 12.6, -9.6, -6.2, 49.1)):
+        box(x0, x1, y0, y1, 36.1, top)          # turrets on the corners
+    # the rooms against its south side, open to the sky
+    box(4.4, 15.2, -15.0, -9.0, 29.0, 36.0)
+    wall(4.4, 6.4, -15.0, -9.0, 36.0, 44.0, [window(-12.0, 1.1, 38.6, 40.8)])
+    wall(6.4, 15.2, -15.0, -13.4, 36.0, 43.2, [window(9.2, 1.3, 38.6, 41.0), window(12.6, 1.3, 38.6, 41.0)])
+    wall(13.9, 15.2, -13.4, -9.0, 36.0, 45.4)
+    # the wall behind it, with its own gate
+    wall(13.4, 15.0, -6.0, 3.6, 29.0, 38.0, [window(1.2, 3.2, 29.0, 35.0)])
+
+
+def _castle_area():
+    v = np.array([-CASTLE_U[1], CASTLE_U[0]])
+    return shapely.union_all([shapely.Polygon([CASTLE + CASTLE_U * x + v * y for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
+                              for x0, x1, y0, y1 in ((-18, 1, -6, 8), (-1.5, 13.5, -10, 10), (3.5, 16.5, -16, 5), (3.5, 42, -50, -13), (13, 42, -20, -12))])          # the last two: a grassy gun platform that was drawn as a building
+
+
 def newcastle() -> list[Landmark]:
     P = shapely.Point
     return [
@@ -533,7 +595,8 @@ def newcastle() -> list[Landmark]:
         Landmark("millennium", millennium, _lens(), title="Gateshead Millennium Bridge", gone=("steel",)),
         Landmark("glasshouse", glasshouse, _glass_area(), title="The Glasshouse"),
         Landmark("swing", None, shapely.Point(), pier=shapely.LineString([(425157, 563664), (425222, 563712), (425283, 563762)]).buffer(11)),
-        Landmark("priory", None, P(), old=((shapely.box(437170, 569375, 437216, 569412), "ruin"), (shapely.box(437340, 569380, 437376, 569410), "ruin"),          # the gatehouse and the church
+        Landmark("castle", castle, _castle_area(), title="Tynemouth Castle"),
+        Landmark("priory", None, P(), old=((shapely.box(437340, 569380, 437376, 569410), "ruin"),          # the church
                                                (shapely.box(437150, 569325, 437345, 569430), "stone"), (shapely.box(437376, 569330, 437465, 569380), "stone"))),
         Landmark("staiths", staiths, _staiths_area(), title="Dunston Staiths", gone=("deck", "side", "stone", "steel", "pier", "jetty", "hull", "cabin")),
     ]

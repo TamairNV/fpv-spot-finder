@@ -135,6 +135,17 @@ border two trees can end up 2 m apart, and a post can go missing where a cable i
 `Landmark.old`: areas where buildings are old stone or ruins (Tynemouth Priory and Castle): material only, the shapes stay measured. The Glasshouse's roof is
 smoothed within ~6 m of its edge, where the laser frays. The Tyne Bridge towers' pilasters and mouldings are typical, not measured.
 
+### Sheds (`nothouses.py`, before borders)
+A building the maps give no sort (or call a shop), 800 m2 and up, 12 m deep on average, low (under 13 m; shops 10), hardly any chimneys, and not flat-roofed unless
+it is over 2,000 m2: metal instead of a block with house windows. 35 of 40 looked at on satellite pictures were sheds or shops; the terraces and care homes among
+them set the limits. Decided on whole squares; spots are told with `--whole <squares before this step>` (they may see only a strip). A metal building in pieces
+gets one `s`. The page gives metal walls over 4 m a brick foot, trim and doors (wall mode 1.3, or 1.4 for a piece cut at a border): typical ones, not measured.
+
+What the maps give neither sort nor height and the laser never met (roofs.py's 7 m) is a 3 m hut, unless two new homes stand within 40 m: 32 of 40 looked at were
+allotment sheds, greenhouses, caravans, cars or nothing.
+
+An extension up to 1 m off its house is pulled up to it (`lean`), unless that folds it, parts walls from roof or pushes it into something.
+
 ### Extensions and huts (`nothouses.py`, before borders)
 What the laser saw against a house and no map has is an extension: it takes the house's `m`, and both carry `s` (the house's colour name), also uncut (no `x`).
 A free-standing building nobody measured (`est`) that is taller than 1.25 times the side of its mapped footprint is lowered to 3 m, homes from 25 m2 and tanks, towers and churches excepted.

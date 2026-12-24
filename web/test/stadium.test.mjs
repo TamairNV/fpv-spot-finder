@@ -10,7 +10,7 @@ test('a ground gets its own front, in one colour however many pieces it is in', 
   const by = new Map(), at = (a, i) => a[i];
   for (let i = 0; i < d.aWallStyle.length / 4; i++) { const id = d.aBldId[i], m = at(d.aWallStyle, i * 4); if (m !== WIN_MODE.NONE) (by.get(id) || by.set(id, new Set()).get(id)).add(`${m}:${[0, 1, 2].map((q) => d.color[i * 3 + q].toFixed(3))}`); }
   const [a, b, c] = [0, 1, 2].map((q) => [...by.get(q)]);
-  assert.deepEqual(a, b); assert.ok(a[0].startsWith(`${WIN_MODE.STADIUM}:`)); assert.ok(c[0].startsWith(`${WIN_MODE.METAL}:`));
+  assert.deepEqual(a, b); assert.ok(a[0].startsWith(`${WIN_MODE.STADIUM}:`)); assert.ok(c[0].startsWith(`${WIN_MODE.METAL}`));
 });
 
 test('columns run on round a gently curved stand', () => {

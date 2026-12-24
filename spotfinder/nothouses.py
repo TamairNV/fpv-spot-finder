@@ -7,6 +7,10 @@ have no trees in that map and touch or nearly touch a mapped house. Of 48 looked
 
 And towers nobody measured. A building the laser never met (`est`) is as tall as the map says. For whole estates built since that's right, but sheds,
 solar panels and bare grass stood there as slim towers too: what stands free and is taller than its footprint makes likely becomes a low hut.
+So does what the maps give no sort or height, away from new homes: mostly allotment sheds, greenhouses, parked caravans.
+
+And sheds: of a big building the maps often only know the outline, and it was drawn as a block of flats. On satellite pictures nearly all that are low,
+wide and not flat-roofed (or very large) are warehouses, factories and shops of the retail-park sort: those are clad in metal.
 
 And extensions: what the laser saw against a house and no map has (kitchens, porches, garages) is part of the house. It takes the house's material, and
 both get `s`, the name wall colours come from (buildingAnchors in scene3d.js, anchors in borders.py). Its kind stays empty: it isn't mapped.
@@ -23,8 +27,10 @@ import numpy as np
 import shapely
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 from .borders import anchors
+from .rooftops import CHIMNEY
 
 HIGH_M = 5.0           # lower ones are often what they seem: garages, sheds and vans under a tree
 AWAY_M = 4.0           # from any building the maps know
@@ -36,6 +42,7 @@ APART_M = 5.0
 THERE_M, THERE = 2.5, 0.6          # a tree this close and this much of its height is there already
 
 
+DEFAULT_CM, ESTATE_M, ESTATE_N = 700, 40.0, 2          # roofs.py's height for what has none; of 40 on satellite pictures 8 were houses, all on new estates
 HUT_M, SLIM = 3.0, 1.25          # height of a hut; taller than this many times the side of its footprint is unlikely
 HOMES, HOME_M2 = ("house", "residential", "detached", "semidetached_house", "terrace", "apartments", "dormitory", "hotel"), 25.0          # narrow ones are real from this size
 TALL = ("tank", "silo", "tower", "chimney", "church", "chapel", "cathedral", "lighthouse", "monument", "mast", "windmill", "cooling", "stadium")
@@ -43,6 +50,11 @@ TALL = ("tank", "silo", "tower", "chimney", "church", "chapel", "cathedral", "li
 EXTRA_M2, BESIDE_M, OVER_M = 60.0, 1.0, 0.7          # an extension: up to this big, this near its house, no higher than this over it
 WALLS, NOT_HOMES = ("brick", "render", "stone"), ("pier", "rock", "stadium", "ship")
 HOUSE_CM = 1500         # taller ones are named by borders.towers()
+
+SHED_KINDS, SHED_LOW_M, SHOP_LOW_M = ("", "commercial", "retail", "supermarket", "warehouse"), 13.0, 10.0
+SHED_M2, SHED_FLAT_M2 = 800.0, 2000.0          # flat roofs of a middling size are offices as often
+SHED_DEEP_M, HALL_DEEP_M, SHED_STACKS, HALL_STACKS = 12.0, 20.0, 0.06, 0.5          # chimneys per 100 m2. A terrace mapped as one outline is 8-10 m deep and has 0.7-2,
+# flats and care homes up to 16 m deep have 0.1-0.4; what stands out of a big hall's roof is often taken for one
 
 
 class Trees:
@@ -65,7 +77,8 @@ class Trees:
 def plan(p: dict):
     """What a part covers, metres in the scene"""
     v = np.asarray(p["v"], dtype="float64").reshape(-1, 3)[:, [0, 2]] / 100
-    return shapely.union_all(shapely.make_valid(shapely.polygons(v[np.asarray(p["f"], dtype=int).reshape(-1, 3)])))
+    t = shapely.polygons(v[np.asarray(p["f"], dtype=int).reshape(-1, 3)])
+    return shapely.union_all(t[shapely.area(t) > 0])          # walls seen from above are lines, and lines among areas trip GEOS up
 
 
 def spread(g) -> list[tuple[float, float]]:
@@ -135,23 +148,45 @@ def clear(scene: dict, to_bng, known, trees) -> tuple[int, int]:
     return len({int(group[k]) for k in out}), len(kinds)
 
 
+def solid(g):
+    """Only the areas: what overlays leave can hold lines and points, which the next one chokes on"""
+    parts = shapely.get_parts(g)
+    return shapely.union_all(parts[shapely.get_dimensions(parts) == 2])
+
+
 class Footprints:
     """The maps' own buildings, whole: a spot can hold a strip of one, and a square may not have its neighbour"""
 
-    def __init__(self, polygons):
+    def __init__(self, polygons, told=None):
         self.g, self.tree = np.asarray(polygons, dtype=object), shapely.STRtree(polygons)
+        self.told = np.zeros(len(self.g), bool) if told is None else np.asarray(told, bool)          # the maps give a height or floors
+
+    def at(self, e: float, n: float) -> int | None:
+        hit = self.tree.query(shapely.Point(e, n), predicate="intersects")
+        return int(hit.min()) if len(hit) else None
+
+    def deep(self, k: int) -> tuple[float, float]:
+        """Its area, and how deep it is on average"""
+        return float(self.g[k].area), float(2 * self.g[k].area / max(self.g[k].length, 1e-6))
 
     def __call__(self, e: float, n: float) -> float | None:
         """Footprint, m2, of the building there if it stands free"""
-        at = self.tree.query(shapely.Point(e, n), predicate="intersects")
-        if not len(at):
+        k = self.at(e, n)
+        if k is None:
             return None
-        whole = self.g[at[0]]
+        whole = self.g[k]
         return None if len(self.tree.query(whole, predicate="dwithin", distance=TOUCH_M)) > 1 else float(whole.area)
 
 
-def huts(scene: dict, to_bng, footprint, ground) -> int:
-    """Slim towers nobody measured become huts. ground(x, z), all in cm. Running it again changes nothing"""
+def new_homes(scene: dict, to_bng) -> list[tuple[float, float]]:
+    """Where the maps have homes the laser never met: built since"""
+    at = [np.asarray(p["v"], float).reshape(-1, 3).mean(0) / 100 for p in scene.get("b") or [] if p.get("est") and p.get("k") in HOMES]
+    return [tuple(float(q[0]) for q in to_bng(np.array([c[0]]), np.array([c[2]]))) for c in at]
+
+
+def huts(scene: dict, to_bng, footprint, ground, estate=lambda e, n: True) -> int:
+    """Slim towers nobody measured become huts, and so does what no map has a word for either, unless estate(e, n): it stands among new homes.
+    ground(x, z), all in cm. Running it again changes nothing"""
     did = 0
     for p in scene.get("b") or []:
         kind, y = p.get("k") or "", p["v"][1::3]
@@ -162,11 +197,13 @@ def huts(scene: dict, to_bng, footprint, ground) -> int:
             continue
         c = g.point_on_surface()
         e, n = to_bng(np.array([c.x]), np.array([c.y]))
+        at = footprint.at(float(e[0]), float(n[0]))
+        unknown = not kind and at is not None and not footprint.told[at] and abs(p["eave"] - p["base"] - DEFAULT_CM) < 150 and not estate(float(e[0]), float(n[0]))
         area = footprint(float(e[0]), float(n[0]))
-        if area is None or (area >= HOME_M2 and kind in HOMES):
+        if not unknown and (area is None or (area >= HOME_M2 and kind in HOMES)):
             continue
         under = ground(np.array(p["v"][0::3]), np.array(p["v"][2::3]))
-        if y[0] - float(np.median(under)) <= max(HUT_M + 0.5, SLIM * area ** 0.5) * 100:
+        if not unknown and y[0] - float(np.median(under)) <= max(HUT_M + 0.5, SLIM * area ** 0.5) * 100:
             continue
         top = round(max(float(np.median(under)) + HUT_M * 100, float(np.max(under)) + 150))          # as roofs.py puts a roof nobody measured
         if top >= y[0]:
@@ -178,6 +215,121 @@ def huts(scene: dict, to_bng, footprint, ground) -> int:
         p.pop("o", None)
         did += 1
     return did
+
+
+def _mine(scene: dict, to_bng, footprint) -> dict[int, dict[int, float]]:
+    """The parts that may belong to a shed, with their areas, by the building in the maps. Where extensions() has been, nothing is looked at again"""
+    mine: dict[int, dict[int, float]] = {}
+    for k, p in enumerate(scene.get("b") or []):
+        if (p.get("k") or "") not in SHED_KINDS or (p["m"] not in ("concrete", "render", "brick") and not p.get("s")):
+            continue
+        g = plan(p)
+        if g.is_empty:
+            continue
+        c = g.point_on_surface()
+        e, n = to_bng(np.array([c.x]), np.array([c.y]))
+        q = footprint.at(float(e[0]), float(n[0]))
+        if q is not None and footprint.g[q].area >= SHED_M2:
+            mine.setdefault(q, {})[k] = g.area
+    return {q: ks for q, ks in mine.items() if not any(scene["b"][k].get("s") for k in ks)}
+
+
+def shed_ids(scene: dict, to_bng, footprint) -> set[int]:
+    """Which buildings of the maps are sheds. The scene must hold them whole (a square before borders): a spot may see only a strip of one"""
+    b, out = scene.get("b") or [], set()
+    for q, area in _mine(scene, to_bng, footprint).items():
+        m2, deep = footprint.deep(q)
+        stacks = sum(o[0] == CHIMNEY for k in area for o in b[k].get("o") or [])
+        if deep < SHED_DEEP_M or stacks > (SHED_STACKS if deep < HALL_DEEP_M else HALL_STACKS) / 100 * sum(area.values()):
+            continue
+        main = b[max(area, key=lambda k: (area[k], -k))]
+        low = SHOP_LOW_M if main.get("k") in ("retail", "commercial") else SHED_LOW_M
+        if (main["eave"] - main["base"]) / 100 < low and (main["t"] != "flat" or m2 >= SHED_FLAT_M2):
+            out.add(q)
+    return out
+
+
+def sheds(scene: dict, to_bng, footprint, ids) -> int:
+    """The parts of those are clad in metal. Running it again changes nothing"""
+    b, did = scene.get("b") or [], 0
+    for q, area in _mine(scene, to_bng, footprint).items():
+        for k in area if q in ids else ():
+            if (b[k]["eave"] - b[k]["base"]) / 100 < SHED_LOW_M + 3:
+                b[k]["m"] = "metal"
+                b[k]["o"] = [o for o in b[k].get("o") or [] if o[0] != CHIMNEY]
+                if not b[k]["o"]:
+                    del b[k]["o"]
+                did += 1
+    return did
+
+
+def one_colour(scene: dict, to_bng, footprint) -> int:
+    """A big metal building in several pieces has one name for its colours (`s`), from the middle of its outline in the maps"""
+    b, own = scene.get("b") or [], {}
+    for k, p in enumerate(b):
+        if p["m"] != "metal" or p.get("s"):
+            continue
+        g = plan(p)
+        if g.is_empty:
+            continue
+        c = g.point_on_surface()
+        e, n = to_bng(np.array([c.x]), np.array([c.y]))
+        q = footprint.at(float(e[0]), float(n[0]))
+        if q is not None and footprint.g[q].area >= SHED_M2:
+            own.setdefault(q, []).append(k)
+    e0, n0 = (float(q[0]) for q in to_bng(np.zeros(1), np.zeros(1)))
+    did = 0
+    for q, ks in own.items():
+        if len(ks) > 1:
+            c, tall = footprint.g[q].centroid, max(b[k]["eave"] - b[k]["base"] for k in ks)
+            for k in ks:
+                b[k]["s"] = [round((c.x - e0) * 100), round((n0 - c.y) * 100), int(tall)]
+                did += 1
+    return did
+
+
+def lean(p: dict, house, others) -> bool:
+    """The laser leaves up to a metre between a house and what's built on to it: pull the wall that faces the house up to it,
+    unless that would fold it, part its walls from its roof or push it into one of the others"""
+    v = np.asarray(p["v"], dtype="float64").reshape(-1, 3)
+    before = plan(p)
+    gap = before.distance(house)
+    if not 0.05 < gap <= BESIDE_M:
+        return False
+
+    def to(x, z):
+        """New places for corners, in the scene's units"""
+        at = shapely.points(np.column_stack([x, z]) / 100)
+        far = shapely.distance(at, house)
+        near = shapely.get_coordinates(shapely.get_point(shapely.shortest_line(at, house), 1)) * 100
+        move = (far > 0) & (far <= gap + 0.35)
+        return np.where(move, near[:, 0], x).round(), np.where(move, near[:, 1], z).round()
+    q = {**p, "v": list(p["v"])}
+    x, z = to(v[:, 0], v[:, 2])
+    q["v"][0::3], q["v"][2::3] = x.astype(int).tolist(), z.astype(int).tolist()
+    f = np.asarray(p["f"], int).reshape(-1, 3)
+
+    def turn(a, b):
+        t = np.column_stack([a, b])[f]
+        d, e = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+        return d[:, 0] * e[:, 1] - d[:, 1] * e[:, 0]
+    was, now = turn(v[:, 0], v[:, 2]), turn(x, z)
+    if ((np.abs(was) > 20) & (now * np.sign(was) < 0.1 * np.abs(was))).any():          # turned over, or squashed flat
+        return False
+    after = plan(q)
+    new = solid(after.difference(before))
+    if not before.area * 0.98 <= after.area <= before.area * 1.8 or any(new.intersection(o).area > 0.02 for o in (house, *others)):
+        return False
+    for ring in p.get("w") or []:
+        a, b = np.array(ring[0::3], float), np.array(ring[1::3], float)
+        off, off2 = (shapely.distance(shapely.points(np.column_stack(c) / 100), shapely.boundary(o)) for c, o in (((a, b), before), (to(a, b), after)))
+        if (off2 > off + 0.04).any():
+            return False
+    p["v"] = q["v"]
+    for ring in p.get("w") or []:
+        x, z = to(np.array(ring[0::3], float), np.array(ring[1::3], float))
+        ring[0::3], ring[1::3] = x.astype(int).tolist(), z.astype(int).tolist()
+    return True
 
 
 def extensions(scene: dict) -> int:
@@ -197,12 +349,15 @@ def extensions(scene: dict) -> int:
             near = [int(j) for j in tree.query(g[k], predicate="dwithin", distance=BESIDE_M) if int(j) in homes and top[k] <= top[j] + OVER_M]
             if near:
                 beside = g[k].buffer(BESIDE_M)
-                j = max(near, key=lambda j: (beside.intersection(g[j]).area, -j))          # the one it leans on most
-                new[k] = joins.get(j, j)
+                new[k] = max(near, key=lambda j: (beside.intersection(g[j]).area, -j))          # the one it leans on most
         if not new:
             break
-        joins.update(new)
+        for k, j in new.items():
+            joins[k] = joins.get(j, j)
+            if lean(b[k], g[j], [g[int(o)] for o in tree.query(g[k], predicate="dwithin", distance=BESIDE_M * 3) if int(o) not in (j, k)]):
+                g[k] = plan(b[k])
         homes |= new.keys()
+        tree = shapely.STRtree(g)          # what stands against these goes by their new places
     if joins:
         seeds = anchors(b)
         name = {j: tuple(seeds[j]) for j in set(joins.values())}
@@ -229,10 +384,12 @@ def main(argv=None) -> None:
     ap.add_argument("region")
     ap.add_argument("dir", type=Path)
     ap.add_argument("--web", type=Path)
+    ap.add_argument("--whole", type=Path, help="with --web: the squares as they were BEFORE this step, which decide what is a shed")
     ap.add_argument("--write", action="store_true")
     a = ap.parse_args(argv)
     region = load_region(a.region)
-    footprint = Footprints(overture.load_layer(region, "buildings").geometry.values)
+    maps = overture.load_layer(region, "buildings")
+    footprint = Footprints(maps.geometry.values, maps[["height", "num_floors"]].gt(0).any(axis=1).to_numpy())
     tree = footprint.tree
 
     def known(p):
@@ -245,17 +402,30 @@ def main(argv=None) -> None:
         frames = {k: Frame.from_preview(s.png, s.preview, s.cx, s.cy) for k, s in discover_previews(a.web).items()}
     else:
         frames = {k: square_frame(*t) for k, t in squares(a.dir)}
-    files = gone = came = low = more = 0
+    whole = a.whole or (None if a.web else a.dir)
+    ids, fresh = set(), []
+    for k, t in squares(whole) if whole else ():
+        s, frame = json.loads((whole / f"{k}.json").read_text()), square_frame(*t)
+        ids |= shed_ids(s, frame.to_bng, footprint)
+        fresh += new_homes(s, frame.to_bng)
+    near = cKDTree(np.array(fresh or [(0.0, 0.0)]))
+
+    def estate(e, n):
+        return not whole or len(near.query_ball_point((e, n), ESTATE_M)) >= ESTATE_N
+    files = gone = came = low = more = clad = 0
     for k, frame in sorted(frames.items()):
         f = a.dir / f"{k}.json"
         if not f.exists():
             continue
         s = json.loads(f.read_text())
         x, y = clear(s, frame.to_bng, known, trees)
-        z = huts(s, frame.to_bng, footprint, _ground(s, frame.ground if a.web else None))
+        z = huts(s, frame.to_bng, footprint, _ground(s, frame.ground if a.web else None), estate)
+        c = sheds(s, frame.to_bng, footprint, ids)          # before the extensions: theirs aren't of brick either
+        clad += c
+        c += one_colour(s, frame.to_bng, footprint)
         n = extensions(s)          # last: what has a kind counts as mapped above
         more += n
-        if not x and not z and not n:
+        if not x and not z and not n and not c:
             continue
         low += z
         files, gone, came = files + 1, gone + x, came + y
@@ -263,7 +433,7 @@ def main(argv=None) -> None:
             tmp = f.with_name(f".{f.name}.tmp")
             tmp.write_text(json.dumps(s, separators=(",", ":"), allow_nan=False))
             tmp.replace(f)
-    print(f"{gone} false buildings in {files} files, {came} trees in their place, {low} towers nobody measured are huts, {more} extensions belong to their house")
+    print(f"{gone} false buildings in {files} files, {came} trees in their place, {low} towers nobody measured are huts, {more} extensions belong to their house, {clad} parts of big sheds clad in metal")
 
 
 if __name__ == "__main__":

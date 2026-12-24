@@ -334,7 +334,7 @@ const WALL_PALETTE = {
   render: [0xddd6c9, 0xe6e0d4, 0xd4ccbe, 0xe2dbd0].map(hexToSrgb),
   // 'concrete' is what a block gets when nobody has said what it's made of: a British mix
   concrete: [0xadaaa2, 0x8e6450, 0xb39f7e, 0x9f9d96, 0x9b5f49, 0xc9c1b2, 0x7d5748, 0xbda988].map(hexToSrgb),
-  metal: [0xb2bac1, 0xc0c8ce, 0xa5aeb6].map(hexToSrgb),
+  metal: [0xb2bac1, 0xc0c8ce, 0xa5aeb6, 0xd2d1c8, 0x8c99a4, 0xb9bfc1, 0x64788a, 0x6f7f72, 0x5d646b, 0xc6cbcd].map(hexToSrgb),
   glass: [0x587185, 0x627c90, 0x4e6679].map(hexToSrgb),
   ruin: [0x9f9583, 0x93634f, 0xaba08c, 0x968d80, 0x875a49].map(hexToSrgb),
 };
@@ -436,6 +436,17 @@ export function roofColorSrgb(b, h0, h1) {
   c = shiftSrgb(c, (h1 - 0.5) * 0.05);
   if (b.est) c = lerpRgb(c, EST_PALE, 0.24);
   return c;
+}
+
+/** Garages, garden sheds and huts: what is low and small and nobody calls a house. An extension (named after its house) isn't one. */
+export function isShed(b, wall) {
+  const k = b.k || '';
+  if (wall < 1.6 || wall > 3.6 || !['brick', 'render', 'concrete'].includes(b.m) || (b.seed && !b.piece)) return false;
+  if (/garage|carport|^shed$|^hut$|allotment|outbuilding/.test(k)) return true;
+  if (k) return false;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0; i < b.v.length; i += 3) { x0 = Math.min(x0, b.v[i]); x1 = Math.max(x1, b.v[i]); z0 = Math.min(z0, b.v[i + 2]); z1 = Math.max(z1, b.v[i + 2]); }
+  return (x1 - x0) * (z1 - z0) < 110;          // the box round it, up to twice its floor when it stands askew
 }
 
 /** h0, h1: 0..1, the building's own; street: 0..1, shared by the houses round it; tall: its tallest wall */
@@ -856,6 +867,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     else if (b.m === 'metal') wMode = WIN_MODE.METAL;
     else if (b.m === 'glass') wMode = WIN_MODE.GLASS;
     else if (b.m === 'ruin') wMode = WIN_MODE.RUIN;
+    else if (isShed(b, lowest)) wMode = WIN_MODE.NONE;
     else if (lowest < 2.2) wMode = WIN_MODE.NONE;
 
     const spacing = wMode === WIN_MODE.METAL ? 5.5 : wMode === WIN_MODE.GLASS ? 2.8 : 2.5 + h0 * 1.0;
@@ -878,14 +890,17 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     // one height of floor for the whole building, or they'd jump at its corners; told to the shader in the mode's fraction (tenths)
     let main = lowest;
     if (lowest < 4.6) for (const edges of fronts) for (const e of edges) { const h = topOf(e); if (h >= 4.6 && (main < 4.6 || h < main)) main = h; }
-    const mode = wMode === WIN_MODE.NORMAL ? storeyHeight(main) / 10 : wMode;
+    const mode = wMode === WIN_MODE.NORMAL ? storeyHeight(main) / 10
+      : wMode === WIN_MODE.METAL && lowest >= 4 && !/tank|silo|tower|chimney|gasometer|cooling/.test(b.k || '') ? wMode + (b.piece ? 0.4 : 0.3)          // doors and a brick foot; no trim down the corners of a piece cut at a square's border
+      : wMode === WIN_MODE.NONE && isShed(b, lowest) ? (/garage|carport/.test(b.k || '') || (b.k !== 'shed' && h0 > 0.55) ? 4.3 : 4.2)          // garage doors, or boards
+      : wMode;
 
     for (let ri = 0; ri < b.w.length; ri++) {
       const ring = b.w[ri];
       const edges = fronts[ri];
       if (!edges.length) continue;
 
-      const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && lowest >= 2.2;
+      const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && lowest >= 2.2 && !isShed(b, lowest);
       const inset = wantParapet ? computeParapetInset(ring, PARAPET_W) : null;
       const topLift = inset ? PARAPET_H : 0;
 

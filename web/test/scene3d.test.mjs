@@ -231,8 +231,17 @@ test('roof and wall colours: est is paler, metal/ruin modes set properly, linear
 
   const metalVert = walls.wallMeta.find((m) => m.bldId === 2).startVert;
   const ruinVert = walls.wallMeta.find((m) => m.bldId === 3).startVert;
-  assert.equal(walls.aWallStyle[metalVert * 4], WIN_MODE.METAL);
+  assert.ok(Math.abs(walls.aWallStyle[metalVert * 4] - WIN_MODE.METAL - 0.3) < 1e-6, 'doors and a brick foot');
   assert.equal(walls.aWallStyle[ruinVert * 4], WIN_MODE.RUIN);
+});
+
+test('sheds and garages have no house windows, extensions keep them', () => {
+  const at = (extra, y = 2.6) => { const p = parseScene({ v: 1, size: 32000, b: [makeFlatBuilding(0, 0, 3, 0, y, { m: 'brick', k: '', ...extra })] }); return buildWallArrays(p.scene.b, () => 0, { n: 160, res: 2, half: 160 }).aWallStyle[0]; };
+  assert.ok([4.2, 4.3].some((q) => Math.abs(at({}) - q) < 1e-6));
+  assert.ok(Math.abs(at({ k: 'garage' }) - 4.3) < 1e-6);
+  assert.ok(Math.abs(at({ k: 'shed' }) - 4.2) < 1e-6);
+  assert.ok(at({ s: [0, 0, 500] }) < 0.5, 'an extension');
+  assert.ok(at({ k: 'house' }) < 0.5 && at({}, 6) < 0.5);
 });
 
 test('buildFootprintMask marks buildings, 2m buffer, barriers, leaves courtyard centre clear', () => {
