@@ -13,6 +13,7 @@ import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
 import { flat } from './flat.js';
 import { outside, facesOutside } from './cutout.js';
+import { deckTops, overDecks } from './deckroads.js';
 import { strokes, hardCells, greenPark, carRoom, PARK, RAILS } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
@@ -118,8 +119,9 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   found.cars = found.cars.filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
   const cell = (x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1; };
   const inWater = (x, z) => { const k = level ? cell(x, z) : -1; return k >= 0 && level[k] === level[k]; }, wet = byWater(inWater);
+  const decks = strokes(raw.bd), top = deckTops(decks.length ? s.br : null), over = decks.length ? overDecks(decks.filter((r) => r.kind < 3), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z))) : [];
   if (found.cars.length) {
-    const spans = bridgeSpans(s, n, RES, half), at = { wet: inWater, under: (x, z) => Boolean(spans?.has(cell(x, z))), room: carRoom(roads, size), ground: groundAt };
+    const spans = bridgeSpans(s, n, RES, half), at = { wet: inWater, under: (x, z) => Boolean(spans?.has(cell(x, z))), low: decks.length ? (x, z) => top(x, z) - groundAt(x, z) < 3.5 : null, room: carRoom(roads, size), ground: groundAt };
     found.cars = found.cars.filter((c) => realCar(c, at));
   }
   for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; bushes.push(x, groundAt(x, z), z, h); }
@@ -136,7 +138,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
     bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,
-    radio, roads, hard, shut: blockers(s),
+    radio, roads, decks, over, hard, shut: blockers(s),
     hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes: boxes.concat(parked), half }), level: level ? { n, wl: level } : null };
 }
 

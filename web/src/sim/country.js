@@ -12,10 +12,11 @@ import { bushColour, Thicket } from './bushes.js';
 import { bark } from './bark.js';
 import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall } from './nightfall.js';
-import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, noRoads } from '../terraindetail.js';
+import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uDeck, uDeckAt, noDecks, noRoads } from '../terraindetail.js';
 import { carRoom, dryRoads, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place } from './traffic.js';
+import { joinDecks } from './deckroads.js';
 import { NearCars, bodyMaterial, leaveOut, REACH as CARS } from './carbody.js';
 import { NearHedges, REACH as HEDGES } from './hedgerow.js';
 import { skyReflections } from './dronemodel.js';
@@ -45,6 +46,12 @@ const PICS = [[60, 19, 2048], [430, 18, 1024], [Infinity, 17, 512]];       // wi
 const SUN_REACH = 230, SUN_STEP = 40;
 const CONIFER = SHAPES.indexOf('conifer');
 const MASK = 64;
+// Could this line cross the square of 2 r round (x, z)? Its corners needn't lie in it
+function overlaps(p, x, z, r) {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let q = 0; q < p.length; q += 2) { x0 = Math.min(x0, p[q]); x1 = Math.max(x1, p[q]); z0 = Math.min(z0, p[q + 1]); z1 = Math.max(z1, p[q + 1]); }
+  return x0 < x + r && x1 > x - r && z0 < z + r && z1 > z - r;
+}
 const ROAD_STEP = 28;                         // metres flown before the roads are painted anew
 
 const attr = (geo, name, a, n) => { if (a) geo.setAttribute(name, new THREE.BufferAttribute(a, n)); return geo; };
@@ -459,13 +466,13 @@ export class Country {
       t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json${this.rev}`, location.href).href, box: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead) return;
-      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.hard = data.hard; t.shut = data.shut;
+      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.decks = data.decks; t.over = data.over; t.hard = data.hard; t.shut = data.shut;
       this.world.add(t.key, { x: t.x, z: t.z, ...data });
       this.radio.add(t.x, t.z, this.atlas.size, data.radio);
       this.queue.push(() => this.stand(t));
       // walls and trees shade the ground too, roads or not; what's further off gets its turn as you move
       if (t.d < 200) this.roadsNew = true;
-      if (t.d < 360 && data.roads.length) this.lanesNew = true;
+      if (t.d < 360 && (data.roads.length || data.over.length)) this.lanesNew = true;
     } catch { t.state = 'bad'; t.bad = true; if (this.tiles.get(t.key) === t && !this.dead) this.joinUp(); }
     t.job = null;             // it would hold on to everything it brought
   }
@@ -731,7 +738,8 @@ export class Country {
     const now = performance.now(), due = this.lanesNew && now - (this.lanesT || 0) > 700;          // squares arrive in bunches
     if (due || !this.laneAt || Math.hypot(eye.x - this.laneAt[0], eye.z - this.laneAt[1]) > 60) {
       this.lanesNew = false; this.lanesT = now; this.laneAt = [eye.x, eye.z];
-      this.traffic.setRoads(dryRoads(this.roadsNear(eye.x, eye.z, 340).filter((r) => r.kind < 3), (x, z) => !Number.isNaN(this.world.water(x, z))));
+      const low = dryRoads(this.roadsNear(eye.x, eye.z, 340).filter((r) => r.kind < 3), (x, z) => !Number.isNaN(this.world.water(x, z)));
+      this.traffic.setRoads([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 340, 'over'))]);
     }
     this.traffic.step(dt, eye.x, eye.z);
     place(this.moving, this.traffic);
@@ -752,10 +760,10 @@ export class Country {
 
   noCars(off) { if (this.moving) this.moving.visible = this.under.visible = !off; if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = !off && this.dark; }
 
-  roadsNear(x, z, reach) {
+  roadsNear(x, z, reach, kind = 'roads') {
     const list = [];
-    for (const t of this.tiles.values()) if (t.roads?.length && Math.abs(t.x - x) < reach && Math.abs(t.z - z) < reach)
-      for (const r of t.roads) { const p = r.p.slice(); for (let q = 0; q < p.length; q += 2) { p[q] += t.x; p[q + 1] += t.z; } list.push({ ...r, p }); }
+    for (const t of this.tiles.values()) if (t[kind]?.length && Math.abs(t.x - x) < reach && Math.abs(t.z - z) < reach)
+      for (const r of t[kind]) { const p = r.p.slice(); for (let q = 0; q < p.length; q += 2) { p[q] += t.x; p[q + 1] += t.z; } list.push(r.y ? { ...r, p, y: r.y.map((v) => v + this.drop) } : { ...r, p }); }
     return list;
   }
 
@@ -766,13 +774,13 @@ export class Country {
     this.paving = true;
     if (this.roadsNew) this.p.sim?.grass?.again();
     this.roadsNew = false;
-    const x = eye.x, z = eye.z, list = this.roadsNear(x, z, ROAD_SPAN / 2 + this.atlas.size / 2 + 8);
+    const x = eye.x, z = eye.z, reach = ROAD_SPAN / 2 + this.atlas.size / 2 + 8, list = this.roadsNear(x, z, reach), decks = this.roadsNear(x, z, reach, 'decks').filter(({ p, w }) => overlaps(p, x, z, ROAD_SPAN / 2 + w));
     const wide = SHUT_SPAN / 2 + this.atlas.size / 2, shut = [];
     for (const t of this.tiles.values()) if (t.shut && Math.abs(t.x - x) < wide && Math.abs(t.z - z) < wide) shut.push({ x: t.x, z: t.z, ...t.shut });
     try {
-      const { im, sh } = await this.ask({ job: 'roads', list, shut, x, z, span: ROAD_SPAN, px: this.small ? 1024 : 2048 });
-      if (this.dead) { im.close(); sh.close(); return; }
-      const [tex, dim] = [im, sh].map((i) => { const q = this.texture(i); q.colorSpace = THREE.NoColorSpace; q.wrapS = q.wrapT = THREE.ClampToEdgeWrapping; return q; });
+      const { im, sh, up } = await this.ask({ job: 'roads', list, decks, shut, x, z, span: ROAD_SPAN, px: this.small ? 1024 : 2048, deckPx: this.small ? 1024 : 1536 });
+      if (this.dead) { im.close(); sh.close(); up?.close(); return; }
+      const [tex, dim, over] = [im, sh, up].map((i) => { if (!i) return null; const q = this.texture(i); q.colorSpace = THREE.NoColorSpace; q.wrapS = q.wrapT = THREE.ClampToEdgeWrapping; return q; });
       this.queue.push(() => {
         if (this.dead) { tex.dispose(); dim.dispose(); return; }
         this.p.renderer.initTexture(tex); this.p.renderer.initTexture(dim);
@@ -781,6 +789,12 @@ export class Country {
         was?.dispose();
         this.dimTex?.dispose(); this.dimTex = dim;
         uShut.value = dim; uShutAt.value.set(x, z, SHUT_SPAN, 1);
+      });
+      this.queue.push(() => {          // its own turn: two big pictures in one frame would show
+        const was = this.deckTex;
+        if (this.dead) { over?.dispose(); return; }
+        if (over) { this.p.renderer.initTexture(over); uDeck.value = over; uDeckAt.value.set(x, z, ROAD_SPAN, 1); } else noDecks();
+        this.deckTex = over; was?.dispose();
       });
     } catch { /* the satellite picture is still there */ }
     this.roadAt = [x, z]; this.paving = false;
@@ -863,7 +877,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); this.deckTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }

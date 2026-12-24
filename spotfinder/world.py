@@ -153,6 +153,8 @@ class Builder:
         out = {**scene, "v": 1, "t": [tx, ty],
                "g": np.round(self.heights.at(*np.meshgrid(xs, ys)) * 100).astype("int64").ravel().tolist()}
         out["rd"] = roads.square(self.roads, self.road_tree, tx, ty, float(TILE))
+        if up := roads.square(self.roads, self.road_tree, tx, ty, float(TILE), deck=True):
+            out["bd"] = up
         out.pop("ground", None)
         lumps = {(int(np.floor((a / 100 + TILE / 2) / RES)), int(np.floor((b / 100 + TILE / 2) / RES)))
                  for a, b in np.asarray(scene.get("blk") or [], dtype="float64").reshape(-1, 3)[:, :2]}

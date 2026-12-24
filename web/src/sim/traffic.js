@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { PAINT } from './cars.js';
 import { BODIES, KINDS, bodyGeometry } from './carbody.js';
-import { MAJOR, MINOR } from './roads.js';
+import { MAJOR, MINOR } from './roads.js';          // strokes with `up` run over bridges and carry their heights, y (deckroads.js)
 
 const cell = x => Math.floor(x / 24);
-const key = (i, j) => i * 100003 + j;
+const key = (i, j, up) => i * 100003 + j + (up ? 5e11 : 0);          // what's on a bridge never meets what runs under it
 const clamp = (v, r) => Math.max(-r, Math.min(r, v));
 const dot = (a, b) => a.dx * b.dx + a.dz * b.dz;
 
@@ -15,7 +15,7 @@ function node(x, z) {
 function lane(a, b, road, len) {
   const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len, side = Math.max(0.95, road.w * (road.w < 6.5 ? 0.18 : 0.25));          // clear of what's parked along the kerb
   const l = { a, b, dx, dz, len, side, x: a.x + dz * side, z: a.z - dx * side,
-    major: road.kind === MAJOR, back: null, through: null, wait: 0, lead: null, loose: false, weight: 0, lo: 0, hi: 0 };
+    major: road.kind === MAJOR, back: null, through: null, wait: 0, lead: null, loose: false, weight: 0, lo: 0, hi: 0, up: false, y0: 0, y1: 0 };
   a.out.push(l);
   return l;
 }
@@ -30,11 +30,12 @@ export class Roads {
     for (const s of list) {
       if ((s.kind !== MAJOR && s.kind !== MINOR) || s.w < 4.5 || s.p.length < 4) continue;
       for (let i = 0; i < s.p.length; i += 2) {
-        const x = s.p[i], z = s.p[i + 1];
+        const x = s.p[i], z = s.p[i + 1], tip = i === 0 ? 0 : i === s.p.length - 2 ? 1 : 2;
+        const up = Boolean(s.up) && !s.on?.[tip];          // its end on the ground is a place on the ground
         let best = null, d = 2.25;
         for (let u = cell(x - 1.5); u <= cell(x + 1.5); u++) {
           for (let v = cell(z - 1.5); v <= cell(z + 1.5); v++) {
-            const bucket = grid.get(key(u, v));
+            const bucket = grid.get(key(u, v, up));
             if (bucket) for (const n of bucket) {
               const r = (x - n.x) ** 2 + (z - n.z) ** 2;
               if (r <= d) { best = n; d = r; }
@@ -43,7 +44,7 @@ export class Roads {
         }
         if (!best) {
           best = node(x, z);
-          const k = key(cell(x), cell(z));
+          const k = key(cell(x), cell(z), up);
           if (!grid.has(k)) grid.set(k, []);
           grid.get(k).push(best);
         }
@@ -60,10 +61,11 @@ export class Roads {
         const b = vertices[e++];
         const x = a.x, z = a.z, dx = b.x - x, dz = b.z - z, ll = dx * dx + dz * dz;
         if (!ll) continue;
+        const ya = s.up ? s.y[i / 2 - 1] : 0, yb = s.up ? s.y[i / 2] : 0;
         const cuts = [], low = Math.min(z, b.z) - 1.5, high = Math.max(z, b.z) + 1.5;
         for (let u = cell(Math.min(x, b.x) - 1.5); u <= cell(Math.max(x, b.x) + 1.5); u++) {
           for (let v = cell(low); v <= cell(high); v++) {
-            const bucket = grid.get(key(u, v));
+            const bucket = grid.get(key(u, v, s.up));
             if (!bucket) continue;
             for (const n of bucket) {
               if (!n.end || n === a || n === b) continue;
@@ -74,11 +76,14 @@ export class Roads {
           }
         }
         if (cuts.length) cuts.sort((a, b) => a.t - b.t);
+        let at = 0;
         for (let j = 0; j <= cuts.length; j++) {
+          const from = at; at = j === cuts.length ? 1 : cuts[j].t;
           const n = j === cuts.length ? b : cuts[j].n, len = Math.sqrt((n.x - a.x) ** 2 + (n.z - a.z) ** 2);
           if (len < 0.01) continue;
           if (a.out.some(l => l.b === n)) { a = n; continue; }
           const f = lane(a, n, s, len), r = lane(n, a, s, len);
+          if (s.up) { f.up = r.up = true; f.y0 = r.y1 = ya + (yb - ya) * from; f.y1 = r.y0 = ya + (yb - ya) * at; }
           f.back = r; r.back = f; lanes.push(f, r); a = n;
         }
       }
@@ -155,7 +160,8 @@ function pose(c, dt, ground) {
   if (dt && dist > travel) { x = c.x + (x - c.x) * travel / dist; z = c.z + (z - c.z) * travel / dist; }
   c.x = x; c.z = z;
   const dx = Math.cos(c.yaw) * 1.4, dz = Math.sin(c.yaw) * 1.4;
-  const y = ground(x, z), slope = Math.atan2(ground(x + dx, z + dz) - ground(x - dx, z - dz), 2.8);
+  const on = c.l, y = on.up ? on.y0 + (on.y1 - on.y0) * Math.min(1, c.s / on.len) : ground(x, z);
+  const slope = on.up ? Math.atan2(on.y1 - on.y0, on.len) : Math.atan2(ground(x + dx, z + dz) - ground(x - dx, z - dz), 2.8);
   if (Number.isFinite(y)) c.y = dt ? c.y + clamp((y - c.y) * Math.min(1, dt * 15), dt * 6) : y;
   if (Number.isFinite(slope)) c.pitch = dt ? c.pitch + clamp(slope - c.pitch, dt) : slope;
 }
@@ -198,10 +204,10 @@ export class Traffic {
       const x = old.x + c.s * old.dx, z = old.z + c.s * old.dz;
       let best = 4, found = null, along = c.s;
       for (const l of grid.get(key(cell(x), cell(z))) || []) {
-        if (l.x === old.x && l.z === old.z && l.len === old.len && l.dx === old.dx && l.dz === old.dz) {
+        if (l.x === old.x && l.z === old.z && l.len === old.len && l.dx === old.dx && l.dz === old.dz && l.up === old.up) {
           found = l; along = c.s; break;
         }
-        if (dot(old, l) < 0.9) continue;
+        if (dot(old, l) < 0.9 || old.up !== l.up) continue;
         const s = Math.max(0, Math.min(l.len, (x - l.x) * l.dx + (z - l.z) * l.dz));
         const d = (x - l.x - s * l.dx) ** 2 + (z - l.z - s * l.dz) ** 2;
         if (d < best) { found = l; best = d; along = s; }
@@ -256,7 +262,7 @@ export class Traffic {
       c.pitch = c.y = 0;
       pose(c, 0, this.ground);
       const d = (c.x - x) ** 2 + (c.z - z) ** 2;
-      if (d > 260 ** 2 || d < (this.first ? 30 : 200) ** 2 || !Number.isFinite(this.ground(c.x, c.z))) continue;
+      if (d > 260 ** 2 || d < (this.first ? 30 : 200) ** 2 || !(l.up || Number.isFinite(this.ground(c.x, c.z)))) continue;
       let free = true;
       for (let j = 0; j < this.n; j++) {
         const p = this.cars[j];
@@ -325,7 +331,7 @@ export class Traffic {
       const u = Math.cos(c.yaw), v = Math.sin(c.yaw);
       for (let j = 0; j < this.n; j++) {
         const b = this.cars[j], dx = b.x - c.x, dz = b.z - c.z;
-        if (dx * dx + dz * dz > 144 || Math.abs(dx * v - dz * u) > 2.1) continue;
+        if (dx * dx + dz * dz > 144 || Math.abs(b.y - c.y) > 3 || Math.abs(dx * v - dz * u) > 2.1) continue;
         const ahead = dx * u + dz * v;
         if (ahead > 0 && Math.cos(b.yaw - c.yaw) > 0.85) gap = Math.min(gap, ahead + 1.5);
       }

@@ -22,11 +22,14 @@ export const ROAD_TOP = `
 
 /** The roads round you (sim/roads.js, painted by sim/country.js): the picture, its middle [x, z], its width; how much of it shows */
 export const uRoad = { value: none }, uRoadAt = { value: new THREE.Vector4(0, 0, 1, 0) };
+/** The same for the roads on bridges, drawn on their decks (scenemesh.js) */
+export const uDeck = { value: none }, uDeckAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** What's open to the sky round you (sim/shadeground.js): dark along walls and under trees. Same layout */
 export const uShut = { value: none }, uShutAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** The open sea round you (spotfinder/shore.py, set by sim/country.js): the map, where it lies, and how high the tide comes */
 export const uSea = { value: none }, uSeaAt = { value: new THREE.Vector4() }, uTide = { value: -1e6 };
-export function noRoads() { uRoad.value = uShut.value = uSea.value = none; uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
+export function noDecks() { uDeck.value = none; uDeckAt.value.w = 0; }
+export function noRoads() { uRoad.value = uDeck.value = uShut.value = uSea.value = none; uDeckAt.value.w = uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
 
 export function nearDetail(mat, uDetail, cut = null) {
   mat.customProgramCacheKey = () => `spotter-ground-detail${cut ? (cut.uMask ? '-hills' : '-hole') : ''}`;

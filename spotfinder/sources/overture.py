@@ -155,7 +155,29 @@ def load_off_ground(region: Region, refresh: bool = False) -> gpd.GeoDataFrame:
     return out
 
 
+def load_bridges(region: Region, refresh: bool = False) -> gpd.GeoDataFrame:
+    """id of the segment + geometry of every stretch of road or railway on a bridge (a segment's own `is_bridge` only says
+    that some of it is, and it may be miles long). Cached like a layer."""
+    cache = region.cache_dir / "overture_bridges.parquet"
+    if cache.exists() and not refresh:
+        return gpd.read_parquet(cache)
+    df = _read(region, "transportation", "segment", ["subtype", "road_flags", "rail_flags"])
+    lines = gpd.GeoSeries(shapely.from_wkb(df["geometry"]), crs="EPSG:4326").to_crs(BNG)
+    ids, geom = [], []
+    for i, sub, g, road, rail in zip(df["id"], df["subtype"], lines, df["road_flags"], df["rail_flags"]):
+        parts = off_ground(g, rail if sub == "rail" else road, {"is_bridge"}) if sub in ("rail", "road") else []
+        for no in off_ground(g, rail, {"is_abandoned", "is_under_construction"}) if sub == "rail" and parts else []:
+            parts = [q for p in parts for q in shapely.get_parts(shapely.difference(p, shapely.buffer(no, 0.5, cap_style="flat"))) if q.length > 1]
+        ids += [i] * len(parts)
+        geom += parts
+    out = gpd.GeoDataFrame({"id": ids}, geometry=geom, crs=BNG)
+    out.to_parquet(cache)
+    log.info("Overture: %d stretches on bridges", len(out))
+    return out
+
+
 def fetch_all(region: Region, refresh: bool = False) -> None:
     for layer in LAYERS:
         fetch_layer(region, layer, refresh=refresh)
     load_off_ground(region, refresh=refresh)
+    load_bridges(region, refresh=refresh)

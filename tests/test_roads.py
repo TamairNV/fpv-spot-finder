@@ -62,3 +62,42 @@ def test_only_the_flagged_part_of_a_line_is_off_the_ground():
     assert [c.bounds for c in cut] == [(20, 0, 50, 0)]
     assert overture.off_ground(g, None, overture.OFF_ROAD) == []
     assert overture.off_ground(g, [{"values": ["is_tunnel"], "between": None}], overture.OFF_RAIL)[0].equals(g)
+
+
+def test_a_road_over_a_bridge_is_painted_on_the_deck_and_the_rest_of_it_on_the_ground():
+    s = segs(main=[(0, 0), (1000, 0)], under=[(500, -50), (500, 50)], short=[(0, 9), (100, 9)])
+    up = segs(main=[(400, 0), (450, 0)], short=[(20, 9), (23, 9)], gone=[(0, 0), (9, 0)])
+    (main, under, short), (deck, none, bit) = roads.on_decks(s, up)
+    assert abs(main.length - 954) < 0.1 and main.distance(shapely.Point(425, 0)) > 22          # 2 m on under each end
+    assert deck.geom_type == "LineString" and deck.bounds[0] < 389 and deck.bounds[2] > 461 and abs(deck.length - 74) < 0.5
+    assert under.equals(s.geometry[1]) and none.is_empty
+    assert short.equals(s.geometry[2]) and bit.length > 20                                      # too short a bridge to break the road for
+
+
+def test_ground_and_decks_go_into_a_square_apart():
+    n = net((roads.MAJOR, 7.3, True, shapely.LineString([(3370, 6500), (3370, 6600)])), (roads.RAIL, 3.4, False, shapely.LineString([(3300, 6560), (3400, 6560)])))
+    n["deck"] = [False, True]
+    low, high = (roads.square(n, shapely.STRtree(n.geometry.values), 10, 20, 320.0, d) for d in (False, True))
+    assert [r[0] for r in low] == [roads.MAJOR] and [r[0] for r in high] == [roads.RAIL]
+
+
+def test_a_road_under_its_own_bridge_stays_on_the_ground():
+    loop = [(0, 0), (100, 0), (100, 60), (50, 60), (50, -60)]          # it comes round and passes under itself at 50, 0
+    s, up = segs(r=loop), segs(r=[(40, 0), (60, 0)])
+    (g,), (d,) = roads.on_decks(s, up)
+    assert g.distance(shapely.Point(50, 1)) < 1e-6 and g.distance(shapely.Point(47, 0)) > 2.9
+    assert abs(d.length - 44) < 0.1 and d.bounds[1] == d.bounds[3] == 0
+
+
+def test_two_bridges_on_one_line():
+    s, up = segs(r=[(0, 0), (200, 0)]), segs(r=[(50, 0), (70, 0)])
+    up = gpd.GeoDataFrame({"id": ["r", "r"]}, geometry=[up.geometry[0], shapely.LineString([(120, 0), (150, 0)])], crs=up.crs)
+    (g,), (d,) = roads.on_decks(s, up)
+    assert [round(p.length) for p in shapely.get_parts(g)] == [52, 54, 52] and len(shapely.get_parts(d)) == 2
+
+
+def test_a_line_in_pieces_and_an_empty_one():
+    s = segs(a=[(0, 0), (100, 0)], b=[(0, 5), (9, 5)])
+    s = s.set_geometry([shapely.MultiLineString([[(0, 0), (40, 0)], [(50, 0), (100, 0)]]), shapely.LineString()])
+    (g, none), (d, nothing) = roads.on_decks(s, segs(a=[(60, 0), (61, 0)], b=[(2, 5), (4, 5)]))
+    assert g.equals(s.geometry[0]) and d.length > 20 and none.is_empty and nothing.is_empty
