@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { Atlas } from './atlas.js';
 import { WideWorld, COLLAR } from './wideworld.js';
 import { WideRadio } from './wideradio.js';
-import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, GREENS, DEEP, FIR, BARK, PALE, PINE } from '../trees3d.js';
+import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, crownColour, BARK, PALE, PINE } from '../trees3d.js';
 import { patchBridgeMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
 import { bark } from './bark.js';
@@ -605,8 +605,7 @@ export class Country {
       list.forEach((a, i) => {
         const { R } = a, yaw = R() * 6.283, squash = 0.93 + R() * 0.07;
         o.setMatrixAt(i, M.compose(p.set(a.x, a.y + a.c, a.z), q.setFromEuler(e.set(0, yaw, 0)), s.set(a.r, a.h - a.c, a.r * squash)));
-        const col = shape === CONIFER ? FIR.clone() : GREENS[Math.floor(R() * GREENS.length)].clone().lerp(DEEP, Math.min(0.75, a.h / 34));
-        o.setColorAt(i, col.offsetHSL((R() - 0.5) * 0.025, (R() - 0.5) * 0.08, (R() - 0.5) * 0.05));
+        o.setColorAt(i, crownColour(shape, a.h, t.x + a.x, t.z + a.z, R));
         const thick = Math.max(0.07, a.h / 56) * (shape === 2 ? 0.8 : 1), top = shape === CONIFER ? 0.8 : 0.55;
         trunks.setMatrixAt(k, M.compose(p.set(a.x, a.y - 0.4, a.z), q, s.set(thick, a.c + (a.h - a.c) * top + 0.4, thick)));
         trunks.setColorAt(k++, (shape === CONIFER ? PINE : shape === 2 ? PALE : BARK).clone().offsetHSL(0, 0, (R() - 0.5) * 0.06));
@@ -623,7 +622,7 @@ export class Country {
       for (let i = 0; i < m; i++) {
         const a = Math.floor(i * skip) * 4, R = rng(Math.round(B[a] * 10) * 73856093 ^ Math.round(B[a + 2] * 10) * 19349663), h = Math.max(0.9, B[a + 3]), w = (1.3 + R() * 0.55) * Math.min(1.5, Math.sqrt(skip));
         o.setMatrixAt(i, M.compose(p.set(B[a], B[a + 1] - 0.15 - h * 0.1, B[a + 2]), q.setFromEuler(e.set(0, R() * 6.28, 0)), s.set(w, h * 1.12, w * (0.9 + R() * 0.2))));
-        o.setColorAt(i, c.set([0x6f8f45, 0x5f8440, 0x7c9a50, 0x587a3e][i & 3]).offsetHSL(0, 0, R() * 0.08 - 0.04));
+        o.setColorAt(i, c.set([0x68843f, 0x597a3c, 0x788f4c, 0x54713b][i & 3]).offsetHSL(0, 0, R() * 0.08 - 0.04));
       }
       o.receiveShadow = true; o.computeBoundingSphere(); g.add(o);
     });

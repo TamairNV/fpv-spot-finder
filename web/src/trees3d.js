@@ -275,8 +275,14 @@ export function leafLight(mat) {
 }
 
 export const BARK = new THREE.Color('#5a4a3c'), PALE = new THREE.Color('#8d8576'), PINE = new THREE.Color('#5d4030');
-export const GREENS = ['#7fae4e', '#6da047', '#8fb557', '#9ab85e'].map((c) => new THREE.Color(c));
-export const DEEP = new THREE.Color('#4f8340'), FIR = new THREE.Color('#4b8055');
+const GREENS = ['#567d40', '#648a42', '#6f9147', '#7d9d4c', '#8b9c50', '#7f9562'].map((c) => new THREE.Color(c));          // sycamore, oak, ash, birch, poplar, willow
+const DEEP = new THREE.Color('#47733b'), FIR = new THREE.Color('#406b4a'), COPPER = new THREE.Color('#6e4a3c');
+/** A crown's colour. Neighbours are mostly of a kind, one in a hundred or so is a copper beech. x, z: where, metres; R: the tree's own dice (four throws) */
+export function crownColour(shape, h, x, z, R) {
+  const stand = 0.5 + 0.5 * Math.sin(x / 47 + 1.7 * Math.sin(z / 61)) * Math.cos(z / 53 - 1.3 * Math.sin(x / 71)), r = R();
+  const col = shape === CONIFER ? FIR.clone() : (r * 97) % 1 < 0.012 && h > 7 ? COPPER.clone() : GREENS[Math.min(5, Math.floor((stand * 0.62 + r * 0.38) * 6))].clone().lerp(DEEP, Math.min(0.6, h / 40));
+  return col.offsetHSL((R() - 0.5) * 0.03, (R() - 0.5) * 0.1, (R() - 0.5) * 0.06);
+}
 
 export const leafTexture = () => (sharedAtlas ||= leafAtlas(512));
 
@@ -360,8 +366,7 @@ export function buildTrees(trees, { coarse = false, triangleBudget = Infinity, g
       s.set(t.r, t.h - under, t.r * squash);
       m.compose(p.set(t.x, t.g + under, t.z), q, s);
       mesh.setMatrixAt(k, m);
-      const col = shape === CONIFER ? FIR.clone() : GREENS[Math.floor(R() * GREENS.length)].clone().lerp(DEEP, Math.min(0.75, t.h / 34));
-      col.offsetHSL((R() - 0.5) * 0.025, (R() - 0.5) * 0.08, (R() - 0.5) * 0.05);
+      const col = crownColour(shape, t.h, t.x, t.z, R);
       mesh.setColorAt(k, col);
       ref[index] = { mesh, i: k, col };
       // trunk: from just under the ground (slopes) to 60% up the crown; about 1/28 of the height thick

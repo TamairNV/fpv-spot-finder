@@ -85,14 +85,15 @@ vec3 rockFace(vec3 p, vec3 n, float lum) {
 `;
 const ROOF_NEAR = NOISE + ROCK + /* glsl */`
 // photo: the picture here, near and wide: averaged over about a metre and about five
-vec3 roofNear(vec3 photo, vec3 near, vec3 wide, vec3 p, vec3 n, float kind, float d, vec2 wx, vec2 wy) {
+vec3 roofNear(vec3 photo, vec3 near, vec3 wide, vec3 far, vec3 p, vec3 n, float kind, float d, vec2 wx, vec2 wy) {
   float k = 1.0 - smoothstep(50.0, 130.0, d);
   if (k <= 0.0) return photo;
   if (n.y < 0.0) n = -n;
   if (kind > 2.5) return photo * mix(1.0, 0.82 + 0.36 * (0.6 * rfNoise(p.xz * 1.3) + 0.4 * rfNoise(p.xz * 5.1)), k);
   float lum = dot(near, vec3(0.3, 0.55, 0.15)), broad = dot(wide, vec3(0.3, 0.55, 0.15)), slope = length(n.xz);
   // the picture leans: a tree or a lawn next door ends up on the roof. No roof is green
-  vec3 hue = wide / max(0.02, broad); hue = mix(hue, vec3(1.04, 1.0, 0.95), smoothstep(-0.02, 0.10, hue.g - max(hue.r, hue.b)));
+  vec3 hue = wide / max(0.02, broad); float lh = dot(far, vec3(0.3, 0.55, 0.15)); hue = mix(far / max(0.02, lh), hue, 0.35);          // rusty smears: the chimney's or the wall's, not the slates'
+  hue = mix(hue, vec3(1.04, 1.0, 0.95), smoothstep(-0.02, 0.10, hue.g - max(hue.r, hue.b)));
   vec3 base = hue * clamp(mix(broad, lum, 0.55), 0.045, 0.55);
   float shade = 0.9 + 0.2 * rfNoise(p.xz * 0.7 + p.y);
   if (kind > 1.5) shade *= 0.75 + 0.5 * rfNoise(p.xz * 2.3 + p.y * 1.7);                          // a ruin: rubble and stain
@@ -260,7 +261,7 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
               // about a metre and about five, whatever the angle and distance: the picture's own scale over the ground
               vec2 tex = vec2(textureSize(map, 0)); float per = max(length(rwx), length(rwy)), grow = max(length(rmx * tex), length(rmy * tex)) / max(1e-5, per);       // dots a metre
               vec2 one = vec2(grow, 0.0) / tex.x, two = vec2(0.0, grow) / tex.y;
-              diffuseColor.rgb = roofNear(diffuseColor.rgb, mix(plain, textureGrad(map, vMapUv, one, two).rgb, shown), mix(plain, textureGrad(map, vMapUv, one * 5.0, two * 5.0).rgb, shown), vWPos, rn / rl, vRoofKind, far, rwx.xz, rwy.xz);
+              diffuseColor.rgb = roofNear(diffuseColor.rgb, mix(plain, textureGrad(map, vMapUv, one, two).rgb, shown), mix(plain, textureGrad(map, vMapUv, one * 5.0, two * 5.0).rgb, shown), mix(plain, textureGrad(map, vMapUv, one * 14.0, two * 14.0).rgb, shown), vWPos, rn / rl, vRoofKind, far, rwx.xz, rwy.xz);
             }
           }
         #endif
@@ -367,6 +368,10 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           } else if (wMode < 1.5) {          // profiled metal sheet
             diffuseColor.rgb *= 1.0 + 0.13 * sin(u * 25.1) * (1.0 - smoothstep(0.03, 0.12, fwU));
           }
+          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5)) {          // no wall is one colour: patches of other bricks, streaks down from the top. Seen from further off than the bricks
+            float patchy = rfNoise(vec2(u * 0.55 + seed, h * 0.8)) * 0.6 + rfNoise(vec2(u * 2.1, h * 2.9 + seed)) * 0.4, streak = rfNoise(vec2(u * 3.3 + seed * 1.7, h * 0.22));
+            diffuseColor.rgb *= 1.0 + (mix(0.13, 0.24, reddish) * (patchy - 0.5) - 0.10 * streak * smoothstep(0.3, 1.0, h / max(eaveH, 1.0))) * (1.0 - smoothstep(0.35, 1.2, max(fwU, fwH)));
+          }
           { float st = spotWinHash(vec2(floor(u * 1.7), seed)) * 0.6 + sin(u * 0.9 + seed) * 0.4;          // rain stains, damp at the foot
             diffuseColor.rgb *= 1.0 - 0.10 * st * smoothstep(0.35, 1.0, h / max(eaveH, 1.0)) - 0.14 * (1.0 - smoothstep(0.0, 1.1, h + 0.25 * st)); }
 
@@ -403,6 +408,13 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           } else if (wMode < 0.5 && wallW > 4.0) {          // a drainpipe by the corner of a house
             float pipe = 1.0 - smoothstep(0.045, 0.045 + fwU * 1.2, abs(u - 0.35 - 0.2 * fract(seed * 0.71)));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), pipe * 0.8 * (1.0 - smoothstep(0.04, 0.15, fwU)) * step(h, eaveH - 0.1));
+          }
+          if (fract(vWallStyle.z) > 0.1 && fract(vWallStyle.z) < 0.4) {          // fascia board, gutter and the shade under them
+            float at = eaveH - h, board = (1.0 - smoothstep(0.23 - fwH * 0.5, 0.23 + fwH * 0.5, at)) * step(-0.05, at), pipe = (1.0 - smoothstep(0.10 - fwH * 0.5, 0.10 + fwH * 0.5, at)) * step(-0.05, at);
+            float under = smoothstep(0.2, 0.24, at) * (1.0 - smoothstep(0.24, 0.6, at)), sort = fract(seed * 0.613);
+            vec3 wood = sort < 0.68 ? vec3(0.62, 0.62, 0.59) : sort < 0.86 ? vec3(0.035) : vec3(0.10, 0.055, 0.035);
+            diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.38 * under * (1.0 - smoothstep(0.2, 0.7, fwH))), wood, board * (1.0 - smoothstep(0.25, 0.8, fwH)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, sort < 0.3 ? wood * 0.75 : vec3(0.03), pipe * 0.9 * (1.0 - smoothstep(0.08, 0.35, fwH)));
           }
           float winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0; vec3 winRoom = vec3(0.0);
           // Windows: none on walls < 1.7 m wide (a bay's front is about 2), none above the eave (gable triangles stay plain)
@@ -487,9 +499,10 @@ export function patchWallMaterial(mat, uniforms, ghost) {
 
                   // frame, glazing bars, the lintel's shade on the top of the glass, sill and lintel
                   float bar = max(1.0 - smoothstep(0.022, 0.022 + fwU * 1.5, abs(cx)) * step(0.85, wW), 1.0 - smoothstep(0.022, 0.022 + fwH * 1.5, abs(rowM - winCY - winHH * 0.34)));
-                  float frame = max(smoothstep(-0.065 - fwU, -0.065 + fwU, dx), smoothstep(-0.065 - fwH, -0.065 + fwH, dy));
+                  float rim = clamp(0.55 * max(fwU, fwH), 0.065, 0.13);          // white frames are what you see of a British window from afar: never thinner than half a dot
+                  float frame = max(smoothstep(-rim - fwU, -rim + fwU, dx), smoothstep(-rim - fwH, -rim + fwH, dy));
                   frame = max(frame, bar * (1.0 - isGlass * 0.6));
-                  winFrame = frame * nearBy * (1.0 - isRuin) * (1.0 - door);
+                  winFrame = mix(0.26, frame, 1.0 - smoothstep(0.1, 0.34, max(fwU, fwH))) * distFade * (1.0 - isRuin) * (1.0 - door);
                   winShade = smoothstep(winCY + winHH - 0.3, winCY + winHH - 0.05, rowM) * nearBy;
                   winDoor = door * nearBy;
                   winPanel = nearBy * door * (step(abs(abs(cx) - 0.19), 0.13) * step(abs(abs(rowM - 0.95) - 0.42), 0.3));

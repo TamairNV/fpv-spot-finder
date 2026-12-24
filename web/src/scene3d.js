@@ -832,6 +832,8 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 
         // Outward normal: right of travel (dx, dz) is (-dz, 0, dx)
         const nx = -e.dz, nz = e.dx;
+        // a pitched roof ends level along this wall: a gutter runs here (the shader looks for the odd quarter in the seed)
+        const top = e.y0 - b.base, gutter = wMode === WIN_MODE.NORMAL && b.t !== 'flat' && eaveH < 9.5 && Math.abs(e.y0 - e.y1) < 0.12 && Math.abs(top - eaveH) < 0.4;
         growBox(e.x0, yBot, e.z0); growBox(e.x0, yTop0, e.z0);
         growBox(e.x1, yBot, e.z1); growBox(e.x1, yTop1, e.z1);
 
@@ -842,7 +844,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
           [e.x0, yTop0, e.z0],
           nx, 0, nz,
           lr, lg, lb,
-          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, wMode, spacing, seed, bi,
+          e.u0, e.u0 + e.len, e.spanWidth, b.base, gutter ? top : eaveH, wMode, spacing, gutter ? seed + 0.25 : seed, bi,
         );
 
         if (inset) {
