@@ -262,27 +262,13 @@ export class FlySim {
       // one goggle picture for real, so that nothing is made for the first time in the air. The menu is drawn over it at once
       // All the way round, or the first turn does it
       const q = this.quad, was = [...q.q];
-      // three draws all plain shadows with one material, and which shader that gets hangs on what was drawn before it: one that wasn't needed
-      // here would be made in the air. So each kind once, with a material of its own that stays until the end
-      const plane = new THREE.PlaneGeometry(0.02, 0.02), pic = this.p.sat?.texture || null, kinds = [];
-      for (const side of [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide]) for (const map of pic ? [null, pic] : [null]) kinds.push([side, map]);
-      const roofs = kinds.map(([side, map]) => {
-        const o = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ map, side }));
-        o.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-        (this.depths ||= []).push(o.customDepthMaterial);
-        o.position.set(...q.p); o.castShadow = true; o.frustumCulled = false;
-        return o;
-      });
-      this.p.scene.add(...roofs); this.p.markShadowsDirty();
+      this.makeShadows();
       for (let k = 0; k < 4 && this.on; k++) {
         const a = Math.PI * k / 4; q.q = [0, Math.sin(a), 0, Math.cos(a)];
         try { this.goggleFrame(performance.now() / 1000, 1 / 60); this.menuFrame(performance.now() / 1000); } finally { q.q = [...was]; }
         this.load(0.9 + k * 0.02);
         await wait(0);
       }
-      for (const o of roofs) { o.removeFromParent(); o.material.dispose(); }
-      plane.dispose();
-      this.p.markShadowsDirty();
       await this.tryOut();
       // then a few frames at their proper pace before the curtain goes up
       if (this.loading) { this.loading.show = true; this.loading.calm = 0; }
@@ -294,6 +280,39 @@ export class FlySim {
     done?.classList.add('off'); setTimeout(() => done?.remove(), 450);
     this.warm = true;
     this.syncGo();
+  }
+
+  // three draws all plain shadows with one material, and which shader that gets hangs on what was drawn before it: a sort of thing that doesn't
+  // stand near the start would have its shader made in the air. So each sort once, with a shadow material of its own that stays until the end.
+  // The camera looks at nothing: only the shadows are drawn
+  makeShadows() {
+    const { p } = this, r = p.renderer, plane = new THREE.PlaneGeometry(0.02, 0.02), pic = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1), F = THREE.FrontSide, B = THREE.BackSide, D = THREE.DoubleSide;
+    const sorts = [];          // side, picture, cut out, many at once, each in its own colour
+    for (const side of [F, B, D]) for (const map of [null, pic]) sorts.push([side, map, 0]);
+    for (const tint of [false, true]) sorts.push([F, null, 0, true, tint], [D, null, 0, true, tint], [D, pic, 0.5, true, tint]);
+    const cars = this.country?.m, all = [];
+    const add = (mat, depth, many, tint) => {
+      const o = many ? new THREE.InstancedMesh(plane, mat, 1) : new THREE.Mesh(plane, mat);
+      if (many) { o.setMatrixAt(0, new THREE.Matrix4()); if (tint) o.setColorAt(0, new THREE.Color(1, 1, 1)); }
+      o.customDepthMaterial = depth; o.position.set(...this.quad.p); o.castShadow = true; all.push(o);
+    };
+    for (const [side, map, alphaTest, many, tint] of sorts) {
+      const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      (this.depths ||= []).push(depth);
+      add(new THREE.MeshBasicMaterial({ map, alphaTest, side }), depth, many, tint);
+    }
+    if (cars) add(new THREE.MeshBasicMaterial(), cars.carDepth, true, true);
+    const blind = new THREE.PerspectiveCamera(1, 1, 0.01, 0.02), was = r.getRenderTarget();
+    blind.position.set(this.quad.p[0], this.quad.p[1] + 500, this.quad.p[2]); blind.updateMatrixWorld();
+    try {
+      p.scene.add(...all); p.markShadowsDirty();
+      r.setRenderTarget(this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
+      r.render(p.scene, blind);
+    } finally {
+      r.setRenderTarget(was);
+      for (const o of all) { o.removeFromParent(); o.material.dispose(); if (o.isInstancedMesh) o.dispose(); }
+      plane.dispose(); pic.dispose(); p.markShadowsDirty();
+    }
   }
 
   // Can this machine keep up? Better found out now than in the first ten seconds of a flight. The goggle picture, looking slowly round
