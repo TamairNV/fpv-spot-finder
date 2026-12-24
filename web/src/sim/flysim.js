@@ -14,7 +14,7 @@ import { worldFrom, clearPad } from './simworld.js';
 import { Country } from './country.js';
 import { host as places, cards, KINDS, satTiles } from '../simplaces.js';
 import { Pace } from './pace.js';
-import { easeDown, steady } from './assist.js';
+import { easeDown, steady, under } from './assist.js';
 import { Lesson, STEPS, lessonText, openWay } from './lesson.js';
 import { pickTour, tourKey, about, TourRun, Beacons } from './tour.js';
 import { grain } from './grain.js';
@@ -574,7 +574,7 @@ export class FlySim {
     const here = (x, z) => (w.known ? w.known(x, z) : Math.max(Math.abs(x), Math.abs(z)) < this.p.half - 8);
     const clear = (x, z, up) => here(x, z) && dry(x, z) && Math.abs(w.groundAt(x, z) - ground) < 6 && [up - 1.5, up + 1, up + 4].every((h) => { const y = w.groundAt(x, z) + h; return !w.touch(x, y, z, 1.6) && !(w.foliage(x, y, z) > 0); });
     const [x, z, up] = openWay([this.padX, this.padZ], this.padHeading, clear) || [this.padX, this.padZ, 4];          // shut in on every side: straight on to landing
-    this.goal = [x, z];
+    this.goal = [x, z]; this.lesson.up = Math.max(3, up - 1);
     this.lights = new Beacons({ stops: [{ c: [x, w.groundAt(x, z) + up, z] }] }, [this.padX, ground + 2, this.padZ]);
     this.lights.show(9, this.cam.position);
     this.p.scene.add(this.lights.group);
@@ -607,7 +607,7 @@ export class FlySim {
     this.lights?.show(!on || end ? 9 : l.step === 'go' ? 0 : l.step === 'land' ? 1 : 9, this.view === 'goggles' ? this.goggles.cam.position : this.cam.position);
     if (!on) return;
     const m = this.radio && this.stickOrder(), stick = m && ((k) => (m.indexOf(k) < 2 ? 'left' : 'right'));
-    const put = end ? ['Well done', 'That\u2019s flying', 'Press Esc for what\u2019s next: fly the line, tour the area, or just go anywhere'] : [`First flight \u00b7 ${l.at + 1} of ${STEPS.length}`, ...lessonText(l.at && l.step !== 'land' && !l.going ? 'up' : l.step, stick, this.lessonFar(), this.lessonTurn())];
+    const put = end ? ['Well done', 'That\u2019s flying', 'Press Esc for what\u2019s next: fly the line, tour the area, or just go anywhere'] : [`First flight \u00b7 ${l.at + 1} of ${STEPS.length}`, ...lessonText(l.at && l.step !== 'land' && !l.going ? 'up' : l.step, stick, this.lessonFar(), this.lessonTurn(), l.up)];
     put.forEach((t, i) => { if (b.children[i].textContent !== t) b.children[i].textContent = t; });
     b.lastChild.firstChild.style.transform = `scaleX(${end ? 1 : l.got.toFixed(2)})`;
   }
@@ -1433,8 +1433,8 @@ export class FlySim {
       }
       const rate = this.radio ? 25 : 9;
       for (const a of Object.keys(want)) this.ease[a] += (Math.max(-1, Math.min(1, want[a])) - this.ease[a]) * Math.min(1, dt * rate);
-      const lean = { roll: this.ease.roll * 0.85, pitch: this.ease.pitch * 0.85 }, off = q.p[1] - this.world.groundAt(q.p[0], q.p[2]) - this.rest;
-      if (want.climb > 0.05) this.landed = false; else if (off < 0.1 && want.climb < -0.05) this.landed = true;          // down: motors idle, or it slides off down the slope
+      const lean = { roll: this.ease.roll * 0.85, pitch: this.ease.pitch * 0.85 }, off = under(this.world, q.p) - this.rest;
+      if (want.climb > 0.05) this.landed = false; else if (q.air > 0.25) this.landed = false; else if (q.air < 0.03 && q.speed < 1.5 && want.climb < -0.05) this.landed = true;          // down: motors idle, or it slides off down the slope
       Object.assign(c, off > 0.15 ? steady(q.v, q.toWorld([0, 0, -1]), lean) : lean, { yaw: this.ease.yaw * 0.35, throttle: 0, climb: this.landed ? -9 : easeDown(this.ease.climb * 7, off) });
       q.mode = 'angle';
       if (this.trick?.step(q, c, dt)) this.trick = null;

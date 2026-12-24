@@ -64,6 +64,7 @@ export class Quad {
     this.cell = cellVolts(1);
     this.leaves = 0;
     this.tangled = 0;
+    this.air = 0;               // seconds since it last touched anything
     this.flightT = 0;
     this.hit = null;            // the hardest knock since it was last read: { kind, speed }
     this.updateBasis();
@@ -303,7 +304,8 @@ export class Quad {
         if (Math.abs(cz) > Math.abs(pz)) pz = cz;
       }
     }
-    if (!touching.length) return;
+    if (!touching.length) { this.air += STEP; return; }
+    this.air = 0;
     this.resolve(touching);
     p[0] += px; p[1] += py; p[2] += pz;
     const damp = 1 - 3 * dt;
