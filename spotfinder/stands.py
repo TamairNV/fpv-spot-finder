@@ -22,6 +22,10 @@ RES = 1.0
 HOLE_M = 15           # bays of clear roofing and dips up to this wide belong to the roof
 STEP_M = 4.0          # roofs further apart than this in height are different stands
 STAND_M2 = 250.0
+ALONG_M = (50, 90)      # tidying the outer wall, see straight()
+TOWER_M = 11.0
+ROUND_M = 12.0
+RIM_M = 12.0
 BACK_M = 4.0          # rooms, stairs and the outer wall
 THICK_M = 1.3
 SUNK_M = 0.5
@@ -120,6 +124,33 @@ def grown(whole, points, grass: float):
     return shapely.union(shapely.Polygon(big.exterior), whole)
 
 
+def straight(whole, pitch):
+    """The outer wall without the stair towers, struts and nicks along it: followed one by one they make it hang like a curtain, and the roof
+    runs straight over them. Stands run along the pitch, so: how far out the wall is, all the way round, as a running median, which drops
+    bumps shorter than half its length and keeps steps. Corners stay, with any tower right beside one."""
+    box = pitch.minimum_rotated_rectangle.buffer(ROUND_M, quad_segs=24).exterior
+    n = int(box.length)
+    p = shapely.get_coordinates(shapely.line_interpolate_point(box, np.arange(n) / n, normalized=True))
+    way = np.roll(p, -1, axis=0) - np.roll(p, 1, axis=0)
+    way = np.c_[way[:, 1], -way[:, 0]] / np.hypot(*way.T)[:, None] * (1 if shapely.is_ccw(box) else -1)
+    ray = shapely.linestrings(np.stack([p, p + way * 250], axis=1))
+    hit = shapely.intersection(ray, whole.exterior)
+    if shapely.is_empty(hit).any():                       # the wall comes nearer than the box somewhere
+        return whole
+    out = np.array([max(np.hypot(*(shapely.get_coordinates(h) - q).T)) for h, q in zip(hit, p)])
+    calm = out
+    for size in ALONG_M:
+        calm = ndimage.median_filter(calm, size | 1, mode="wrap")
+    lab, m = ndimage.label(np.abs(out - calm) > 1.0)
+    if m > 1 and lab[0] and lab[-1]:
+        lab[lab == lab[-1]] = lab[0]
+    for k in range(1, m + 1):                             # a real corner sticks out further than any stair tower
+        if (lab == k).any() and np.abs(out - calm)[lab == k].max() > TOWER_M:
+            calm[lab == k] = out[lab == k]
+    new = shapely.Polygon(p + way * calm[:, None]).simplify(0.6)
+    return new if new.is_valid and 0.88 < new.area / whole.area < 1.12 else whole
+
+
 def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict], list[dict]] | None:
     """One outline round a pitch (bowls_in) in the scene's axes, or None where the laser saw too little of it."""
     poly = geom.simplify(0.5)
@@ -127,7 +158,7 @@ def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict]
     whole = shapely.Polygon(poly.exterior)
     lx, lz = frame.to_local(*np.asarray(pitch.exterior.coords).T)
     whole = grown(whole, points, float(np.median(frame.ground_at(lx, lz))) + frame.ground_min)
-    whole = shapely.Polygon(max(shapely.get_parts(whole), key=lambda p: p.area).exterior)
+    whole = straight(shapely.Polygon(max(shapely.get_parts(whole), key=lambda p: p.area).exterior), pitch)
     ring = whole.difference(pitch)
     x0, y0, x1, y1 = np.floor(whole.buffer(3).bounds)
     m = np.isin(points.cls, (1, 6)) & (points.x > x0) & (points.x < x1) & (points.y > y0) & (points.y < y1)
@@ -174,6 +205,8 @@ def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict]
     turn = float(np.arctan2(*(edge[k + 1] - edge[k])[::-1]))
     back = whole.difference(whole.buffer(-BACK_M))
 
+    from_wall = shapely.distance(shapely.points(gx, gy), whole.exterior)
+
     def seats(px, py, cap=None):
         s = grass + FRONT_M + RAKE * shapely.distance(shapely.points(px, py), pitch)
         return s if cap is None else np.minimum(s, cap - THICK_M - HEAD_M)
@@ -186,7 +219,14 @@ def build(geom, points, frame: Frame, kind: str = "stadium") -> tuple[list[dict]
         # not the metres next to a step or the outer edge: they hold some of both roofs, or of the wall
         own = (lab == i) & inside
         core = ndimage.binary_erosion(own | (~inside & over_pitch), iterations=4) & own & calm
-        at = np.flatnonzero((core if core.sum() > 0.4 * own.sum() else own).ravel())
+        core = core if core.sum() > 0.4 * own.sum() else own
+        rim, deep = core & (from_wall < RIM_M), core & (from_wall >= RIM_M)
+        if rim.any() and deep.sum() > 50:              # stair towers and struts under the edge of the roof don't pull it down
+            _, j = cKDTree(np.c_[gx[deep], gy[deep]]).query(np.c_[gx[rim], gy[rim]], k=25)
+            low = np.zeros_like(core)
+            low[rim] = smooth[rim] < np.median(smooth[deep][j], axis=1) - STEP_M
+            core = core & ~low
+        at = np.flatnonzero(core.ravel())
         tree, zs = cKDTree(np.c_[gx.ravel()[at], gy.ravel()[at]]), smooth.ravel()[at]
 
         def roof(px, py):
@@ -311,6 +351,58 @@ def dress(scene: dict, bowls: list, to_bng, mapped=()) -> int:
     return n
 
 
+def refit(region: str, folder, web, write: bool) -> None:
+    """Makes the grounds again in finished files that hold one: a square's whole, a spot's cut at its edge. Before borders.py."""
+    import json
+    from pathlib import Path
+
+    from . import borders, world
+    from .laz_points import iter_spot_points
+    from .scene3d import discover_previews
+    folder, builder = Path(folder), world.Builder(region, web)
+    spots = {k: v for k, v in discover_previews(web).items()} if any("-" in f.stem for f in folder.glob("*.json")) else {}
+    scenes, frames, near, also = {}, {}, {}, {}
+    for f in sorted(folder.glob("*.json")):
+        if f.stem not in spots if spots else not f.stem.replace("_", "").isdigit():
+            continue
+        raw = f.read_text()
+        if '"canopy"' not in raw and '"seats"' not in raw:
+            continue
+        k = f.stem
+        if spots:
+            frames[k] = Frame.from_preview(spots[k].png, spots[k].preview, spots[k].cx, spots[k].cy)
+            near[k] = [g for g in builder.bowls if g.intersects(shapely.box(*frames[k].bounds))]
+        else:
+            tx, ty = map(int, k.split("_"))
+            own = builder.own(tx, ty)
+            frames[k] = builder.roof_frame(builder.frame(tx, ty), own)
+            near[k] = [g for g, c in zip(own.geometry, own["class"]) if c == "stadium" and is_stadium(g, "stadium")]
+        if near[k]:
+            scenes[k] = json.loads(raw)
+            also[k] = shapely.union_all(near[k]).buffer(BEYOND_M + 6).bounds
+    for k, points in iter_spot_points(builder.region, {k: frames[k] for k in scenes}, also=also):
+        bowls = [g for ground in near[k] for g in bowls_in(ground)[0]]
+        got = [build(g, points, frames[k]) for g in bowls] if points.src == "laz" else []
+        if not got or not all(got):
+            print(k, "left as it was: too few laser points", flush=True)
+            continue
+        b, br = [p for x, _ in got for p in x], [p for _, x in got for p in x]
+        if spots:
+            h = round(frames[k].half * 100)
+            box = (-h, -h, h, h)
+            b, br = [q for p in b for q in borders.piece(p, box)], [q for p in br if (q := borders.faces_in(p, box))]
+        s = scenes[k]
+        fitted = [p for p in s["b"] if p["k"] == "stadium" and p["t"] == "complex" and p.get("err") == 0]
+        rest = [p for p in s["b"] if p not in fitted]
+        keep = [p for p in rest if p["k"] != "stadium" or not any(within(p, g, frames[k], points) for g in bowls)]
+        s["b"], s["br"] = keep + b, [p for p in s["br"] if p["k"] not in ("canopy", "seats")] + br
+        print(k, len(fitted), "->", len(b), "parts,", len(rest) - len(keep), "loose edges out", flush=True)
+        if write:
+            tmp = folder / f".{k}.json.tmp"
+            tmp.write_text(json.dumps(s, separators=(",", ":"), allow_nan=False))
+            tmp.replace(folder / f"{k}.json")
+
+
 def main(argv=None) -> None:
     """On finished files: python -m spotfinder.stands <region> <dir> [--web <web data dir>, for the spots' files]. Before borders.py."""
     import argparse
@@ -325,7 +417,11 @@ def main(argv=None) -> None:
     ap.add_argument("region")
     ap.add_argument("dir", type=Path)
     ap.add_argument("--web", type=Path)
+    ap.add_argument("--refit", action="store_true", help="only make the grounds themselves again (needs --web)")
+    ap.add_argument("--write", action="store_true", help="with --refit")
     a = ap.parse_args(argv)
+    if a.refit:
+        return refit(a.region, a.dir, a.web, a.write)
     b = overture.load_layer(load_region(a.region), "buildings")
     ours = np.array([c == "stadium" and is_stadium(g, "stadium") for g, c in zip(b.geometry, b["class"])])
     bowls, others = list(b.geometry[ours]), b.geometry[~ours]

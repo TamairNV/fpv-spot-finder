@@ -43,6 +43,9 @@ cuts it along the borders and hands every square its piece, so nothing in a publ
 `[x, z, height]`: the seed for the wall colours, the same for all of them. `x: 1` says it was cut (parts of the same building that weren't get `s` alone). The page draws no wall along a cut (`b.cut`), and where a
 building runs into a spot's own square it draws what's left outside (`web/src/sim/cutout.js`).
 
+Stadiums again without rebuilding anything else: `python -m spotfinder.stands <region> <built dir> --web <web data dir> --refit --write`
+(squares: before borders; then run the rest of the order).
+
 ORDER: world -> nottrees -> roads -> rooftops -> stands -> wholebridges -> cliffs -> waterside -> borders (into an empty folder). Keep `<built>`: a rebuilt square goes in there, then borders runs again.
 
 ## Bridges across squares

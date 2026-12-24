@@ -115,6 +115,36 @@ export function sprayTexture(size = 1024) {
   return t;
 }
 
+/** Crowns too far off for single leaves, on top of leafLight(): clumps lit and gaps dark by where they are, or their big cards read
+ *  as folded paper, and the near trees' depth of green. tint: how light the picture itself is against a spray's.
+ *  blurred: only where the leaves in the picture have run together */
+export function tufted(mat, tint = 0.8, blurred = false) {
+  const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey?.() ?? '';
+  mat.onBeforeCompile = (sh, r) => {
+    prev?.call(mat, sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vTuft;')
+      .replace('#include <fog_vertex>', `#include <fog_vertex>
+        vTuft = transformed;
+        #ifdef USE_INSTANCING
+          vTuft = (instanceMatrix * vec4(vTuft, 1.0)).xyz;
+        #endif`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vTuft;
+        float tfHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+        float tfNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec2 e = vec2(0.0, 1.0);
+          return mix(mix(mix(tfHash(i), tfHash(i + e.yxx), f.x), mix(tfHash(i + e.xyx), tfHash(i + e.yyx), f.x), f.y),
+            mix(mix(tfHash(i + e.xxy), tfHash(i + e.yxy), f.x), mix(tfHash(i + e.xyy), tfHash(i + e.yyy), f.x), f.y), f.z); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { float fw = length(fwidth(vTuft)), big = tfNoise(vTuft * 0.75), mid = tfNoise(vTuft * 2.4 + 17.0), fine = 1.0 - smoothstep(0.3, 0.9, fw);
+          if (fine > 0.0) mid = mix(mid, mid * 0.45 + 0.55 * tfNoise(vTuft * 6.5 + 40.0), fine);
+          float clumps = (0.6 + 0.8 * big) * mix(0.3 + 1.35 * mid, 1.0, smoothstep(0.7, 2.2, fw));
+          diffuseColor.rgb *= ${tint.toFixed(2)} * ${blurred ? 'mix(1.0, clumps, smoothstep(0.05, 0.2, fw))' : 'clumps'}; }`);
+  };
+  mat.customProgramCacheKey = () => `${key}|tufted${tint}${blurred}`;
+  mat.needsUpdate = true;
+  return mat;
+}
+
 export function boughMaterial(map, { bush = false } = {}) {
   const mat = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.78 });
   mat.customProgramCacheKey = () => (bush ? 'spotter-bushes' : 'spotter-boughs');

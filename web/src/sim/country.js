@@ -7,7 +7,7 @@ import { WideWorld, COLLAR } from './wideworld.js';
 import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, crownColour, BARK, PALE, PINE } from '../trees3d.js';
 import { patchBridgeMaterial, patchBarrierMaterial, panelMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
-import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
+import { boughGeometry, boughMaterial, sprayTexture, tufted } from './boughs.js';
 import { bushColour, bushGeometry } from './bushes.js';
 import { bark } from './bark.js';
 import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
@@ -136,7 +136,7 @@ export class Country {
       hedge: patchBarrierMaterial(std({ vertexColors: true, roughness: 0.9, flatShading: true }), true),
       water: std({ forceSinglePass: true, vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
       trunk: bark(std({ roughness: 0.95, side: THREE.DoubleSide })),
-      leaf: leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })),
+      leaf: tufted(leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 }))),
       block: std({ roughness: 0.8, color: 0x8f8678 }),
       car: leaveOut(std({ vertexColors: true, roughness: 0.32, metalness: 0.25 }), this.uClose, 'spotter-car-far'),
       carDepth: leaveOut(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), this.uClose, 'spotter-car-far-depth'),
@@ -148,9 +148,9 @@ export class Country {
     };
     patchWallMaterial(this.m.wall, none, false);
     shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }), { sky: this.p.skyUniforms, sea: this.seaMap() });
-    this.crowns = SHAPES.map((_, s) => [boughGeometry(s), lightCrownGeometry(s)]);
+    this.crowns = SHAPES.map((_, s) => [boughGeometry(s), this.small ? lightCrownGeometry(s) : crownGeometry(s, { cards: 26, rings: 4, segs: 6, cardScale: 1.02, coreScale: 0.94 })]);
     this.spray = sprayTexture(this.small ? 512 : 1024);
-    this.m.bough = boughMaterial(this.spray); this.m.bush = boughMaterial(this.spray, { bush: true });
+    this.m.bough = tufted(boughMaterial(this.spray), 1, true); this.m.bush = boughMaterial(this.spray, { bush: true });
     this.trunks = [trunkGeometry({ round: 10 }), trunkGeometry({ cheap: true })];
     this.bushGeo = [bushGeometry(), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
     this.carGeo = carGeometry();
@@ -294,7 +294,7 @@ export class Country {
     this.flatRT = rt;
     this.m.flat = new THREE.MeshStandardMaterial({ map: rt.texture, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9 });
     rt.texture.image = { width: S * SHAPES.length, height: S };
-    leafLight(this.m.flat);
+    tufted(leafLight(this.m.flat));
     SHAPES.forEach((_, s) => {
       const pos = [], nor = [], uv = [], ix = [];
       for (let k = 0; k < 3; k++) {
