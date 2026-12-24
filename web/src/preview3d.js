@@ -741,9 +741,11 @@ export class Preview3D {
             float n = cSum(q, 6) + where;
             float c = smoothstep(0.5 - 0.6 * uCover, 0.66 - 0.42 * uCover, n) * uClouds * smoothstep(0.0, 0.14, d.y);
             vec3 lit = uCloudLit + uGlow * pow(sdot, 3.0) * 0.8;
-            // thick towards the sun = in its own shade
-            float sh = clamp((cSum(q + normalize(uSunDir.xz + 1e-4) * 0.16, 4) + where - n) * 2.6 + smoothstep(0.55, 0.85, n) * 0.55, 0.0, 1.0) * (1.0 - uCover);
-            sky = mix(sky, mix(lit, mix(uHorizon, uZenith, uCover * 0.6) * 0.86, max(sh * 0.75, smoothstep(0.6 - 0.35 * uCover, 0.95 - 0.25 * uCover, n) * 0.8)) * mix(0.55 + 0.45 * smoothstep(0.0, 0.3, uSunDir.y), 1.0, step(0.001, uGlow.r)), c * 0.88);
+            if (c > 0.004) {
+              // thick towards the sun = in its own shade
+              float sh = clamp((cSum(q + normalize(uSunDir.xz + 1e-4) * 0.16, 4) + where - n) * 2.6 + smoothstep(0.55, 0.85, n) * 0.55, 0.0, 1.0) * (1.0 - uCover);
+              sky = mix(sky, mix(lit, mix(uHorizon, uZenith, uCover * 0.6) * 0.86, max(sh * 0.75, smoothstep(0.6 - 0.35 * uCover, 0.95 - 0.25 * uCover, n) * 0.8)) * mix(0.55 + 0.45 * smoothstep(0.0, 0.3, uSunDir.y), 1.0, step(0.001, uGlow.r)), c * 0.88);
+            }
           }
           sky = mix(sky, uHorizon, uThick * (1.0 - smoothstep(0.0, 0.2, h)));      // thick air: far hills end in the colour behind them
           if (uLift > 0.5) sky = pow(max(sky, 0.0), vec3(0.72));
