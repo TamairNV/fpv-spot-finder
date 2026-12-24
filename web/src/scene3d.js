@@ -7,7 +7,8 @@ import { calmRoof } from './calmroof.js';
 const CM = 0.01;
 
 export const ROOF_KIND = { NORMAL: 0, METAL: 1, RUIN: 2, ROCK: 3 };
-export const WIN_MODE = { NORMAL: 0, METAL: 1, GLASS: 2, RUIN: 3, NONE: 4, STADIUM: 5, ROCK: 6 };
+export const WIN_MODE = { NORMAL: 0, METAL: 1, GLASS: 2, RUIN: 3, NONE: 4, STADIUM: 5, ROCK: 6, CHURCH: 7 };
+const CHURCHES = /^(church|cathedral|chapel|abbey|priory|minster|monastery)$/;
 
 // Convert a preview PNG URL to its matching scene JSON URL, only for `previews/` paths when enabled.
 export function sceneUrlFor(previewUrl, enabled) {
@@ -805,14 +806,16 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
   while (k < E) {
     let end = k + 1;
     while (end < E && colinear(edges[(start + end - 1) % E], edges[(start + end) % E])) end++;
-    let total = 0, low = Infinity;
-    for (let q = k; q < end; q++) { const e = edges[(start + q) % E]; total += e.len; low = Math.min(low, e.y0, e.y1); }
+    let total = 0, low = Infinity, high = -Infinity, at = 0;
+    for (let q = k; q < end; q++) { const e = edges[(start + q) % E]; if (e.y0 > high) { high = e.y0; at = total; } total += e.len; if (e.y1 > high) { high = e.y1; at = total; } low = Math.min(low, e.y0, e.y1); }
+    const gable = Math.abs(at / total - 0.5) < 0.16 ? high - low : 0;          // the end wall of a pitched roof: how far its point is above the gutter
     let acc = 0;
     for (let q = k; q < end; q++) {
       const e = edges[(start + q) % E];
       e.u0 = acc;
       e.spanWidth = total;
       e.low = low;          // the lowest its top gets, all along this front
+      e.gable = gable;
       acc += e.len;
     }
     k = end;
@@ -834,7 +837,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
   const norm = [];
   const col = [];
   const wallUV = [];    // (u, wallWidth, y - base, eave - base)
-  const wallStyle = []; // (winMode, spacing, seed, bldId)
+  const wallStyle = []; // (winMode, spacing (a church: how far the gable rises here), seed, bldId)
   const bldId = [];
   const bBoxes = new Array(buildings.length);
   const triRanges = new Int32Array(buildings.length * 2);
@@ -884,6 +887,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     else if (b.m === 'metal') wMode = WIN_MODE.METAL;
     else if (b.m === 'glass') wMode = WIN_MODE.GLASS;
     else if (b.m === 'ruin') wMode = WIN_MODE.RUIN;
+    else if (CHURCHES.test(b.k || '') && lowest >= 2.2) wMode = WIN_MODE.CHURCH;
     else if (isShed(b, lowest)) wMode = WIN_MODE.NONE;
     else if (lowest < 2.2) wMode = WIN_MODE.NONE;
 
@@ -903,7 +907,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 
     const fronts = b.w.map((ring) => buildRingFacadeSpans(ring, wMode === WIN_MODE.STADIUM ? 0.9 : undefined));
     // `eave` is the building's lowest, often a lean-to's: a front that is higher all along has windows up to its own top
-    const topOf = (e) => (wMode === WIN_MODE.NORMAL && e.low - b.base > lowest + 0.6 ? e.low - b.base : lowest);
+    const topOf = (e) => ((wMode === WIN_MODE.NORMAL || wMode === WIN_MODE.CHURCH) && e.low - b.base > lowest + 0.6 ? e.low - b.base : lowest);
     // one height of floor for the whole building, or they'd jump at its corners; told to the shader in the mode's fraction (tenths)
     let main = lowest;
     if (lowest < 4.6) for (const edges of fronts) for (const e of edges) { const h = topOf(e); if (h >= 4.6 && (main < 4.6 || h < main)) main = h; }
@@ -943,7 +947,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
           [e.x0, yTop0, e.z0],
           nx, 0, nz,
           lr, lg, lb,
-          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, mode, spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi,
+          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, mode, wMode === WIN_MODE.CHURCH ? e.gable : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi,
         );
 
         if (inset) {
@@ -990,7 +994,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
         const c = Math.cos(t.yaw), d = Math.sin(t.yaw), at = (a, e) => [t.x + a * c - e * d, t.z + a * d + e * c];
         const box = (l, w) => [at(-l / 2, w / 2), at(l / 2, w / 2), at(l / 2, -w / 2), at(-l / 2, -w / 2)];
         if (t.kind === TOP.CHIMNEY) {
-          const pots = t.y1 - t.y0 > 1.3 ? 0.32 : 0, top = t.y1 - pots;          // the laser's highest hit is a pot's
+          const pots = t.y1 - t.y0 > 1.3 && wMode !== WIN_MODE.CHURCH ? 0.32 : 0, top = t.y1 - pots;          // the laser's highest hit is a pot's
           side(box(t.l, t.w), t.y0, top - 0.16, stack, seed); side(box(t.l + 0.1, t.w + 0.1), top - 0.16, top, stack.map((q) => q * 0.8), seed);
           if (pots) {
             const n = Math.max(1, Math.min(6, Math.round(t.l / 0.55))), clay = srgbTripletToLinear(hash2(t.x, t.z) < 0.7 ? [0.66, 0.40, 0.28] : [0.76, 0.67, 0.50]);

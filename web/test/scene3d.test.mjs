@@ -213,6 +213,15 @@ test('gable colinear split merges into full wallWidth and continuous u', () => {
   assert.ok(Math.abs(southEdges[1].u0 - 2.5) < 1e-5);
 });
 
+test('a church gets pointed windows, and its end walls know how far the gable rises', () => {
+  const b = { ...makeGableBuilding(0, 0, 2.5, 5, 0, 6, 9), k: 'church', m: 'stone' }, parsed = parseScene({ v: 1, size: 32000, b: [b] }), one = parsed.scene.b[0];
+  const ends = buildRingFacadeSpans(one.w[0]).filter((e) => e.gable > 0);
+  assert.equal(ends.length, 4); for (const e of ends) assert.ok(Math.abs(e.gable - 3) < 1e-5);
+  const w = buildWallArrays([one], () => 0, { n: 160, res: 2, half: 160 }), rises = new Set();
+  for (let i = 0; i < w.aWallStyle.length; i += 4) { assert.equal(w.aWallStyle[i], WIN_MODE.CHURCH); rises.add(Math.round(w.aWallStyle[i + 1])); }
+  assert.deepEqual([...rises].sort(), [0, 3]);
+});
+
 test('roof and wall colours: est is paler, metal/ruin modes set properly, linearised', () => {
   const bNorm = makeFlatBuilding(0, 0, 5, 0, 6, { m: 'brick' });
   const bEst = makeFlatBuilding(0, 0, 5, 0, 6, { m: 'brick', est: 1 });

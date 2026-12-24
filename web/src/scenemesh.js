@@ -518,7 +518,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           // What the wall is made of, close to: brick courses where it's brick-coloured, blocks and stains elsewhere
           float wallNear = 1.0 - smoothstep(0.012, 0.045, max(fwU, fwH));
           float reddish = smoothstep(1.2, 1.34, diffuseColor.r / max(diffuseColor.g, 0.001));          // buff brick is 1.33 at the least, stone 1.18 at the most
-          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5)) {
+          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5) || wMode > 6.5) {
             float isBrick = step(0.5, reddish); vec2 bs = mix(vec2(0.45, 0.225), vec2(0.225, 0.075), isBrick);
             // rows and uprights go out of sight each at its own distance: along a wall you still see the rows
             float rows = 1.0 - smoothstep(0.16, 0.6, fwH / bs.y), ups = rows * (1.0 - smoothstep(0.16, 0.6, fwU / bs.x));
@@ -567,7 +567,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
               }
             }
           }
-          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5)) {          // no wall is one colour: patches of other bricks, streaks down from the top. Seen from further off than the bricks
+          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5) || wMode > 6.5) {          // no wall is one colour: patches of other bricks, streaks down from the top. Seen from further off than the bricks
             float patchy = rfNoise(vec2(u * 0.55 + seed, h * 0.8)) * 0.6 + rfNoise(vec2(u * 2.1, h * 2.9 + seed)) * 0.4, streak = rfNoise(vec2(u * 3.3 + seed * 1.7, h * 0.22));
             diffuseColor.rgb *= 1.0 + (mix(0.13, 0.24, reddish) * (patchy - 0.5) - 0.10 * streak * smoothstep(0.3, 1.0, h / max(eaveH, 1.0))) * (1.0 - smoothstep(0.35, 1.2, max(fwU, fwH)));
           }
@@ -594,7 +594,39 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             diffuseColor.rgb = mix(diffuseColor.rgb, garage > 0.5 ? vec3(0.36) : diffuseColor.rgb * 0.45, frame * inside * front);
             diffuseColor.rgb = mix(diffuseColor.rgb, door * gAo, leaf * inside * front);
           }
-          if (wMode > 5.5) {
+          if (wMode > 6.5) {          // a church: tall pointed windows between buttresses, one row for every nine metres of wall, louvres at the top of a tower. Typical ones, nobody measured them
+            float px = max(fwU, fwH), tiers = max(1.0, floor((eaveH + 2.0) / 9.0)), th = eaveH / tiers, tier = clamp(floor(h / th), 0.0, tiers - 1.0), y = h - tier * th, under = step(h, eaveH);
+            float thin = 1.0 - smoothstep(0.1, 0.5, px);
+            diffuseColor.rgb *= 1.0 + 0.10 * (1.0 - smoothstep(0.7 - fwH, 0.7 + fwH, h)) * thin;          // the foot of the wall stands out a little
+            float ledge = (1.0 - smoothstep(0.11, 0.11 + fwH, abs(y - th + 0.3))) * under * step(4.0, eaveH), below = smoothstep(th - 0.75, th - 0.42, y) * step(y, th - 0.4) * under * step(4.0, eaveH);
+            diffuseColor.rgb *= (1.0 + 0.16 * ledge * thin) * (1.0 - 0.3 * below * thin);
+            float gable = tiers - tier < 1.5 && vWallStyle.y > 1.2 ? vWallStyle.y : 0.0, cols = wallW < 9.5 ? 1.0 : max(2.0, floor(wallW / 4.6));
+            if (vWallStyle.y > 1.2 && cols > 1.5) cols = 3.0;          // an end wall: its biggest window in the middle, up into the gable
+            float bay = wallW / cols, col = floor(clamp(u / bay, 0.0, cols - 1.0)), cx = u - (col + 0.5) * bay, ax = abs(cx);
+            gable *= step(abs(col - 0.5 * (cols - 1.0)), 0.1); under = step(h, eaveH + gable);
+            if (cols > 1.5) {          // buttresses
+              float at = 0.5 * bay - ax, post = (1.0 - smoothstep(0.34 - fwU, 0.34 + fwU, at)) * step(h, eaveH - 0.9), shade = (1.0 - smoothstep(0.34, 0.62, at)) * step(0.34, at) * step(0.0, cx) * step(h, eaveH - 0.9);
+              diffuseColor.rgb *= (1.0 + 0.09 * post * thin) * (1.0 - 0.32 * shade * thin);
+            }
+            float y0 = tier < 0.5 ? min(2.3, th * 0.3) : 1.1, y1 = gable > 0.0 ? th + gable * 0.42 : th - min(1.0, th * 0.25), a = min(clamp(bay * 0.18, 0.3, gable > 0.0 ? 1.8 : cols < 1.5 ? 1.5 : 0.95), (y1 - y0) * 0.26);
+            if (wallW > 2.2 && y1 - y0 > 0.85 && under > 0.5) {
+              float spring = y1 - a * 1.732, over = y - spring, d = max(over < 0.0 ? ax - a : length(vec2(ax + a, over)) - 2.0 * a, y0 - y);          // how far outside the opening
+              float far = 1.0 - smoothstep(0.5, 1.6, px / a), hole = (1.0 - smoothstep(-px, px, d)) * far, trim = (1.0 - smoothstep(0.24 - px * 0.5, 0.24 + px, d)) * (1.0 - hole) * far;
+              float belfry = step(gable, 0.0) * step(12.0, eaveH) * step(wallW, 13.0) * step(tiers - 1.5, tier) * step(1.5, tiers), id = spotWinHash(vec2(floor(u / bay) + seed, tier + 3.0));
+              diffuseColor.rgb *= 1.0 + 0.17 * trim * step(0.12, d) - 0.22 * trim * step(d, 0.12);
+              // stone bars: one up the middle, two in a wide one, that part into arches at the top
+              float lights = a > 1.1 ? 3.0 : a > 0.5 ? 2.0 : 1.0, lw = 2.0 * a / lights, lx = abs(mod(cx + a, lw) - 0.5 * lw), la = 0.5 * lw;
+              float small = over < 0.0 ? lx - la : length(vec2(lx + la, over)) - 2.0 * la, bars = lights > 1.5 ? smoothstep(-0.06 - px * 0.6, -0.06 + px * 0.6, small) * step(over, la * 1.9) : 0.0;
+              float near = 1.0 - smoothstep(0.012, 0.05, px), lead = max(1.0 - smoothstep(0.012, 0.012 + fwU, abs(fract((cx + y) * 3.2) - 0.5) / 3.2), 1.0 - smoothstep(0.012, 0.012 + fwU, abs(fract((cx - y) * 3.2) - 0.5) / 3.2)) * near;
+              vec3 stone = diffuseColor.rgb * 0.92, pane = mix(vec3(0.028, 0.034, 0.042), 0.03 + 0.06 * vec3(fract(id * 13.1), fract(id * 7.7) * 0.6, fract(id * 29.3)), 0.6) * (1.0 - 0.45 * smoothstep(y1 - 0.9, y1, y));
+              vec3 slats = mix(vec3(0.03), stone * 0.55, (0.25 + 0.75 * smoothstep(0.1, 0.9, fract(y * 2.6))) * (1.0 - smoothstep(0.3, 1.0, fwH * 2.6)) + 0.4 * smoothstep(0.3, 1.0, fwH * 2.6));
+              vec3 inside = mix(mix(pane, vec3(0.05), lead * 0.6), slats, belfry);
+              bars *= 1.0 - smoothstep(0.06, 0.3, px);
+              diffuseColor.rgb = mix(diffuseColor.rgb, mix(inside, stone, bars), hole);
+              spotPane = vec2(fract(id * 31.3), fract(id * 17.9)); spotWinGlass = hole * (1.0 - bars) * (1.0 - belfry) * (1.0 - 0.5 * lead) * 0.7;
+              if (uNight > 0.0) spotLamp = vec3(1.0, 0.62, 0.3) * 0.5 * step(0.72, spotWinHash(vec2(seed, 9.0)));
+            }
+          } else if (wMode > 5.5) {
             diffuseColor.rgb = rockFace(vWPos, wallN / max(1e-9, length(wallN)), 0.17);
           } else if (wMode > 4.5) {          // a football ground: concourse behind glass at the foot, cladding above it between steel columns, bands of glazing
             float fu = 1.0 - smoothstep(0.15, 0.7, fwU), fh = 1.0 - smoothstep(0.2, 0.9, fwH);
