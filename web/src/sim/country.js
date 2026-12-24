@@ -225,6 +225,13 @@ export class Country {
   }
 
   // Lumps in the breaking waves inside the spot aren't bushes. Once, when the squares round it have come in.
+  // Is the land all round the spot there, as far as its shores matter to it?
+  ringed() {
+    const e = this.edge + 25;
+    for (let v = -e; v <= e; v += 2 * e / 8) if (!this.world.known(v, e) || !this.world.known(v, -e) || !this.world.known(e, v) || !this.world.known(-e, v)) return false;
+    return true;
+  }
+
   combSurf() {
     const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;
     this.surf = null;
@@ -720,7 +727,7 @@ export class Country {
 
   update(eye) {
     if (this.surf && this.settled) this.combSurf();
-    if (this.settled && !this.carried) { this.carried = true; this.p.carryShore((x, z) => !this.world.known(x, z) || !Number.isNaN(this.world.water(x, z))); }
+    if (this.settled && !this.carried && this.ringed()) { this.carried = true; this.p.carryShore((x, z) => !this.world.known(x, z) || !Number.isNaN(this.world.water(x, z))); }
     this.eye.copy(eye);
     if (Math.hypot(eye.x - this.at[0], eye.z - this.at[1]) > 25) this.look(eye.x, eye.z);
     this.feed();

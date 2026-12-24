@@ -34,6 +34,14 @@ export function previewObjectFilter(scene, n, res, half) {
   };
 }
 
+/** What the map draws as sea and is beach at half tide becomes ground. Returns a new array, or cls. */
+export function dryBeach(cls, scene, n) {
+  if (!scene?.dry?.length) return cls;
+  const out = cls.slice(), d = scene.dry;
+  for (let q = 0; q + 2 < d.length; q += 3) for (let k = d[q] * n + d[q + 1], to = k + d[q + 2]; k < to; k++) if (out[k] === 1) out[k] = 0;
+  return out;
+}
+
 /** The map's whole water (`water`: runs [row, first column, columns]): a preview has one class per cell, and a deck, a crown or a
  * pier in the river made it dry there. Only where the scene draws that thing itself. Returns a new array, or cls. */
 export function fillWater(cls, scene, n, spans) {

@@ -1,0 +1,78 @@
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import shapely
+from PIL import Image
+
+from spotfinder import tide as T
+
+BOX = (0, 0, 640, 640)
+
+
+def frame(cx, cy, n=160, ground_min=-2.0):
+    f = SimpleNamespace(cx=cx, cy=cy, size_m=320.0, half=160.0, ground_min=ground_min, ground=np.zeros((n, n), "float32"), cls=np.zeros((n, n), "uint8"))
+    f.to_bng = lambda x, z: (np.asarray(x) + cx, cy - np.asarray(z))
+    return f
+
+
+def coast():                                # sea east of x = 300 by the map; the sand falls from 5 m at x = 250 to -2 m, then the seabed
+    x = (np.arange(128) + 0.5) * 5
+    z = np.repeat(np.interp(x, [250, 390, 450, 640], [5, -2, -2, -40])[None], 128, 0).astype("float32")
+    z[20:30, 90:96] = 1.1                    # a patch flown at a higher tide
+    z[60:64, 100:104] = 12                   # a sea stack
+    z[102:110, :60] = -1                     # a river, low when it was flown
+    return T.Tide(shapely.box(300, -100, 900, 900), shapely.box(0, 100, 300, 120), z, BOX), z
+
+
+def runs(m):
+    return [int(m.sum())]
+
+
+def test_the_sea_is_flat_and_the_beach_is_dry():
+    t, z = coast()
+    f = frame(480, 480)                      # x 320..640, y 320..640
+    gx = np.linspace(320, 640, 65)
+    s = {"g": np.round(np.repeat(np.interp(gx, [250, 390, 450, 640], [5, -2, -2, -40])[None], 65, 0) * 100).astype(int).ravel().tolist()}
+    wet = T.square(s, f, t, np.ones((160, 160), bool))
+    g = np.reshape(s["g"], (65, 65)) / 100
+    edge = 250 + 140 * (5 - T.LEVEL_M) / 7   # where the sand meets the level: x = 336
+    assert not wet[80, 0] and abs(np.argmax(wet[80]) * 2 + 320 - edge) < 5
+    assert np.allclose(g[:, 8:][:, 5:], 0.58, atol=0.011) or np.allclose(g[40, 13:], 0.58, atol=0.011)
+    assert wet[80, 60:].all() and wet[(640 - 515) // 2, (465 - 320) // 2]          # the high patch is sea ...
+    assert not wet[(640 - 330) // 2, (510 - 320) // 2]                             # ... the stack isn't
+    again = T.square(s, f, t, wet.copy())
+    assert (again == wet).all() and np.allclose(np.reshape(s["g"], (65, 65)) / 100, g)
+
+
+def test_neighbours_agree_on_their_border():
+    t, _ = coast()
+    a, b = ({"g": [0] * 65 * 65} for _ in range(2))
+    T.square(a, frame(480, 160), t, np.ones((160, 160), bool)); T.square(b, frame(480, 480), t, np.ones((160, 160), bool))
+    assert (np.reshape(a["g"], (65, 65))[0] == np.reshape(b["g"], (65, 65))[-1]).all()
+
+
+def test_a_spot_gets_its_level_and_what_is_dry():
+    t, _ = coast()
+    f = frame(480, 480); f.cls[:] = 1
+    s = {"tide": "old", "dry": "old"}
+    out = T.spot(s, f, t, np.ones((160, 160), bool), runs)
+    assert s["tide"] == [[270, int(out.sum())]] and s["dry"] == [int((~out).sum())]
+    assert np.allclose(f.ground[out], T.LEVEL_M - T.UNDER_M + 2)
+
+
+def test_rivers_rise_near_the_sea_only():
+    t, _ = coast()
+    f = frame(160, 160); s = {"g": [-100] * 65 * 65}
+    T.square(s, f, t, np.zeros((160, 160), bool)); g = np.reshape(s["g"], (65, 65)) / 100
+    assert abs(g[int((320 - 110) / 5), 50] - (T.LEVEL_M - T.UNDER_M)) < 0.05 and g[5, 20] == -1
+    assert abs(float(t.level([0], [110])[0]) - (T.LEVEL_M - 0.07)) < 0.02
+
+
+def test_far_hills(tmp_path):
+    t, _ = coast()
+    Image.fromarray(np.zeros((9, 9, 3), "uint8")).save(tmp_path / "far.png")
+    (tmp_path / "index.json").write_text(json.dumps({"far": {"file": "far.png", "x0": 0, "y1": 640, "step": 80, "min": -45.0, "w": 9, "h": 9}}))
+    assert T.far(tmp_path, t) > 20 and T.far(tmp_path, t) == 0
+    a = np.asarray(Image.open(tmp_path / "far.png")).astype(int); z = (a[..., 0] * 256 + a[..., 1]) / 10 - 45
+    assert abs(z[4, 7] + 0.3) < 0.06 and z[4, 1] == -45

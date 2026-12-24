@@ -31,10 +31,10 @@ import { LineEditor } from './lineeditor.js';
 import { toCustom, encodeLine } from './lineedit.js';
 import { myLine, saveMyLine, forgetSharedLink } from './mylines.js';
 import { videoSupport } from './videoplan.js';
-import { waterLevels, waterGeometry, shoreBeyond, SURF_M } from './water3d.js';
+import { waterLevels, tideLevels, waterGeometry, shoreBeyond, SURF_M } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
 import { bridgeSpans, DECK, DECK_T, topFor } from './spans.js';
-import { decodeCls, fillWater, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
+import { decodeCls, fillWater, dryBeach, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
 import {
   sceneUrlFor,
   groundUrlFor,
@@ -432,10 +432,10 @@ export class Preview3D {
     this.n = n;
     this.res = res;
     this.half = half;
-    this.cls = px.cls;
     this.h = px.h;
     this.g = px.g;
     this.sceneData = loaded?.scene ?? null;
+    this.cls = dryBeach(px.cls, this.sceneData, n);
     this.spans = bridgeSpans(this.sceneData, this.n, this.res, this.half);        // what the bridges fill
     this.wet = fillWater(this.cls, this.sceneData, n, this.spans);           // for the water and its banks only: what stands there stays in cls
     // In slices, so the page can paint and take taps in between; nothing is drawn until it's all there.
@@ -537,7 +537,7 @@ export class Preview3D {
   // until then (or if it fails) the ground keeps its flat colours.
   loadGround(url) {
     if (!this.sceneData?.hasGround) return;
-    new THREE.TextureLoader().load(groundUrlFor(url), async (tex) => {
+    new THREE.TextureLoader().load(groundUrlFor(url, this.sceneData.groundVersion), async (tex) => {
       while (this.vid && !this.disposed) await this.vid.done;
       if (this.disposed) { tex.dispose(); return; }
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -859,7 +859,7 @@ export class Preview3D {
     const pos = new Float32Array(m * m * 3);
     const col = new Float32Array(m * m * 3);
     const uv = new Float32Array(m * m * 2);
-    const wl = this.waterLevel = waterLevels(this.wet, this.g, n);
+    const wl = this.waterLevel = tideLevels(waterLevels(this.wet, this.g, n), this.wet, this.sceneData?.tide, n);
     const c = new THREE.Color();
     for (let ri = 0; ri < m; ri++) {
       const i = idxs[ri];

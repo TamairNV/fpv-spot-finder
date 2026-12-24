@@ -19,8 +19,10 @@ export function sceneUrlFor(previewUrl, enabled) {
 
 // Convert sRGB [0..1] to linear [0..1] (Three.js r152+ interprets vertex color attributes as linear).
 // previews/500-262.png -> ground/500-262.webp: the ground painted from the laser's brightness (spotfinder/groundtex.py)
-export function groundUrlFor(previewUrl) {
-  return previewUrl.replace(/previews\/([^/?]+)\.png(?=$|\?)/, 'ground/$1.webp');
+// version: the scene's `ground`, counted up when a picture is painted again, as browsers keep them for a week
+export function groundUrlFor(previewUrl, version = 1) {
+  const url = previewUrl.replace(/previews\/([^/?]+)\.png(?=$|\?)/, 'ground/$1.webp');
+  return version > 1 ? `${url}${url.includes('?') ? '&' : '?'}g=${version}` : url;
 }
 
 export function srgbToLinear(c) {
@@ -99,7 +101,7 @@ export function parseScene(raw) {
     hasTrees: false,
     hasPoles: false,
     hasBridges: false,
-    hasGround: raw.ground === 1,   // a painted ground picture exists (groundUrlFor)
+    hasGround: Number.isInteger(raw.ground) && raw.ground > 0, groundVersion: raw.ground,   // a painted ground picture exists (groundUrlFor)
     b: [],
     power: { towers: [], cables: [] },
     bar: [],
@@ -275,6 +277,11 @@ export function parseScene(raw) {
 
   // The map's whole water, also under decks and crowns (previewcls.js fillWater)
   if (checkNumArray(raw.water, 3, 3) && raw.water.every((v) => Number.isInteger(v) && v >= 0)) scene.water = raw.water;
+
+  // Where the sea stands in it, and what the preview has as water but is beach at that level (spotfinder/tide.py)
+  const whole = (a) => a.every((v) => Number.isInteger(v) && v >= 0);
+  if (Array.isArray(raw.tide) && raw.tide.every((r) => Array.isArray(r) && Number.isFinite(r[0]) && checkNumArray(r.slice(1), 3, 3) && whole(r.slice(1)))) scene.tide = raw.tide.map(([v, ...r]) => [v / 100, ...r]);
+  if (checkNumArray(raw.dry, 3, 3) && whole(raw.dry)) scene.dry = raw.dry;
 
   // Poles
   if (Array.isArray(raw.poles)) {

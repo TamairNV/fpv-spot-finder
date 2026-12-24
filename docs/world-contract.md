@@ -71,6 +71,16 @@ The map draws a pier or quay as land: big low things nobody mapped at the sea or
 whole water, also under decks, crowns and piers (a grid cell has one class); spot files get the same key on the preview's grid. Building
 parts that hold a deck up, and unmapped ones in the water, get kind `pier`: plain masonry, no windows. Poles taken for trees there go.
 
+## The tide
+
+`spotfinder/tide.py`, called by the waterside step. The ground model holds whatever tide the laser flew at (-2 to +0.6 m) and far out the
+seabed (-43 m), and the map's sea begins at the high-water mark. So the sea stands at half tide, 0.7 m above sea level: mapped sea that
+lies higher and hangs on to the land is beach or rock, all the rest is flat water, and the last 3 km of the rivers rise to meet it. A square
+gets it in `g` and `water`; `far.png` gets it too. A spot, whose ground is in its preview, gets `tide`: [[level in cm above the
+preview's zero, row, first, count, ...], ...] and `dry`: runs of cells the preview has as water. Its painted ground has to be painted again
+(`scripts/ground_textures.py paint ... --scenes <finished scenes>`, then `ground` one higher, or browsers keep the old one for a week).
+The Fens lie below sea level: only mapped sea and mapped rivers are touched, but look there before publishing.
+
 ## The open sea
 
 `index.json` may carry `sea`: `{ x0, y0, w, h, v }`, h rows of w digits, south row first, `x0`/`y0` the first square's numbers. A digit is

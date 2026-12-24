@@ -1,0 +1,137 @@
+"""One level for the open sea, and beaches where the map draws high-water sea.
+
+The ground model isn't flat under the sea: it holds whatever tide the laser flew at (-2 to +0.6 m), and far out the seabed (-43 m). So the sea
+lay in slopes and steps, and a beach the laser saw dry was under water because the map's sea begins at the high-water mark. Here the sea
+stands at half tide, LEVEL_M: mapped sea that lies above it and hangs on to the land is beach or rock, all the rest is flat water. The
+last REACH_M of the rivers rise to meet it. Everything is a function of the position, so neighbouring squares and spots agree.
+
+Used by waterside.py, before it looks at what stands in the water."""
+from __future__ import annotations
+
+import numpy as np
+from scipy import ndimage
+
+LEVEL_M = 0.7          # above sea level (OD). Lower, and sea the laser saw at a higher tide would come out as sandbanks (looked at: Newcastle)
+ROCK_M = 1.6           # what stands alone in the sea has to be this high to be a rock and not a wave or another tide
+REACH_M, FALL_M = 3000.0, 0.7       # rivers: the level they're raised to falls this much over this distance
+UNDER_M = 0.12         # the page draws water this far above the ground it finds under it (waterarrays.js)
+RES = 5.0
+
+
+class Tide:
+    def __init__(self, sea, rivers, z: np.ndarray, bbox, inland=None):
+        """sea, rivers, inland (all other water): BNG geometries; z: the region's 5 m ground (Heights.z), row 0 north"""
+        from rasterio.features import rasterize
+        from rasterio.transform import from_origin
+
+        def grid(g):
+            t = from_origin(bbox[0], bbox[3], RES, RES)
+            return np.zeros(z.shape, bool) if g is None or g.is_empty else rasterize([(g, 1)], out_shape=z.shape, transform=t).astype(bool)
+        self.x0, self.y1 = bbox[0], bbox[3]
+        self.sea = grid(sea)
+        self.any = bool(self.sea.any())
+        if not self.any:
+            return
+        high = self.sea & (z >= LEVEL_M)
+        lab, n = ndimage.label(high)
+        on = np.zeros(n + 1, bool)
+        on[np.unique(lab[ndimage.binary_dilation(~self.sea, iterations=2) & high])] = True
+        on[0] = False
+        dry = on[lab] | (self.sea & (z >= ROCK_M))
+        self.river = grid(rivers) & ~self.sea
+        # the 5 m cells and the 2 m ones of a square don't end in the same place: what the finer ones have as water just outside is sea too
+        self.wide = self.sea | (ndimage.binary_dilation(self.sea, structure=np.ones((3, 3), bool), iterations=2) & ~self.river & ~grid(inland))
+        # heights with the sea's own surface out of the way: under the level wherever it's wet
+        self.z = np.where(self.sea & ~dry, np.minimum(z, LEVEL_M - 0.5), z).astype("float32")
+        self.off = ndimage.distance_transform_edt(~self.sea[::8, ::8]).astype("float32") * RES * 8
+
+    def _rc(self, x, y, res):
+        return [(self.y1 - np.asarray(y, dtype="float64")) / res - 0.5, (np.asarray(x, dtype="float64") - self.x0) / res - 0.5]
+
+    def _is(self, mask, x, y):
+        r, c = (np.clip(np.floor((np.asarray(v)) / RES).astype(int), 0, n - 1) for v, n in ((self.y1 - np.asarray(y), mask.shape[0]), (np.asarray(x) - self.x0, mask.shape[1])))
+        return mask[r, c]
+
+    def level(self, x, y):
+        """What a tidal river is raised to at x, y."""
+        d = ndimage.map_coordinates(self.off, self._rc(x, y, RES * 8), order=1, mode="nearest")
+        return LEVEL_M - FALL_M * d / REACH_M
+
+    def near(self, x, y) -> bool:
+        return self.any and self.off[tuple(int(np.clip(v, 0, n - 1)) for v, n in zip(np.ravel(self._rc(x, y, RES * 8)), self.off.shape))] < REACH_M + 400
+
+    def at(self, x, y):
+        """-> sea (mapped), dry (sea by the map, beach or rock in truth), river (tidal: raised), and the ground's height there"""
+        h = ndimage.map_coordinates(self.z, self._rc(x, y, RES), order=1, mode="nearest")
+        sea = self._is(self.wide, x, y)
+        return sea, sea & (h >= LEVEL_M), self._is(self.river, x, y) & (h < self.level(x, y)), h
+
+
+def cells(frame, n: int):
+    """BNG of the middles of n x n cells, row 0 north"""
+    v = (np.arange(n) + 0.5) * frame.size_m / n - frame.half
+    x, z = np.meshgrid(v, v)
+    return frame.to_bng(x, z)
+
+
+def square(scene: dict, frame, tide: Tide, wet: np.ndarray) -> np.ndarray:
+    """A world square: raises `g` under the sea to its level. Returns the water without what is beach."""
+    x, y = cells(frame, len(wet))
+    sea, dry, _, _ = tide.at(x, y)
+    n = int(np.sqrt(len(scene["g"])))
+    v = np.linspace(-frame.half, frame.half, n)
+    gx, gy = frame.to_bng(*np.meshgrid(v, v))
+    _, _, r, h = tide.at(gx, gy)
+    g = np.asarray(scene["g"], dtype="float64").reshape(n, n) / 100
+    flat = tide._is(tide.sea, gx, gy) & (h < LEVEL_M)
+    g = np.where(flat, LEVEL_M - UNDER_M, np.where(r, np.maximum(g, tide.level(gx, gy) - UNDER_M), g))
+    # a corner on land may still hold the low tide next door: not below the sea
+    by = ndimage.binary_dilation(flat, structure=np.ones((3, 3), bool)) & ~flat & ~r
+    g = np.where(by, np.maximum(g, LEVEL_M - UNDER_M), g)
+    scene["g"] = np.round(g * 100).astype("int64").ravel().tolist()
+    return wet & ~(sea & dry)
+
+
+def spot(scene: dict, frame, tide: Tide, wet: np.ndarray, runs) -> np.ndarray:
+    """A spot's own model, whose ground is in its preview: `tide` = [[level in cm, row, first, count, ...], ...] and `dry` = runs of
+    cells the preview has as water. Also puts the level into frame.ground, for what stands in the water."""
+    for k in ("tide", "dry"):
+        scene.pop(k, None)
+    x, y = cells(frame, len(wet))
+    sea, dry, river, _ = tide.at(x, y)
+    out = wet & ~(sea & dry)
+    flat, up = out & sea, out & river & ~sea
+    got = []
+    for m, level in ((flat, LEVEL_M), (up, float(tide.level([frame.cx], [frame.cy])[0]))):
+        if m.any():
+            got.append([int(round((level - frame.ground_min) * 100)), *runs(m)])
+            frame.ground[m] = level - UNDER_M - frame.ground_min
+    if got:
+        scene["tide"] = got
+    off = (sea & dry) & (wet | (frame.cls == 1))
+    if off.any():
+        scene["dry"] = runs(off)
+    return out
+
+
+def far(folder, tide: Tide) -> int:
+    """The hills to the horizon (far.png, world.write_far): the sea in them lies a little under the squares' water, not on the seabed."""
+    import json
+
+    from PIL import Image
+    f = json.loads((folder / "index.json").read_text()).get("far")
+    if not f or not tide.any:
+        return 0
+    p = folder / f["file"]
+    a = np.asarray(Image.open(p).convert("RGB")).astype("int64")
+    z = (a[..., 0] * 256 + a[..., 1]) / 10 + f["min"]
+    x, y = np.meshgrid(f["x0"] + np.arange(f["w"]) * f["step"], f["y1"] - np.arange(f["h"]) * f["step"])
+    sea, dry, _, _ = tide.at(x, y)
+    m = sea & ~dry
+    v = np.where(m, max(0, round((LEVEL_M - 1.0 - f["min"]) * 10)), a[..., 0] * 256 + a[..., 1])
+    if np.allclose(z[m], LEVEL_M - 1.0, atol=0.06):
+        return 0
+    tmp = p.with_name(f".{p.name}.tmp")          # never in place: folders share their files
+    Image.fromarray(np.stack([v >> 8, v & 255, np.zeros_like(v)], -1).astype("uint8"), "RGB").save(tmp, format="PNG", optimize=True)
+    tmp.replace(p)
+    return int(m.sum())

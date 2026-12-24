@@ -26,7 +26,6 @@ export function waterLevels(cls, g, n) {
       lo[k] = m;
     }
   }
-  flatten(cls, lo, n);
   for (let i = 0; i < n; i++) {
     for (let j = 0; j < n; j++) {
       const k = i * n + j;
@@ -67,57 +66,46 @@ function fromShore(cls, n, most) {
   return dist;
 }
 
-// Wide water lies flat right up to the shore: a beach the laser saw at low tide made it climb the sand, in steps. The last WIDE cells
-// take the level of the open water beside them; not at the square's border, where next door has to come to the same answer.
-const WIDE = 12;
-function flatten(cls, lo, n) {
-  const dist = fromShore(cls, n, WIDE), least = (from, step, line) => {
-    const to = new Float32Array(n * n).fill(Infinity);
-    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
-      let m = Infinity;
-      for (let q = Math.max(0, b - WIDE); q <= Math.min(n - 1, b + WIDE); q++) { const v = from[a * line + q * step]; if (v < m) m = v; }
-      to[a * line + b * step] = m;
-    }
-    return to;
-  };
-  let open = new Float32Array(n * n).fill(Infinity), any = false;
-  for (let k = 0; k < n * n; k++) if (dist[k] >= WIDE && dist[k] < Infinity) { open[k] = lo[k]; any = true; }
-  if (!any) return;
-  open = least(least(open, 1, n), n, 1);
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-    const k = i * n + j, w = Math.min(1, (Math.min(i, j, n - 1 - i, n - 1 - j) - 2) / 6);
-    if (w > 0 && cls[k] === 1 && dist[k] < WIDE && open[k] < lo[k]) lo[k] += (open[k] - lo[k]) * w;
-  }
-}
-
 export const SURF_M = 24;      // metres from the shore that surf reaches (shimmer() in preview3d.js)
 const WATER_ISO = 0.375;
 const SHALLOW = srgbTripletToLinear(hexToSrgb(0x3f9bb0));
 const DEEP = srgbTripletToLinear(hexToSrgb(0x123f63));
 
 // How wet each corner is, from the 6x6 cells round it rather than the 4 it touches: diagonal shores come out as lines instead of teeth.
-// Only beside water at least 5 cells wide (narrow streams would vanish) and off the square's border (next door has to agree): NaN elsewhere.
+// NaN where the 4 have to do: on the square's border (next door has to agree), and near anything only a cell or two wide, a stream, an
+// islet, a causeway, which would be blurred away.
 const SOFT = [1, 5, 10, 10, 5, 1].map((v) => v / 32);
-function softShore(cls, dist, n) {
-  const N = n + 1, out = new Float32Array(N * N).fill(NaN), row = new Float32Array(n * N);
-  let any = false;
-  for (let k = 0; k < n * n; k++) if (dist[k] === 3) {
-    const i = (k / n) | 0, j = k % n;
-    for (let ci = Math.max(4, i - 5); ci <= Math.min(N - 5, i + 6); ci++) for (let cj = Math.max(4, j - 5); cj <= Math.min(N - 5, j + 6); cj++) out[ci * N + cj] = 0;
-    any = true;
+function softShore(cls, n) {
+  const N = n + 1, out = new Float32Array(N * N).fill(NaN), row = new Float32Array(n * N), full = new Uint8Array(n * n), covered = new Uint8Array(n * n);
+  // covered: part of some 3x3 block that is all water or all dry
+  for (let i = 1; i < n - 1; i++) for (let j = 1; j < n - 1; j++) {
+    const k = i * n + j, w = cls[k] === 1;
+    let same = true;
+    for (let a = -1; a < 2 && same; a++) for (let b = -1; b < 2; b++) if ((cls[k + a * n + b] === 1) !== w) { same = false; break; }
+    if (same) for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) covered[k + a * n + b] = 1;
+    full[k] = same ? 1 : 0;
   }
-  if (!any) return out;
   for (let i = 0; i < n; i++) for (let cj = 3; cj < N - 3; cj++) {
     let v = 0;
     for (let q = 0; q < 6; q++) if (cls[i * n + cj - 3 + q] === 1) v += SOFT[q];
     row[i * N + cj] = v;
   }
   for (let ci = 4; ci < N - 4; ci++) for (let cj = 4; cj < N - 4; cj++) {
-    const c = ci * N + cj;
-    if (out[c] !== out[c]) continue;
-    for (let q = 0; q < 6; q++) out[c] += row[(ci - 3 + q) * N + cj] * SOFT[q];
+    // deep in the water or well inland the 4 cells say the same
+    if (full[ci * n + cj] && full[(ci - 1) * n + cj - 1] && full[(ci - 1) * n + cj] && full[ci * n + cj - 1] && cls[ci * n + cj] === cls[(ci - 1) * n + cj - 1]) continue;
+    let thin = false, v = 0;
+    for (let a = -3; a < 3 && !thin; a++) for (let b = -3; b < 3; b++) if (!covered[(ci + a) * n + cj + b]) { thin = true; break; }
+    if (thin) continue;
+    for (let q = 0; q < 6; q++) v += row[(ci - 3 + q) * N + cj] * SOFT[q];
+    out[ci * N + cj] = v;
   }
   return out;
+}
+
+/** The level the tide stands at in a spot, where its scene says (spotfinder/tide.py): [[level, row, first, count, ...], ...] */
+export function tideLevels(wl, cls, tide, n) {
+  if (wl) for (const [level, ...r] of tide || []) for (let q = 0; q + 2 < r.length; q += 3) for (let k = r[q] * n + r[q + 1], to = k + r[q + 2]; k < to; k++) if (cls[k] === 1) wl[k] = level;
+  return wl;
 }
 
 /** The dry cells just outside a square (row, column, ...) that touch water: `beyond` below. wet(i, j) is asked for cells inside and out */
@@ -145,7 +133,7 @@ export function waterArrays(cls, wl, n, res, half, { cut = null, beyond = null }
     if (cls[k] !== 1 || Math.min(i, j, n - 1 - i, n - 1 - j) >= SURF) continue;
     for (let q = 0; q < beyond.length; q += 2) { const d = Math.abs(beyond[q] - i) + Math.abs(beyond[q + 1] - j); if (d < dist[k]) dist[k] = d; }
   }
-  const soft = softShore(cls, dist, n), hard = new Float32Array(N * N);
+  const soft = softShore(cls, n), hard = new Float32Array(N * N);
   for (let ci = 0; ci < N; ci++) {
     for (let cj = 0; cj < N; cj++) {
       let w = 0, tot = 0, h = 0, dd = 0, ss = 0;

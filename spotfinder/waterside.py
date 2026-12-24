@@ -172,7 +172,9 @@ def main(argv=None) -> None:
     from .config import load_region
     from .sources import osm, overture
     from .scene_frame import Frame
-    from .world import runs
+    from . import tide
+    from .context import load_dtm
+    from .world import Heights, runs
     from .rooftops import square_frame
     from .scene3d import discover_previews
     ap = argparse.ArgumentParser()
@@ -198,6 +200,9 @@ def main(argv=None) -> None:
     shapely.prepare(piers)
     river = shapely.union_all(w.geometry[w["class"].isin(["river", "dock"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].values)
     shapely.prepare(river)
+    big = w.geometry[w["subtype"].isin(["river", "canal"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].values
+    tides = tide.Tide(sea, shapely.union_all(big), Heights(load_dtm(region)[0], region.bbox).z, region.bbox,
+                      shapely.union_all(w.geometry[~w["subtype"].isin(["ocean", "river", "canal", "physical"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].values))
 
     def harbour(g) -> np.ndarray:
         return np.where(shapely.area(shapely.intersection(g, piers)) > 0.5 * shapely.area(g), 2, np.where(shapely.dwithin(sea, g, 60) | shapely.dwithin(river, g, 4), 1, 0))
@@ -208,7 +213,11 @@ def main(argv=None) -> None:
             continue
         s = json.loads(f.read_text())
         grid = water_grid(ds, frame)
-        if not grid.any() and not s.get("br") and not s.get("water"):
+        was = json.dumps([s.get("g"), s.get("tide"), s.get("dry")])
+        if tides.near(frame.cx, frame.cy) and grid.any():
+            grid = tide.spot(s, frame, tides, grid, runs) if a.web else tide.square(s, frame, tides, grid)
+        moved = was != json.dumps([s.get("g"), s.get("tide"), s.get("dry")])
+        if not grid.any() and not moved and not s.get("br") and not s.get("water"):
             continue
         got, had = clear(s, wet_in(frame, grid), ground_in(frame, None if a.web else s["g"]),
                          lambda g: known(shapely.transform(g, lambda q: np.column_stack(frame.to_bng(q[:, 0], q[:, 1])))),
@@ -218,8 +227,8 @@ def main(argv=None) -> None:
         if now != had:
             s["water"] = now
             if not now:
-                del s["water"]
-        elif not any(got.values()):
+                s.pop("water", None)
+        elif not moved and not any(got.values()):
             continue
         files += 1
         for key in total:
@@ -229,6 +238,8 @@ def main(argv=None) -> None:
             tmp.write_text(json.dumps(s, separators=(",", ":"), allow_nan=False))
             tmp.replace(f)
     print(files, "files changed", total)
+    if a.write and not a.web:
+        print("far sea points", tide.far(a.dir, tides))
 
 
 if __name__ == "__main__":

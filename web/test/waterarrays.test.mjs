@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { waterArrays, waterLevels, shoreBeyond } from '../src/waterarrays.js';
+import { waterArrays, waterLevels, tideLevels, shoreBeyond } from '../src/waterarrays.js';
 
 const grid = (n, wet) => { const c = new Uint8Array(n * n); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) c[i * n + j] = wet(i, j) ? 1 : 0; return c; };
 const make = (cls, n, res, o) => waterArrays(cls, waterLevels(cls, new Float32Array(n * n), n), n, res, (n * res) / 2, o);
@@ -40,12 +40,17 @@ test('a stream one cell wide is still there', () => {
   const p = waterArrays(cls, wl, n, 2, 60).position, rows = new Set(); for (let q = 2; q < p.length; q += 3) rows.add(Math.round(p[q])); assert.ok(rows.size > 55);
 });
 
-test('the sea lies flat up to the beach, a hill stream keeps its slope', () => {
-  const n = 80, sea = grid(n, (i, j) => j < 50), g = new Float32Array(n * n);
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g[i * n + j] = Math.max(-1, (j - 42) * 0.3);          // the sand climbs 2.4 m before the mapped shore
-  const wl = waterLevels(sea, g, n); for (let j = 10; j < 50; j++) assert.ok(Math.abs(wl[40 * n + j] + 0.88) < 0.02, `${j} ${wl[40 * n + j]}`);
-  const burn = grid(n, (i, j) => j > 36 && j < 44); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g[i * n + j] = i * 0.2;
-  const w2 = waterLevels(burn, g, n); assert.ok(w2[70 * n + 40] - w2[10 * n + 40] > 11);
+test('streams, islets and causeways by wide water stay what they are', () => {
+  const n = 60, res = 2, area = (w, x0, x1, z0, z1) => { let s = 0; for (let q = 0; q < w.position.length; q += 9) { const p = w.position, cx = (p[q] + p[q + 3] + p[q + 6]) / 3, cz = (p[q + 2] + p[q + 5] + p[q + 8]) / 3; if (cx > x0 && cx < x1 && cz > z0 && cz < z1) s += Math.abs((p[q + 3] - p[q]) * (p[q + 8] - p[q + 2]) - (p[q + 6] - p[q]) * (p[q + 5] - p[q + 2])) / 2; } return s; };
+  const covers = (w, x, z) => { const p = w.position; for (let q = 0; q < p.length; q += 9) { const s = [0, 3, 6].map((a) => { const b = (a + 3) % 9; return Math.sign((p[q + b] - p[q + a]) * (z - p[q + a + 2]) - (p[q + b + 2] - p[q + a + 2]) * (x - p[q + a])); }); if (Math.abs(s[0] + s[1] + s[2]) === 3) return true; } return false; };
+  const stream = make(grid(n, (i, j) => j < 25 || j === 28), n, res); assert.ok(area(stream, -5, 0, -30, 30) > 40);
+  const islet = make(grid(n, (i, j) => !(i >= 30 && i < 32 && j >= 30 && j < 32)), n, res); assert.ok(!covers(islet, 2.1, 1.93));
+  const road = make(grid(n, (i, j) => j < 29 || j > 30), n, res); assert.ok([-20, 0, 20].every((z) => !covers(road, 0.07, z + 0.31)));
+});
+
+test('the tide stands where the scene says', () => {
+  const n = 4, wl = new Float32Array(16).fill(1), cls = new Uint8Array(16).fill(1); cls[5] = 0; wl[5] = NaN;
+  assert.deepEqual([...tideLevels(wl, cls, [[2.5, 1, 0, 3], [2, 3, 3, 1]], n)].map((v) => (v === v ? v : 'dry')), [1, 1, 1, 1, 2.5, 'dry', 2.5, 1, 1, 1, 1, 1, 1, 1, 1, 2]); assert.equal(tideLevels(null, cls, [], n), null);
 });
 
 test('a shore outside the square is found, and only there', () => {

@@ -17,6 +17,7 @@ from .scene_frame import Frame
 
 RES = 0.5            # metres per pixel: points are ~0.7 m apart
 GROUND, WATER, ROAD, PATH, TREE = 0, 1, 2, 3, 4
+BEACH = 9            # not in a preview: what its scene says is dry at half tide (spotfinder/tide.py)
 MIN_POINTS = 0.3     # ground points per m2 below which there's nothing worth painting
 MIN_CONTRAST = 1.25  # grass must be this much brighter than tarmac for the brightness to say which is which
 
@@ -27,6 +28,7 @@ RAMPS = {
     "grass": [(0.0, (124, 118, 78)), (0.35, (112, 134, 78)), (0.7, (124, 158, 84)), (1.0, (156, 184, 104))],
     "wood": [(0.0, (116, 108, 74)), (0.5, (114, 122, 78)), (1.0, (126, 146, 86))],
     "water": [(0.0, (58, 92, 104)), (1.0, (70, 108, 120))],
+    "sand": [(0.0, (134, 120, 97)), (0.5, (168, 152, 124)), (1.0, (194, 177, 147))],
 }
 PAINT = np.array([222, 220, 210], dtype="float32")
 
@@ -143,6 +145,8 @@ def paint(b: np.ndarray, cls: np.ndarray) -> np.ndarray | None:
     bright = np.clip((t - smooth - 0.12) / 0.3, 0, 1) * (tar > 0.75) * (ndimage.minimum_filter(dark, size=3) > 0.7)
     line = bright * _streaks(bright > 0.15)
     out = out * (1 - 0.8 * line[..., None]) + PAINT * 0.8 * line[..., None]
+    if (cls == BEACH).any():
+        out = mix(np.clip((_soft(cls == BEACH, 2.0) - 0.2) * 2, 0, 1), _ramp("sand", g))
     out = mix(np.clip((water - 0.35) * 3, 0, 1), _ramp("water", g))
     return np.clip(out, 0, 255).astype("uint8")
 

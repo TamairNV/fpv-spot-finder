@@ -1,6 +1,7 @@
 """Paint the ground of a region's spots from raw laser tiles (spotfinder/groundtex.py).
 
-  ground_textures.py paint <web dir> <region> <laz dir> <out dir> [--procs 3] [--only a,b]   pictures + report.json
+  ground_textures.py paint <web dir> <region> <laz dir> <out dir> [--procs 3] [--only a,b] [--scenes dir]   pictures + report.json
+                                                    (scenes: finished scene files, for the beaches in them)
   ground_textures.py install <web dir> <region> <out dir>                                    put them live
 
 Each tile is read once, whatever the number of spots on it. Nothing under <web dir> changes until install, which copies
@@ -29,8 +30,12 @@ def cut_tile(laz: str, squares: dict, tmp: str) -> str:
     return Path(laz).stem
 
 
-def paint_spot(name: str, png: str, preview: dict, cx: float, cy: float, tmp: str, out: str, surveys: dict) -> dict:
+def paint_spot(name: str, png: str, preview: dict, cx: float, cy: float, tmp: str, out: str, surveys: dict, scenes: str | None = None) -> dict:
     fr = Frame.from_preview(Path(png), preview, cx, cy)
+    s = Path(scenes) / f"{name}.json" if scenes else None
+    dry = json.loads(s.read_text()).get("dry", []) if s and s.exists() else []
+    for r0, c0, k in np.reshape(dry, (-1, 3)).astype(int):
+        fr.cls[r0, c0:c0 + k] = np.where(fr.cls[r0, c0:c0 + k] == G.WATER, G.BEACH, fr.cls[r0, c0:c0 + k])
     parts, seen = [], {}
     for f in sorted(Path(tmp).glob(f"{name}.*.npz")):
         with np.load(f) as z:
@@ -70,7 +75,7 @@ def paint(a) -> int:
         jobs = [ex.submit(cut_tile, str(laz / f"{t}.laz"), sq, tmp) for t, sq in by_tile.items()]
         for q, f in enumerate(as_completed(jobs), 1):
             print(f"tile {q}/{len(jobs)} {f.result()}", flush=True)
-        jobs = {ex.submit(paint_spot, k, str(s.png), s.preview, s.cx, s.cy, tmp, str(out), surveys): k
+        jobs = {ex.submit(paint_spot, k, str(s.png), s.preview, s.cx, s.cy, tmp, str(out), surveys, a.scenes): k
                 for k, s in spots.items() if k not in lacking}
         for f in as_completed(jobs):
             report[jobs[f]] = f.result()
@@ -91,8 +96,8 @@ def install(a) -> int:
             continue
         shutil.copyfile(pic, web / "ground" / pic.name)
         d = json.loads(scene.read_text())
-        if d.get("ground") != 1:
-            d["ground"] = 1
+        if d.get("ground") != a.version:
+            d["ground"] = a.version
             tmp = scene.with_suffix(".tmp")      # a new file: the old one may be hard-linked elsewhere
             tmp.write_text(json.dumps(d, separators=(",", ":")))
             tmp.replace(scene)
@@ -109,10 +114,12 @@ if __name__ == "__main__":
         q.add_argument(k)
     q.add_argument("--procs", type=int, default=3)
     q.add_argument("--only")
+    q.add_argument("--scenes")
     q.set_defaults(run=paint)
     q = sub.add_parser("install")
     for k in ("web", "region", "out"):
         q.add_argument(k)
+    q.add_argument("--version", type=int, default=1, help="goes into the picture's address: browsers keep them a week")
     q.set_defaults(run=install)
     a = p.parse_args()
     raise SystemExit(a.run(a))
