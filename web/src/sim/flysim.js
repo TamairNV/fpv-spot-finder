@@ -1666,6 +1666,7 @@ export class FlySim {
     p.sceneMeshes?.setResolution(1000, 750);
     this.followLine(cam);
     this.goggles.close = this.grass?.mesh;
+    this.country?.before(this.goggles.cam.position);
     this.goggles.render(p.scene, { link, osd, exposure: this.exposure, view: this.viewSize() });
   }
 
@@ -1715,6 +1716,7 @@ export class FlySim {
   // Straight to the screen, a stop brighter than the 3D view: here you look at the shaded side of things too
   outside(cam, bright = 1.5) {
     const { renderer: r, scene, skyUniforms: u } = this.p, was = r.toneMappingExposure;
+    this.country?.before(cam.position);
     r.setRenderTarget(null);
     r.toneMappingExposure = was * bright;
     if (u) u.uLift.value = 1;

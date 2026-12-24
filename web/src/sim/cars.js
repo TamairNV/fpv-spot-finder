@@ -55,7 +55,8 @@ export function realCar([x, z, yaw = 0, len = 4.3, wide = 1.8], { wet, under, ro
 export const PAINT = [0xc4c6c7, 0xcccdcc, 0x868b90, 0x595e64, 0x25282c, 0x141518, 0x1b3357, 0x28527f, 0x851b1e, 0x4f1618, 0x2a3e33, 0xa39c8d];
 
 // One metre long, wide and high, nose along +x; paint is white for the instance's own colour
-export function carGeometry() {
+/** far: 0 with wheels and lamps, 1 without (a car is ~20 dots long on screen), 2 a body and a cabin */
+export function carGeometry(far = 0) {
   const pos = [], col = [], idx = [];
   const loop = (pts, w0, w1, tint) => {          // a shape seen from the side, pulled out to both sides
     const b = pos.length / 3, n = pts.length;
@@ -64,12 +65,20 @@ export function carGeometry() {
     for (let i = 1; i < n - 1; i++) idx.push(b, b + i + 1, b + i, b + n, b + n + i, b + n + i + 1);
   };
   const paint = [1, 1, 1], glass = [0.035, 0.045, 0.055], tyre = [0.02, 0.02, 0.02], light = [0.9, 0.9, 0.85], tail = [0.5, 0.02, 0.02];
+  if (far > 1) {
+    loop([[-0.49, 0.1], [0.49, 0.1], [0.48, 0.56], [-0.48, 0.62]], 0.48, 0.48, paint);
+    loop([[-0.4, 0.61], [0.23, 0.6], [0.07, 0.96, 1], [-0.3, 0.97, 1]], 0.455, 0.37, [0.3, 0.3, 0.31]);          // glass and roof in one
+  } else {
   loop([[-0.49, 0.16], [0.48, 0.14], [0.5, 0.34], [0.46, 0.5], [0.24, 0.6], [-0.44, 0.62], [-0.5, 0.52]], 0.48, 0.48, paint);
   loop([[-0.4, 0.61], [0.23, 0.6], [0.07, 0.95, 1], [-0.3, 0.96, 1]], 0.455, 0.37, glass);
   loop([[-0.31, 0.95, 1], [0.08, 0.945, 1], [0.05, 1, 1], [-0.27, 1, 1]], 0.38, 0.38, paint);
+  if (far) loop([[-0.42, 0.02], [0.42, 0.02], [0.42, 0.24], [-0.42, 0.24]], 0.482, 0.482, tyre);
+  else {
   for (const x of [-0.31, 0.31]) loop(Array.from({ length: 10 }, (_, i) => [x + Math.cos(i * 0.6283) * 0.075, 0.2 + Math.sin(i * 0.6283) * 0.21]), 0.5, 0.5, tyre);
   loop([[0.47, 0.36], [0.503, 0.36], [0.485, 0.46], [0.46, 0.46]], 0.44, 0.44, light);
   loop([[-0.503, 0.42], [-0.48, 0.42], [-0.48, 0.54], [-0.505, 0.52]], 0.46, 0.46, tail);
+  }
+  }
   let g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
   const f = g.toNonIndexed(); g.dispose(); f.computeVertexNormals();

@@ -8,7 +8,7 @@ import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, crownColour, BARK, PALE, PINE } from '../trees3d.js';
 import { patchBridgeMaterial, patchBarrierMaterial, panelMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture, tufted } from './boughs.js';
-import { bushColour, bushGeometry } from './bushes.js';
+import { bushColour, Thicket } from './bushes.js';
 import { bark } from './bark.js';
 import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall } from './nightfall.js';
@@ -25,7 +25,21 @@ const FAR_SEA = -0.3;      // what far.png holds for the open sea: a metre under
 const TIDE = 2.9;          // metres above sea level that a spring tide reaches
 const REACH = 1150, NEAR = 650, KEEP = 350;   // metres to a square's nearest edge: fetched (all of it, a slow machine), and let go of this much further out
 const FAR_SPAN = 14080, FAR_DROP = 2;         // the hills
+// The flat pictures of all sorts of tree in one draw: which sort is in the red of a tree's own colour, in steps of four
+function oneForAll(mat, sorts) {
+  const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (sh, r) => {
+    prev.call(mat, sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
+      #ifdef USE_INSTANCING_COLOR
+        { float sort = floor(instanceColor.r * 0.25); vColor.r = instanceColor.r - 4.0 * sort; vMapUv.x += sort / ${sorts.toFixed(1)}; }
+      #endif`);
+  };
+  mat.customProgramCacheKey = () => `${key}|sorts`;
+  return mat;
+}
 const LEAFY = 90, LIGHT = 420;                // trees: every leaf, a lighter crown, then flat pictures of one
+const CAR_PLAIN = 140, CAR_BOX = 320;         // parked cars: no wheels past the first, a body and a cabin past the second
 const BUSH_FAR = 330, BUSH_MOST = 900;
 const PICS = [[60, 19, 2048], [430, 18, 1024], [Infinity, 17, 512]];       // within, web map zoom, pixels across
 const SUN_REACH = 230, SUN_STEP = 40;
@@ -152,8 +166,9 @@ export class Country {
     this.spray = sprayTexture(this.small ? 512 : 1024);
     this.m.bough = tufted(boughMaterial(this.spray), 1, true); this.m.bush = boughMaterial(this.spray, { bush: true });
     this.trunks = [trunkGeometry({ round: 10 }), trunkGeometry({ cheap: true })];
-    this.bushGeo = [bushGeometry(), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
-    this.carGeo = carGeometry();
+    this.thicket = new Thicket(this.m.bush); this.group.add(this.thicket.group);
+    this.bushGeo = [this.thicket.geos[0], crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
+    this.carGeos = [0, 1, 2].map(carGeometry);
     this.nearCars = new NearCars(this.m.body, this.uClose, this.m.shade); this.group.add(this.nearCars.group);
     this.hedges = new NearHedges(this.m.bough); this.group.add(this.hedges.mesh);
     this.blockGeo = new THREE.BoxGeometry(1.8, 1, 1.8).translate(0, 0.5, 0);
@@ -175,13 +190,13 @@ export class Country {
     put(['uv'], land); put(['uv'], cut); put(['uv', 'aRoofKind', 'aRibCoord'], roof); put(['uv'], deck); put(['color', 'aWallUV', 'aWallStyle'], m.wall);
     for (const k of ['stone', 'fence', 'hedge', 'panel', 'water']) put(['color'], m[k]);
     for (const k of Object.keys(m)) if (k.startsWith('br_')) put([], m[k]);
-    many(this.crowns[0][0], m.bough, true); many(this.bushGeo[0], m.bush, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeo, m.car, true); for (const o of this.nearCars.meshes) many(o.geometry, m.body, true); many(this.nearCars.under.geometry, m.shade); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
+    many(this.crowns[0][0], m.bough, true); many(this.bushGeo[0], m.bush, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeos[0], m.car, true); for (const o of this.nearCars.meshes) many(o.geometry, m.body, true); many(this.nearCars.under.geometry, m.shade); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
     g.add(new THREE.LineSegments(bit([]), m.wire));
     g.visible = false; g.userData.own = [roof, deck, land, cut, px, bareRoof, bareDeck, ...bits];
     this.p.scene.add(g);
     for (const o of g.children) this.upload(o);
     // every make of tree is there before the first one changes from one to another
-    for (const geo of this.crowns.flat().concat(this.trunks, this.bushGeo)) this.upload(new THREE.Mesh(geo, this.m.leaf));
+    for (const geo of this.crowns.flat().concat(this.trunks, this.bushGeo, this.thicket.geos.slice(1), this.carGeos)) this.upload(new THREE.Mesh(geo, this.m.leaf));
   }
 
   ground(hole = true) {
@@ -220,7 +235,6 @@ export class Country {
   }
 
   leaves() {
-    if (this.homeBush) this.homeBush.geometry = this.homeBush.userData.makes[this.light ? 1 : 0];
     for (const [o, shape] of this.own || []) { const k = this.light ? 1 : 0; o.geometry = this.crowns[shape][k]; o.material = k ? this.m.leaf : this.m.bough; }
   }
 
@@ -258,12 +272,13 @@ export class Country {
       if (!keep.has(i) || !isSurf(x, z, this.world.groundAt(x, z) - this.drop, p.sat.sampleRGB((x + E) / (2 * E), (E - z) / (2 * E)), wet)) return;
       bushes.setMatrixAt(i, none); if (soft) soft[i * 5 + 3] = 1e-3; any = true;
     });
-    if (any) { bushes.instanceMatrix.needsUpdate = true; p.markShadowsDirty(); }
+    if (any) { this.thicket.again(); p.markShadowsDirty(); }
   }
 
   // ... its lumps on tarmac as cars, and its wires as wires (dashes and thick lines are for the hazard view)
   parkHome(bushes) {
-    this.homeBush = bushes; this.leaves();
+    this.homeBush = bushes; if (bushes) bushes.visible = false;          // drawn by the thicket
+    this.thicket.again(); this.leaves();
     const { p } = this, src = p.bushInst;
     if (src?.count && p.sat?.sampleRGB && bushes) {
       const M = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), cells = [], E = this.edge;
@@ -294,7 +309,7 @@ export class Country {
     this.flatRT = rt;
     this.m.flat = new THREE.MeshStandardMaterial({ map: rt.texture, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9 });
     rt.texture.image = { width: S * SHAPES.length, height: S };
-    tufted(leafLight(this.m.flat));
+    oneForAll(tufted(leafLight(this.m.flat)), SHAPES.length);
     SHAPES.forEach((_, s) => {
       const pos = [], nor = [], uv = [], ix = [];
       for (let k = 0; k < 3; k++) {
@@ -575,7 +590,7 @@ export class Country {
   park(cars, g, t) {
     const n = cars.length / 8;
     if (!n) return;
-    const o = new THREE.InstancedMesh(this.carGeo, this.m.car, n), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), c = new THREE.Color();
+    const o = new THREE.InstancedMesh(this.carGeos[0], this.m.car, n), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), c = new THREE.Color();
     for (let i = 0; i < n; i++) {
       const [x, y, z, yaw, l, w, h, slope] = cars.subarray(i * 8, i * 8 + 8), R = rng(Math.round(x * 10) * 73856093 ^ Math.round(z * 10) * 19349663), turn = R() < 0.5;
       o.setMatrixAt(i, M.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e.set(0, -yaw + (turn ? Math.PI : 0), turn ? -slope : slope)), new THREE.Vector3(l, h, w)));
@@ -626,6 +641,16 @@ export class Country {
       const xs = list.map((a) => a.x), zs = list.map((a) => a.z); o.userData.box = [Math.min(...xs) + t.x, Math.max(...xs) + t.x, Math.min(...zs) + t.z, Math.max(...zs) + t.z];
       g.add(o); t.crowns.push(o);
     })));
+    if (n) step(() => {          // the whole square's trees once more, for when it is far off
+      const o = (t.woods = new THREE.InstancedMesh(this.crowns[0][2], this.m.flat, n)), tint = o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
+      let at = 0;
+      for (const c of t.crowns) {
+        o.instanceMatrix.array.set(c.instanceMatrix.array, at * 16); tint.array.set(c.instanceColor.array, at * 3);
+        for (let i = 0; i < c.count; i++) tint.array[(at + i) * 3] += 4 * c.userData.shape;
+        at += c.count;
+      }
+      o.receiveShadow = true; o.computeBoundingSphere(); o.visible = false; g.add(o);
+    });
     if (trunks) step(() => { trunks.receiveShadow = true; trunks.computeBoundingSphere(); g.add(trunks); t.trunks = trunks; });
     const B = t.data.bushes, nb = B.length / 4, skip = Math.max(1, nb / BUSH_MOST), m = Math.floor(nb / skip);
     if (m) step(() => {
@@ -647,8 +672,10 @@ export class Country {
       o.castShadow = near;
       if (o.userData.lod !== lod) { o.userData.lod = lod; o.geometry = this.crowns[o.userData.shape][lod]; o.material = [this.m.bough, this.m.leaf, this.m.flat][lod]; }
     }
+    if (t.woods) { const all = t.crowns.every((o) => o.userData.lod === 2); t.woods.visible = all; for (const o of t.crowns) o.visible = !all; }          // all of it far off: drawn in one go
+    if (t.cars) t.cars.geometry = this.carGeos[t.d < CAR_PLAIN ? 0 : t.d < CAR_BOX ? 1 : 2];
     if (t.trunks) { t.trunks.visible = lod < 2; t.trunks.castShadow = near; t.trunks.geometry = this.trunks[lod ? 1 : 0]; }
-    if (t.bushes) { t.bushes.visible = t.d < BUSH_FAR; t.bushes.castShadow = near && lod === 0; t.bushes.geometry = this.bushGeo[lod ? 1 : 0]; t.bushes.material = lod ? this.m.leaf : this.m.bush; }
+    if (t.bushes) { const was = t.thick; t.thick = lod === 0; t.bushes.visible = !t.thick && t.d < BUSH_FAR; t.bushes.castShadow = false; if (was !== t.thick && (was || t.thick)) this.thicket.again(); }
   }
 
   drop_(t) {
@@ -659,7 +686,7 @@ export class Country {
     for (const x of Object.values(t.pics)) x.dispose();
     if (!t.group) return;
     t.group.removeFromParent();
-    const shared = new Set([...this.crowns.flat(), ...this.trunks, ...this.bushGeo, this.blockGeo, this.poleGeo, this.carGeo]);
+    const shared = new Set([...this.crowns.flat(), ...this.trunks, ...this.bushGeo, this.blockGeo, this.poleGeo, ...(this.carGeos || [])]);
     if (t.lamps) { this.night.drop_(t.lamps); t.lamps = null; }
     t.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); });
     for (const m of Object.values(t.skin)) m?.dispose();
@@ -793,6 +820,14 @@ export class Country {
     this.pave(eye);
   }
 
+  /** Right before a picture: bushes are thinned out by how far they are from the camera, which may be nowhere near the quad */
+  before({ x, z }) {
+    if (!this.thicket.due(x, z, this.light)) return;
+    const rows = this.homeBush ? [[this.homeBush, 0, 0, 0]] : [];
+    for (const t of this.tiles.values()) if (t.shown && t.thick) rows.push([t.bushes, t.x, this.drop, t.z]);
+    this.thicket.gather(rows, x, z, this.light);
+  }
+
   // The cars round you, properly. After the queue: a square that came in just now has cars too
   cars(eye) {
     const dir = this.p.skyUniforms.uSunDir.value;
@@ -828,7 +863,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }
@@ -837,7 +872,7 @@ export class Country {
     this.farSea?.geometry.dispose(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
     this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose(); this.seaPic?.dispose();
     for (const m of Object.values(this.m || {})) m.dispose();
-    for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo, this.carGeo]) g?.dispose();
+    for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo, ...(this.carGeos || [])]) g?.dispose();
     if (p.disposed || !p.scene) return;
     if (this.fogWas) { this.fogWas.color.copy(p.scene.fog.color); p.scene.fog = this.fogWas; }
     this.baseMesh?.forEach((o) => { o.visible = true; });

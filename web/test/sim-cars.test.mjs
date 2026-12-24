@@ -18,6 +18,8 @@ test('tall or huge things are not cars; negative coordinates work', () => {
   assert.equal(findCars(block(0, 0, 20, 20), 2, grey).cars.length, 0);
   assert.equal(findCars(block(-30, -30, 2, 1), 2, grey).cars.length, 1);
   assert.ok(carGeometry().getAttribute('position').count > 100);
+  const box = (k) => { const g = carGeometry(k); g.computeBoundingBox(); return [g.boundingBox, g.getAttribute('position').count / 3]; }, [near, n0] = box(0);
+  for (const k of [1, 2]) { const [far, n] = box(k); assert.ok(n < n0 * (k > 1 ? 0.2 : 0.5), `${n} of ${n0}`); for (const e of ['x', 'y', 'z']) assert.ok(Math.abs(far.max[e] - near.max[e]) < 0.05 && Math.abs(far.min[e] - near.min[e]) < 0.11, `${k} ${e}`); }          // the same size
 });
 test('surf is not a hedge; a hedge is not surf', async () => {
   const { isSurf, byWater } = await import('../src/sim/cars.js'), sea = byWater((x) => x > 120), dry = byWater(() => false);

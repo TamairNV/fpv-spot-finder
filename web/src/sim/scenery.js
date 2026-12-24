@@ -13,7 +13,7 @@ export function leafyBushes(p, light = false) {
   if (!src?.count) return null;
   const mat = boughMaterial(sprayTexture(512), { bush: true });
   const makes = [bushGeometry(), lightBush()], mesh = new THREE.InstancedMesh(makes[light ? 1 : 0], mat, src.count);
-  mesh.userData.makes = makes;          // country.js swaps them on a slow machine
+  mesh.userData.makes = makes;          // where there is a country round the spot its thicket draws them (bushes.js)
   const m = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
   for (let i = 0; i < src.count; i++) {
     src.getMatrixAt(i, m); m.decompose(at, q, s);
