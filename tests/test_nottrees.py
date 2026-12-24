@@ -96,3 +96,9 @@ def test_poles_right_beside_a_ship_hall_go_and_the_plane_trees_stay():
          "trees": tree(10, 44, 40, 3.7) + tree(30, 42.3, 26.6, 2) + tree(50, 44, 26, 5) + tree(70, 44, 20, 2) + tree(80, 48, 30, 3.7)}
     # 4 m and 2 m off the wall: cranes and gantries. A broad crown, a low one and one standing clear are trees
     assert nottrees.clear(s)["walls"] == 2 and left(s) == [5000, 7000, 8000]
+
+
+def test_a_slim_green_line_at_a_facade_goes_but_a_poplar_in_the_open_stays():
+    s = {"size": 32000, "b": [block(-10, -10, 10, 10, 18)], "trees": tree(12.5, 0, 20.6, 1.1) + tree(40, 0, 20.6, 1.1) + tree(13, 5, 16, 3.5)}
+    assert nottrees.clear(s)["walls"] == 1
+    assert left(s) == [4000, 1300]

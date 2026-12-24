@@ -100,3 +100,15 @@ and sized from the laser points, finer detail (rivets, bands, lattice, statues) 
 They are `br` parts of kind `green white red rust ashlar granite shell`; `green` counts as open steelwork to the radio, the rest as solid.
 `index.json` gets `famous`: `[{ n: name, e, y: metres on the national grid, at: [lon, lat] }]` for the simulator's Places tab, which leads to the
 nearest spot within 450 m; things the general rules do well enough can be listed too (`ALSO`).
+
+## Quays
+
+`python -m spotfinder.quays <region> <dir> [--web ..]`, after landmarks and safe to run again. Where the 2 m laser ground jumps 1.2-8 m at the
+mapped edge of a river or dock and is level behind it, in town, not wooded and not a green, the bank gets `br` parts of kind `quay`: a wall into the
+water and ~10 m of paving at the measured height (its back edge runs into the coarse ground). `quayfloor.js` makes the paving part of the page's
+ground: cars, bushes, pads and pilots stand on it. The ground underneath (`earthAt`) stays for what must not see it: house walls' feet, the collar
+round a spot, and the quad's own ground contact, which meets the quay's triangles instead. The stone and the paving pattern are typical, not measured.
+
+ORDER, whole: world -> nottrees -> roads -> rooftops -> stands -> wholebridges -> cliffs -> waterside -> borders (empty folder) -> shore -> landmarks -> quays.
+
+A building cut at a square's border carries `s`, the name its colours come from; `towers()` in borders.py and in scene3d.js must stay the same rule.

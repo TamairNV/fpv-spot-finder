@@ -3,7 +3,7 @@
 const HARD = 7;
 export const DECK = 6, DECK_T = 2.5;       // old scene files: the preview's own deck, this thick
 
-const BEAMS = new Set(['steel', 'green']);          // open work: stops a quad, not a radio
+const BEAMS = new Set(['steel', 'green', 'timber']);          // open work: stops a quad, not a radio
 const AT = [-0.31, 0.02, 0.34];            // sample points in a cell (fraction of it), off the edges triangles share
 
 function cross(parts, n, res, half) {
@@ -34,10 +34,11 @@ function cross(parts, n, res, half) {
 
 /** Map: cell -> [[from, to, beam?], ...]; beams (arches, hangers) stop a quad, not a radio. Null without a bridge. */
 export function bridgeSpans(scene, n, res, half) {
-  if (!scene?.br?.length) return null;
+  const br = scene?.br?.filter((r) => r.k !== 'quay');          // a quay is ground with an edge: nothing is under it
+  if (!br?.length) return null;
   const out = new Map();
   for (const beam of [false, true]) {
-    for (const [key, h] of cross(scene.br.filter((r) => BEAMS.has(r.k) === beam), n, res, half)) {
+    for (const [key, h] of cross(br.filter((r) => BEAMS.has(r.k) === beam), n, res, half)) {
       h.sort((a, b) => b[0] - a[0]);
       const k = Math.floor(key / 9);
       if (!out.has(k)) out.set(k, []);

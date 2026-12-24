@@ -39,9 +39,11 @@ export class SimWorld {
    * trees: [{ x, z, y0 (crown bottom), y1 (crown top), r, g (ground), thick }]; bushes: Float32Array x,y,z,r,ry
    * wires: Float32Array, 6 per segment
    */
-  constructor({ half, groundAt, waterAt = () => NaN, tris = new Float32Array(0), boxes = new Float32Array(0), trees = [], bushes = new Float32Array(0), wires = new Float32Array(0) }) {
+  constructor({ half, groundAt, earthAt = null, quay = null, waterAt = () => NaN, tris = new Float32Array(0), boxes = new Float32Array(0), trees = [], bushes = new Float32Array(0), wires = new Float32Array(0) }) {
     this.half = half;
     this.groundAt = groundAt;
+    this.earthAt = earthAt;          // without the quays, which `quay` gives
+    this.quay = quay;
     this.waterAt = waterAt;
     this.tris = tris;
     this.boxes = boxes;
@@ -118,10 +120,10 @@ export class SimWorld {
   // Everything a sphere touches. Fills this.pool[0 .. count-1] and returns count.
   touch(x, y, z, r) {
     this.count = 0;
-    const g = this.groundAt(x, z);
+    const at = this.earthAt || this.groundAt, g = at(x, z);          // a quay is among the triangles: here it would be a slope at its edge
     if (y - r < g) {
       const e = 0.4;
-      let nx = this.groundAt(x - e, z) - this.groundAt(x + e, z), nz = this.groundAt(x, z - e) - this.groundAt(x, z + e), ny = 2 * e;
+      let nx = at(x - e, z) - at(x + e, z), nz = at(x, z - e) - at(x, z + e), ny = 2 * e;
       const l = Math.hypot(nx, ny, nz);
       nx /= l; ny /= l; nz /= l;
       const depth = (g - y) * ny + r;

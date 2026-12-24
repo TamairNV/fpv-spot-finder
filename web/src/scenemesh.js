@@ -46,6 +46,8 @@ export const BRIDGE_LOOK = {
   red: { color: 0xa62a20, roughness: 0.5, metalness: 0 },
   rust: { color: 0x7d4a30, roughness: 0.9, metalness: 0.1 },
   ashlar: { color: 0x6b6457, roughness: 0.95, metalness: 0 },
+  timber: { color: 0x6b6156, roughness: 0.95, metalness: 0 },
+  quay: { color: 0xa19b90, roughness: 0.92, metalness: 0 },
   granite: { color: 0xa39d90, roughness: 0.9, metalness: 0 },
   shell: { color: 0xc2ced6, roughness: 0.25, metalness: 0.35 },
 };
@@ -169,6 +171,22 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, vec3 m, float d, float fw, bool mapped) 
     return mix(c, mix(glass, roof, smoothstep(0.2, 0.34, up)), k * show);
   }
 #endif
+#if BRIDGE_KIND == 8
+  {                                         // a quay: paving on top, big blocks with a dark, weedy foot down the wall
+    float show = 1.0 - smoothstep(0.06, 0.3, fw);
+    if (abs(n.y) > 0.6) {
+      vec2 q = vec2(p.x * 0.8 + p.z * 0.6, p.z * 0.8 - p.x * 0.6) / vec2(0.9, 0.6); q.x += 0.5 * mod(floor(q.y), 2.0);
+      vec2 f = (0.5 - abs(fract(q) - 0.5)) * vec2(0.9, 0.6); float joint = 1.0 - smoothstep(0.008, 0.008 + fw * 1.5, min(f.x, f.y));
+      o = c * (0.88 + 0.2 * big) * mix(1.0, (0.92 + 0.16 * rfHash(floor(q))) * (1.0 - 0.4 * joint), show) * (0.94 + 0.12 * mid);
+    } else {
+      vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x)); vec2 b = vec2(1.3, 0.5), q = vec2(u, p.y) / b; q.x += 0.5 * mod(floor(q.y), 2.0);
+      vec2 f = (0.5 - abs(fract(q) - 0.5)) * b; float joint = 1.0 - smoothstep(0.015, 0.015 + fw * 1.5, min(f.x, f.y)), drip = rfNoise(vec2(u * 1.1, p.y * 0.25));
+      o = c * 0.72 * mix(1.0, (0.84 + 0.3 * rfHash(floor(q))) * (1.0 - 0.45 * joint), show) * (0.9 + 0.2 * mid) * (1.0 - 0.4 * smoothstep(0.45, 0.9, drip));
+      return o;
+    }
+    return mix(c * (0.88 + 0.2 * big), o, k);
+  }
+#endif
 #if BRIDGE_KIND == 7
   {                                         // weathering steel: brown and orange, darker where the rain runs
     vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x));
@@ -261,7 +279,7 @@ export function patchBarrierMaterial(mat, hedge) {
 }
 
 export function patchBridgeMaterial(mat, kind) {
-  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5, green: 1, white: 5, red: 5, shell: 6, rust: 7 }[kind] || 0 };
+  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5, green: 1, white: 5, red: 5, shell: 6, rust: 7, quay: 8, timber: 4 }[kind] || 0 };
   mat.customProgramCacheKey = () => 'spotter-bridge';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uSat = uSat; sh.uniforms.uSatNear = uSatNear; sh.uniforms.uRoofNear = uRoofNear;

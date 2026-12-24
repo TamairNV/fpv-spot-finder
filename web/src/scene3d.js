@@ -57,7 +57,7 @@ export function worldToTerrainUv(x, z, n, res, half) {
 
 // ---------- validation & decoding
 
-export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier', 'canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell'];      // canopy, seats: stadiums (stands.py); the last three: afloat.py
+export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier', 'canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber'];      // canopy, seats: stadiums (stands.py); the last three: afloat.py
 
 function isFin(x) {
   return typeof x === 'number' && Number.isFinite(x);
@@ -348,10 +348,11 @@ const BRICKS = [
 /** A building the laser cut into several roofs is one building: for each part, [x, z, tallest wall] with
  * the middle of the first part it hangs together with. */
 export function buildingAnchors(buildings) {
-  const out = []; let box = null, last = null, at = null;
+  const out = [], boxes = []; let box = null, last = null, at = null;
   for (const b of buildings) {
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let q = 0; q + 2 < b.v.length; q += 3) { x0 = Math.min(x0, b.v[q]); x1 = Math.max(x1, b.v[q]); z0 = Math.min(z0, b.v[q + 2]); z1 = Math.max(z1, b.v[q + 2]); }
+    boxes.push([x0, z0, x1, z1]);
     if (b.seed) { box = null; out.push(b.seed); continue; }
     const same = box && b.m === last.m && b.k === last.k && x0 < box[2] + 0.3 && x1 > box[0] - 0.3 && z0 < box[3] + 0.3 && z1 > box[1] - 0.3;
     if (same) box = [Math.min(x0, box[0]), Math.min(z0, box[1]), Math.max(x1, box[2]), Math.max(z1, box[3])];
@@ -359,6 +360,39 @@ export function buildingAnchors(buildings) {
     at[2] = Math.max(at[2], b.eave - b.base);
     last = b; out.push(at);
   }
+  return towers(buildings, boxes, out);
+}
+
+const TOWER_M = 20, CORNER_M2 = 60;
+
+/** A big building comes in dozens of parts, and not one after the other: tall ones that touch are one, with the turrets and corners on them. Named after its largest part. */
+function towers(buildings, boxes, out) {
+  const tall = [], area = (k) => (boxes[k][2] - boxes[k][0]) * (boxes[k][3] - boxes[k][1]), near = (p, q, m) => boxes[p][0] < boxes[q][2] + m && boxes[p][2] > boxes[q][0] - m && boxes[p][1] < boxes[q][3] + m && boxes[p][3] > boxes[q][1] - m;
+  const like = (p, q) => buildings[p].m === buildings[q].m && buildings[p].k === buildings[q].k;
+  buildings.forEach((b, k) => { if (b.eave - b.base > TOWER_M) tall.push(k); });
+  if (tall.length < 2) return out;
+  const top = new Map(tall.map((k) => [k, k])), root = (k) => { while (top.get(k) !== k) k = top.get(k); return k; };
+  for (let i = 0; i < tall.length; i++) for (let j = 0; j < i; j++) {
+    const p = tall[i], q = tall[j];
+    if (!like(p, q) || !near(p, q, 0.3)) continue;
+    const a = root(p), b = root(q);
+    if (a !== b) area(a) > area(b) || (area(a) === area(b) && a < b) ? top.set(b, a) : top.set(a, b);
+  }
+  const groups = new Map();
+  for (const k of tall) { const r = root(k); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(k); }
+  const at = new Map(), parts = [];
+  for (const [r, ks] of groups) {
+    if (ks.length < 2) continue;
+    const cut = ks.find((k) => buildings[k].seed);          // the rest is in the next square, which goes by the same name
+    const a = cut !== undefined ? buildings[cut].seed : [...buildingCentroid(buildings[r]), Math.max(...ks.map((k) => buildings[k].eave - buildings[k].base))];
+    for (const k of ks) { at.set(k, a); if (!buildings[k].seed) parts.push([k, a]); }
+  }
+  buildings.forEach((b, k) => {
+    if (b.seed || top.has(k) || area(k) > CORNER_M2) return;
+    const on = tall.find((q) => at.has(q) && like(q, k) && near(q, k, 0.3));
+    if (on !== undefined) parts.push([k, at.get(on)]);
+  });
+  for (const [k, a] of parts) out[k] = a;
   return out;
 }
 

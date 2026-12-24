@@ -11,7 +11,7 @@ class Landmarks(unittest.TestCase):
         self.all = {a.name: a for a in L.newcastle()}
 
     def test_every_mesh_is_sound(self):
-        for a in self.all.values():
+        for a in (k for k in self.all.values() if k.build):
             for kind, (v, f) in a.mesh().items():
                 self.assertIn(kind, L.KINDS)
                 self.assertTrue(np.isfinite(v).all(), a.name)
@@ -73,6 +73,26 @@ class Landmarks(unittest.TestCase):
         L.put(low, [a], *map(float, L.TYNE), 0.0, np.zeros((160, 160)))
         L.put(high, [a], *map(float, L.TYNE), 0.0, np.full((160, 160), 30.0))
         self.assertEqual((len(low["trees"]), len(high["trees"])), (5, 0))
+
+    def test_a_pier_is_no_row_of_houses(self):
+        sq = lambda x0, z0, x1, z1, tall: {"k": "", "m": "brick", "t": "flat", "base": 100, "eave": 100 + tall, "v": [x0, tall, z0, x1, tall, z0, x1, tall, z1, x0, tall, z1], "f": [0, 1, 2, 0, 2, 3], "w": []}  # noqa: E731
+        s = {"size": 32000, "b": [sq(-500, -500, 500, 500, 270), sq(-500, -500, 500, 500, 900), sq(5000, 0, 6000, 900, 270)], "trees": [0, 0, 600, 200, 100, 5500, 0, 600, 200, 100], "tk": [1, 0], "bush": [80, 80, 9, 120, 80, 9]}
+        a = [L.Landmark("p", None, shapely.Point(), pier=shapely.box(990, 990, 1010, 1010))]
+        self.assertTrue(L.put(s, a, 1000, 1000, 0.0))
+        self.assertEqual([p["k"] for p in s["b"]], ["pier", "", ""])
+        self.assertEqual((s["trees"], s["tk"], s["bush"]), ([5500, 0, 600, 200, 100], [0], [120, 80, 9]))
+        self.assertFalse(L.put(s, a, 1000, 1000, 0.0))
+
+    def test_the_staiths_leave_the_burnt_gap_and_stand_in_the_river(self):
+        m = L.Mesh()
+        L.staiths(m)
+        v, f = m.parts()["timber"]
+        gap = (v[:, 0] > 423701) & (v[:, 0] < 423738)
+        self.assertLess(v[gap, 2].max(), 4.0)
+        self.assertAlmostEqual(v[~gap, 2].min(), L.STAITHS_FOOT, delta=0.2)
+        self.assertLess(len(f), 40000)
+        a = L._staiths_area()
+        self.assertGreater(shapely.contains_xy(a, v[:, 0], v[:, 1]).mean(), 0.99)
 
 
 def _area(v, f):

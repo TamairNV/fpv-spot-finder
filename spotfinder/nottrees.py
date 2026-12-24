@@ -21,6 +21,9 @@ TOUCH_M = 1.5
 BESIDE_M = 6.0       # cranes, gantries and the tops of big sheds stand a little off the mapped wall...
 BESIDE_THIN = 0.13   # ...and are poles: a street tree of 24 m has a crown over 4 m in radius
 BESIDE_TALL = 24.0
+SLIM_M = 14.0        # and the edge of a facade: this tall and this thin they're ten times as common at walls as anywhere else
+SLIM = 0.10
+SLIM_NEAR_M = 4.0
 LONE_M = 32.0        # a real tree this tall in England stands among others nearly as tall
 LONE_THIN = 0.15     # crown radius over height: a parkland giant is broader
 LONE_NEAR_M = 50.0
@@ -55,7 +58,8 @@ def at_walls(trees: np.ndarray, shapes: list, tall: np.ndarray) -> np.ndarray:
     tower = top > TOWER_M
     hit = (h > 0.5 * top) & (h < np.where(tower, 1.3, 1.1) * top) & (thin < np.where(tower, 0.2, 0.12))
     beside = tower & (h > np.maximum(BESIDE_TALL, 0.8 * top)) & (h < 1.7 * top) & (thin < BESIDE_THIN)
-    bad[i[(hit & touch) | beside]] = True
+    slim = (h > SLIM_M) & (thin < SLIM) & shapely.dwithin(shapely.points(trees[i, 0], trees[i, 1]), np.asarray(shapes, dtype=object)[j], SLIM_NEAR_M)
+    bad[i[(hit & touch) | beside | slim]] = True
     return bad
 
 

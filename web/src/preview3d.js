@@ -34,6 +34,7 @@ import { videoSupport } from './videoplan.js';
 import { waterLevels, tideBed, waterGeometry, shoreBeyond, SURF_M } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
 import { bridgeSpans, DECK, DECK_T, topFor } from './spans.js';
+import { quayFloor, quayTops } from './quayfloor.js';
 import { decodeCls, fillWater, dryBeach, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
 import {
   sceneUrlFor,
@@ -436,6 +437,7 @@ export class Preview3D {
     this.g = px.g;
     this.sceneData = loaded?.scene ?? null;
     this.cls = dryBeach(px.cls, this.sceneData, n);
+    this.paved = quayFloor(quayTops(this.sceneData?.br));
     this.spans = bridgeSpans(this.sceneData, this.n, this.res, this.half);        // what the bridges fill
     this.wet = fillWater(this.cls, this.sceneData, n, this.spans);           // for the water and its banks only: what stands there stays in cls
     // In slices, so the page can paint and take taps in between; nothing is drawn until it's all there.
@@ -789,14 +791,17 @@ export class Preview3D {
 
   groundAt(x, z) {
     const k = this.idx(x, z);
-    return k < 0 ? 0 : this.g[k];
+    return k < 0 ? 0 : Math.max(this.g[k], this.paved(x, z));
   }
 
+  /** Where you stand: the drawn ground, or a quay's paving over it */
+  drawnGroundAt(x, z) { return Math.max(this.earthAt(x, z), this.paved(x, z)); }
+
   // Exact height of the drawn terrain triangle at (x, z) (follows downsampled mesh & lowered banks).
-  drawnGroundAt(x, z) {
+  earthAt(x, z) {
     const ys = this.terrainVertsY;
     const idxs = this.meshIdxs;
-    if (!ys || !idxs || this.terrainM < 2) return this.groundAt(x, z);
+    if (!ys || !idxs || this.terrainM < 2) { const k = this.idx(x, z); return k < 0 ? 0 : this.g[k]; }
     const m = this.terrainM, step = this.terrainStep;
     const fx = Math.max(0, Math.min(this.n - 1, (x + this.half) / this.res - 0.5));
     const fz = Math.max(0, Math.min(this.n - 1, (z + this.half) / this.res - 0.5));
@@ -818,7 +823,7 @@ export class Preview3D {
       const t = s / segs;
       const x = Math.max(-lim, Math.min(lim, x0 + (x1 - x0) * t));
       const z = Math.max(-lim, Math.min(lim, z0 + (z1 - z0) * t));
-      const y = Math.min(this.drawnGroundAt(x, z), this.groundAt(x, z));
+      const y = Math.min(this.earthAt(x, z), this.g[this.idx(x, z)] ?? Infinity);
       if (y < lo) lo = y;
     }
     return lo < Infinity ? lo : 0;
@@ -1082,7 +1087,8 @@ export class Preview3D {
         eul.set(0, rnd * 6.28, 0);
         q.setFromEuler(eul);
         sc.set(w, h / 1.35, w);
-        pos.set((j + 0.5) * res - half, this.g[k] - 0.15, (i + 0.5) * res - half);
+        pos.set((j + 0.5) * res - half, 0, (i + 0.5) * res - half);
+        pos.y = this.groundAt(pos.x, pos.z) - 0.15;
         m.compose(pos, q, sc);
         inst.setMatrixAt(idx, m);
         inst.setColorAt(idx, c.copy(BUSH).offsetHSL(rnd * 0.03 - 0.015, 0, rnd * 0.06 - 0.03));
@@ -1109,7 +1115,8 @@ export class Preview3D {
         const slim = scData?.hasBuildings && h >= 2.5 ? 1 : isClutter(k) ? 0.45 : this.cls[k] === HARD ? 0.7 : 1;
         const width = lumpH.has(k) ? SCENE_LUMP_WIDTH : res * slim;
         m.makeScale(width, slab, width);
-        m.setPosition((j + 0.5) * res - half, this.g[k] + h - slab, (i + 0.5) * res - half);
+        const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half;
+        m.setPosition(x, this.groundAt(x, z) + h - slab, z);
         inst.setMatrixAt(idx, m);
         if (this.cls[k] === 5) c.copy(BUILDING).offsetHSL(0, 0, Math.min(h, 30) / 320);
         else if (this.cls[k] === DECK) c.copy(DECK_COL);
@@ -1143,7 +1150,7 @@ export class Preview3D {
       }
       for (const k of treeCells) {
         const i = Math.floor(k / n), j = k % n, h = this.h[k];
-        const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half, g = this.g[k];
+        const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half, g = this.groundAt(x, z);
         const rnd = ((k * 2654435761) % 1000) / 1000;
         const rad = Math.max(1.8, Math.min(5.2, 1.3 + h * 0.22)) * (0.9 + rnd * 0.2);
         treeSpecs.push({

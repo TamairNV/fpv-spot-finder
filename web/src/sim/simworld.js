@@ -42,6 +42,7 @@ export function worldFrom(p) {
   return new SimWorld({
     half: p.half,
     groundAt: (x, z) => p.drawnGroundAt(x, z),
+    earthAt: (x, z) => p.earthAt(x, z), quay: p.paved,
     waterAt: (x, z) => { const k = p.waterLevel ? p.idx(x, z) : -1; return k < 0 ? NaN : p.waterLevel[k]; },
     tris: Float32Array.from(tris), boxes: Float32Array.from(boxes), trees, bushes: Float32Array.from(bushes), wires: Float32Array.from(wires),
   });

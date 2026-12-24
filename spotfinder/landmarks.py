@@ -22,7 +22,7 @@ import shapely
 from .borders import faces_in
 from .scene_frame import Frame
 
-KINDS = ("green", "white", "red", "rust", "ashlar", "granite", "shell")
+KINDS = ("green", "white", "red", "rust", "ashlar", "granite", "shell", "timber")
 DATA = Path(__file__).with_name("landmarks_data")
 Z = np.array([0.0, 0.0, 1.0])
 
@@ -94,13 +94,15 @@ class Landmark:
     clear: shapely.Geometry                 # what stands in here goes...
     over: float = -1e9                      # ...if its top is above this (metres above sea level)
     title: str = ""                         # for the simulator's Places tab
-    steel: bool = False                     # the bridge's measured steel goes too: it's drawn here
+    gone: tuple = ()                        # kinds of bridge parts that go from there too: they're drawn here
+    pier: shapely.Geometry | None = None    # low buildings mostly in here are really a pier in the river, and nothing grows on it
     parts: dict = field(default_factory=dict)
 
     def mesh(self):
         if not self.parts:
             m = Mesh()
-            self.build(m)
+            if self.build:
+                self.build(m)
             self.parts = m.parts()
         return self.parts
 
@@ -378,6 +380,129 @@ def _glass_area():
     return shapely.Polygon(json.loads(f.read_text())["outline"]).buffer(8) if f.exists() else shapely.Polygon()
 
 
+# ---------- Dunston Staiths: a timber pier half a kilometre long that loaded coal into ships. 98 frames; a fire took a stretch of it
+
+STAITHS_LOW, STAITHS_FOOT = 4.0, -1.6                          # the walkway, and where the posts end in the mud
+STAITHS_JETTIES = (                                            # the lower landings, outlines
+    [(423403, 562628), (423378, 562606), (423383, 562601), (423406, 562620), (423426, 562630), (423446, 562636), (423458, 562638), (423495, 562637), (423495, 562654.5),
+     (423488, 562655), (423488, 562648), (423466, 562647), (423442, 562644), (423420, 562637)],
+    [(423776, 562657), (423794, 562660), (423809, 562632), (423813, 562634), (423799, 562661), (423811, 562664), (423814.5, 562670.5), (423777, 562665)])
+STAITHS_GANTRIES = ((423466.2, 6.4, 4.6), (423476.7, 2.6, 4.4), (423503.4, 3.0, 5.0), (423583.6, 3.0, 5.2), (423610.2, 2.6, 5.6), (423690.2, 3.0, 5.0))          # east, long, tall
+
+
+def _staiths_decks():
+    return [np.asarray(d, float) for d in json.loads((DATA / "staiths.json").read_text())["deck"]]
+
+
+def _frames(d):
+    """At every frame: middle, along, across, deck height, half width"""
+    u = np.gradient(d[:, :2], axis=0)
+    u /= np.linalg.norm(u, axis=1)[:, None]
+    return d[:, :2], u, np.column_stack([-u[:, 1], u[:, 0]]), d[:, 2], d[:, 3]
+
+
+def _staiths_area():
+    decks = [shapely.LineString(d[:, :2]).buffer(d[:, 3].max() + 2.5) for d in _staiths_decks()]
+    # the map has the pier some 5 m too far north, and what was fitted there with it: over the river, take it all
+    decks += [shapely.LineString(d[:, :2]).buffer(17).intersection(shapely.box(423400, 562600, 423830, 562700)) for d in _staiths_decks()]
+    return shapely.union_all([*decks, *(shapely.Polygon(j).buffer(1.2) for j in STAITHS_JETTIES), shapely.box(423696, 562652, 423746, 562676)])
+
+
+def staiths(m: Mesh):
+    def beam(a, b, wide, deep, up=Z):          # open ends: they're always inside something
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        s = np.cross((b - a) / np.linalg.norm(b - a), up)
+        s = s / np.linalg.norm(s) if np.linalg.norm(s) > 1e-3 else np.array([1.0, 0, 0])
+        t = np.cross(s, (b - a) / np.linalg.norm(b - a))
+        ring = [s * x * wide / 2 + t * y * deep / 2 for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        m.loft("timber", [[a + r for r in ring], [b + r for r in ring]], (False, False))
+
+    def rail(a, b, post=True):
+        for h in (0.55, 1.1):
+            beam(a + Z * h, b + Z * h, 0.07, 0.12)
+        if post:
+            beam(a, a + Z * 1.14, 0.12, 0.12)
+
+    for d in _staiths_decks():
+        c, u, v, top, half = _frames(d)
+        at = lambda i, s, z: np.r_[c[i] + v[i] * s, z]  # noqa: E731
+        for i in range(len(d)):
+            h, z = half[i], top[i] - 0.3
+            mid = (STAITHS_LOW + z) / 2 + 0.3
+            n = max(3, round(2 * h / 3.4))
+            side = np.r_[u[i], 0]
+            for s in np.linspace(-1, 1, n + 1):
+                foot = s * (h - 0.35) + (np.sign(s) * 1.0 if abs(s) == 1 else 0)          # the outer ones lean
+                beam(at(i, foot, STAITHS_FOOT), at(i, s * (h - 0.35), z), 0.34, 0.34, side)
+            beam(at(i, -h, z - 0.2), at(i, h, z - 0.2), 0.34, 0.4)
+            beam(at(i, -h - 0.4, mid), at(i, h + 0.4, mid), 0.26, 0.34)
+            beam(at(i, -h - 0.8, STAITHS_LOW - 0.25), at(i, h + 0.8, STAITHS_LOW - 0.25), 0.26, 0.34)
+            for lo, hi in ((STAITHS_LOW, mid - 0.2), (mid + 0.2, z - 0.4)):
+                for q in (-1, 1):
+                    beam(at(i, -q * h * 0.95, lo) + side * 0.2 * q, at(i, q * h * 0.95, hi) + side * 0.2 * q, 0.12, 0.26, side)
+            if i + 1 == len(d):
+                break
+            j, H, Zj = i + 1, half[i + 1], top[i + 1] - 0.3
+            nxt = (STAITHS_LOW + Zj) / 2 + 0.3
+            for q in (-1, 0, 1):
+                beam(at(i, q * (h - 0.35), z - 0.02), at(j, q * (H - 0.35), Zj - 0.02), 0.3, 0.36)
+            for q in (-1, 1):
+                beam(at(i, q * h, mid), at(j, q * H, nxt), 0.22, 0.3)
+                beam(at(i, q * (h + 0.5), STAITHS_LOW - 0.25), at(j, q * (H + 0.5), STAITHS_LOW - 0.25), 0.22, 0.3)
+                if i % 5 == 2:
+                    beam(at(i, q * h, STAITHS_LOW), at(j, q * H, Zj - 0.3), 0.12, 0.24)
+                rail(at(i, q * (h - 0.1), top[i]), at(j, q * (H - 0.1), top[j]))
+            # planks on top, and a narrow walkway under the river side
+            ring = lambda k, a, b, t: [at(k, a, t - 0.16), at(k, b, t - 0.16), at(k, b, t), at(k, a, t)]  # noqa: E731
+            m.loft("timber", [ring(i, -h, h, top[i]), ring(j, -H, H, top[j])], (i == 0, j + 1 == len(d)))
+            m.loft("timber", [ring(i, h - 1.6, h + 0.6, STAITHS_LOW), ring(j, H - 1.6, H + 0.6, STAITHS_LOW)], (i == 0, j + 1 == len(d)))
+            rail(at(i, h + 0.55, STAITHS_LOW), at(j, H + 0.55, STAITHS_LOW))
+    for p in STAITHS_JETTIES:
+        g = shapely.orient_polygons(shapely.Polygon(p))
+        q = shapely.get_coordinates(g)[:-1]
+        tri = [np.asarray(t.exterior.coords)[:3] for t in shapely.constrained_delaunay_triangles(g).geoms]
+        for z, way in ((STAITHS_LOW, Z), (STAITHS_LOW - 0.35, -Z)):
+            v = np.concatenate([np.column_stack([t, np.full(3, z)]) for t in tri])
+            m.add("timber", v, np.arange(len(v)).reshape(-1, 3), way)
+        for a, b in zip(q, np.roll(q, -1, 0)):
+            out = np.r_[(b - a)[1], -(b - a)[0], 0]
+            m.add("timber", [np.r_[a, 3.65], np.r_[b, 3.65], np.r_[b, 4.0], np.r_[a, 4.0]], [(0, 1, 2), (0, 2, 3)], out)
+        for a, b in zip(p[2:7], p[3:8]) if len(p) > 8 and p[0][0] < 423500 else [(p[0], p[1])]:          # a rail along the river's side
+            for k in range(n := max(1, round(np.hypot(b[0] - a[0], b[1] - a[1]) / 4))):
+                e = [np.r_[np.array(a) + (np.array(b) - np.array(a)) * t / n, STAITHS_LOW] for t in (k, k + 1)]
+                rail(*e)
+        inner = g.buffer(-0.5)
+        x0, y0, x1, y1 = inner.bounds
+        for x in np.arange(x0 + 0.5, x1, 5.2):
+            line = shapely.LineString([(x, y0 - 1), (x, y1 + 1)]).intersection(inner)
+            for part in shapely.get_parts(line):
+                e = shapely.get_coordinates(part)
+                for t in np.linspace(0, 1, max(2, int(part.length // 4.5) + 1)) if len(e) == 2 else ():
+                    a = e[0] + (e[1] - e[0]) * t
+                    beam(np.r_[a, STAITHS_FOOT], np.r_[a, 3.8], 0.32, 0.32)
+    c, u, v, top, half = _frames(_staiths_decks()[0])
+    for east, long, tall in STAITHS_GANTRIES:          # what's left of the loading gear: open frames over the deck
+        i = int(np.argmin(np.abs(c[:, 0] - east)))
+        at = lambda s, t, z: np.r_[c[i] + v[i] * s + u[i] * t, z]  # noqa: E731
+        h, z, t = half[i] + 0.25, top[i], long / 2
+        for q in (-1, 1):
+            for e in (-1, 1):
+                beam(at(q * h, e * t, z - 0.3), at(q * h, e * t, z + tall), 0.32, 0.32, np.r_[u[i], 0])
+            for k in (0.62, 1.0):
+                beam(at(q * h, -t, z + tall * k), at(q * h, t, z + tall * k), 0.26, 0.3)
+                beam(at(-h, q * t, z + tall * k), at(h, q * t, z + tall * k), 0.26, 0.34)
+            for s in np.linspace(-1, 1, 6)[:-1]:
+                beam(at(s * h, q * t, z + tall * 0.62), at((s + 0.4) * h, q * t, z + tall), 0.12, 0.2)
+    a, b = _staiths_decks()[0][-1], _staiths_decks()[1][0]          # the burnt stretch: stumps in the water
+    rnd = np.random.default_rng(3)
+    for f in np.linspace(0, 1, 10)[1:-1]:
+        p = a[:2] + (b[:2] - a[:2]) * f
+        for s in np.linspace(-5, 5, 5):
+            if rnd.random() < 0.75:
+                q = p + np.array([rnd.normal(0, 0.3), s + rnd.normal(0, 0.3)])
+                beam(np.r_[q, STAITHS_FOOT], np.r_[q + rnd.normal(0, 0.15, 2), rnd.uniform(1.6, 3.9)], 0.32, 0.32)
+
+
 def newcastle() -> list[Landmark]:
     P = shapely.Point
     return [
@@ -386,10 +511,12 @@ def newcastle() -> list[Landmark]:
         Landmark("stmarys", stmarys, P(435255.03, 575383.85).buffer(5.2), 24.0, "St Mary's Lighthouse"),
         Landmark("souter", souter, P(440805.86, 564168.79).buffer(4.2), 36.0, "Souter Lighthouse"),
         Landmark("monument", monument, P(424859.7, 564425.1).buffer(9), title="Grey's Monument"),
-        Landmark("tyne", tyne, _strip(TYNE, TYNE_U, -100, 100, 16.5), 33.5, "Tyne Bridge", True),
-        Landmark("wearmouth", wearmouth, shapely.union(_strip(WEAR, WEAR_U, -56, 56, 12), _strip(WEAR - np.array([0.9928, 0.1197]) * 34.6, WEAR_U, -45, 62, 8)), 32.5, "Wearmouth Bridge", True),
-        Landmark("millennium", millennium, _lens(), title="Gateshead Millennium Bridge", steel=True),
+        Landmark("tyne", tyne, _strip(TYNE, TYNE_U, -100, 100, 16.5), 33.5, "Tyne Bridge", ("steel",)),
+        Landmark("wearmouth", wearmouth, shapely.union(_strip(WEAR, WEAR_U, -56, 56, 12), _strip(WEAR - np.array([0.9928, 0.1197]) * 34.6, WEAR_U, -45, 62, 8)), 32.5, "Wearmouth Bridge", ("steel",)),
+        Landmark("millennium", millennium, _lens(), title="Gateshead Millennium Bridge", gone=("steel",)),
         Landmark("glasshouse", glasshouse, _glass_area(), title="The Glasshouse"),
+        Landmark("swing", None, shapely.Point(), pier=shapely.LineString([(425157, 563664), (425222, 563712), (425283, 563762)]).buffer(11)),
+        Landmark("staiths", staiths, _staiths_area(), title="Dunston Staiths", gone=("deck", "side", "stone", "steel", "pier", "jetty", "hull", "cabin")),
     ]
 
 
@@ -417,11 +544,42 @@ def put(scene: dict, marks: list[Landmark], cx: float, cy: float, zero: float, g
         near = shapely.intersects(a.clear, box)
         if near:
             _clear(scene, a, cx, cy, zero, ground)
+        if a.pier is not None and shapely.intersects(a.pier, box):
+            any_ |= _pier(scene, a.pier, cx, cy)
         scene["br"] += got
         any_ |= bool(got or near)
     if not scene["br"]:
         del scene["br"]
     return any_ or json.dumps(scene.get("br") or []) != before
+
+
+LOW_PIER = 350          # cm
+
+
+def _pier(scene: dict, area, cx: float, cy: float) -> bool:
+    shapely.prepare(area)
+    did = False
+    for p in scene.get("b") or []:
+        if p.get("k") == "pier" or p["eave"] - p["base"] > LOW_PIER:
+            continue
+        v = np.asarray(p["v"], float).reshape(-1, 3)
+        hull = shapely.convex_hull(shapely.multipoints(np.column_stack([cx + v[:, 0] / 100, cy - v[:, 2] / 100])))
+        if hull.area > 0 and hull.intersection(area).area > 0.6 * hull.area:
+            p["k"], p["m"], did = "pier", "stone", True
+    t = np.asarray(scene.get("trees") or [], float).reshape(-1, 5)
+    if len(t):
+        keep = ~shapely.contains_xy(area, cx + t[:, 0] / 100, cy - t[:, 1] / 100)
+        if not keep.all():
+            scene["trees"] = [e for i in np.flatnonzero(keep) for e in scene["trees"][i * 5:i * 5 + 5]]
+            if scene.get("tk"):
+                scene["tk"] = [k for k, ok in zip(scene["tk"], keep) if ok]
+            did = True
+    q = np.asarray(scene.get("bush") or [], float).reshape(-1, 3)
+    if len(q):
+        keep = ~shapely.contains_xy(area, cx + (q[:, 0] + 0.5) * 2 - scene["size"] / 200, cy - (q[:, 1] + 0.5) * 2 + scene["size"] / 200)
+        did |= not keep.all()
+        scene["bush"] = [e for i in np.flatnonzero(keep) for e in scene["bush"][i * 3:i * 3 + 3]]
+    return did
 
 
 def _clear(scene: dict, a: Landmark, cx: float, cy: float, zero: float, ground=None) -> None:
@@ -457,10 +615,10 @@ def _clear(scene: dict, a: Landmark, cx: float, cy: float, zero: float, ground=N
         half, res = scene["size"] / 2, 200.0
         keep = ~inside((q[:, 0] + 0.5) * res - half, (q[:, 1] + 0.5) * res - half)
         scene["bush"] = [e for i in np.flatnonzero(keep) for e in scene["bush"][i * 3:i * 3 + 3]]
-    if a.steel:
+    if a.gone:
         out = []
         for p in scene["br"]:
-            if p["k"] == "steel":
+            if p["k"] in a.gone:
                 v, f = np.asarray(p["v"], float).reshape(-1, 3), np.asarray(p["f"], int).reshape(-1, 3)
                 mid = v[f].mean(1)
                 keep = ~inside(mid[:, 0], mid[:, 2])
@@ -504,6 +662,11 @@ def main(argv=None) -> None:
         tiles = {tuple(int(v) for v in k.split("_")) for k in json.loads((a.dir / "index.json").read_text())["tiles"]}
         want = set()
         for k in marks:
+            if k.pier is not None:
+                x0, y0, x1, y1 = (int(v // 320) for v in k.pier.bounds)
+                want |= {(i, j) for i in range(x0, x1 + 1) for j in range(y0, y1 + 1)}
+            if not k.mesh():
+                continue
             pts = np.concatenate([v[:, :2] for v, _ in k.mesh().values()])
             x0, y0, x1, y1 = (int(v // 320) for v in shapely.union(shapely.box(*pts.min(0), *pts.max(0)), k.clear).bounds)
             want |= {(i, j) for i in range(x0, x1 + 1) for j in range(y0, y1 + 1)}
@@ -517,7 +680,7 @@ def main(argv=None) -> None:
         there = Transformer.from_crs(27700, 4326, always_xy=True)
         f = a.dir / "index.json"
         index = json.loads(f.read_text())
-        named = [(k.title, *np.concatenate([v[:, :2] for v, _ in k.mesh().values()]).mean(0)) for k in marks] + ALSO.get(a.region, [])
+        named = [(k.title, *np.concatenate([v[:, :2] for v, _ in k.mesh().values()]).mean(0)) for k in marks if k.title] + ALSO.get(a.region, [])
         index["famous"] = [{"n": n, "e": round(x), "y": round(y), "at": [round(v, 6) for v in there.transform(x, y)]} for n, x, y in named]
         write(f, index)
     else:
@@ -532,7 +695,7 @@ def main(argv=None) -> None:
             size = p["size"] * p["res"]
             cx, cy = (int(round(c - size / 2)) + size / 2 for c in p["bng"])
             box = shapely.box(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2)
-            if not f.exists() or not any(k.clear.intersects(box) for k in marks):
+            if not f.exists() or not any(k.clear.intersects(box) or (k.pier is not None and k.pier.intersects(box)) for k in marks):
                 continue
             s = json.loads(f.read_text())
             frame = Frame.from_preview(a.web / p["file"], p, *p["bng"])

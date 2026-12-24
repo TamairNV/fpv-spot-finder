@@ -7,6 +7,7 @@ import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
 import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
 import { bridgeSpans } from '../spans.js';
+import { quayFloor, quayTops } from '../quayfloor.js';
 import { waterLevels, waterArrays } from '../waterarrays.js';
 import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
@@ -21,7 +22,7 @@ const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
  * null: what stands in there is drawn from the spot's scene.
  */
 // parts that aren't cut into small faces: cut along the spot's edge instead of face by face
-const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell']);
+const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber']);
 
 export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const got = parseScene(raw);
@@ -42,8 +43,9 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     for (let a = Math.max(0, Math.floor((i - 0.7) * cells)); a < Math.min(n, (i + 0.7) * cells); a++) for (let b = Math.max(0, Math.floor((j - 0.7) * cells)); b < Math.min(n, (j + 0.7) * cells); b++) if (level[a * n + b] < lo) lo = level[a * n + b];
     if (lo < Infinity) g[i * gn + j] = Math.min(g[i * gn + j], lo - 0.45);
   }
-  const groundAt = (x, z) => heightOn(g, gn, size, x, z);
-  const lowAlong = (x0, z0, x1, z1) => { let lo = Infinity; const k = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / step)); for (let q = 0; q <= k; q++) lo = Math.min(lo, groundAt(x0 + ((x1 - x0) * q) / k, z0 + ((z1 - z0) * q) / k)); return lo; };
+  // what stands here stands on the quay where there is one; houses reach down to the ground under it
+  const quay = quayTops(s.br), paved = quayFloor(quay), earthAt = (x, z) => heightOn(g, gn, size, x, z), groundAt = (x, z) => Math.max(earthAt(x, z), paved(x, z));
+  const lowAlong = (x0, z0, x1, z1) => { let lo = Infinity; const k = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / step)); for (let q = 0; q <= k; q++) lo = Math.min(lo, earthAt(x0 + ((x1 - x0) * q) / k, z0 + ((z1 - z0) * q) / k)); return lo; };
 
   // ground, with a skirt down its sides: a neighbour that isn't there yet, or is coarser, never shows as a crack
   const N = gn * gn, rim = 4 * (gn - 1), position = new Float32Array((N + rim * 2) * 3), normal = new Float32Array((N + rim * 2) * 3), tuv = new Float32Array((N + rim * 2) * 2);
@@ -132,7 +134,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const poles = s.poles.filter(out3).map((p) => ({ ...p, y: groundAt(p.x, p.z) }));
 
   const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
-  return { ground, g, gn, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
+  return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
     bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,
     radio, roads, hard, shut: blockers(s),
     hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes: boxes.concat(parked), half }), level: level ? { n, wl: level } : null };

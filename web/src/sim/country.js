@@ -353,7 +353,7 @@ export class Country {
     for (let a = E; a > -E; a -= step) pts.push([a, E, 0, 1]);
     for (let a = E; a > -E; a -= step) pts.push([-E, a, -1, 0]);
     const pos = [], tex = [], ix = [], n = pts.length;
-    for (const r of R) for (const [x, z] of pts) { const k = (E + r) / E, X = x * k, Z = z * k; pos.push(X, world.groundAt(X, Z) - (r < 0 || r > COLLAR ? 0.35 : 0), Z); tex.push((X + E) / (2 * E), (E - Z) / (2 * E)); }
+    for (const r of R) for (const [x, z] of pts) { const k = (E + r) / E, X = x * k, Z = z * k; pos.push(X, world.height(X, Z) - (r < 0 || r > COLLAR ? 0.35 : 0), Z); tex.push((X + E) / (2 * E), (E - Z) / (2 * E)); }
     for (let q = 0; q + 1 < R.length; q++) for (let i = 0; i < n; i++) { const j = (i + 1) % n, a = q * n + i, b = q * n + j; ix.push(a, b, a + n, b, b + n, a + n); }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(tex, 2)); geo.setIndex(ix); geo.computeVertexNormals();

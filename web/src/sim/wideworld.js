@@ -3,6 +3,7 @@
 // Pure.
 import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
+import { quayFloor } from '../quayfloor.js';
 
 export const COLLAR = 10;
 
@@ -17,17 +18,19 @@ export class WideWorld {
     this.squares = new Map();
     this.pool = base.pool;
     this.count = 0;
-    this.inner = base.groundAt;
-    this.groundAt = (x, z) => this.height(x, z);
+    this.inner = base.earthAt || base.groundAt;
+    this.quay = base.quay || (() => -Infinity);
+    this.groundAt = (x, z) => Math.max(this.height(x, z), this.paved(x, z));
     this.waterAt = (x, z) => this.water(x, z);
     base.groundAt = this.groundAt;
+    base.earthAt = (x, z) => this.height(x, z);
     this.waterIn = base.waterAt;
     base.waterAt = this.waterAt;
   }
 
-  add(key, { x, z, g, gn, size, hit, level }) {
+  add(key, { x, z, g, gn, size, hit, level, quay }) {
     const w = Object.assign(Object.create(SimWorld.prototype), hit, { pool: this.pool, count: 0, pt: [0, 0, 0], groundAt: () => -1e9, waterAt: () => NaN });
-    this.squares.set(key, { x, z, g, gn, size, w, level });
+    this.squares.set(key, { x, z, g, gn, size, w, level, paved: quay && quayFloor(quay) });
   }
 
   remove(key) { this.squares.delete(key); }
@@ -37,6 +40,13 @@ export class WideWorld {
   outer(x, z) {
     const s = this.squares.get(this.keyAt(x, z));
     return s ? heightOn(s.g, s.gn, s.size, x - s.x, z - s.z) + this.drop : null;
+  }
+
+  /** A quay's paving, -Infinity where there's none */
+  paved(x, z) {
+    if (Math.max(Math.abs(x), Math.abs(z)) <= this.edge) return this.quay(x, z);
+    const s = this.squares.get(this.keyAt(x, z));
+    return s?.paved ? s.paved(x - s.x, z - s.z) + this.drop : -Infinity;
   }
 
   height(x, z) {

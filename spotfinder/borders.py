@@ -39,7 +39,56 @@ def anchors(b: list[dict]) -> list[list[int]]:
         at[2] = max(at[2], p["eave"] - p["base"])
         last = p
         out.append(at)
-    return [list(a) for a in out]
+    return towers(b, [list(a) for a in out])
+
+
+TOWER_CM, CORNER_CM2 = 2000, 600000
+
+
+def towers(b: list[dict], out: list[list[int]]) -> list[list[int]]:
+    """towers() in scene3d.js, rule for rule: tall parts that touch are one building, whatever their order, with the small ones on them"""
+    tall = [k for k, p in enumerate(b) if p["eave"] - p["base"] > TOWER_CM]
+    if len(tall) < 2:
+        return out
+    xz = [np.asarray(p["v"], dtype="int64").reshape(-1, 3)[:, [0, 2]] for p in b]
+    lo, hi = np.array([v.min(0) for v in xz]), np.array([v.max(0) for v in xz])
+    area = (hi - lo).prod(1)
+    kind = np.array([hash((p.get("m"), p.get("k") or "")) for p in b])
+    near = lambda k, q: (kind[q] == kind[k]) & (lo[q] < hi[k] + 30).all(1) & (hi[q] > lo[k] - 30).all(1)  # noqa: E731
+    top = {k: k for k in tall}
+
+    def root(k):
+        while top[k] != k:
+            k = top[k]
+        return k
+    t = np.array(tall)
+    for i, p in enumerate(tall):
+        for q in t[:i][near(p, t[:i])] if i else ():
+            r, s = root(p), root(int(q))
+            if r != s:
+                if area[r] > area[s] or (area[r] == area[s] and r < s):
+                    top[s] = r
+                else:
+                    top[r] = s
+    groups = {}
+    for k in tall:
+        groups.setdefault(root(k), []).append(k)
+    at, one = {}, {}
+    for r, ks in groups.items():
+        if len(ks) < 2:
+            continue
+        w = np.asarray(b[r]["w"][0] if b[r].get("w") and len(b[r]["w"][0]) >= 9 else [], dtype="float64").reshape(-1, 3)
+        at[r] = [*(round(float(q)) for q in (w[:, :2].mean(0) if len(w) else xz[r].mean(0))), max(b[k]["eave"] - b[k]["base"] for k in ks)]
+        one.update({k: r for k in ks})
+    big = np.array([k for k in tall if k in one], dtype=int)
+    for k in range(len(b)):
+        if k in one:
+            out[k] = list(at[one[k]])
+        elif k not in top and area[k] <= CORNER_CM2 and len(big):
+            on = big[near(k, big)]
+            if len(on):
+                out[k] = list(at[one[int(on[0])]])
+    return out
 
 
 def clip(poly: np.ndarray, box) -> np.ndarray:
