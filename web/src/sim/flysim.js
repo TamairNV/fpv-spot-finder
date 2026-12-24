@@ -12,7 +12,7 @@ import { RATE_TYPES, RATE_LABEL, stickRate, parseBetaflight } from './rates.js';
 import { Quad, STEP } from './physics.js';
 import { worldFrom, clearPad } from './simworld.js';
 import { Country } from './country.js';
-import { host as places, cards, KINDS, satTiles } from '../simplaces.js';
+import { host as places, cards, famousCards, KINDS, satTiles } from '../simplaces.js';
 import { Pace } from './pace.js';
 import { easeDown, steady, under } from './assist.js';
 import { Lesson, STEPS, lessonText, openWay } from './lesson.js';
@@ -84,7 +84,7 @@ export class FlySim {
     this.state = 'menu';
     this.tab = Object.keys(this.set.radios).length ? 'flight' : 'controls';
     if (places.jumped || places.dare?.beat) this.tab = 'flight';
-    places.jumped = false;
+    places.jumped = false; this.look = places.look; places.look = null;          // something famous near here to face
     this.view = 'goggles';
     this.keys = new Set();
     this.ease = { climb: 0, yaw: 0, pitch: 0, roll: 0 };
@@ -198,6 +198,7 @@ export class FlySim {
     const t = this.p.takeoff || { x: 0, z: 0 };
     [this.padX, this.padZ] = clearPad(this.world, t.x, t.z);
     this.padHeading = Math.hypot(this.padX, this.padZ) > 6 ? (Math.atan2(-this.padX, this.padZ) * 180) / Math.PI : 0;
+    if (this.look && this.p.center) this.padHeading = (Math.atan2(this.look[0] - this.p.center[0] - this.padX, this.look[1] - this.p.center[1] + this.padZ) * 180) / Math.PI;
   }
 
   // The loading screen: nothing behind it is drawn, so that all of the machine goes into getting ready
@@ -942,22 +943,23 @@ export class FlySim {
   placesTab() {
     const { features, now } = places.list(), q = (this.looking ||= { kind: 'all', find: '', most: 24 });
     const grid = el('div', { class: 'sim-places' }), note = el('p', { class: 'sim-note', 'aria-live': 'polite' });
-    const go = (id) => { places.jumped = true; this.close(); places.go(id); };
+    const go = (x) => { places.jumped = true; places.look = x.look || null; this.close(); places.go(x.id); }, famous = () => famousCards(this.country?.famous, features, { find: q.find, not: now }).filter((x) => !x.here);
+    const found = () => (q.kind === 'famous' ? famous() : [...(q.kind === 'all' ? famous() : []), ...cards(features, { ...q, not: now })]);
     const draw = () => {
-      const got = cards(features, { ...q, not: now });
+      const got = found();
       note.textContent = got.length ? `${got.length} real place${got.length > 1 ? 's' : ''} to fly, best first. Pictures \u00a9 Esri, Maxar, Earthstar Geographics.` : 'Nothing matches. Try another word or kind.';
-      grid.replaceChildren(...got.slice(0, q.most).map((x) => el('button', { class: 'sim-place', onclick: () => go(x.id) },
+      grid.replaceChildren(...got.slice(0, q.most).map((x) => el('button', { class: 'sim-place', onclick: () => go(x) },
         this.satPic(x.at), el('b', {}, x.title), el('span', {}, [x.where, x.note].filter(Boolean).join(' \u00b7 ')))),
       ...(got.length > q.most ? [el('button', { class: 'sim-more', onclick: () => { q.most += 24; draw(); } }, 'Show more')] : []));
     };
     const chips = el('div', { class: 'sim-kinds', role: 'group', 'aria-label': 'Kind of place' });
-    const paint = () => chips.replaceChildren(...KINDS.map(([k, l]) => el('button', { 'aria-pressed': String(q.kind === k), onclick: () => { q.kind = k; q.most = 24; paint(); draw(); } }, l)));
+    const paint = () => chips.replaceChildren(...(this.country?.famous?.length ? [KINDS[0], ['famous', 'Famous'], ...KINDS.slice(1)] : KINDS).map(([k, l]) => el('button', { 'aria-pressed': String(q.kind === k), onclick: () => { q.kind = k; q.most = 24; paint(); draw(); } }, l)));
     paint();
     setTimeout(draw);            // once the card holds it: the pictures load as they scroll into view
     return [
       el('div', { class: 'sim-find' },
         el('input', { type: 'search', placeholder: 'Search places', 'aria-label': 'Search places', value: q.find, oninput: (e) => { q.find = e.target.value; q.most = 24; draw(); } }),
-        el('button', { onclick: () => { const got = cards(features, { ...q, not: now }).slice(0, 80); if (got.length) go(got[Math.floor(Math.random() * got.length)].id); } }, 'Surprise me')),
+        el('button', { onclick: () => { const got = found().slice(0, 80); if (got.length) go(got[Math.floor(Math.random() * got.length)]); } }, 'Surprise me')),
       chips, note, grid,
     ];
   }

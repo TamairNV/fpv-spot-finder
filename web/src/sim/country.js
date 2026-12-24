@@ -66,6 +66,7 @@ export class Country {
     this.stopIndex = new AbortController();
     // always asked for: `rev` says whether the squares the browser kept from last time still count
     const index = await fetch(`${this.url}index.json`, { signal: this.stopIndex.signal, cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    this.famous = index?.famous || [];
     if (!index?.tiles?.length || this.dead || !this.p.center || !Number.isFinite(this.p.preview?.ground_min)) return false;
     this.rev = index.rev ? `?v=${index.rev}` : '';
     const { p } = this, a = (this.atlas = new Atlas(index));

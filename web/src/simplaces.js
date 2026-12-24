@@ -22,6 +22,19 @@ export function cards(features, { kind = 'all', find = '', not = null } = {}) {
     .sort((a, b) => b.score - a.score || String(a.id).localeCompare(String(b.id)));
 }
 
+const NEAR_M = 450;
+/** The region's famous things ({ n: name, e, y: metres on the national grid, at: [lon, lat] }) as cards that lead to the nearest spot, if there is one near enough */
+export function famousCards(famous, features, { find = '', not = null } = {}) {
+  const want = find.trim().toLowerCase().split(/\s+/).filter(Boolean), out = [];
+  for (const a of famous || []) {
+    if (!want.every((w) => a.n.toLowerCase().includes(w))) continue;
+    let best = null, d = NEAR_M;
+    for (const { properties: p } of features) { const b = p.preview?.bng, q = b && p.preview.file ? Math.hypot(b[0] - a.e, b[1] - a.y) : Infinity; if (q < d) { d = q; best = p; } }
+    if (best) out.push({ at: a.at, id: best.id, title: a.n, where: '', note: best.id === not ? 'right here' : '', look: [a.e, a.y], here: best.id === not });
+  }
+  return out;
+}
+
 const SAT = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
 /** Satellite tiles that fill w x h pixels round a point: [{ url, x, y }], x and y where each goes. Streamed, never kept. */
 export function satTiles([lon, lat], w, h, z = 16) {

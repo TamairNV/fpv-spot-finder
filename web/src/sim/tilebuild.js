@@ -21,7 +21,7 @@ const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
  * null: what stands in there is drawn from the spot's scene.
  */
 // parts that aren't cut into small faces: cut along the spot's edge instead of face by face
-const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin']);
+const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell']);
 
 export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const got = parseScene(raw);
@@ -83,13 +83,13 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
 
   const bridges = {}, kinds = {};
   for (const r of s.br) {
-    if (hole && WHOLE.has(r.k)) { const d = facesOutside(r, hole); if (d.f.length) (kinds[r.k] ||= []).push(d); continue; }
+    if (hole && WHOLE.has(r.k)) { const d = facesOutside(r, hole); d.k = r.k; if (d.f.length) (kinds[r.k] ||= []).push(d); continue; }
     const keep = [];
     for (let q = 0; q < r.f.length; q += 3) { const c = [0, 2].map((o) => (r.v[r.f[q] * 3 + o] + r.v[r.f[q + 1] * 3 + o] + r.v[r.f[q + 2] * 3 + o]) / 3); if (!inHole(...c)) keep.push(r.f[q], r.f[q + 1], r.f[q + 2]); }
     if (!keep.length) continue;
     const up = []; for (let q = 0; q < r.v.length; q += 3) up.push(r.v[q + 1] - groundAt(r.v[q], r.v[q + 2]));
     const k = r.k === 'deck' && up.sort((a, b) => a - b)[up.length >> 1] > HIGH_DECK_M ? 'plain' : r.k;
-    (kinds[k] ||= []).push({ v: r.v, f: keep });
+    (kinds[k] ||= []).push({ k: r.k, v: r.v, f: keep });
   }
   for (const [k, parts] of Object.entries(kinds)) { const d = (bridges[k] = buildBridgeArrays(parts, at)); for (let q = 0; q < d.vertexCount; q++) { const x = d.position[q * 3], z = d.position[q * 3 + 2]; d.uv[q * 2] = U(x, z); d.uv[q * 2 + 1] = V(x, z); } }
 

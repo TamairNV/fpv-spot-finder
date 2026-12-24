@@ -57,7 +57,7 @@ export function worldToTerrainUv(x, z, n, res, half) {
 
 // ---------- validation & decoding
 
-export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier', 'canopy', 'seats', 'jetty', 'hull', 'cabin'];      // canopy, seats: stadiums (stands.py); the last three: afloat.py
+export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier', 'canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell'];      // canopy, seats: stadiums (stands.py); the last three: afloat.py
 
 function isFin(x) {
   return typeof x === 'number' && Number.isFinite(x);
@@ -959,18 +959,38 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 // ---------- tree capping (keep the tallest and the loneliest)
 
 // One kind of bridge part as plain triangles with flat normals and the ground picture's coordinates
+// Round things with shared corners look round: lighthouses, the glass shell (landmarks.py). Edges sharper than about 40 degrees stay
+function roundOff({ v, f }) {
+  const face = [], at = new Map();
+  for (let t = 0; t < f.length; t += 3) {
+    const [a, b, c] = [f[t] * 3, f[t + 1] * 3, f[t + 2] * 3];
+    const ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];
+    const m = [uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx], l = Math.hypot(...m) || 1;
+    face.push([m[0] / l, m[1] / l, m[2] / l, l]);
+    for (const k of [a, b, c]) { const key = `${Math.round(v[k] * 50)},${Math.round(v[k + 1] * 50)},${Math.round(v[k + 2] * 50)}`; if (at.has(key)) at.get(key).push(t / 3); else at.set(key, [t / 3]); }
+  }
+  return (t, k) => {
+    const n = face[t / 3], out = [0, 0, 0];
+    for (const q of at.get(`${Math.round(v[k] * 50)},${Math.round(v[k + 1] * 50)},${Math.round(v[k + 2] * 50)}`)) { const m = face[q]; if (m[0] * n[0] + m[1] * n[1] + m[2] * n[2] > 0.77) for (const i of [0, 1, 2]) out[i] += m[i] * m[3]; }
+    const l = Math.hypot(...out) || 1;
+    return [out[0] / l, out[1] / l, out[2] / l];
+  };
+}
+const ROUND = new Set(['white', 'red', 'ashlar', 'granite', 'rust', 'shell']);
+
 export function buildBridgeArrays(parts, { n, res, half }) {
   const count = parts.reduce((a, r) => a + r.f.length, 0);
   const position = new Float32Array(count * 3), normal = new Float32Array(count * 3), uv = new Float32Array(count * 2);
   let q = 0;
-  for (const { v, f } of parts) {
+  for (const part of parts) {
+    const { v, f } = part, soft = ROUND.has(part.k) ? roundOff(part) : null;
     for (let t = 0; t < f.length; t += 3) {
       const [a, b, c] = [f[t] * 3, f[t + 1] * 3, f[t + 2] * 3];
       const ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];
       const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz) || 1;
       for (const k of [a, b, c]) {
         position.set([v[k], v[k + 1], v[k + 2]], q * 3);
-        normal.set([nx / l, ny / l, nz / l], q * 3);
+        normal.set(soft ? soft(t, k) : [nx / l, ny / l, nz / l], q * 3);
         uv.set(worldToTerrainUv(v[k], v[k + 2], n, res, half), q * 2);
         q++;
       }

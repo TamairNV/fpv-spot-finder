@@ -40,6 +40,14 @@ export const BRIDGE_LOOK = {
   hull: { color: 0xe4e6e4, roughness: 0.35, metalness: 0 },
   cabin: { color: 0x39444d, roughness: 0.25, metalness: 0.1 },
   seats: { color: 0x59606a, roughness: 0.9, metalness: 0 },
+  // landmarks (spotfinder/landmarks.py)
+  green: { color: 0x4a7f62, roughness: 0.55, metalness: 0.1 },
+  white: { color: 0xe9e9e4, roughness: 0.5, metalness: 0 },
+  red: { color: 0xa62a20, roughness: 0.5, metalness: 0 },
+  rust: { color: 0x7d4a30, roughness: 0.9, metalness: 0.1 },
+  ashlar: { color: 0x6b6457, roughness: 0.95, metalness: 0 },
+  granite: { color: 0xa39d90, roughness: 0.9, metalness: 0 },
+  shell: { color: 0xc2ced6, roughness: 0.25, metalness: 0.35 },
 };
 
 const POLE_STYLE = {
@@ -147,6 +155,27 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float d, float fw, bool mapped) {
 #if BRIDGE_KIND == 5
   return c * (0.95 + 0.07 * mid);
 #endif
+#if BRIDGE_KIND == 6
+  {                                         // a shell of steel panels; where it stands upright, glass between bars
+    vec3 m = cross(dFdx(p), dFdy(p)); vec2 h = normalize(m.xz + vec2(1e-9, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x)), show = 1.0 - smoothstep(0.05, 0.4, fw), up = abs(m.y) / max(1e-9, length(m));
+    vec2 g = abs(fract(vec2(p.x * 0.89 + p.z * 0.45, p.x * -0.45 + p.z * 0.89) / vec2(1.3, 2.9)) - 0.5) * vec2(1.3, 2.9);
+    vec2 cell = floor(vec2(p.x * 0.89 + p.z * 0.45, p.x * -0.45 + p.z * 0.89) / vec2(1.3, 2.9));
+    float seam = max(1.0 - smoothstep(0.02, 0.02 + fw * 1.5, 0.65 - g.x), 1.0 - smoothstep(0.02, 0.02 + fw * 1.5, 1.45 - g.y));
+    vec3 roof = c * (0.92 + 0.14 * rfHash(cell)) * (1.0 - 0.4 * seam);
+    vec2 w = abs(fract(vec2(u / 1.5, p.y / 2.4)) - 0.5) * vec2(1.5, 2.4);
+    float bar = max(1.0 - smoothstep(0.05, 0.05 + fw * 1.5, 0.75 - w.x), 1.0 - smoothstep(0.05, 0.05 + fw * 1.5, 1.2 - w.y));
+    vec3 glass = mix(vec3(0.045, 0.07, 0.085) * (0.8 + 0.5 * rfHash(floor(vec2(u / 1.5, p.y / 2.4)))), vec3(0.34, 0.36, 0.38), bar);
+    return mix(c, mix(glass, roof, smoothstep(0.2, 0.34, up)), k * show);
+  }
+#endif
+#if BRIDGE_KIND == 7
+  {                                         // weathering steel: brown and orange, darker where the rain runs
+    vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x));
+    float run = rfNoise(vec2(u * 3.7, p.y * 0.35)), spot = rfNoise(vec2(u, p.y) * 9.0);
+    o = c * mix(vec3(0.72, 0.66, 0.62), vec3(1.22, 1.08, 0.92), 0.6 * run + 0.4 * mid) * (0.93 + 0.14 * spot * fine);
+    return mix(c, o, k);
+  }
+#endif
   if (abs(n.y) > 0.75) {                    // tarmac, or the walkway on a girder
     float l = dot(c, vec3(0.3, 0.55, 0.15));
     if (n.y < 0.0) { if (mapped) o = vec3(0.26, 0.25, 0.23); }          // from below: concrete, not the picture of the road on top
@@ -173,7 +202,7 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float d, float fw, bool mapped) {
 `;
 
 export function patchBridgeMaterial(mat, kind) {
-  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5 }[kind] || 0 };
+  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5, green: 1, white: 5, red: 5, shell: 6, rust: 7 }[kind] || 0 };
   mat.customProgramCacheKey = () => 'spotter-bridge';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uSat = uSat; sh.uniforms.uSatNear = uSatNear; sh.uniforms.uRoofNear = uRoofNear;
