@@ -1,7 +1,7 @@
 // Roads on the ground close to you: tarmac, kerbs, pavements, paint, car parks and railways, drawn from the map's own lines
 // (docs/world-contract.md, `rd`) into one picture that follows you. The satellite picture is a smear at that distance, parked
 // cars and all. Lists and painting here are pure and run in tile.worker.js; the shader is in terraindetail.js.
-export const MAJOR = 0, MINOR = 1, SERVICE = 2, WALK = 3, PARK = 4, RAIL = 5;
+export const MAJOR = 0, MINOR = 1, SERVICE = 2, WALK = 3, PARK = 4, RAIL = 5, DRIVE = 6;          // the last from the cars, not the map (drives.js)
 export const RAILS = 2;                     // hardCells: a railway
 export const SPAN = 256;                    // metres the picture covers
 export const NEAR = 60;                     // the sharper one right under you
@@ -72,7 +72,7 @@ export function dryRoads(list, wet) {
 
 /** (x, z) -> could a car be parked here, by the map? On a road, along its kerb or in a car park of a size-metre square round 0, 0 */
 export function carRoom(list, size) {
-  if (!list.length) return () => true;             // no roads known here: the laser and the picture decide
+  if (!list.some((r) => r.kind !== DRIVE)) return () => true;             // no roads known here: the laser and the picture decide
   const n = Math.ceil(size / 2), grid = hardCells(list.filter((r) => r.kind < WALK || r.kind === PARK).map((r) => ({ ...r, pave: false, w: r.w + 5 })), n, size);
   return (x, z) => { const i = Math.floor((z / size + 0.5) * n), j = Math.floor((x / size + 0.5) * n); return i >= 0 && j >= 0 && i < n && j < n && grid[i * n + j] === 1; };
 }
@@ -177,6 +177,7 @@ export function paint(g, list, x, z, px, span = SPAN, onDeck = false) {
   const ROAD = [MAJOR, MINOR], TAR = '#f00', SLAB = '#0f0', EDGE = '#00ff60';
   // the lowest first; every road over every pavement, so that junctions join up
   if (onDeck) { run([WALK], SLAB, (s) => s.w + 5, { cap: 'butt' }); run(ROAD, SLAB, (s) => s.pave && s.w + 7, { cap: 'butt' }); }
+  run([DRIVE], SLAB, (s) => s.w, { cap: 'butt' });
   run([WALK], SLAB, (s) => s.w);
   run(ROAD, SLAB, (s) => s.pave && s.w + PAVE * 2);
   const nodes = junctions(list, x, z, span / 2 + 10), kerb = corners(nodes), round = ([a, c, b]) => { g.beginPath(); g.moveTo(...a); g.lineTo(...c); g.lineTo(...b); g.quadraticCurveTo(...c, ...a); g.closePath(); };

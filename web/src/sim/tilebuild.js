@@ -14,6 +14,7 @@ import { heightOn } from './atlas.js';
 import { flat } from './flat.js';
 import { outside, facesOutside } from './cutout.js';
 import { balance, carLumps, fillBays, layBays } from './bays.js';
+import { drives, markDrives } from './drives.js';
 import { deckTops, overDecks } from './deckroads.js';
 import { strokes, hardCells, greenPark, carRoom, PARK, RAILS } from './roads.js';
 
@@ -153,9 +154,11 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const poles = s.poles.filter(out3).map((p) => ({ ...p, y: groundAt(p.x, p.z) }));
 
   const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
+  const shut = blockers(s), yards = drives(found.cars, shut.walls, (x, z) => { const k = cell(x, z); return k >= 0 ? hard[k] : 0; });
+  markDrives(hard, yards, size);
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
     bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,
-    radio, roads, decks, over, hard, shut: blockers(s),
+    radio, roads: [...roads, ...yards], decks, over, hard, shut,
     hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes: boxes.concat(parked), half }), level: level ? { n, wl: level } : null };
 }
 

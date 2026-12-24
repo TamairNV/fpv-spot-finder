@@ -17,9 +17,10 @@ import { floorAt } from './castshadow.js';
 import { balance, carLumps, fillBays } from './bays.js';
 import { SimWorld } from './world.js';
 import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, RAILS } from './roads.js';
-import { SHUT_PX, SHUT_SPAN } from './shadeground.js';
+import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place } from './traffic.js';
 import { joinDecks } from './deckroads.js';
+import { drives, markDrives } from './drives.js';
 import { NearCars, bodyMaterial, leaveOut, REACH as CARS } from './carbody.js';
 import { NearHedges, REACH as HEDGES } from './hedgerow.js';
 import { skyReflections } from './dronemodel.js';
@@ -270,7 +271,7 @@ export class Country {
   combSurf() {
     this.homeLumps(this.roadsNear(0, 0, 340)); this.nearCars.again();
     const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;
-    this.surf = null;
+    this.surf = null; const stay = [];
     const [parked, cars] = this.homeCars || [];           // nobody parks on the railway, or in the river
     if (parked) {
       const where = { wet: (x, z) => !Number.isNaN(this.world.water(x, z)), room: carRoom(this.roadsNear(0, 0, 340), 2 * E), ground: (x, z) => this.world.groundAt(x, z),
@@ -278,10 +279,12 @@ export class Country {
       const hit = [], { padX = 1e9, padZ = 1e9 } = p.sim || {};
       cars.forEach((c, i) => {
         if (Math.hypot(c[0] - padX, c[1] - padZ) < 4 || this.hard(c[0], c[1]) === RAILS || !realCar(c, where)) { parked.setMatrixAt(i, none); return; }
+        stay.push(c);
         const [x, z, yaw, l, , h] = c, y = this.world.groundAt(x, z) - this.drop;
         for (const k of [-0.24, 0.24]) { const a = x + Math.cos(yaw) * l * k, b = z + Math.sin(yaw) * l * k; hit.push(a - 0.9, y, b - 0.9, a + 0.9, y + h, b + 0.9); }
       });
       this.world.extra('cars at home', hit); parked.instanceMatrix.needsUpdate = true; this.nearCars.again(); p.markShadowsDirty();
+      this.layDrives(stay);
     }
     const wet = byWater((u, v) => !Number.isNaN(this.world.water(u, v)));
     cells.forEach(([x, z], i) => {
@@ -291,6 +294,22 @@ export class Country {
     bushes.instanceMatrix.needsUpdate = true;
     this.thicket.again(); p.markShadowsDirty();
   }
+
+  atHome(x, z, reach) { return Math.max(Math.abs(x), Math.abs(z)) < reach + this.edge; }
+
+  homeWalls() { return (this.shutHome ||= { x: 0, z: 0, ...blockers(this.p.sceneData || { b: [], trees: [] }) }); }
+
+  // What they stand on, by the buildings
+  layDrives(cars) {
+    this.homeStay = cars;
+    const walls = [...this.homeWalls().walls], E = this.edge + 25;
+    for (const t of this.tiles.values()) if (t.shut && Math.abs(t.x) < E + this.atlas.size / 2 && Math.abs(t.z) < E + this.atlas.size / 2) for (let q = 0; q + 4 < t.shut.walls.length; q += 5) { const w = t.shut.walls; walls.push(w[q] + t.x, w[q + 1] + t.z, w[q + 2] + t.x, w[q + 3] + t.z, w[q + 4]); }
+    this.homeDrives = drives(cars, walls, (x, z) => this.hard(x, z, 'bare'));
+    for (const t of this.tiles.values()) if (t.hard) this.markHome(t);
+    this.roadsNew = true;
+  }
+
+  markHome(t) { const h = (this.edge + this.atlas.size) / 2 + this.edge; if (Math.abs(t.x) < h && Math.abs(t.z) < h) markDrives(t.hard = t.bare.slice(), this.homeDrives, this.atlas.size, t.x, t.z); }
 
   // ... its lumps on tarmac as cars, and its wires as wires (dashes and thick lines are for the hazard view)
   parkHome(bushes) {
@@ -498,7 +517,8 @@ export class Country {
       t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json${this.rev}`, location.href).href, box: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead) return;
-      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.decks = data.decks; t.over = data.over; t.hard = data.hard; t.shut = data.shut;
+      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.decks = data.decks; t.over = data.over; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
+      if (this.homeDrives && this.atHome(t.x, t.z, this.atlas.size / 2 + 25)) this.layDrives(this.homeStay);          // it came late: they may reach a road now
       this.world.add(t.key, { x: t.x, z: t.z, ...data });
       this.radio.add(t.x, t.z, this.atlas.size, data.radio);
       this.queue.push(() => this.stand(t));
@@ -749,8 +769,8 @@ export class Country {
   }
 
   /** 0 = open ground; 1 = a road, a pavement or a car park; 2 = a railway */
-  hard(x, z) {
-    const t = this.tiles.get(this.atlas.keyAt(x, z)), h = t?.hard;
+  hard(x, z, which = 'hard') {          // 'bare': without the spot's drives
+    const t = this.tiles.get(this.atlas.keyAt(x, z)), h = t?.[which];
     if (!h) return 0;
     const n = Math.round(Math.sqrt(h.length)), s = this.atlas.size, c = (v) => Math.max(0, Math.min(n - 1, Math.floor(((v + s / 2) / s) * n)));
     return h[c(z - t.z) * n + c(x - t.x)];
@@ -796,6 +816,7 @@ export class Country {
     const list = [];
     for (const t of this.tiles.values()) if (t[kind]?.length && Math.abs(t.x - x) < reach && Math.abs(t.z - z) < reach)
       for (const r of t[kind]) { const p = r.p.slice(); for (let q = 0; q < p.length; q += 2) { p[q] += t.x; p[q + 1] += t.z; } const bays = r.bays && r.bays.map((v, q) => (q % 3 === 2 ? v : q % 3 ? v + t.z : v + t.x)); list.push(r.y ? { ...r, p, y: r.y.map((v) => v + this.drop) } : bays ? { ...r, p, bays } : { ...r, p }); }
+    if (kind === 'roads' && this.homeDrives && this.atHome(x, z, reach)) list.push(...this.homeDrives);
     return list;
   }
 
@@ -807,7 +828,7 @@ export class Country {
     if (this.roadsNew) this.p.sim?.grass?.again();
     this.roadsNew = false; this.roadRound = (this.roadRound || 0) + 1;
     const x = eye.x, z = eye.z, reach = ROAD_SPAN / 2 + this.atlas.size / 2 + 8, list = this.roadsNear(x, z, reach), decks = this.roadsNear(x, z, reach, 'decks').filter(({ p, w }) => overlaps(p, x, z, ROAD_SPAN / 2 + w));
-    const wide = SHUT_SPAN / 2 + this.atlas.size / 2, shut = [];
+    const wide = SHUT_SPAN / 2 + this.atlas.size / 2, shut = this.atHome(x, z, SHUT_SPAN / 2 + 10) ? [this.homeWalls()] : [];          // the squares leave out what's in the spot
     for (const t of this.tiles.values()) if (t.shut && Math.abs(t.x - x) < wide && Math.abs(t.z - z) < wide) shut.push({ x: t.x, z: t.z, ...t.shut });
     try {
       const { im, sh, up, yard } = await this.ask({ job: 'roads', list, decks, shut, x, z, span: ROAD_SPAN, px: this.small ? 1024 : 2048, deckPx: this.small ? 1024 : 1536 });
