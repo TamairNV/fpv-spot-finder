@@ -2,7 +2,7 @@
 // (docs/world-contract.md), hills to the horizon behind them, and sharper satellite pictures on everything, the spot
 // included. Building and picture-stitching happen in tile.worker.js; here they are put on the card a piece at a time.
 import * as THREE from 'three';
-import { Atlas } from './atlas.js';
+import { Worlds, hill } from './worlds.js';
 import { WideWorld, COLLAR } from './wideworld.js';
 import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, crownColour, BARK, PALE, PINE } from '../trees3d.js';
@@ -97,8 +97,7 @@ export class Country {
     const index = await fetch(`${this.url}index.json`, { signal: this.stopIndex.signal, cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     this.famous = index?.famous || [];
     if (!index?.tiles?.length || this.dead || !this.p.center || !Number.isFinite(this.p.preview?.ground_min)) return false;
-    this.rev = index.rev ? `?v=${index.rev}` : '';
-    const { p } = this, a = (this.atlas = new Atlas(index));
+    const { p } = this, a = (this.atlas = new Worlds(index, new URL(this.url, location.href).href));
     a.setHome(p.center[0], p.center[1], p.n * p.res);
     this.drop = -p.preview.ground_min;
     this.world = new WideWorld(this.base, { edge: this.edge, drop: this.drop, keyAt: (x, z) => a.keyAt(x, z) });
@@ -122,18 +121,39 @@ export class Country {
     this.baseMesh = p.scene.children.filter((o) => o.userData.plinth);
     this.baseMesh.forEach((o) => { o.visible = false; });
     this.dress();
-    this.hills().catch(() => {});
+    this.maps = []; this.hills(a.local).catch(() => {});
     this.homePicture().catch(() => {});
     this.look(0, 0);
+    this.readIndex(new URL('worlds.json', a.root)).then((data) => {
+      if (this.dead) return;
+      a.list(data); this.look(...this.at); this.joinUp();
+    });
     return true;
   }
 
   // Everything within a few hundred metres is standing: time to take off without seeing the world arrive
-  get settled() { return this.ready || (this.ready = !this.atlas.near(this.eye.x, this.eye.z, 260).some((t) => !this.tiles.get(t.key)?.shown && !this.tiles.get(t.key)?.bad)); }
+  get settled() { return this.ready || (this.ready = this.allHere(this.eye.x, this.eye.z, 260)); }
+
+  async readIndex(url) {
+    const stop = this.stopIndex.signal;
+    const signal = AbortSignal.any && AbortSignal.timeout ? AbortSignal.any([stop, AbortSignal.timeout(8000)]) : stop;
+    return fetch(url, { signal, cache: 'no-cache' }).then((r) => r.ok ? r.json() : null).catch(() => null);
+  }
+
+  async neighbour(r) {
+    const index = await this.readIndex(r.url + 'index.json' + r.rev);
+    if (this.dead) return;
+    if (this.atlas.install(r, index)) {
+      this.ready = false;
+      this.paintSea(...this.at);
+      this.hills(r).catch(() => {});
+    }
+    this.look(...this.at); this.joinUp();
+  }
 
   /** How much of the country round here is standing, 0..1; `all`: as far as you can see, not just close by */
   progress(all = true) {
-    let n = 0, up = 0;
+    let n = this.atlas.waiting(...this.at, all ? this.reach : 260) ? 1 : 0, up = 0;
     for (const t of this.order || []) if (all || t.d < 260) { n++; if (t.shown || t.bad) up++; }
     return n ? up / n : 0;
   }
@@ -220,19 +240,28 @@ export class Country {
 
   // Where there's surf: spotfinder/shore.py's map as a tiny picture, a dot a square
   seaMap() {
-    const { sea, home: [hx, hy], size } = this.atlas, w = sea?.w || 1, h = sea?.h || 1;
-    const px = new Uint8Array(w * h); for (let k = 0; sea && k < px.length; k++) px[k] = (Number(sea.v[k]) || 0) * 28;
-    const map = new THREE.DataTexture(px, w, h, THREE.RedFormat); map.unpackAlignment = 1; map.magFilter = map.minFilter = THREE.LinearFilter; map.needsUpdate = true;
-    this.seaPic = map;
+    const { size } = this.atlas;
+    this.seaPic = new THREE.DataTexture(new Uint8Array(MASK * MASK), MASK, MASK, THREE.RedFormat);
+    this.seaPic.magFilter = this.seaPic.minFilter = THREE.LinearFilter;
+    this.paintSea(0, 0);
     const cast = new THREE.DataTexture(new Uint8Array(CASTS * CASTS * 4), CASTS, CASTS); cast.wrapS = cast.wrapT = THREE.RepeatWrapping; cast.magFilter = cast.minFilter = THREE.LinearFilter;
     this.casts = new Casts(cast, this.atlas.home, size, { uCast, uCastAt, uCastFar });
-    if (sea) { uSea.value = map; uTide.value = this.drop + TIDE; }
-    uSeaAt.value.set(sea ? (hx / size - sea.x0) / w : 0, sea ? (hy / size - sea.y0) / h : 0, 1 / (size * w), 1 / (size * h));
-    return { map: { value: map }, at: uSeaAt, tide: uTide };
+    return { map: uSea, at: uSeaAt, tide: uTide };
+  }
+
+  paintSea(x, z) {
+    const a = this.atlas, [hx, hy] = a.home, size = a.size;
+    const x0 = Math.floor((hx + x) / size) - MASK / 2, y0 = Math.floor((hy - z) / size) - MASK / 2;
+    this.seaAt = [x, z];
+    for (let k = 0; k < MASK * MASK; k++) this.seaPic.image.data[k] = a.seaAt(x0 + k % MASK, y0 + Math.floor(k / MASK)) * 28;
+    this.seaPic.needsUpdate = true;
+    uSea.value = this.seaPic;
+    if (a.sea || a.coasts.length) uTide.value = this.drop + TIDE;
+    uSeaAt.value.set((hx / size - x0) / MASK, (hy / size - y0) / MASK, 1 / (size * MASK), 1 / (size * MASK));
   }
 
   // Beach the tide covers: no grass there, whatever colour the picture is
-  tidal(x, z) { const s = this.atlas.sea; if (!s || this.world.groundAt(x, z) > this.drop + TIDE + 0.3) return false; const [tx, ty] = this.atlas.keyAt(x, z).split('_'); return Number(s.v[(ty - s.y0) * s.w + (tx - s.x0)]) > 1; }
+  tidal(x, z) { return this.world.groundAt(x, z) <= this.drop + TIDE + 0.3 && this.atlas.seaAt(...this.atlas.keyAt(x, z).split('_').map(Number)) > 1; }
 
   // The spot's own trees in the same leaves
   dress() {
@@ -267,6 +296,7 @@ export class Country {
   // Is the land all round the spot there, as far as its shores matter to it?
   ringed() {
     const e = this.edge + 25;
+    if (this.atlas.waiting(0, 0, e * Math.SQRT2)) return false;
     const gone = (x, z) => { const k = this.atlas.keyAt(x, z); return !this.world.known(x, z) && this.atlas.tiles.has(k) && !this.tiles.get(k)?.bad; };          // the edge of the world is never coming
     for (let v = -e; v <= e; v += 2 * e / 8) if (gone(v, e) || gone(v, -e) || gone(e, v) || gone(-e, v)) return false;
     return true;
@@ -425,6 +455,7 @@ export class Country {
   joinUp() {
     if (this.collar) return;
     const m = this.edge + COLLAR + 2, { atlas: a } = this;
+    if (a.waiting(0, 0, m * Math.SQRT2)) return;
     for (let q = -m; q <= m; q += m / 4) for (const [x, z] of [[q, -m], [q, m], [-m, q], [m, q]]) { const k = a.keyAt(x, z), t = this.tiles.get(k); if (a.tiles.has(k) && !t?.shown && !t?.bad) return; }
     this.buildCollar();
   }
@@ -447,32 +478,48 @@ export class Country {
     this.group.add(this.collar);
   }
 
-  async hills() {
-    const { atlas: a } = this, f = a.far, n = Math.floor(FAR_SPAN / f.step) + 1, [hx, hy] = a.home;
-    const im = await createImageBitmap(await (await fetch(this.url + f.file + this.rev)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  async hills(source) {
+    const f = source.atlas.far;
+    if (!f || f.step <= 0 || f.w < 2 || f.h < 2) return;
+    const res = await fetch(source.url + f.file + source.rev, { signal: this.stopIndex.signal });
+    if (!res.ok) return;
+    const im = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    if (this.dead) { im.close(); return; }
     const c = new OffscreenCanvas(f.w, f.h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
-    const px = g.getImageData(0, 0, f.w, f.h).data;
-    const span = (n - 1) * f.step, { box, uv } = a.picture(0, 0, span), pos = new Float32Array(n * n * 3), tex = new Float32Array(n * n * 2), ix = [], sea = [], level = Math.round((FAR_SEA - f.min) * 10);
+    im.close();
+    this.maps.push({ f, px: g.getImageData(0, 0, f.w, f.h).data });
+    await this.drawHills(...(this.hillAt || this.at));
+  }
+
+  async drawHills(cx, cz) {
+    const a = this.atlas, [hx, hy] = a.home, f = a.far || this.maps[0].f, n = Math.floor(FAR_SPAN / f.step) + 1;
+    const fit = a.source(a.keyAt(cx, cz)).atlas, span = (n - 1) * f.step, { box, uv } = fit.picture(cx, cz, span);
+    const pos = new Float32Array(n * n * 3), tex = new Float32Array(n * n * 2), ix = [], sea = [];
+    const ocean = a.sea || a.coasts.length;
     const wet = new Uint8Array(n * n);          // the open sea, all at one height (spotfinder/tide.py): water, not a photo of it on a hill
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      const x = j * f.step - span / 2, z = i * f.step - span / 2, cx = Math.min(f.w - 1.001, Math.max(0, (hx + x - f.x0) / f.step)), cy = Math.min(f.h - 1.001, Math.max(0, (f.y1 - hy + z) / f.step));
-      const q = (r, s) => { const k = (r * f.w + s) * 4; return px[k] * 256 + px[k + 1]; }, r = Math.floor(cy), s = Math.floor(cx), u = cx - s, v = cy - r, k = i * n + j;
-      wet[k] = q(r, s) === level && q(r, s + 1) === level && q(r + 1, s) === level && q(r + 1, s + 1) === level;
-      pos[k * 3] = x; pos[k * 3 + 2] = z;
-      pos[k * 3 + 1] = (q(r, s) * (1 - u) * (1 - v) + q(r, s + 1) * u * (1 - v) + q(r + 1, s) * (1 - u) * v + q(r + 1, s + 1) * u * v) / 10 + f.min - FAR_DROP;
+      const x = j * f.step - span / 2, z = i * f.step - span / 2, k = i * n + j;
+      const sample = hill(this.maps, hx + cx + x, hy - cz - z, FAR_SEA);
+      wet[k] = sample.wet;
+      pos[k * 3] = cx + x; pos[k * 3 + 2] = cz + z;
+      pos[k * 3 + 1] = sample.h - FAR_DROP;
       tex[k * 2] = uv[0] + uv[1] * x + uv[2] * z; tex[k * 2 + 1] = uv[3] + uv[4] * x + uv[5] * z;
     }
     for (let i = 0; i < n - 1; i++) for (let j = 0; j < n - 1; j++) {
       const k = i * n + j, cell = [k, k + n, k + 1, k + 1, k + n, k + n + 1];
       ix.push(...cell);          // also under the sea, or there'd be a slit along the coast
-      if (this.atlas.sea && wet[k] && wet[k + 1] && wet[k + n] && wet[k + n + 1]) sea.push(...cell);
+      if (ocean && wet[k] && wet[k + 1] && wet[k + n] && wet[k + n + 1]) sea.push(...cell);
     }
     if (this.dead) return;
     const geo = new THREE.BufferGeometry();
     attr(attr(geo, 'position', pos, 3), 'uv', tex, 2).setIndex(ix); geo.computeVertexNormals();
+    const same = this.hillAt && cx === this.hillAt[0] && cz === this.hillAt[1] && fit === this.hillFit;
+    if (!same) { this.hillAt = [cx, cz]; this.hillFit = fit; }
+    this.farSea?.removeFromParent(); this.farSea?.geometry.dispose(); this.farSea = null;
+    this.far?.removeFromParent(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.mask?.dispose();
     // a square that's standing hides the hills under it
     this.mask = new THREE.DataTexture(new Uint8Array(MASK * MASK), MASK, MASK, THREE.RedFormat); this.mask.needsUpdate = true;
-    const [mx, my] = [Math.floor(hx / a.size) - MASK / 2, Math.floor(hy / a.size) - MASK / 2]; this.maskAt = [mx, my];
+    const [mx, my] = [Math.floor((hx + cx) / a.size) - MASK / 2, Math.floor((hy - cz) / a.size) - MASK / 2]; this.maskAt = [mx, my];
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, color: 0x8a9478 });
     nearDetail(mat, { value: 0 }, { uHole: this.uHole, uMask: { value: this.mask }, uMaskAt: { value: new THREE.Vector3(hx / a.size - mx, hy / a.size - my, a.size) } });
     this.far = new THREE.Mesh(geo, mat); this.far.position.y = this.drop; this.far.frustumCulled = false;
@@ -485,9 +532,20 @@ export class Country {
       this.group.add(this.farSea);
     }
     this.tiles.forEach((t) => { if (t.shown) this.cover(t, 1); });
+    // Keep the last picture in place while its replacement is on the way.
+    if (this.farTex) {
+      const [l, b, r, t] = this.farBox;
+      this.farTex.offset.set((box[0] - l) / (r - l), (t - box[3]) / (t - b));
+      this.farTex.repeat.set((box[2] - box[0]) / (r - l), (box[3] - box[1]) / (t - b));
+      mat.map = this.farTex; mat.color.set(0xffffff);
+    }
+    if (same) return;
+    const at = this.hillAt;
     const got = await this.ask({ job: 'picture', box, z: this.small ? 13 : 14, px: 2048, py: 2048 });
-    if (this.dead) { got.im.close(); return; }
-    mat.map = this.farTex = this.texture(got.im); mat.color.set(0xffffff); mat.needsUpdate = true;
+    if (this.dead || this.hillAt !== at) { got.im.close(); return; }
+    this.farTex?.dispose(); this.farBox = box;
+    const current = this.far.material;
+    current.map = this.farTex = this.texture(got.im); current.color.set(0xffffff); current.needsUpdate = true;
   }
 
   cover(t, on) { if (!this.mask) return; const x = t.tx - this.maskAt[0], y = t.ty - this.maskAt[1]; if (x < 0 || y < 0 || x >= MASK || y >= MASK) return; this.mask.image.data[y * MASK + x] = on ? 255 : 0; this.mask.needsUpdate = true; }
@@ -496,8 +554,11 @@ export class Country {
 
   look(x, z) {
     this.at = [x, z];
+    for (const r of this.atlas.discover(x, z, this.reach)) this.neighbour(r);
+    if (Math.hypot(x - this.seaAt[0], z - this.seaAt[1]) > 2000) this.paintSea(x, z);
+    if (this.hillAt && Math.hypot(x - this.hillAt[0], z - this.hillAt[1]) > 2560) this.drawHills(x, z).catch(() => {});
     const near = this.atlas.near(x, z, this.reach);
-    for (const t of near) if (!this.tiles.has(t.key)) this.tiles.set(t.key, { ...t, pics: {}, state: 'wait' });
+    for (const t of near) if (!this.tiles.has(t.key)) this.tiles.set(t.key, { ...t, source: this.atlas.source(t.key), pics: {}, state: 'wait' });
     for (const [key, t] of this.tiles) {
       const h = this.atlas.size / 2;
       t.d = Math.hypot(Math.max(0, Math.abs(x - t.x) - h), Math.max(0, Math.abs(z - t.z) - h));
@@ -523,7 +584,8 @@ export class Country {
     t.state = 'build';
     const E = this.edge + 1, s = this.atlas.size / 2, out = Math.abs(t.x) > s + E + COLLAR || Math.abs(t.z) > s + E + COLLAR;
     try {
-      t.job = this.ask({ job: 'tile', url: new URL(`${this.url}${t.key}.json${this.rev}`, location.href).href, box: (t.uv = this.atlas.picture(t.x, t.z, this.atlas.size)).box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
+      t.uv ||= t.source.atlas.picture(t.x, t.z, this.atlas.size);
+      t.job = this.ask({ job: 'tile', url: t.source.url + t.key + '.json' + t.source.rev, box: t.uv.box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead) return;
       t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.decks = data.decks; t.over = data.over; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
@@ -549,7 +611,7 @@ export class Country {
   async fetchPic(t, { z, px }) {
     t.fetching = true;
     try {
-      const { im } = await (t.pic = this.ask({ job: 'picture', box: (t.uv ||= this.atlas.picture(t.x, t.z, this.atlas.size)).box, z, px, py: px }));
+      const { im } = await (t.pic = this.ask({ job: 'picture', box: (t.uv ||= t.source.atlas.picture(t.x, t.z, this.atlas.size)).box, z, px, py: px }));
       if (this.tiles.get(t.key) !== t || this.dead) { im.close(); return; }
       const tex = this.texture(im);
       t.due = z;
@@ -764,6 +826,7 @@ export class Country {
 
   /** Everything worth flying to within r of (x, z), or null while squares are still coming */
   marksNear(x, z, r) {
+    if (this.atlas.waiting(x, z, r)) return null;
     const list = this.atlas.near(x, z, r).map((t) => this.tiles.get(t.key));
     if (list.some((t) => !t || (!t.marks && !t.bad))) return null;
     return list.flatMap((t) => (t.marks || []).map((m) => ({ ...m, x: m.x + t.x, z: m.z + t.z, y: m.y + this.drop })));
@@ -899,11 +962,11 @@ export class Country {
   footing(x, z) {
     if (this.world.known(x, z)) return 'here';
     const k = this.atlas.keyAt(x, z);
-    return this.atlas.tiles.has(k) && !this.tiles.get(k)?.bad ? 'coming' : 'none';
+    return (this.atlas.tiles.has(k) || this.atlas.waiting(x, z, 0)) && !this.tiles.get(k)?.bad ? 'coming' : 'none';
   }
 
   /** Is everything near here drawn, so nothing pops up in a film? */
-  allHere(x, z, reach = 420) { return !this.atlas.near(x, z, reach).some((t) => !this.tiles.get(t.key)?.shown && !this.tiles.get(t.key)?.bad); }
+  allHere(x, z, reach = 420) { return !this.atlas.waiting(x, z, reach) && !this.atlas.near(x, z, reach).some((t) => !this.tiles.get(t.key)?.shown && !this.tiles.get(t.key)?.bad); }
 
   // ---------- every frame
 
