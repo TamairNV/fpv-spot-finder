@@ -473,6 +473,15 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         ${NOISE}${ROCK}
         float spotWinHash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        // staggered blocks with a shade each, 0..1; w: a dot of the screen in blocks, over which one runs into the next so that nothing crawls
+        float spotLaid(vec2 p, vec2 w, float seed) {
+          w = clamp(w * 1.5, 0.001, 1.0); float y = floor(p.y); vec2 row;
+          for (int k = 0; k < 2; k++) {
+            float yy = y + float(k), x = p.x + 0.37 * yy, i = floor(x);
+            row[k] = mix(spotWinHash(vec2(i, yy) + seed), spotWinHash(vec2(i + 1.0, yy) + seed), clamp((x - i - 1.0 + w.x) / w.x, 0.0, 1.0));
+          }
+          return mix(row.x, row.y, clamp((p.y - y - 1.0 + w.y) / w.y, 0.0, 1.0));
         }`)
       // a street sees less of the sky at the bottom than at the top
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nif (uRoofNear > 0.5) reflectedLight.indirectDiffuse *= 0.6 + 0.4 * smoothstep(-0.5, 7.0, vWallUV.z);')
@@ -507,15 +516,22 @@ export function patchWallMaterial(mat, uniforms, ghost) {
 
           // What the wall is made of, close to: brick courses where it's brick-coloured, blocks and stains elsewhere
           float wallNear = 1.0 - smoothstep(0.012, 0.045, max(fwU, fwH));
-          float reddish = smoothstep(1.35, 1.9, diffuseColor.r / max(diffuseColor.g, 0.001));
+          float reddish = smoothstep(1.2, 1.34, diffuseColor.r / max(diffuseColor.g, 0.001));          // buff brick is 1.33 at the least, stone 1.18 at the most
           if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5)) {
-            vec2 bs = mix(vec2(0.45, 0.225), vec2(0.225, 0.075), step(0.5, reddish));
+            float isBrick = step(0.5, reddish); vec2 bs = mix(vec2(0.45, 0.225), vec2(0.225, 0.075), isBrick);
+            // rows and uprights go out of sight each at its own distance: along a wall you still see the rows
+            float rows = 1.0 - smoothstep(0.16, 0.6, fwH / bs.y), ups = rows * (1.0 - smoothstep(0.16, 0.6, fwU / bs.x));
             vec2 bq = vec2(u, h) / bs; bq.x += 0.5 * mod(floor(bq.y), 2.0);
             vec2 bf = fract(bq) * bs; float bh = spotWinHash(floor(bq) + seed);
-            float joint = max(1.0 - smoothstep(0.004, 0.004 + fwU * 1.2, min(bf.x, bs.x - bf.x)), 1.0 - smoothstep(0.004, 0.004 + fwH * 1.2, min(bf.y, bs.y - bf.y)));
-            vec3 laid = diffuseColor.rgb * mix(0.93 + 0.14 * bh, 0.7 + 0.6 * bh, reddish);
-            laid = mix(laid, mix(diffuseColor.rgb * 0.8, vec3(0.36, 0.33, 0.29), reddish), joint * mix(0.35, 0.7, reddish));
-            diffuseColor.rgb = mix(diffuseColor.rgb, laid, wallNear);
+            float flat1 = 1.0 - smoothstep(0.004, 0.004 + fwH * 1.2, min(bf.y, bs.y - bf.y)), up1 = 1.0 - smoothstep(0.004, 0.004 + fwU * 1.2, min(bf.x, bs.x - bf.x));
+            vec3 laid = diffuseColor.rgb * (1.0 + (bh - 0.5) * mix(0.14, 0.6, reddish) * ups);
+            // further off bricks run together: groups of them, then bigger ones, each a little lighter or darker
+            float w1 = (1.0 - smoothstep(0.5, 1.8, max(fwU / bs.x, fwH / bs.y))), w2 = 1.0 - smoothstep(1.4, 4.5, max(fwU / bs.x, fwH / bs.y));
+            if (ups < 1.0 && w2 > 0.0) laid *= 1.0 + mix(0.45, 1.0, isBrick) * (1.0 - ups) * (0.24 * w1 * (spotLaid(vec2(u, h) / (bs * 3.0), vec2(fwU, fwH) / (bs * 3.0), seed) - 0.5)
+              + 0.11 * w2 * (spotLaid(vec2(u, h) / (bs * vec2(8.0, 9.0)), vec2(fwU, fwH) / (bs * vec2(8.0, 9.0)), seed + 5.0) - 0.5));
+            float joint = max(flat1 * rows, up1 * ups);
+            float plaster = (1.0 - reddish) * smoothstep(0.55, 0.6, diffuseColor.g / (gAo * eaveAo)); laid = mix(laid, diffuseColor.rgb, plaster); joint *= 1.0 - plaster;          // render and paint have no blocks
+            diffuseColor.rgb = mix(laid, mix(diffuseColor.rgb * 0.8, vec3(0.36, 0.33, 0.29), reddish), joint * mix(0.35, 0.7, reddish));
           } else if (wMode < 1.5) {          // profiled metal sheet
             float ribs = 1.0 + 0.13 * sin(u * 25.1) * (1.0 - smoothstep(0.03, 0.12, fwU));
             diffuseColor.rgb *= ribs;

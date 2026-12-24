@@ -61,16 +61,17 @@ export function sprayTexture(size = 1024) {
   };
   for (const [cx, cy, l0, many] of [[0, 0, 0.052, 1], [H, 0, 0.038, 1.5]]) {
     g.save(); g.beginPath(); g.rect(cx + 2, cy + 2, H - 4, H - 4); g.clip();
-    const twigs = [];
-    for (let k = 0; k < 15 * many; k++) {                 // twigs out from the middle, forking
-      const a = k * 2.4 + R() * 0.5, len = H * (0.26 + R() * 0.2), b = (R() - 0.5) * 0.9, x0 = cx + H / 2, y0 = cy + H / 2;
-      twigs.push([x0, y0, a, len, b]);
-      const m = 0.4 + R() * 0.3, x1 = x0 + Math.cos(a + b * m * 0.5) * len * m, y1 = y0 + Math.sin(a + b * m * 0.5) * len * m;
-      twigs.push([x1, y1, a + (R() < 0.5 ? 0.7 : -0.7), len * 0.55, b]);
+    // a branch: one bent stem, twigs left and right of it that reach furthest halfway up, each with a fork
+    const stem = [cx + H * 0.45, cy + H * 0.95, -1.5708, H * 0.86, 0.24], twigs = [stem], n = Math.round(15 * many);
+    const along = ([x, y, a, len, b], f) => [x + Math.cos(a + b * f * 0.5) * len * f, y + Math.sin(a + b * f * 0.5) * len * f, a + b * f];
+    for (let k = 0; k < n; k++) {
+      const f = 0.04 + (0.92 * (k + R() * 0.6)) / n, side = k % 2 ? 1 : -1, [x0, y0, a0] = along(stem, f);
+      const t = [x0, y0, a0 + side * (1.05 - 0.45 * f + (R() - 0.5) * 0.3), H * (0.13 + 0.33 * Math.sin(3.1416 * Math.min(1, 0.12 + f * 0.86))) * (0.85 + R() * 0.3), -side * (0.15 + R() * 0.4)], m = 0.3 + R() * 0.3, [x1, y1, a1] = along(t, m);
+      twigs.push(t, [x1, y1, a1 + (R() < 0.5 ? 0.7 : -0.7), t[3] * 0.55, t[4]]);
     }
-    for (const [x0, y0, a, len, b] of twigs) { g.strokeStyle = 'rgb(112,98,74)'; g.lineWidth = size / 420; g.beginPath(); g.moveTo(x0, y0); for (let q = 1; q <= 6; q++) { const f = q / 6; g.lineTo(x0 + Math.cos(a + b * f * 0.5) * len * f, y0 + Math.sin(a + b * f * 0.5) * len * f); } g.stroke(); }
+    for (const [x0, y0, a, len, b] of twigs) { g.strokeStyle = 'rgb(126,110,84)'; g.lineWidth = len > H * 0.8 ? size / 330 : size / 560; g.beginPath(); g.moveTo(x0, y0); for (let q = 1; q <= 6; q++) { const f = q / 6; g.lineTo(x0 + Math.cos(a + b * f * 0.5) * len * f, y0 + Math.sin(a + b * f * 0.5) * len * f); } g.stroke(); }
     const all = [];
-    for (const [x0, y0, a, len, b] of twigs) for (let q = 2; q <= 15; q++) { const f = q / 15, side = q % 2 ? 1 : -1; all.push([x0 + Math.cos(a + b * f * 0.5) * len * f, y0 + Math.sin(a + b * f * 0.5) * len * f, H * l0 * (1.25 - f * 0.4) * (0.8 + R() * 0.45), a + b * f + side * (0.5 + R() * 0.7)]); }
+    for (const [x0, y0, a, len, b] of twigs) for (let q = 1; q <= 15; q++) { const f = q / 15, side = q % 2 ? 1 : -1; all.push([x0 + Math.cos(a + b * f * 0.5) * len * f, y0 + Math.sin(a + b * f * 0.5) * len * f, H * l0 * (1.25 - f * 0.4) * (0.8 + R() * 0.45), a + b * f + side * (0.5 + R() * 0.7)]); }
     all.sort(() => R() - 0.5).forEach(([x, y, l, a], q) => leaf(x, y, l, a, 140 + (q / all.length) * 80 + R() * 35));
     g.restore();
   }
