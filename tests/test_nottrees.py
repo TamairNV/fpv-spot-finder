@@ -28,8 +28,26 @@ def test_a_green_pole_up_a_tower_goes_and_real_trees_stay():
 
 def test_hedges_at_houses_and_trees_in_ruins_stay():
     s = {"size": 32000, "b": [block(0, 0, 10, 10, 7), block(50, 0, 80, 30, 15, m="ruin")],
-         "trees": tree(-1, 5, 7, 0.6) + tree(60, 5, 14, 1.4)}
+         "trees": tree(-1, 5, 4, 0.6) + tree(60, 5, 14, 1.4)}
     assert nottrees.clear(s)["walls"] == 0 and len(left(s)) == 2
+
+
+def test_the_eaves_of_a_house_go_and_garden_trees_stay():
+    s = {"size": 32000, "b": [block(0, 0, 10, 10, 7)],
+         "trees": tree(-1, 5, 7, 1.2) + tree(11, 11, 6, 1.5) + tree(-2, 8, 12, 1.3)          # eaves, a corner, a mast
+         + tree(5, -1, 7, 3) + tree(12, 2, 7, 1.2) + tree(5, 11, 11, 3) + tree(-4, 0, 12, 1.3)}          # broad, clear of the wall, higher than the house, 4 m off
+    assert nottrees.clear(s)["walls"] == 3
+    assert left(s) == [500, 1200, 500, -400]
+    s = {"size": 32000, "b": [block(0, 0, 20, 20, 16)], "trees": tree(-1, 5, 16, 4) + tree(24, 5, 16, 1)}
+    assert nottrees.clear(s)["walls"] == 1 and left(s) == [-100]          # a broad tree at a block of flats; a pole exactly 4 m off
+
+
+def test_what_the_tree_map_does_not_know_goes_only_near_buildings():
+    s = {"size": 32000, "b": [block(0, 0, 10, 10, 7)], "tk": [0, 1, 2, 3, 4],
+         "trees": tree(13, 5, 9, 4) + tree(18, 5, 9, 4) + tree(20, 5, 9, 1.5) + tree(13, 8, 4, 2) + tree(-3, 5, 9, 4)}
+    # broad and 3 m off, thin and 10 m off: gone. Broad further off, low, and the one the map has: kept
+    assert nottrees.clear(s, mapped=lambda x, z: x < 0)["unseen"] == 2
+    assert left(s) == [1800, 1300, -300] and s["tk"] == [1, 3, 4]
 
 
 def test_a_crane_becomes_one_mast_and_a_tall_wood_stays():

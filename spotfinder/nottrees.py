@@ -17,6 +17,9 @@ import shapely.affinity
 
 WALL_M = 10.0        # buildings lower than this keep what stands at them: hedges and small conifers do
 TOWER_M = 18.0
+HOUSE_M, HOUSE_TOP = 4.0, 13.0        # ...but as high as the house and touching it is its eaves or a corner: of 16 looked at on satellite pictures none was a tree,
+HOUSE_THIN, HOUSE_TREE_M, HOUSE_REL = 0.3, 5.0, (0.5, 1.15)      # and in Newcastle there are far more of just that height than there are further off
+SLIVER_M, SLIVER_THIN, SLIVER_NEAR_M = 9.0, 0.155, 3.0          # a corner, a mast, or the edge of a tree that is there already
 TOUCH_M = 1.5
 BESIDE_M = 6.0       # cranes, gantries and the tops of big sheds stand a little off the mapped wall...
 BESIDE_THIN = 0.13   # ...and are poles: a street tree of 24 m has a crown over 4 m in radius
@@ -24,6 +27,9 @@ BESIDE_TALL = 24.0
 SLIM_M = 14.0        # and the edge of a facade: this tall and this thin they're ten times as common at walls as anywhere else
 SLIM = 0.10
 SLIM_NEAR_M = 4.0
+UNSEEN_M, UNSEEN_THIN, UNSEEN_THIN_M, UNSEEN_TALL_M = 4.0, 0.2, 14.0, 5.0          # what the national tree-height map doesn't show at all: half of ours at
+# walls (1-3% in the open), and of 16 of those looked at on satellite pictures 13 were eaves, poles and roofs. Further off only the thin ones go
+SEEN_M = 2.3
 WIRE_M, WIRE_THIN, WIRE_UP_M = 3.0, 0.12, 10.0          # the laser hits power cables too: a pole this close under one is the cable.
 # Counted over Newcastle: up to 70 times as many there as further off, but no more than elsewhere under small lines on wooden poles
 EDGE_M = 9.0
@@ -44,7 +50,7 @@ def outlines(b: list[dict]) -> tuple[list, np.ndarray]:
             continue
         v = v.reshape(-1, 3) / 100
         up = v[:, 1].max() - part["base"] / 100
-        if up > WALL_M:
+        if up > HOUSE_M:
             tri = v[np.asarray(part["f"], dtype=int).reshape(-1, 3)][:, :, [0, 2]]
             shapes.append(shapely.union_all(shapely.make_valid(shapely.polygons(tri))))
             tall.append(up)
@@ -52,19 +58,55 @@ def outlines(b: list[dict]) -> tuple[list, np.ndarray]:
 
 
 def at_walls(trees: np.ndarray, shapes: list, tall: np.ndarray) -> np.ndarray:
-    """Thin "trees" that touch a tall building and end about where it does, and tall poles right beside one. trees: x, z, height, radius, underside, metres."""
+    """Thin "trees" that touch a building and end about where it does, and tall poles right beside one. trees: x, z, height, radius, underside, metres."""
     bad = np.zeros(len(trees), bool)
     if not len(shapes) or not len(trees):
         return bad
     i, j = shapely.STRtree(shapes).query(shapely.points(trees[:, 0], trees[:, 1]), predicate="dwithin", distance=BESIDE_M)
     touch = shapely.dwithin(shapely.points(trees[i, 0], trees[i, 1]), np.asarray(shapes, dtype=object)[j], TOUCH_M)
     h, thin, top = trees[i, 2], trees[i, 3] / np.maximum(trees[i, 2], 0.1), np.asarray(tall)[j]
-    tower = top > TOWER_M
-    hit = (h > 0.5 * top) & (h < np.where(tower, 1.3, 1.1) * top) & (thin < np.where(tower, 0.2, 0.12))
+    tower, near = top > TOWER_M, shapely.distance(shapely.points(trees[i, 0], trees[i, 1]), np.asarray(shapes, dtype=object)[j])
+    hit = (top > WALL_M) & (h > 0.5 * top) & (h < np.where(tower, 1.3, 1.1) * top) & (thin < np.where(tower, 0.2, 0.12))
     beside = tower & (h > np.maximum(BESIDE_TALL, 0.8 * top)) & (h < 1.7 * top) & (thin < BESIDE_THIN)
-    slim = (h > SLIM_M) & (thin < SLIM) & shapely.dwithin(shapely.points(trees[i, 0], trees[i, 1]), np.asarray(shapes, dtype=object)[j], SLIM_NEAR_M)
-    bad[i[(hit & touch) | beside | slim]] = True
+    slim = (h > SLIM_M) & (thin < SLIM) & (top > WALL_M) & (near <= SLIM_NEAR_M)
+    house = (top < HOUSE_TOP) & (h > HOUSE_TREE_M) & (thin < HOUSE_THIN) & (h > HOUSE_REL[0] * top) & (h < HOUSE_REL[1] * top)
+    sliver = (h > SLIVER_M) & (thin < SLIVER_THIN) & (near < SLIVER_NEAR_M)
+    bad[i[((hit | house) & touch) | beside | slim | sliver]] = True
     return bad
+
+
+def unseen(trees: np.ndarray, shapes: list, mapped) -> np.ndarray:
+    """Near buildings: what the national tree-height map knows nothing of. mapped(x, z) -> is there a tree in it"""
+    bad = np.zeros(len(trees), bool)
+    if not len(shapes) or not len(trees):
+        return bad
+    at, tree = shapely.points(trees[:, 0], trees[:, 1]), shapely.STRtree(shapes)
+    thin = trees[:, 3] < UNSEEN_THIN * trees[:, 2]
+    bad[tree.query(at, predicate="dwithin", distance=UNSEEN_M)[0]] = True
+    far = tree.query(at, predicate="dwithin", distance=UNSEEN_THIN_M)[0]
+    bad[far[thin[far]]] = True
+    bad &= trees[:, 2] > UNSEEN_TALL_M
+    q = np.flatnonzero(bad)
+    bad[q] = ~mapped(trees[q, 0], trees[q, 1])
+    return bad
+
+
+def tree_map(path):
+    """The map of lidar_vom.py -> (east, north) -> is there a tree within SEEN_M; also where the map has no data"""
+    import rasterio
+    from scipy.ndimage import maximum_filter
+    with rasterio.open(path) as v:
+        near = maximum_filter(v.read(1), footprint=np.hypot(*np.mgrid[-2:3, -2:3]) <= SEEN_M) > 0          # no data is 255
+        back, shape = ~v.transform, v.shape
+
+    def seen(e, n):
+        c, r = back * (np.asarray(e), np.asarray(n))
+        c, r = np.floor(c).astype(int), np.floor(r).astype(int)
+        there = (r >= 0) & (c >= 0) & (r < shape[0]) & (c < shape[1])
+        out = np.ones(len(r), bool)
+        out[there] = near[r[there], c[there]]
+        return out
+    return seen
 
 
 def alone(trees: np.ndarray, others: np.ndarray, known) -> np.ndarray:
@@ -125,10 +167,10 @@ def metres(scene: dict) -> np.ndarray:
     return np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
 
 
-def clear(scene: dict, around=()) -> dict:
+def clear(scene: dict, around=(), mapped=None) -> dict:
     """Takes them out of the scene (in place); the lone ones become masts. Returns how many of each.
-    around: (dx, dz, shapes, tall, trees) of the squares next to it, metres, where they are known."""
-    got = {"walls": 0, "masts": 0, "lone": 0, "wires": 0}
+    around: (dx, dz, shapes, tall, trees) of the squares next to it, metres, where they are known; mapped: see unseen()."""
+    got = {"walls": 0, "unseen": 0, "masts": 0, "lone": 0, "wires": 0}
     if not scene.get("trees"):
         return got
     whole, t = np.asarray(scene["trees"], dtype="int64").reshape(-1, 5), metres(scene)
@@ -141,10 +183,11 @@ def clear(scene: dict, around=()) -> dict:
         others.append(tr + [dx, dz, 0, 0, 0])
         known.append(shapely.box(dx - half, dz - half, dx + half, dz + half))
     wall = at_walls(t, shapes, tall)
+    ghost = unseen(t, shapes, mapped) & ~wall if mapped else np.zeros(len(t), bool)
+    wall |= ghost
     wire = at_wires(t, (scene.get("power") or {}).get("cables") or []) & ~wall
     lone = np.zeros(len(t), bool)
-    lone[~wire] = alone(t[~wire], np.vstack(others), shapely.union_all(known).buffer(0.01))
-    lone &= ~wall
+    lone[~wire & ~wall] = alone(t[~wire & ~wall], np.vstack(others), shapely.union_all(known).buffer(0.01))
     out = wall | lone | wire
     if not out.any():
         return got
@@ -167,28 +210,44 @@ def clear(scene: dict, around=()) -> dict:
         scene["tk"] = [k for k, gone in zip(scene["tk"], out) if not gone]
     if poles:
         scene["poles"] = poles
-    return {"walls": int(wall.sum()), "masts": masts, "lone": int(lone.sum()), "wires": int(wire.sum())}
+    return {"walls": int(wall.sum() - ghost.sum()), "unseen": int(ghost.sum()), "masts": masts, "lone": int(lone.sum()), "wires": int(wire.sum())}
 
 
 def main(argv=None):
     a = argparse.ArgumentParser()
     a.add_argument("src", type=Path)
     a.add_argument("--write", type=Path, help="changed files go here; without it this only counts")
+    a.add_argument("--region", help="with this the national tree-height map has a say (a folder of spots needs --web too, one of squares must not have it)")
+    a.add_argument("--web", type=Path)
     a.add_argument("--crowns", action="store_true", help="and give trees measured too thin an ordinary crown: only as the last step of all")
     a = a.parse_args(argv)
     if a.write:
         a.write.mkdir(parents=True, exist_ok=True)
     files = sorted(a.src.glob("[0-9]*[-_]*.json"))
+    seen, frames = None, {}
+    if a.region:
+        from .config import load_region
+        from .rooftops import square_frame
+        from .scene3d import discover_previews
+        from .scene_frame import Frame
+        seen = tree_map(load_region(a.region).cache_dir / "lidar_vom_1m.tif")
+        if a.web:
+            frames = {k: Frame.from_preview(s.png, s.preview, s.cx, s.cy) for k, s in discover_previews(a.web).items()}
+        else:
+            frames = {f.stem: square_frame(*map(int, f.stem.split("_"))) for f in files if "_" in f.stem}
     edge = {}
     square = {}                                      # squares of the open world lie next to each other; spots don't
     for f in files:
         if "_" in f.stem:
             scene = json.loads(f.read_text())
             t = metres(scene)
-            square[tuple(map(int, f.stem.split("_")))] = (*outlines(scene.get("b") or []), t[~at_wires(t, (scene.get("power") or {}).get("cables") or [])])
+            shapes, tall = outlines(scene.get("b") or [])
+            if f.stem in frames:
+                t = t[~unseen(t, shapes, lambda x, z, to=frames[f.stem].to_bng: seen(*to(x, z)))]
+            square[tuple(map(int, f.stem.split("_")))] = (shapes, tall, t[~at_wires(t, (scene.get("power") or {}).get("cables") or []) & ~at_walls(t, shapes, tall)])
             if a.crowns:
                 edge[tuple(map(int, f.stem.split("_")))] = at_edge(footprints(scene.get("b") or []), scene["size"] / 200)
-    total, changed = {"walls": 0, "masts": 0, "lone": 0, "wires": 0, "crowns": 0}, 0
+    total, changed = {"walls": 0, "unseen": 0, "masts": 0, "lone": 0, "wires": 0, "crowns": 0}, 0
     for f in files:
         scene, around, near = json.loads(f.read_text()), [], []
         if "_" in f.stem:
@@ -197,11 +256,12 @@ def main(argv=None):
             around = [(i * size, -j * size, *square[x + i, y + j]) for i in (-1, 0, 1) for j in (-1, 0, 1)
                       if (i or j) and (x + i, y + j) in square]
             near = [(i * size, -j * size, edge[x + i, y + j]) for i in (-1, 0, 1) for j in (-1, 0, 1) if (i or j) and (x + i, y + j) in edge]
-        got = clear(scene, around)
+        frame = frames.get(f.stem)
+        got = clear(scene, around, frame and (lambda x, z, to=frame.to_bng: seen(*to(x, z))))
         got["crowns"] = fuller(scene, near) if a.crowns else 0
         for k in got:
             total[k] += got[k]
-        if got["walls"] or got["lone"] or got["wires"] or got["crowns"]:
+        if got["walls"] or got["unseen"] or got["lone"] or got["wires"] or got["crowns"]:
             changed += 1
             if a.write:
                 tmp = a.write / f".{f.name}.tmp"
