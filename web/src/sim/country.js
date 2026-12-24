@@ -373,8 +373,9 @@ export class Country {
       tex[k * 2] = uv[0] + uv[1] * x + uv[2] * z; tex[k * 2 + 1] = uv[3] + uv[4] * x + uv[5] * z;
     }
     for (let i = 0; i < n - 1; i++) for (let j = 0; j < n - 1; j++) {
-      const k = i * n + j, to = this.atlas.sea && wet[k] && wet[k + 1] && wet[k + n] && wet[k + n + 1] ? sea : ix;
-      to.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+      const k = i * n + j, cell = [k, k + n, k + 1, k + 1, k + n, k + n + 1];
+      ix.push(...cell);          // also under the sea, or there'd be a slit along the coast
+      if (this.atlas.sea && wet[k] && wet[k + 1] && wet[k + n] && wet[k + n + 1]) sea.push(...cell);
     }
     if (this.dead) return;
     const geo = new THREE.BufferGeometry();
