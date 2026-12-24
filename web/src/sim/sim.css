@@ -92,6 +92,13 @@
 .sim-hud:hover, .sim-hud:focus-within { opacity: 1; cursor: auto; }
 .sim-url { width: 100%; box-sizing: border-box; margin: 6px 0; }
 .sim-dare { padding: 9px 12px; border-radius: 10px; background: #c6f432; color: #201d1a !important; }
+.sim-lesson { position: absolute; left: 50%; top: 13%; transform: translateX(-50%); display: grid; justify-items: center; gap: 3px; width: max-content; max-width: min(560px, 86vw); padding: 12px 20px 13px; border-radius: 14px; background: rgba(20, 17, 15, .84); text-align: center; pointer-events: none; }
+.sim-lesson[hidden] { display: none; }
+.sim-lesson > i { font: 700 12px var(--font-mono, monospace); color: #b9ad9d; }
+.sim-lesson b { font: 800 24px/1.15 var(--font-display, inherit); color: #c6f432; font-variant-numeric: tabular-nums; }
+.sim-lesson span { font-weight: 600; font-size: 16px; }
+.sim-lesson div { width: 180px; height: 4px; margin-top: 6px; border-radius: 2px; background: rgba(255, 255, 255, .16); overflow: hidden; }
+.sim-lesson div i { display: block; height: 100%; background: #c6f432; transform: scaleX(0); transform-origin: left; transition: transform .15s; }
 .sim-style { position: absolute; left: 50%; top: 15%; transform: translateX(-50%); display: grid; justify-items: center; gap: 2px; text-align: center; text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 12px rgba(0, 0, 0, .45); pointer-events: none; }
 .sim-style[hidden] { display: none; }
 .sim-style i { font: 700 17px var(--font-mono, monospace); color: #fff; }

@@ -14,6 +14,7 @@ import { worldFrom, clearPad } from './simworld.js';
 import { Country } from './country.js';
 import { host as places, cards, KINDS, satTiles } from '../simplaces.js';
 import { Pace } from './pace.js';
+import { Lesson, STEPS, lessonText, openWay } from './lesson.js';
 import { pickTour, tourKey, about, TourRun, Beacons } from './tour.js';
 import { grain } from './grain.js';
 import { uGrain } from '../terraindetail.js';
@@ -125,8 +126,11 @@ export class FlySim {
     this.reel = new Reel();
     this.replay = null;
     this.style = new Freestyle();
+    this.lesson = new Lesson();
+    if (!store(SIM_KEY, null)) { this.set.fly = 'first'; this.newcomer = true; }          // never been here: start with the basics, unless a radio turns up
     if (places.dare?.beat && places.dare.id === p.spot?.id) { this.dare = places.dare; this.set.fly = 'style'; }          // somebody's score to beat, from their link
     places.dare = null;
+    this.lessonBox = el('div', { class: 'sim-lesson', role: 'status', hidden: true }, el('i'), el('b'), el('span'), el('div', {}, el('i')));
     this.styleBox = el('div', { class: 'sim-style', hidden: true }, el('i'), el('b'), el('span'), el('div', { class: 'sim-pop', role: 'status' }), el('p', { role: 'status' }));
     this.makePilot();
     this.makeCourse();
@@ -303,7 +307,7 @@ export class FlySim {
     clearInterval(this.poll);
     this.seen?.disconnect();
     this.leaving?.();
-    this.beacons?.dispose();
+    this.beacons?.dispose(); this.lights?.dispose();
     if (this.country) { this.country = null; p.skyMesh?.scale.setScalar(1); p.skyMesh?.position.set(0, 0, 0); }
     this.sound?.dispose();
     this.sound = null;
@@ -355,7 +359,7 @@ export class FlySim {
     if (this.restart) old.armed = false;            // it had to start again anyway: not back in the air
     const there = this.quad.takeOver(old, this.world);
     // a time belongs to one quad, and from the water or a wreck you start again
-    this.restart ||= !there || this.racing || this.touring || this.styling || (Boolean(old.crashed) && !this.set.flip);
+    this.restart ||= !there || this.racing || this.touring || this.styling || this.learning || (Boolean(old.crashed) && !this.set.flip);
     this.crashSaid = null;
   }
 
@@ -391,7 +395,7 @@ export class FlySim {
   }
 
   setWind() {
-    const { p } = this, w = this.set.wind === 'now' ? this.today : WINDS[this.set.wind];
+    const { p } = this, w = this.learning ? null : this.set.wind === 'now' ? this.today : WINDS[this.set.wind];
     const topAt = (x, z) => { const k = p.idx(x, z); return k < 0 ? -1e3 : p.g[k] + p.h[k]; };
     this.wind = w ? new Wind({ mean: w.mean * MPH, gust: (w.gust ?? w.mean * 1.4) * MPH, from: w.from, groundAt: (x, z) => (this.country ? this.world.groundAt(x, z) : p.groundAt(x, z)), topAt }) : null;
     if (!w) this.quad?.wind.fill(0);
@@ -556,6 +560,56 @@ export class FlySim {
     b.classList.toggle('last', r.going && s <= 10 && !r.done);
   }
 
+  // ---------- a first flight (lesson.js)
+
+  get learning() { return this.set.fly === 'first'; }
+
+  // Two lights: somewhere open to fly to, and take-off
+  setLesson() {
+    this.lights?.dispose(); this.lights = null;
+    if (!this.learning) return;
+    const w = this.world, ground = w.groundAt(this.padX, this.padZ);
+    const here = (x, z) => (w.known ? w.known(x, z) && Number.isNaN(w.water(x, z)) : Math.max(Math.abs(x), Math.abs(z)) < this.p.half - 8);
+    const clear = (x, z) => here(x, z) && Math.abs(w.groundAt(x, z) - ground) < 6 && [2.5, 5].every((up) => !w.touch(x, w.groundAt(x, z) + up, z, 1.6));
+    const [x, z] = openWay([this.padX, this.padZ], this.padHeading, clear) || [this.padX, this.padZ - 25];
+    this.goal = [x, z];
+    this.lights = new Beacons({ stops: [{ c: [x, w.groundAt(x, z) + 4, z] }] }, [this.padX, ground + 2, this.padZ]);
+    this.lights.show(9, this.cam.position);
+    this.p.scene.add(this.lights.group);
+  }
+
+  lessonFar() { const [x, z] = this.lesson.step === 'land' ? [this.padX, this.padZ] : this.goal || [this.padX, this.padZ]; return Math.hypot(this.quad.p[0] - x, this.quad.p[2] - z); }
+
+  // To the right of the nose is more than 0
+  lessonTurn() {
+    const q = this.quad, f = q.toWorld([0, 0, -1]), [x, z] = this.lesson.step === 'land' ? [this.padX, this.padZ] : this.goal || [0, 0], a = Math.atan2(x - q.p[0], q.p[2] - z) - Math.atan2(f[0], -f[2]);
+    return Math.atan2(Math.sin(a), Math.cos(a));
+  }
+
+  stepLesson(dt) {
+    const q = this.quad, h = q.p[1] - this.world.groundAt(q.p[0], q.p[2]) - this.rest, f = q.toWorld([0, 0, -1]);
+    if (q.crashed) return;
+    const got = this.lesson.tick({ h, speed: q.speed, yaw: Math.atan2(f[0], -f[2]), off: this.lessonFar(), down: h < 0.12 && q.speed < 0.5 }, dt);
+    if (!got) return;
+    this.sound?.ping(got === 'done' ? 3 : 2);
+    if (got !== 'done') return;
+    this.learntFor = 14;
+    this.set.fly = 'free'; this.newcomer = false; this.save(); this.setLesson(); this.setWind();
+  }
+
+  showLesson(dt) {
+    const b = this.lessonBox, l = this.lesson, end = this.learntFor > 0;
+    if (end && this.state === 'fly') this.learntFor -= dt;
+    const on = this.state === 'fly' && !this.replay && !this.quad.crashed && (this.learning || end);
+    if (b.hidden === on) b.hidden = !on;
+    this.lights?.show(!on || end ? 9 : l.step === 'go' ? 0 : l.step === 'land' ? 1 : 9, this.view === 'goggles' ? this.goggles.cam.position : this.cam.position);
+    if (!on) return;
+    const m = this.radio && this.stickOrder(), stick = m && ((k) => (m.indexOf(k) < 2 ? 'left' : 'right'));
+    const put = end ? ['Well done', 'That\u2019s flying', 'Press Esc for what\u2019s next: fly the line, tour the area, or just go anywhere'] : [`First flight \u00b7 ${l.at + 1} of ${STEPS.length}`, ...lessonText(l.step, stick, this.lessonFar(), this.lessonTurn())];
+    put.forEach((t, i) => { if (b.children[i].textContent !== t) b.children[i].textContent = t; });
+    b.lastChild.firstChild.style.transform = `scaleX(${end ? 1 : l.got.toFixed(2)})`;
+  }
+
   // A link that opens this spot in the simulator. The address itself is shown where it can't be copied
   copyLink(button, said, more = {}) {
     const u = new URL(location.href);
@@ -579,6 +633,8 @@ export class FlySim {
   }
 
   startRun() {
+    if (this.newcomer && this.learning && this.radio && !this.map.sprung) { this.set.fly = 'free'; this.setWind(); }          // whoever brings a radio has flown before
+    this.lesson.again(); this.setLesson();
     this.style.reset(); this.stylePop = this.styleEnd = null; this.room3 = null;
     this.tourRun?.reset();
     this.run?.reset();
@@ -702,7 +758,7 @@ export class FlySim {
       el('button', { class: 'p3d-pill', html: `${svgMarkup('pause')}<span>Menu</span>`, title: 'Pause (Esc)', onclick: () => this.pause() }),
       this.viewBtn = el('button', { class: 'p3d-pill', title: 'Change view (V)', onclick: () => this.nextView() }),
       el('button', { class: 'p3d-pill', html: `${svgMarkup('rotl')}<span>Reset</span>`, title: 'Back to take-off (R)', onclick: () => this.respawn() }));
-    this.root = el('div', { class: `sim${this.loading ? ' sim-loading' : ''}` }, this.card, this.hud, this.credit, this.styleBox, this.msg, this.loadScreen());
+    this.root = el('div', { class: `sim${this.loading ? ' sim-loading' : ''}` }, this.card, this.hud, this.credit, this.styleBox, this.lessonBox, this.msg, this.loadScreen());
     this.p.wrap.append(this.root);
     this.drawCard();
   }
@@ -949,7 +1005,8 @@ export class FlySim {
     const name = this.pad && (this.set.radios[this.padKey]?.name || radioName(this.pad.id));
     return [
       el('p', { class: 'sim-note sim-ready' }, !this.pad ? 'No radio plugged in. The keyboard works too: see Controls.' : this.map ? `${name} ready.` : `${name} needs setting up: see Controls.`),
-      this.choice('What to do', [['free', 'Fly around'], ['style', 'Freestyle'], this.course && ['line', 'Fly the line'], this.country && ['tour', 'Tour the area']].filter(Boolean), s.fly === 'tour' && !this.country ? 'free' : s.fly, (v) => { s.fly = v; this.restart = true; this.save(); this.setTour(); if (this.seeking) this.respawn(); else this.startRun(); this.drawCard(); }),
+      this.choice('What to do', [['first', 'First flight'], ['free', 'Fly around'], ['style', 'Freestyle'], this.course && ['line', 'Fly the line'], this.country && ['tour', 'Tour the area']].filter(Boolean), s.fly === 'tour' && !this.country ? 'free' : s.fly, (v) => { s.fly = v; this.newcomer = false; this.restart = true; this.save(); this.setWind(); this.setLesson(); this.setTour(); if (this.seeking) this.respawn(); else this.startRun(); this.drawCard(); }),
+      s.fly === 'first' ? el('p', {}, 'Never flown? Five small steps, a couple of minutes: climb, hold still, turn, fly to a light and land. No wind, and it levels itself.') :
       s.fly === 'style' ? this.styleNote() :
       s.fly === 'tour' && this.country ? this.tourNote() :
       s.fly === 'line' && this.course ? el('p', {}, `The line from Watch line${this.course.laps ? `, there and back ${['', 'once', 'twice'][this.course.laps] || `${this.course.laps} times`}` : ''}: ${Math.round(this.course.length)} m, ${gaps ? `${gaps} gap${gaps > 1 ? 's' : ''} to thread` : 'no gaps'}. The clock starts when you leave the ground. `,
@@ -1158,7 +1215,7 @@ export class FlySim {
     this.sound?.resume();
     this.goggles.setLens(this.tune.hfov, this.aspect());
     this.setView(this.view);
-    if (!(this.racing ? this.run : this.touring ? this.tourRun : this.styling ? this.style : this.run)?.going) this.startRun();      // carrying on after a pause keeps what you had
+    if (!(this.racing ? this.run : this.touring ? this.tourRun : this.styling ? this.style : this.learning ? this.lesson : this.run)?.going) this.startRun();      // carrying on after a pause keeps what you had
     this.trace.clear();
     clearInterval(this.poll);
     this.poll = setInterval(() => this.sample(), 4);
@@ -1340,7 +1397,7 @@ export class FlySim {
     if (this.radio && !this.map.sprung) {
       const s = (this.sticks = readSticks(this.map, this.pad));
       Object.assign(c, s, { climb: null });
-      q.mode = sw.mode ? (switchOn(sw.mode, this.pad) ? 'angle' : 'acro') : this.set.mode;
+      q.mode = sw.mode ? (switchOn(sw.mode, this.pad) ? 'angle' : 'acro') : this.learning ? 'angle' : this.set.mode;
       const low = s.throttle < LOW;
       this.lowFor = low ? (this.lowFor || 0) + dt : 0;
       if (q.crashed) {
@@ -1383,7 +1440,7 @@ export class FlySim {
         this.down(goOn ? 'Setting it back on its feet\u2026' : 'Back to take-off\u2026');
         if (this.downFor > 2.2) { if (goOn) { q.standUp(this.world); this.crashSaid = null; this.downFor = 0; this.sound?.ready(); } else this.respawn(); }
       } else if (!q.armed) {
-        this.say('Ready', 'ready', this.radio ? 'Left stick up to take off' : 'Hold W to take off');
+        if (this.learning && !this.radio) this.say(''); else this.say('Ready', 'ready', this.radio ? 'Left stick up to take off' : 'Hold W to take off');
         if (want.climb > 0.3) q.armed = true;
       }
     }
@@ -1442,6 +1499,7 @@ export class FlySim {
     this.person?.tick(now / 1000);
     if (this.loading) { if (!this.loading.show) return; this.loading.calm = dt < 0.03 ? this.loading.calm + 1 : 0; }
     this.showStyle(dt);
+    this.showLesson(dt);
     if (this.replay) {
       const p = this.quad.p, ready = this.country?.footing(p[0], p[2]) !== 'coming';
       if (!ready !== Boolean(this.frozen)) { this.frozen = !ready; this.say(ready ? '' : 'Loading the map there'); }
@@ -1460,7 +1518,7 @@ export class FlySim {
     this.acc = Math.min(0.1, this.acc + dt);
     const live = this.radio && !this.map.sprung;
     if (live) { this.trace.push(performance.now(), this.sticks); q.smooth = this.trace.smooth; } else q.smooth = 0.012;
-    const race = this.racing, tour = this.touring && this.tourRun, style = this.styling;
+    const race = this.racing, tour = this.touring && this.tourRun, style = this.styling, learn = this.learning;
     const cars = this.set.traffic && (q.armed || q.crashed) ? this.country?.traffic : null;          // not one that's waiting on its pad
     this.carN ||= 0;
     while (this.acc >= STEP) {
@@ -1470,6 +1528,7 @@ export class FlySim {
       this.reel.add(q, STEP);
       if (cars && ++this.carN % 4 === 0) this.meetCar(cars);
       if (race) this.stepRun(STEP); else if (tour) this.stepTour(STEP); else if (style && (this.styleN = (this.styleN + 1 || 0) % 8) === 0) this.stepStyle(STEP * 8);
+      else if (learn && (this.lessonN = (this.lessonN + 1 || 0) % 8) === 0) this.stepLesson(STEP * 8);
       this.acc -= STEP;
     }
     this.placeGhost();
