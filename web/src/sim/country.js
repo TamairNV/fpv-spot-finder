@@ -505,11 +505,13 @@ export class Country {
   }
 
   feed() {
-    let build = 0, pics = 0;
-    for (const t of this.order) { if (t.state === 'build') build++; if (t.fetching) pics++; }
+    let build = 0, pics = 0, bare = 0;
+    for (const t of this.order) { if (t.state === 'build') build++; if (t.fetching) pics++; if (!t.shown && !t.bad) bare++; }
+    // a sharp picture is a hundred small files: nobody gets one before everybody has something
+    const sharp = !this.rush || !bare;
     for (const t of this.order) {
       if (build < this.workers.length * 2 && t.state === 'wait') { this.build(t); build++; }
-      if (pics < 4 && !t.fetching && t.state !== 'bad') { const w = this.wantPic(t); if (w) { this.fetchPic(t, w); pics++; } }
+      if (pics < 4 && !t.fetching && t.state !== 'bad') { const w = this.wantPic(t); if (w && (sharp || w.z <= 17)) { this.fetchPic(t, w); pics++; } }
       if (build >= this.workers.length * 2 && pics >= 4) break;
     }
   }
