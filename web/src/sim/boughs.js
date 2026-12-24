@@ -17,6 +17,7 @@ const OUTLINE = [
 // which boughMaterial() un-stretches.
 export function boughGeometry(shape, { sprays = 150, seed = 3 } = {}) {
   const R = rng(seed * 613 + shape * 97), cone = shape === CONIFER, line = OUTLINE[shape];
+  if (cone) sprays = Math.round(sprays * 1.5);
   const pos = [], nor = [], uv = [], col = [], lean = [], idx = [];
   const lumps = Array.from({ length: 11 }, () => { const a = R() * 6.283; return [Math.cos(a), Math.sin(a), 0.1 + R() * 0.8, 0.12 + R() * 0.16]; });
   const radius = (a, t) => { let b = 0.76; for (const [x, z, at, k] of lumps) b += k * Math.exp(-((1 - Math.cos(a) * x - Math.sin(a) * z) * 3.4 + ((t - at) * 3) ** 2)); return line(t) * Math.min(1, b); };
@@ -32,7 +33,7 @@ export function boughGeometry(shape, { sprays = 150, seed = 3 } = {}) {
     const spin = cone ? 0 : R() * 6.283, c = Math.cos(spin), s = Math.sin(spin), size = (cone ? 0.16 + 0.3 * (1 - t) : 0.2 + R() * 0.09) * (inside ? 1.25 : 1);
     const shade = inside ? 0.34 + 0.2 * t : 0.62 + 0.38 * Math.min(1, 0.15 + t), flip = R() < 0.5 ? -1 : 1, base = pos.length / 3, [cu, cv] = cone ? [0, 0] : R() < 0.5 ? [0, 0.5] : [0.5, 0.5];
     for (const [qx, qy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      const ex = (qx * c - qy * s) * size, ey = (qx * s + qy * c) * size, lx = u.x * ex + v.x * ey, ly = u.y * ex + v.y * ey, lz = u.z * ex + v.z * ey;
+      const ex = (qx * c * (cone ? 0.72 : 1) - qy * s) * size, ey = (qx * s + qy * c) * size, lx = u.x * ex + v.x * ey, ly = u.y * ex + v.y * ey, lz = u.z * ex + v.z * ey;
       lean.push(lx, ly, lz); pos.push(x + lx, y + ly, z + lz);
       const l = Math.hypot(ox + n.x * 0.35 + lx, oy + n.y * 0.35 + 0.2, oz + n.z * 0.35 + lz) || 1;
       nor.push((ox + n.x * 0.35 + lx) / l, (oy + n.y * 0.35 + 0.2) / l, (oz + n.z * 0.35 + lz) / l);
@@ -74,12 +75,24 @@ export function sprayTexture(size = 1024) {
     g.restore();
   }
   g.save(); g.beginPath(); g.rect(2, H + 2, H - 4, H - 4); g.clip();
-  g.strokeStyle = 'rgb(96,82,62)'; g.lineWidth = size / 150; g.beginPath(); g.moveTo(H / 2, H * 1.97); g.lineTo(H / 2, H * 1.06); g.stroke();
-  for (let k = 0; k < 4200; k++) {
-    const s = R(), side = R() < 0.5 ? -1 : 1, y = H + H * (0.95 - s * 0.86), wide = H * 0.44 * Math.pow(1 - s, 0.55) * R(), sh = 130 + R() * 120 | 0;
-    g.strokeStyle = `rgb(${sh * 0.92 | 0},${sh},${sh * 0.95 | 0})`; g.lineWidth = size / 420;
-    const x = H / 2 + side * wide, y1 = y - wide * 0.35; g.beginPath(); g.moveTo(x, y1); g.lineTo(x + side * H * 0.035, y1 - H * 0.045); g.stroke();
+  // a spruce bough seen flat: a stem, side twigs that shorten towards the tip, every one a brush of needles with air between them
+  const twig = (x, y, a, l, w) => {
+    g.strokeStyle = 'rgb(104,84,62)'; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l * 0.94, y + Math.sin(a) * l * 0.94); g.stroke();
+    for (let q = 0, m = Math.ceil(l / (size / 520)); q < m; q++) {
+      const f = q / m, px = x + Math.cos(a) * l * f, py = y + Math.sin(a) * l * f, tip = 0.55 + 0.45 * f;
+      for (const side of [-1, 1]) {
+        const b = a + side * (0.95 - 0.55 * f + (R() - 0.5) * 0.4), n = H * 0.032 * (0.75 + R() * 0.5) * (f > 0.9 ? 0.8 : 1), sh = (118 + R() * 82) * tip + 38 | 0;
+        g.strokeStyle = `rgb(${sh * 0.93 | 0},${sh},${sh * 0.9 | 0})`; g.lineWidth = size / 560; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(b) * n, py + Math.sin(b) * n); g.stroke();
+      }
+    }
+  };
+  for (let k = 0; k < 15; k++) for (const side of [-1, 1]) {
+    const f = (k + (side > 0 ? 0.5 : 0) + R() * 0.3) / 15.5, y = H * (1.94 - 0.84 * f), l = H * 0.45 * Math.pow(1 - f, 0.72) * (0.8 + R() * 0.25), a = -Math.PI / 2 + side * (1.12 - 0.35 * f);
+    if (l < H * 0.03) continue;
+    twig(H / 2, y, a, l, size / 420);
+    for (const m of l > H * 0.2 ? [0.4, 0.66] : l > H * 0.1 ? [0.5] : []) for (const s2 of [-1, 1]) twig(H / 2 + Math.cos(a) * l * m, y + Math.sin(a) * l * m, a + s2 * 0.75, l * 0.36 * (1.1 - m * 0.5), size / 620);
   }
+  twig(H / 2, H * 1.95, -Math.PI / 2, H * 0.89, size / 170);
   g.restore();
   const im = g.getImageData(0, 0, size, size), d = im.data;
   for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 8) { d[i] = 176; d[i + 1] = 184; d[i + 2] = 142; }          // or the edges darken with distance

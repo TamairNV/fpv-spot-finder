@@ -16,6 +16,10 @@ export function bark(mat) {
   mat.customProgramCacheKey = () => 'spotter-bark';
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBark; varying float vAway;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING_COLOR          // a fir has no limbs like an oak's: they'd stick out of its narrow crown. Its bark is the red one (PINE in trees3d.js)
+          if (position.y > 0.5 && length(position.xz) > 1.2 && instanceColor.r > 3.2 * instanceColor.b) transformed.xz *= 0.02;
+        #endif`)
       .replace('#include <project_vertex>', `#include <project_vertex>
         #ifdef USE_INSTANCING
           vBark = position * vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)) + fract(instanceMatrix[3].xyz * 0.137) * 40.0;
