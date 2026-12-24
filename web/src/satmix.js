@@ -12,6 +12,10 @@ export const uSat = { value: 1 };
 /** Simulator only: how much of it is left right in front of you (the rest is painted), and how far the photo's own shadows are lifted */
 export const uSatNear = { value: 1 };
 export const uLift = { value: 0 };
+/** Red the picture has lost, a dot a square (sim/cast.js); far: the hills behind all squares have one value */
+const even = new THREE.DataTexture(new Uint8Array(4), 1, 1); even.needsUpdate = true;
+export const uCast = { value: even }, uCastAt = { value: new THREE.Vector3() }, uCastFar = { value: new THREE.Vector2() };
+export const noCast = () => { uCast.value = even; uCastFar.value.set(0, 0); };
 export function simPicture(on, near = true) { uSatNear.value = on && near ? 0.15 : 1; uLift.value = on ? 1 : 0; }
 let made = none;          // handed to the card only once some of it shows
 export const uPaint = { get value() { return uSat.value * uSatNear.value < 0.995 ? made : none; } };
@@ -28,7 +32,7 @@ try { uSat.value = cleanMix(localStorage.getItem(KEY)); } catch { /* all of it *
 export function setPaint(tex, half) { made = tex || none; uPaintAt.value.set(half || 0, tex ? 1 : 0); }
 export function dropPaint(tex) { if (made === tex) setPaint(null); }
 /** For the ground: where the material wears the painted picture itself (the plain view), the dial has no say */
-export const satUniforms = (sh, mat) => Object.assign(sh.uniforms, { uSat: { get value() { return mat.map?.userData?.painted ? 1 : uSat.value; } }, uSatNear, uLift, uPaint, uPaintAt });
+export const satUniforms = (sh, mat) => Object.assign(sh.uniforms, { uSat: { get value() { return mat.map?.userData?.painted ? 1 : uSat.value; } }, uSatNear, uLift, uCast, uCastAt, uCastFar, uPaint, uPaintAt });
 
 /** The picture averaged over some metres, whatever the angle and distance. mapUv, pos: a varying each, with their derivatives. */
 const WIDE = /* glsl */`
@@ -39,6 +43,13 @@ vec3 satWide(sampler2D m, vec2 uv, vec2 ux, vec2 uy, vec3 px, vec3 py, float met
 }
 `;
 const LIFT = /* glsl */`
+uniform sampler2D uCast; uniform vec3 uCastAt; uniform vec2 uCastFar;
+vec2 castAt(vec2 p) { return textureLod(uCast, uCastAt.xy + vec2(p.x, -p.y) * uCastAt.z, 0.0).rg * 0.2; }
+// Some pictures are short of red, most of all in the dark. k: by how much there (redMissing in sim/cast.js)
+vec3 satCast(vec3 c, vec2 k) {
+  float g = pow(max(c.g, 0.0), 0.4545), add = (g < 0.45 ? mix(k.x, k.y, max(0.0, (g - 0.2) / 0.25)) : k.y * max(0.0, 1.0 - (g - 0.45) / 0.3)) * min(1.0, g / 0.12) * uLift;
+  return add > 0.0005 ? vec3(pow(pow(max(c.r, 0.0), 0.4545) + add, 2.2), c.gb) : c;
+}
 // The photo has its own shadows, cast by another sun at another hour, and ours fall on top of them: bring its darkest
 // parts back up and take the sky's blue out. l: how dark it is over a metre or two, so that what's drawn there stays sharp
 vec3 satLift(vec3 c, float l) {

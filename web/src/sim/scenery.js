@@ -98,14 +98,14 @@ export class Grass {
     if (far && Math.max(Math.abs(x), Math.abs(z)) > far.edge) {
       const v = far.colour(x, z);
       if (v === undefined) return undefined;
-      return v && !sea(v) ? grassColour(v, this.c) : null;
+      return v && !sea(v) ? grassColour(far.casts.mend(v, x, z), this.c) : null;
     }
     if (k < 0 || (p.waterLevel && p.waterLevel[k] === p.waterLevel[k])) return null;
     const cl = (p.wet || p.cls)[k];
     if (cl !== 0 && cl !== 4) return null;
     if (p.sat && p.satMode !== false) {
       const v = p.sat.sampleRGB((x + p.half) / (2 * p.half), 1 - (z + p.half) / (2 * p.half));
-      return sea(v) ? null : grassColour(v, this.c);
+      return sea(v) ? null : grassColour(far ? far.casts.mend(v, x, z) : v, this.c);
     }
     return this.c.copy(CLASS_COLOUR[cl] || CLASS_COLOUR[0]);
   }

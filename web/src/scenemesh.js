@@ -5,7 +5,7 @@
 // - Instanced lattice pylons, wood power poles, fat LineSegments2 wires with hazard glow & dashed est
 // - Ground-following stone walls, post+rail fences, lumpy flat-shaded hedges, and instanced poles
 import * as THREE from 'three';
-import { uSat, uSatNear, uLift, SAT_ROOF } from './satmix.js';
+import { uSat, uSatNear, uLift, uCast, uCastAt, uCastFar, SAT_ROOF } from './satmix.js';
 import { ROAD_TOP, uDeck, uDeckAt, uGrain, uNear, uNearAt, uRoad, uRoadAt } from './terraindetail.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -361,7 +361,7 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
     sh.uniforms.uHasFades = uniforms.uHasFades;
     sh.uniforms.uSatMode = uniforms.uSatMode;
     sh.uniforms.uSat = uSat;
-    sh.uniforms.uSatNear = uSatNear; sh.uniforms.uLift = uLift;
+    sh.uniforms.uSatNear = uSatNear; sh.uniforms.uLift = uLift; Object.assign(sh.uniforms, { uCast, uCastAt, uCastFar });
     sh.uniforms.uRoofNear = uRoofNear;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
@@ -402,8 +402,8 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
           float shown = uSat * mix(0.4 + 0.6 * uSatNear, 1.0, smoothstep(90.0, 320.0, distance(vWPos, cameraPosition)));
           if (shown < 0.995 || uLift > 0.0) {
             float pl = length(vWNor);
-            vec3 wide = satWide(map, vMapUv, rmx, rmy, rwx, rwy, 6.0); float wl = dot(wide, vec3(0.3, 0.55, 0.15));
-            diffuseColor.rgb = satLift(diffuseColor.rgb, wl);
+            vec3 wide = satWide(map, vMapUv, rmx, rmy, rwx, rwy, 6.0); vec2 lost = castAt(vWPos.xz); wide = satCast(wide, lost); float wl = dot(wide, vec3(0.3, 0.55, 0.15));
+            diffuseColor.rgb = satLift(satCast(diffuseColor.rgb, lost), wl);
             plain = satRoof(satLift(wide, wl), vRoofKind, pl > 1e-6 && !(vRoofKind < 0.5 && vRoofKind > 0.1996) ? length(vWNor.xz) / pl : 0.0);
             diffuseColor.rgb = mix(plain, diffuseColor.rgb, shown);
           }

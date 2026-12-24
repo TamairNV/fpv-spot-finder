@@ -214,6 +214,10 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
             edge = smoothstep(0.02, 0.3, vColor.g);
           #endif
           diffuseColor.rgb = mix(vec3(0.024, 0.032, 0.026), vec3(0.075, 0.075, 0.042), edge);
+          ${sea ? `{          // the North Sea: grey-green, lighter over sand, with wide paler and darker patches
+            vec2 q = vWPos.xz; float sand = 1.0 - smoothstep(2.0, 23.0, vSurf.x + (wn(q * 0.06) - 0.5) * 9.0), tone = 0.82 + 0.36 * wn(q * 0.011 + 5.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.036, 0.082, 0.088), vec3(0.150, 0.160, 0.104), sand * sand) * tone, vSurf.y);
+          }` : ''}
         }
         #include <normal_fragment_begin>`)
       .replace('#include <opaque_fragment>', `{
@@ -244,7 +248,8 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
               vec2 q = p + (vec2(wn(p * 0.6 + 3.0), wn(p * 0.6 + 31.0)) - 0.5) * 1.3 + vec2(uTime * 0.12, -uTime * 0.09);
               net = 1.0 - abs(2.0 * wn(q * 1.1) - 1.0); float fine = 1.0 - abs(2.0 * wn(q * 3.1 + 7.0) - 1.0);          // foam is a net of thin threads
               lace = mix(0.5, max(net * net * net, 0.9 * fine * fine) * (0.45 + 0.5 * wn(q * 6.0)) + wn(p * 11.0) * 0.22, past);
-              torn += (wn(p * 1.4 + 5.0) - 0.5) * 0.12 * past; lip -= 0.05 * wn(p * 2.3) * past; tone = mix(0.6, wn(p * 5.0) * 0.5 + net * 0.5, past);
+              vec2 o = mat2(0.8, 0.6, -0.6, 0.8) * q;          // turned and bent: where a wave dies away its edge is all noise, and a straight grid shows as squares
+              torn += (0.55 * wn(o * 1.3 + 5.0) + 0.45 * wn(q * 3.3 + 11.0) - 0.5) * 0.14 * past; lip -= 0.05 * wn(o * 2.3) * past; tone = mix(0.6, wn(p * 5.0) * 0.5 + net * 0.5, past);
             }
             float wide = (1.0 - smoothstep(9.0, 20.0, d)) * smoothstep(0.42, 0.68, wn(p * 0.05 + 9.0) * 0.6 + 0.35 + (wn(p * 0.35) - 0.5) * 0.16);
             // the crest is solid and torn at its back; behind it the net thins out until the next one

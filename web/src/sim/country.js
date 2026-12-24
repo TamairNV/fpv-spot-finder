@@ -19,6 +19,8 @@ import { SimWorld } from './world.js';
 import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place } from './traffic.js';
+import { noCast, uCast, uCastAt, uCastFar } from '../satmix.js';
+import { Casts, N as CASTS } from './cast.js';
 import { joinDecks } from './deckroads.js';
 import { drives, markDrives } from './drives.js';
 import { NearCars, bodyMaterial, leaveOut, REACH as CARS } from './carbody.js';
@@ -222,6 +224,8 @@ export class Country {
     const px = new Uint8Array(w * h); for (let k = 0; sea && k < px.length; k++) px[k] = (Number(sea.v[k]) || 0) * 28;
     const map = new THREE.DataTexture(px, w, h, THREE.RedFormat); map.unpackAlignment = 1; map.magFilter = map.minFilter = THREE.LinearFilter; map.needsUpdate = true;
     this.seaPic = map;
+    const cast = new THREE.DataTexture(new Uint8Array(CASTS * CASTS * 4), CASTS, CASTS); cast.wrapS = cast.wrapT = THREE.RepeatWrapping; cast.magFilter = cast.minFilter = THREE.LinearFilter;
+    this.casts = new Casts(cast, this.atlas.home, size, { uCast, uCastAt, uCastFar });
     if (sea) { uSea.value = map; uTide.value = this.drop + TIDE; }
     uSeaAt.value.set(sea ? (hx / size - sea.x0) / w : 0, sea ? (hy / size - sea.y0) / h : 0, 1 / (size * w), 1 / (size * h));
     return { map: { value: map }, at: uSeaAt, tide: uTide };
@@ -518,6 +522,7 @@ export class Country {
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead) return;
       t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.decks = data.decks; t.over = data.over; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
+      this.casts.add(t.tx, t.ty, data.cast); if (this.casts.paint(this.tiles.values(), this.atlas.keyAt(...(this.at || [0, 0])).split('_').map(Number))) this.p.sim?.grass?.again();          // the grass is coloured again with them
       if (this.homeDrives && this.atHome(t.x, t.z, this.atlas.size / 2 + 25)) this.layDrives(this.homeStay);          // it came late: they may reach a road now
       this.world.add(t.key, { x: t.x, z: t.z, ...data });
       this.radio.add(t.x, t.z, this.atlas.size, data.radio);
@@ -970,7 +975,7 @@ export class Country {
     if (!this.atlas) return;
     this.sample?.removeFromParent(); this.sample?.userData.own.forEach((x) => x.dispose()); this.sample?.children.forEach((o) => { if (o.isInstancedMesh) o.dispose(); });
     this.farSea?.geometry.dispose(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
-    this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose(); this.seaPic?.dispose();
+    this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose(); this.seaPic?.dispose(); noCast(); this.casts?.tex.dispose();
     for (const m of Object.values(this.m || {})) m.dispose();
     for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo, ...(this.carGeos || [])]) g?.dispose();
     if (p.disposed || !p.scene) return;
