@@ -71,6 +71,9 @@ The map draws a pier or quay as land: big low things nobody mapped at the sea or
 whole water, also under decks, crowns and piers (a grid cell has one class); spot files get the same key on the preview's grid. Building
 parts that hold a deck up, and unmapped ones in the water, get kind `pier`: plain masonry, no windows. Poles taken for trees there go.
 
+Building parts of kind `rock` (set by `cliffs.py`): crags and sea stacks nobody mapped, by the open sea. They keep the shape the laser
+measured; the page draws them as beds of stone, without windows, tiles or chimneys.
+
 ## The tide
 
 `spotfinder/tide.py`, called by the waterside step. The ground model holds whatever tide the laser flew at (-2 to +0.6 m) and far out the

@@ -95,7 +95,7 @@ def clear(scene: dict, wet, ground, known=None, sea=lambda p: False, half: float
         high = np.array([(max(b[i]["eave"], b[i]["ridge"]) - b[i]["base"]) / 100 for i in free])
         pier, wall = ({free[q] for q in np.flatnonzero(m)} for m in sea_walls(o, high, harbour))
     for i, p in enumerate(b):
-        if not p["v"] or p["k"] in ("stadium", "pier"):
+        if not p["v"] or p["k"] in ("stadium", "pier", "rock"):
             continue
         v = np.asarray(p["v"], dtype="float64").reshape(-1, 3) / 100
         mapped = p["k"] != "" or i in named

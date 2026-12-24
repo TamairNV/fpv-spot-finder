@@ -6,8 +6,8 @@ import { calmRoof } from './calmroof.js';
 
 const CM = 0.01;
 
-export const ROOF_KIND = { NORMAL: 0, METAL: 1, RUIN: 2 };
-export const WIN_MODE = { NORMAL: 0, METAL: 1, GLASS: 2, RUIN: 3, NONE: 4, STADIUM: 5 };
+export const ROOF_KIND = { NORMAL: 0, METAL: 1, RUIN: 2, ROCK: 3 };
+export const WIN_MODE = { NORMAL: 0, METAL: 1, GLASS: 2, RUIN: 3, NONE: 4, STADIUM: 5, ROCK: 6 };
 
 // Convert a preview PNG URL to its matching scene JSON URL, only for `previews/` paths when enabled.
 export function sceneUrlFor(previewUrl, enabled) {
@@ -326,6 +326,7 @@ const FLAT_TONES = [0x6e7378, 0x797d82, 0x676b70, 0x808488].map(hexToSrgb);
 const METAL_ROOF_TONES = [0xa8b1b8, 0xb5bec5, 0x9ea8b0, 0xbbc3c9].map(hexToSrgb);
 const RUIN_ROOF_TONES = [0x767164, 0x827b6d, 0x6b675c].map(hexToSrgb);
 
+const ROCK_TONE = hexToSrgb(0x9a8f7e);
 const WALL_PALETTE = {
   brick: [0x9e624b, 0xaa6c52, 0x8f5844, 0xb0755b].map(hexToSrgb),
   stone: [0xb9ac95, 0xc4b79f, 0xab9e87, 0xbfb39d].map(hexToSrgb),
@@ -379,6 +380,7 @@ export function buildingCentroid(b) {
 
 export function roofColorSrgb(b, h0, h1) {
   let c;
+  if (b.k === 'rock') return ROCK_TONE;          // cliffs and stacks the maps know nothing of (spotfinder/cliffs.py)
   if (b.m === 'ruin') {
     c = RUIN_ROOF_TONES[Math.floor(h0 * RUIN_ROOF_TONES.length)];
   } else if (b.m === 'metal') {
@@ -403,6 +405,7 @@ export function roofColorSrgb(b, h0, h1) {
 /** h0, h1: 0..1, the building's own; street: 0..1, shared by the houses round it; tall: its tallest wall */
 export function wallColorSrgb(b, h0, h1, street = 0, tall = 99) {
   if (b.k === 'stadium') return hexToSrgb(0xd3d7da);          // one ground, one colour, however many pieces it's in
+  if (b.k === 'rock') return ROCK_TONE;
   if (b.k === 'pier') return shiftSrgb(hexToSrgb(0x9c978c), (h1 - 0.5) * 0.04);
   if (b.k === 'ship') return hexToSrgb([0x23384f, 0x6d2f2a, 0x4a5157, 0x2e4a45][Math.floor(street * 4) % 4]);
   let list = WALL_PALETTE[b.m] || WALL_PALETTE.brick;
@@ -568,7 +571,7 @@ export function buildRoofArrays(buildings, { n, res, half }) {
     const h0 = hash2(cx, cz);
     const h1 = hash2(cz + 17.3, cx - 9.1);
     const lin = srgbTripletToLinear(roofColorSrgb(b, h0, h1));
-    const kind = b.m === 'metal' ? ROOF_KIND.METAL : b.m === 'ruin' ? ROOF_KIND.RUIN : ROOF_KIND.NORMAL;
+    const kind = b.k === 'rock' ? ROOF_KIND.ROCK : b.m === 'metal' ? ROOF_KIND.METAL : b.m === 'ruin' ? ROOF_KIND.RUIN : ROOF_KIND.NORMAL;
 
     // Pick a stable horizontal axis perpendicular to roof slope (or longest edge) for metal ribs
     let ribDx = 1, ribDz = 0;
@@ -790,6 +793,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     const eaveH = Math.max(0, b.eave - b.base);
     let wMode = WIN_MODE.NORMAL;
     if (b.k === 'stadium') wMode = WIN_MODE.STADIUM;
+    else if (b.k === 'rock') wMode = WIN_MODE.ROCK;
     else if (b.k === 'pier' || b.k === 'ship') wMode = WIN_MODE.NONE;
     else if (b.m === 'metal') wMode = WIN_MODE.METAL;
     else if (b.m === 'glass') wMode = WIN_MODE.GLASS;
@@ -815,7 +819,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       const edges = buildRingFacadeSpans(ring, wMode === WIN_MODE.STADIUM ? 0.9 : undefined);
       if (!edges.length) continue;
 
-      const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && eaveH >= 2.2;
+      const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && eaveH >= 2.2;
       const inset = wantParapet ? computeParapetInset(ring, PARAPET_W) : null;
       const topLift = inset ? PARAPET_H : 0;
 

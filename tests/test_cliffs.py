@@ -54,3 +54,12 @@ def test_by_the_open_sea_slopes_carry_no_lumps_or_lone_trees():
     s = {"trees": list(trees), "blk": []}
     assert C.by_the_sea(s, g, to_bng, C.Coast(shapely.box(105, -2000, 305, 2000), wood)) == {}
     assert coast.near((0, 0, 300, 300)) and not coast.near((-900, 0, -600, 300))
+
+
+def test_crags_nobody_mapped_become_rock_by_the_open_sea_only():
+    crag = lambda: [dict(part(76 + 4 * q, 40, 4, 40), o=[1]) for q in range(6)]          # a 40 m stack, half of it on steep ground: too high to be the face
+    known = C.Known(np.array([shapely.box(200, 0, 210, 9)], dtype=object)); by = lambda e, n: np.ones(len(e), bool)
+    s = {"b": crag()}; got = C.clear(s, cliff(), to_bng, known, by)
+    assert got["rock"] == 6 and all(p["k"] == "rock" and "o" not in p for p in s["b"])
+    s = {"b": crag()}; assert C.clear(s, cliff(), to_bng, known, lambda e, n: ~by(e, n))["rock"] == 0
+    s = {"b": crag()}; assert C.clear(s, cliff(), to_bng, C.Known(np.array([shapely.box(70, 0, 80, 300)], dtype=object)), by)["rock"] == 0

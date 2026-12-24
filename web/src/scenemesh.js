@@ -72,12 +72,22 @@ float rfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx +
 float rfNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(rfHash(i), rfHash(i + vec2(1.0, 0.0)), f.x), mix(rfHash(i + vec2(0.0, 1.0)), rfHash(i + 1.0), f.x), f.y); }
 `;
-const ROOF_NEAR = NOISE + /* glsl */`
+const ROCK = /* glsl */`
+// beds of stone seen from the side, as on steep ground (terraindetail.js)
+vec3 rockFace(vec3 p, vec3 n, float lum) {
+  vec2 side = abs(n.xz) / max(0.001, abs(n.x) + abs(n.z));
+  float crag = side.y * rfNoise(p.xy * vec2(0.5, 0.9) + 90.0) + side.x * rfNoise(p.zy * vec2(0.5, 0.9) + 95.0);
+  float bed = rfNoise(vec2(dot(p.xz, vec2(0.11, 0.09)) + 50.0, p.y * 2.6 + crag * 1.6 + 50.0)) * 0.6 + (side.y * rfNoise(p.xy * vec2(2.1, 4.3) + 70.0) + side.x * rfNoise(p.zy * vec2(2.1, 4.3) + 70.0)) * 0.4;
+  return mix(vec3(0.120, 0.098, 0.072), vec3(0.400, 0.345, 0.262), smoothstep(0.22, 0.72, bed)) * clamp(0.55 + lum * 2.6, 0.75, 1.35);
+}
+`;
+const ROOF_NEAR = NOISE + ROCK + /* glsl */`
 // photo: the picture here, near and wide: averaged over about a metre and about five
 vec3 roofNear(vec3 photo, vec3 near, vec3 wide, vec3 p, vec3 n, float kind, float d, vec2 wx, vec2 wy) {
   float k = 1.0 - smoothstep(50.0, 130.0, d);
   if (k <= 0.0) return photo;
   if (n.y < 0.0) n = -n;
+  if (kind > 2.5) return photo * mix(1.0, 0.82 + 0.36 * (0.6 * rfNoise(p.xz * 1.3) + 0.4 * rfNoise(p.xz * 5.1)), k);
   float lum = dot(near, vec3(0.3, 0.55, 0.15)), broad = dot(wide, vec3(0.3, 0.55, 0.15)), slope = length(n.xz);
   // the picture leans: a tree or a lawn next door ends up on the roof. No roof is green
   vec3 hue = wide / max(0.02, broad); hue = mix(hue, vec3(1.04, 1.0, 0.95), smoothstep(-0.02, 0.10, hue.g - max(hue.r, hue.b)));
@@ -253,7 +263,10 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
           }
         #endif
         ${fadeCheck}
-        if (uSatMode < 0.5) {
+        if (vRoofKind > 2.5) {
+          vec3 kn = vWNor / max(1e-6, length(vWNor));
+          diffuseColor.rgb = mix(diffuseColor.rgb, rockFace(vWPos, kn, dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), 1.0 - smoothstep(0.55, 0.8, abs(kn.y)));
+        } else if (uSatMode < 0.5) {
           if (vRoofKind > 0.5 && vRoofKind < 1.5) {
             float ribFade = 1.0 - smoothstep(0.28, 0.78, spotRibFw);
             float rib = sin(spotRibPh * 6.2831853) * 0.09 * ribFade;
@@ -303,12 +316,14 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         varying vec4 vWallStyle;
         varying vec3 vWPos;
         uniform float uRoofNear;
+        ${NOISE}${ROCK}
         float spotWinHash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
         }`)
       // a street sees less of the sky at the bottom than at the top
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nif (uRoofNear > 0.5) reflectedLight.indirectDiffuse *= 0.6 + 0.4 * smoothstep(-0.5, 7.0, vWallUV.z);')
       .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 wallN = cross(dFdx(vWPos), dFdy(vWPos));
         ${fadeCheck}
         float spotWinGlass = 0.0;
         {
@@ -353,7 +368,9 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           { float st = spotWinHash(vec2(floor(u * 1.7), seed)) * 0.6 + sin(u * 0.9 + seed) * 0.4;          // rain stains, damp at the foot
             diffuseColor.rgb *= 1.0 - 0.10 * st * smoothstep(0.35, 1.0, h / max(eaveH, 1.0)) - 0.14 * (1.0 - smoothstep(0.0, 1.1, h + 0.25 * st)); }
 
-          if (wMode > 4.5) {          // a football ground: concourse behind glass at the foot, cladding above it between steel columns, bands of glazing
+          if (wMode > 5.5) {
+            diffuseColor.rgb = rockFace(vWPos, wallN / max(1e-9, length(wallN)), 0.17);
+          } else if (wMode > 4.5) {          // a football ground: concourse behind glass at the foot, cladding above it between steel columns, bands of glazing
             float fu = 1.0 - smoothstep(0.15, 0.7, fwU), fh = 1.0 - smoothstep(0.2, 0.9, fwH);
             float cu = abs(fract(u / 7.2 + 0.5) - 0.5) * 7.2, column = (1.0 - smoothstep(0.28, 0.28 + fwU * 1.5, cu)) * fu;
             float foot = 1.0 - smoothstep(4.0, 4.0 + fwH, h), fascia = (1.0 - foot) * (1.0 - smoothstep(5.0, 5.0 + fwH, h));

@@ -76,6 +76,7 @@ ${WIDE}${LIFT}
 vec3 satRoof(vec3 a, float kind, float slope) {
   float l = max(0.004, dot(a, vec3(0.3, 0.55, 0.15))), warm = smoothstep(1.2, 1.7, a.r / max(0.004, a.b));
   vec3 c = slope < 0.12 ? vec3(0.225, 0.225, 0.22) : mix(vec3(0.105, 0.112, 0.124), vec3(0.215, 0.095, 0.062), warm);
+  if (kind > 2.5) return a;          // a rock: grass and stone, as the picture has it
   if (kind > 0.5 && kind < 1.5) c = vec3(0.30, 0.32, 0.335);
   return c * clamp(pow(l / 0.16, 0.35), 0.65, 1.35);
 }
