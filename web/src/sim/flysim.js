@@ -42,6 +42,7 @@ import { clearUpTo, hidden, standFor } from './outside.js';
 import { Reel } from './reel.js';
 import { Replay, worthWatching } from './replay.js';
 import { KeyTrick, ROOM_M } from './keytrick.js';
+import { Logbook, GOALS, LOG_KEY, progress, flownFor } from './logbook.js';
 import { Freestyle, RUN_S, cleanScores, roomRound, styleKey } from './freestyle.js';
 import {
   STICKS, SWITCHES, pickPad, radioKey, radioName, guessMap, readSticks, widen, switchOn, SwitchFinder, Teacher, PAD_MAP,
@@ -132,6 +133,8 @@ export class FlySim {
     this.chase = this.off = null;
     this.exposure = 1;
     this.msg = el('div', { class: 'sim-msg', role: 'status', hidden: true });
+    this.book = new Logbook(store(LOG_KEY, null));
+    this.goalBox = el('div', { class: 'sim-goal', role: 'status' });
     this.trace = new StickTrace();
     this.reel = new Reel();
     this.replay = null;
@@ -166,6 +169,7 @@ export class FlySim {
     window.addEventListener('keydown', this.onKeyDown, true);
     window.addEventListener('keyup', this.onKeyUp, true);
     window.addEventListener('blur', this.onBlur);
+    window.addEventListener('pagehide', this.onLeave = () => this.keepBook());
     document.addEventListener('visibilitychange', this.onBlur);
     document.addEventListener('fullscreenchange', this.onFull);
     p.wrap.classList.add('simming');
@@ -346,6 +350,7 @@ export class FlySim {
 
   close() {
     if (!this.on) return;
+    this.keepBook();
     this.replay?.end();
     this.p.vid?.end?.();
     const { p } = this;
@@ -355,6 +360,7 @@ export class FlySim {
     window.removeEventListener('keyup', this.onKeyUp, true);
     clearTimeout(this.away);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('pagehide', this.onLeave);
     document.removeEventListener('visibilitychange', this.onBlur);
     document.removeEventListener('fullscreenchange', this.onFull);
     if (this.wentFull && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
@@ -410,12 +416,14 @@ export class FlySim {
     this.under?.dispose();
     this.under = new QuadShadow(this.spec, this.p.scene);
     this.quad = new Quad(this.spec, { rates: this.tune.rates, seed: 11, infiniteBattery: this.set.endless });
+    const trip = this.book.trip;
     this.respawn();
     if (!old) return;
     if (this.restart) old.armed = false;            // it had to start again anyway: not back in the air
     const there = this.quad.takeOver(old, this.world);
     // a time belongs to one quad, and from the water or a wreck you start again
     this.restart ||= !there || this.racing || this.touring || this.styling || this.learning || (Boolean(old.crashed) && !this.set.flip);
+    if (!this.restart) this.book.resume(trip);
     this.crashSaid = null;
   }
 
@@ -510,6 +518,7 @@ export class FlySim {
     if (!got) return;
     this.sound?.ping(got === 'done' ? 3 : 2);
     if (got === 'there') { const n = r.target; this.say(`${about(at)}. Next: ${n.home ? 'back to take-off' : `${n.name}, ${Math.round(Math.hypot(n.c[0] - q.p[0], n.c[2] - q.p[2]))} m away`}.`); this.sayFor = 4; return; }
+    this.book.note('tours');
     const all = store(TOUR_KEY, {}) || {}, was = Number(all[this.tourId]) || 0;
     if (!was || r.t < was) { all[this.tourId] = r.t; save(TOUR_KEY, Object.fromEntries(Object.entries(all).slice(-60))); }
     this.say(`${lapTime(r.t)}. ${!was ? 'That\u2019s the time to beat.' : r.t < was ? `New best, ${(was - r.t).toFixed(1)} s quicker.` : `Best is ${lapTime(was)}.`} Reset to go again, or pause to watch it back.`); this.sayFor = 7;
@@ -595,6 +604,7 @@ export class FlySim {
     if (n.kind === 'bank') { if (n.moves > 1) { this.sound?.ping(2); this.stylePop = { text: `Combo of ${n.moves}: +${n.pts}`, for: 2, good: true }; } return; }
     if (n.kind === 'lost') { this.stylePop = { text: `Combo lost: ${n.pts}`, for: 2, bad: true }; return; }
     const was = this.styleBest, top = this.style.best1;
+    this.book.note('score', n.score);
     if (n.score > was) { const all = cleanScores(store(STYLE_KEY, {})); delete all[this.styleId]; all[this.styleId] = n.score; save(STYLE_KEY, cleanScores(all)); }
     this.sound?.ping(3);
     const d = this.dare, left = d && n.score - d.beat;
@@ -614,6 +624,45 @@ export class FlySim {
     put.forEach((t, i) => { if (b.children[i].textContent !== t) b.children[i].textContent = t; });
     b.children[3].className = `sim-pop${pop ? ' on' : ''}${pop?.bad ? ' bad' : ''}${pop?.good ? ' good' : ''}`;
     b.classList.toggle('last', r.going && s <= 10 && !r.done);
+  }
+
+  // ---------- the logbook (logbook.js)
+
+  stepBook(dt) {
+    const q = this.quad, home = this.country?.atlas?.home, h = q.p[1] - this.world.groundAt(q.p[0], q.p[2]);
+    this.famous ||= home ? this.country.famous.map((f) => ({ n: f.n, x: f.e - home[0], z: home[1] - f.y })) : null;
+    this.bookAt = Object.assign(this.bookAt || {}, { spot: this.p.spot?.id || '', quad: this.key, light: this.set.light, home: this.home, famous: this.famous || [], down: h < this.rest + 0.12, room: this.styling ? this.room3 : null });
+    this.book.step(q, q.armed && h > this.rest + 0.25, this.bookAt, dt);
+    if ((this.bookFor = (this.bookFor || 0) + dt) > 30) this.keepBook();
+  }
+
+  keepBook() { this.bookFor = 0; if (this.book.dirty) save(LOG_KEY, this.book.toSave(store(LOG_KEY, null))); }
+
+  // One line at a time, out of the way of the flying
+  showGoal(dt) {
+    if ((this.goalFor = (this.goalFor || 0) - dt) > 0) return;
+    const on = this.goalBox.classList.contains('on');
+    if (on) { this.goalBox.classList.remove('on'); this.goalFor = 0.4; return; }
+    const n = this.state === 'fly' && !this.replay && this.lessonBox.hidden ? this.book.take() : null;
+    if (!n) return;
+    this.goalBox.textContent = n; this.goalBox.classList.add('on'); this.goalFor = 4;
+    if (n.startsWith('Goal')) { this.sound?.ping(3); this.keepBook(); }
+  }
+
+  logTab() {
+    const l = this.book.log, n = (v) => Math.floor(v).toLocaleString('en-GB'), done = GOALS.filter((g) => l.done[g.id]).length, tricks = Object.values(l.moves).reduce((a, b) => a + b, 0);
+    const day = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const facts = [[flownFor(l.secs), 'in the air'], [`${(l.m / 1000).toFixed(1)} km`, 'flown'], [`${n(l.top * 3.6)} km/h`, 'top speed'], [n(l.spots.length), l.spots.length === 1 ? 'spot' : 'spots'], [n(tricks), tricks === 1 ? 'move' : 'moves'], [n(l.crashes), l.crashes === 1 ? 'crash' : 'crashes']];
+    return [
+      el('dl', { class: 'sim-facts' }, facts.map(([v, t]) => el('div', {}, el('dt', {}, t), el('dd', {}, v)))),
+      el('h3', {}, `Goals: ${done} of ${GOALS.length}`),
+      el('ul', { class: 'sim-goals' }, GOALS.map((g) => {
+        const [part, words] = progress(g, l), d = l.done[g.id];
+        return el('li', { class: d ? 'done' : '' }, el('b', {}, g.name), el('span', {}, g.how), d ? el('i', {}, `Done ${day(d)}`) : words ? el('i', {}, words) : null, d || !words ? null : el('div', { 'aria-hidden': 'true' }, el('div', { style: `width:${Math.round(part * 100)}%` })));
+      })),
+      this.country?.famous?.length ? el('p', { class: 'sim-note' }, l.seen.length ? `Famous places flown up to: ${l.seen.join(', ')}.` : 'Famous places are on the Places tab.') : null,
+      el('p', { class: 'sim-note' }, 'Kept on this device only.'),
+    ];
   }
 
   // ---------- a first flight (lesson.js)
@@ -650,6 +699,7 @@ export class FlySim {
     if (!got) return;
     this.sound?.ping(got === 'done' ? 3 : 2);
     if (got !== 'done') return;
+    this.book.note('lesson');
     this.learntFor = 14;
     this.set.fly = 'free'; this.newcomer = false; this.save(); this.setLesson(); this.setWind();
   }
@@ -723,6 +773,7 @@ export class FlySim {
     if (r.going && !r.done) this.tape.add(q, dt);
     if (got) { this.sound?.ping(got === 'done' ? 3 : got === 'gap' ? 2 : 1); this.showCourse(); }
     if (got === 'done') {
+      if (this.course.rings.some((x) => x.gap)) this.book.note('lines');
       const was = this.best?.t, better = !was || r.t < was;
       if (better) {
         const all = cleanBests(store(BEST_KEY, [])).filter((x) => x.k !== this.bestKey);
@@ -815,17 +866,17 @@ export class FlySim {
       el('button', { class: 'p3d-pill', html: `${svgMarkup('pause')}<span>Menu</span>`, title: 'Pause (Esc)', onclick: () => this.pause() }),
       this.viewBtn = el('button', { class: 'p3d-pill', title: 'Change view (V)', onclick: () => this.nextView() }),
       el('button', { class: 'p3d-pill', html: `${svgMarkup('rotl')}<span>Reset</span>`, title: 'Back to take-off (R)', onclick: () => this.respawn() }));
-    this.root = el('div', { class: `sim${this.loading ? ' sim-loading' : ''}` }, this.card, this.hud, this.credit, this.styleBox, this.lessonBox, this.msg, this.loadScreen());
+    this.root = el('div', { class: `sim${this.loading ? ' sim-loading' : ''}` }, this.card, this.hud, this.credit, this.styleBox, this.lessonBox, this.goalBox, this.msg, this.loadScreen());
     this.p.wrap.append(this.root);
     this.drawCard();
   }
 
   drawCard() {
-    const tabs = [['flight', 'Flight'], ...(places.list ? [['places', 'Places']] : []), ['controls', 'Controls'], ['quad', 'Quad'], ['video', 'Video']];
+    const tabs = [['flight', 'Flight'], ...(places.list ? [['places', 'Places']] : []), ['controls', 'Controls'], ['quad', 'Quad'], ['video', 'Video'], ['log', 'Logbook']];
     const flown = this.quad.flightT > 0 || this.state === 'paused';
     this.live = null;
     this.goBtn = el('button', { class: 'sim-go', onclick: () => this.fly() });
-    const body = { flight: () => this.flightTab(), places: () => this.placesTab(), controls: () => this.controlsTab(), quad: () => this.quadTab(), video: () => this.videoTab() }[this.tab]();
+    const body = { flight: () => this.flightTab(), places: () => this.placesTab(), controls: () => this.controlsTab(), quad: () => this.quadTab(), video: () => this.videoTab(), log: () => this.logTab() }[this.tab]();
     this.card.replaceChildren(
       el('div', { class: 'sim-head' },
         el('h2', {}, flown ? 'Paused' : 'Simulator'),
@@ -1285,6 +1336,8 @@ export class FlySim {
   pause(why = null) {
     if (this.state !== 'fly') return;
     this.state = 'paused';
+    this.goalBox.classList.remove('on'); this.goalFor = 0;
+    this.keepBook();
     this.sound?.hush();
     this.card.hidden = false;
     this.hud.hidden = true;
@@ -1357,6 +1410,7 @@ export class FlySim {
     this.home = [...this.quad.p];
     this.rest = this.quad.p[1] - this.world.groundAt(this.quad.p[0], this.quad.p[2]);
     this.wind?.calm();
+    this.book.start();
     this.startRun();
     this.say('');
   }
@@ -1560,6 +1614,7 @@ export class FlySim {
     if (this.loading) { if (!this.loading.show) return; this.loading.calm = dt < 0.03 ? this.loading.calm + 1 : 0; }
     this.showStyle(dt);
     this.showLesson(dt);
+    this.showGoal(dt);
     if (this.replay) {
       const p = this.quad.p, ready = this.country?.footing(p[0], p[2]) !== 'coming';
       if (!ready !== Boolean(this.frozen)) { this.frozen = !ready; this.say(ready ? '' : 'Loading the map there'); }
@@ -1586,6 +1641,7 @@ export class FlySim {
       if (this.wind && (this.windN = (this.windN + 1 || 0) % 5) === 0) { const w = this.wind.step(q.p, q.speed, STEP * 5); q.wind[0] = w[0]; q.wind[1] = w[1]; q.wind[2] = w[2]; }
       q.step(this.world);
       this.reel.add(q, STEP);
+      if ((this.bookN = (this.bookN + 1 || 0) % 8) === 0) this.stepBook(STEP * 8);
       if (cars && ++this.carN % 4 === 0) this.meetCar(cars);
       if (race) this.stepRun(STEP); else if (tour) this.stepTour(STEP); else if (style && (this.styleN = (this.styleN + 1 || 0) % 8) === 0) this.stepStyle(STEP * 8);
       else if (learn && (this.lessonN = (this.lessonN + 1 || 0) % 8) === 0) this.stepLesson(STEP * 8);

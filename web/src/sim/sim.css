@@ -114,6 +114,20 @@
 .sim-pop.on { opacity: 1; }
 .sim-pop.good { color: #c6f432; }
 .sim-pop.bad { color: #ff8a70; }
+.sim-goal { position: absolute; right: 16px; top: 64px; max-width: min(320px, 70vw); padding: 10px 16px; border-radius: 12px; border-left: 4px solid #c6f432; background: rgba(20, 17, 15, .88); font-weight: 700; font-size: 16px; opacity: 0; transform: translateX(12px); transition: opacity .2s, transform .2s; pointer-events: none; }
+.sim-goal.on { opacity: 1; transform: none; }
+.sim-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 10px; margin: 2px 0 18px; }
+.sim-facts div { display: flex; flex-direction: column-reverse; }
+.sim-facts dt { font-size: 13px; color: #b9ad9d; }
+.sim-facts dd { margin: 0; font: 800 20px/1.15 var(--font-display, inherit); font-variant-numeric: tabular-nums; }
+.sim-goals { list-style: none; margin: 8px 0 14px; padding: 0; }
+.sim-goals li { display: grid; grid-template-columns: 1fr auto; gap: 1px 12px; padding: 9px 0; border-top: 1px solid rgba(251, 243, 228, .14); }
+.sim-goals b { font-weight: 700; }
+.sim-goals span { grid-column: 1; font-size: 14px; color: #d5cabb; }
+.sim-goals i { grid-area: 1 / 2; font-style: normal; font-size: 13px; color: #b9ad9d; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sim-goals .done b, .sim-goals .done i { color: #c6f432; }
+.sim-goals li > div { grid-column: 1 / -1; height: 4px; margin-top: 6px; border-radius: 2px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+.sim-goals li > div > div { height: 100%; background: #c6f432; }
 .sim-msg {
   position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); max-width: calc(100vw - 40px); text-align: center;
   background: rgba(20, 17, 15, .86); border-radius: 12px; padding: 11px 18px; font-weight: 700; font-size: 17px;
