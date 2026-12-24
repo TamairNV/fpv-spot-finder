@@ -176,13 +176,19 @@ export class Goggles {
     this.lens.uniforms.uAspect.value = aspect;
   }
 
+  // Small pictures do without smoothed edges, but the first of that kind has the driver make every material again: about a second
+  // on a first visit. `plainToo`: that has been done, behind the loading screen (flysim.js)
   sceneTarget(clean, sw) {
     const w = Math.round(Math.min(2048, clean ? Math.max(1280, sw * 1.25) : 1360) * this.scale), h = Math.round(w / this.aspect);
-    if (this.sceneRT?.width === w && this.sceneRT.height === h) return this.sceneRT;
+    if (this.sceneRT?.width === w && this.sceneRT.height === h && !this.again) return this.sceneRT;
+    this.again = false;
     this.sceneRT?.dispose();
-    this.sceneRT = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.scale > 0.7 ? 4 : 0, resolveDepthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.sceneRT = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.scale > 0.7 || !this.plainToo ? 4 : 0, resolveDepthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     return this.sceneRT;
   }
+
+  // The shaders of the goggles themselves (flysim.js buildShaders). All but the last draw into pictures of their own, which takes another build
+  compile(last) { for (const m of last ? [this.show] : [this.lens, this.encode, this.decode]) { this.quad.material = m; this.r.compile(this.stage, this.ortho); } }
 
   pass(material, target) {
     this.quad.material = material;

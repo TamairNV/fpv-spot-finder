@@ -198,8 +198,10 @@ export class FlySim {
     c.rush = true;
     // all you can see from here, or on a slow line what's close by
     const t0 = performance.now(), full = () => c.progress() === 1, near = () => c.settled;
+    let early = false;
     for (let t = 0; this.on && !full() && !(t > 14000 && near()) && t < 20000; t = performance.now() - t0) {
       this.load(0.05 + 0.8 * c.progress(), 'Building the area');
+      if (!early && c.progress() > 0.15) { early = true; this.buildShaders(); }          // a few squares hold nearly every sort of thing there is
       await new Promise((ok) => setTimeout(ok, 60));
     }
     c.rush = false;
@@ -255,25 +257,28 @@ export class FlySim {
     try {
       this.goggles.setLens(this.tune.hfov, this.aspect());
       this.showCourse();
-      r.setRenderTarget(this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
-      const jobs = r.compile(this.p.scene, this.goggles.cam);
-      r.setRenderTarget(null);
-      const until = performance.now() + 6000;
-      while (this.on && jobs.size && performance.now() < until) {
-        for (const m of jobs) { const g = r.properties.get(m).currentProgram; if (!g || g.isReady()) jobs.delete(m); }
-        await new Promise((ok) => setTimeout(ok, 20));
-      }
+      this.buildShaders();
+      const until = performance.now() + 9000;
+      while (this.on && r.info.programs.some((g) => !g.isReady()) && performance.now() < until) await wait(20);
+      if (!this.on) return;
       // one goggle picture for real, so that nothing is made for the first time in the air. The menu is drawn over it at once
       // All the way round, or the first turn does it
-      const q = this.quad, was = [...q.q];
+      const q = this.quad, was = [...q.q], round = async (each) => {
+        for (let k = 0; k < 4 && this.on; k++) {
+          const a = Math.PI * k / 4; q.q = [0, Math.sin(a), 0, Math.cos(a)];
+          try { this.goggleFrame(performance.now() / 1000, 1 / 60); each?.(k); } finally { q.q = [...was]; }
+          await wait(0);
+        }
+      };
       this.makeShadows();
-      for (let k = 0; k < 4 && this.on; k++) {
-        const a = Math.PI * k / 4; q.q = [0, Math.sin(a), 0, Math.cos(a)];
-        try { this.goggleFrame(performance.now() / 1000, 1 / 60); this.menuFrame(performance.now() / 1000); } finally { q.q = [...was]; }
-        this.load(0.9 + k * 0.02);
-        await wait(0);
-      }
+      await round((k) => { this.menuFrame(performance.now() / 1000); this.load(0.9 + k * 0.02); });
       await this.tryOut();
+      // a slow one may go down to small pictures in the air: have those ready too
+      const g = this.goggles, sharp = g.scale;
+      if (this.on && Object.values(this.pace.level).some(Boolean)) {
+        g.plainToo = g.again = true; g.scale = Math.min(sharp, 0.66);
+        try { await round(); } catch (e) { g.plainToo = false; throw e; } finally { g.scale = sharp; g.again = true; }
+      }
       // then a few frames at their proper pace before the curtain goes up
       if (this.loading) { this.loading.show = true; this.loading.calm = 0; }
       for (const t = performance.now(); this.on && this.loading.calm < 12 && performance.now() - t < 2500;) await wait(30);
@@ -284,6 +289,20 @@ export class FlySim {
     done?.classList.add('off'); setTimeout(() => done?.remove(), 450);
     this.warm = true;
     this.syncGo();
+  }
+
+  // Sets the driver to work on every shader for both sorts of picture, the goggles' and the one on the page, and doesn't wait. Drawing
+  // something whose shader isn't there yet stops the page until it is: one after the other, that was four seconds of a first visit
+  buildShaders() {
+    const r = this.p.renderer, was = r.getRenderTarget();
+    try {
+      r.setRenderTarget(this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
+      r.compile(this.p.scene, this.goggles.cam);
+      this.goggles.compile(false);
+      r.setRenderTarget(null);
+      r.compile(this.p.scene, this.cam);
+      this.goggles.compile(true);
+    } catch (e) { console.warn('shaders', e); } finally { r.setRenderTarget(was); }
   }
 
   // three draws all plain shadows with one material, and which shader that gets hangs on what was drawn before it: a sort of thing that doesn't
