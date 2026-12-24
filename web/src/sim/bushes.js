@@ -34,7 +34,7 @@ export function bushGeometry({ sprigs = 170, seed = 5, wide = 1, middle: [N, M] 
     let k = 0, x, y, z, ox, oy, oz, tries = 0;
     do {
       let w = R() * all; k = 0; while (k < mounds.length - 1 && (w -= area[k]) > 0) k++;
-      const [mx, mz, r, h] = mounds[k], a = i * 2.39996 + R(), e = Math.asin(Math.min(1, 0.04 + R() * 0.97)), out = R() < 0.14 ? 1.12 + R() * 0.22 : 0.84 + R() * 0.24;          // one in seven is a shoot that sticks out
+      const [mx, mz, r, h] = mounds[k], a = i * 2.39996 + R(), e = Math.asin(Math.min(1, 0.04 + R() * 0.97)), out = (R() < 0.14 ? 1.12 + R() * 0.22 : 0.84 + R() * 0.24) * (1.23 - 0.23 * wide);          // one in seven is a shoot that sticks out
       ox = Math.cos(a) * Math.cos(e); oy = Math.sin(e); oz = Math.sin(a) * Math.cos(e); x = mx + ox * r * out; z = mz + oz * r * out; y = oy * h * out;
     } while (mounds.some(([mx, mz, r, h], q) => q !== k && ((x - mx) / r) ** 2 + ((z - mz) / r) ** 2 + (y / h) ** 2 < 0.72) && tries++ < 12);          // not inside another mound
     n.set(ox + (R() - 0.5) * 1.3, oy + (R() - 0.5) * 1.3, oz + (R() - 0.5) * 1.3).normalize();
