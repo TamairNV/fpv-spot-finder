@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lowerCrowns,
+import { lowerCrowns, outdoors,
   sceneUrlFor,
   parseScene,
   srgbToLinear,
@@ -367,4 +367,12 @@ test('a tuft on a pole gets its lower branches back: alone further down than in 
   assert.equal(lowerCrowns([T(159, 0, 20, 16), T(155, 3, 20, 9)], 160)[0].c, 12, 'the rest of the wood is in the next square');
   const { scene } = parseScene({ v: 1, size: 32000, trees: [0, 0, 2000, 200, 1600] });
   assert.equal(scene.trees[0].c, 7.6, 'done for everyone who reads a scene');
+});
+
+test('no tree grows inside a house', () => {
+  const house = { base: 2, ridge: 9, m: 'brick', w: [[0, 0, 7, 10, 0, 7, 10, 10, 7, 0, 10, 7]] }, T = (x, z, h) => ({ x, z, h });
+  const left = (b, ...t) => outdoors(t, [b]).length;
+  assert.equal(left(house, T(5, 5, 7)), 0); assert.equal(left(house, T(12, 5, 7)), 1, 'beside it');
+  assert.equal(left(house, T(0.3, 5, 7)), 1, 'at the wall'); assert.equal(left(house, T(5, 5, 14)), 1, 'far over the roof');
+  assert.equal(left({ ...house, m: 'ruin' }, T(5, 5, 7)), 1);
 });

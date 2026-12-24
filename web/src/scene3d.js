@@ -257,6 +257,7 @@ export function parseScene(raw) {
         c: Math.min(c, Math.max(0, h - 0.3)),
       });
     }
+    scene.trees = outdoors(scene.trees, scene.b);
     lowerCrowns(scene.trees, (raw.size * CM) / 2 || undefined);
     scene.hasTrees = raw.trees.length === 0 || scene.trees.length > 0;
   } else if (raw.trees !== undefined) warn('trees');
@@ -445,6 +446,21 @@ export function pointInWallRings(px, pz, rings) {
     }
   }
   return inside;
+}
+
+const INDOORS_M = 0.5, OVER_ROOF_M = 2;
+/** A trunk inside a house: the laser took its roof for leaves. One that stands well over the roof is a real tree next to it, measured a little off; trees do grow in ruins */
+export function outdoors(trees, buildings) {
+  const solid = [];
+  for (const b of buildings || []) {
+    if (!b.w?.length || b.m === 'ruin' || b.k === 'rock') continue;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    const r = b.w[0];
+    for (let i = 0; i < r.length; i += 3) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); z0 = Math.min(z0, r[i + 1]); z1 = Math.max(z1, r[i + 1]); }
+    solid.push({ b, x0, x1, z0, z1 });
+  }
+  const atWall = (t, b) => b.w.some((r) => { for (let i = 0, m = r.length; i < m; i += 3) { const j = (i + 3) % m; if (pointSegDistSq2D(t.x, t.z, r[i], r[i + 1], r[j], r[j + 1]) < INDOORS_M ** 2) return true; } return false; });
+  return trees.filter((t) => !solid.some(({ b, x0, x1, z0, z1 }) => t.x > x0 && t.x < x1 && t.z > z0 && t.z < z1 && b.base + t.h < b.ridge + OVER_ROOF_M && pointInWallRings(t.x, t.z, b.w) && !atWall(t, b)));
 }
 
 const WOOD_M = 8, WOOD_N = 3;
