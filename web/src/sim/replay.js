@@ -53,7 +53,7 @@ export class Replay {
   // Tall for a phone, wide for a screen
   askShape() {
     if (this.shape) { this.shape.remove(); this.shape = null; this.saveBtn.setAttribute('aria-expanded', 'false'); return; }
-    const pick = (label, wide) => el('button', { class: 'p3d-pill', onclick: () => { this.askShape(); this.save(wide); } }, label);
+    const pick = (label, wide) => el('button', { class: 'p3d-pill', onclick: () => { this.askShape(); this.saveBtn.focus({ preventScroll: true }); this.save(wide); } }, label);
     this.toggle(false);
     this.shape = el('div', { class: 'sim-shape' }, el('span', {}, this.reel.length > CLIP_S + 0.5 ? `${CLIP_S} seconds, from ${clock(Math.min(this.t, this.reel.length - CLIP_S))}` : 'The whole flight'), pick('Tall', false), pick('Wide', true));
     this.saveBtn.setAttribute('aria-expanded', 'true');
@@ -103,7 +103,11 @@ export class Replay {
     const near = this.camera === 'goggles' ? 1 : Math.min(1, 6 / Math.max(3, Math.hypot(q.p[0] - cam.x, q.p[1] - cam.y, q.p[2] - cam.z)));
     const standing = this.camera === 'film' && this.director?.shot(this.t).kind === 'stand';
     sim.sound?.update(q.n, q.speed, near, (standing ? doppler(q.p, q.v, cam) : 1) * this.speed ** 0.4);          // slower, so lower
+    sim.sound?.passing(0, 4, 0, q.speed);          // whatever it was next to when you stopped isn't here
   }
+
+  /** How fast time goes by in the film just now */
+  get pace() { return this.playing ? this.speed : 0; }
 
   put(t) { this.t = t; this.reel.at(t, this.quad).updateBasis(); }
 

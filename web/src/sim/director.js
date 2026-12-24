@@ -1,5 +1,5 @@
 // Films a flight that is already over. It knows where the quad is about to go, so a camera can be waiting there. Pure.
-import { hidden } from './outside.js';
+import { hidden, clearUpTo } from './outside.js';
 
 const TAU = 2 * Math.PI, DEG = 180 / Math.PI, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const luck = (a, b = 0) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -64,10 +64,11 @@ export class Director {
   cost(s) {
     let sum = 0; const eye = {}, look = {}, steps = 7;
     if (s.eye && !this.free(s.eye)) return 1e3;
+    // a moving camera mustn't go through anything on the way
+    if (!s.eye) for (let t = s.t0; t <= s.t1 && sum < 60; t += 0.08) { this.aim(s, t, eye, look); if (!this.free(eye, 0.35)) sum += 1.5; }
     for (let k = 0; k < steps; k++) {
       const t = s.t0 + ((k + 0.5) / steps) * (s.t1 - s.t0);
       this.aim(s, t, eye, look);
-      if (!s.eye && !this.free(eye)) sum += 6;
       const p = this.reel.spot(t, this.q ||= []), at = { x: p[0], y: p[1], z: p[2] }, d = Math.hypot(at.x - eye.x, at.y - eye.y, at.z - eye.z);
       const rise = Math.atan2(look.y - eye.y, Math.hypot(look.x - eye.x, look.z - eye.z));          // nothing but sky, or nothing but grass, behind it
       sum += Math.max(0, rise - 0.12) * 2.2 + Math.max(0, -rise - 0.5) * 1.5;
@@ -93,6 +94,8 @@ export class Director {
   /** Fills eye and look; gives the angle of view in degrees */
   frame(t, eye, look) {
     const s = this.shot(t); this.aim(s, t, eye, look);
+    // nothing better to be had than a way through something: in front of it, then
+    if (s.kind !== 'stand' && !this.free(eye, 0.2)) { const k = clearUpTo(this.w, look, eye, { own: this.size * 0.8 }); for (const a of ['x', 'y', 'z']) eye[a] = look[a] + (eye[a] - look[a]) * Math.max(k, 0.2); }
     if (s.kind !== 'stand') return s.kind === 'along' ? 40 : 38;
     // zooms to keep the quad a good size, slowly enough not to be noticed
     let d = 0; for (let k = -2; k <= 2; k++) { const p = this.reel.smooth(clamp(t + k * 0.35, s.t0, s.t1), 0.5, this.c); d += Math.hypot(p[0] - eye.x, p[1] - eye.y, p[2] - eye.z) / 5; }

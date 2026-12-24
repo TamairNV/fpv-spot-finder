@@ -74,3 +74,22 @@ test('it sounds higher coming at you, lower going away', async () => {
   near(doppler([0, 0, -20], [0, 0, 30], ear), 343 / 313); near(doppler([0, 0, 20], [0, 0, 30], ear), 343 / 373); near(doppler([5, 0, 0], [0, 0, 30], ear), 1);
   assert.ok(Number.isFinite(doppler([0, 0, 0], [0, 0, 30], ear)));
 });
+
+test('disarmed in the air, the film shows it falling', () => {
+  const reel = new Reel(20), { q, w } = flight(5, reel), n = reel.n; q.armed = false;
+  for (let i = 0; i < 0.8 / STEP; i++) { q.step(w); reel.add(q, STEP); }
+  assert.ok(Math.abs(reel.n - n - 40) <= 1); const s = blank(); assert.equal(reel.at(reel.length, s).armed, false);
+  let far = 0; const a = [], b = []; for (let t = 0; t < reel.length; t += GAP) { reel.spot(t, a); reel.spot(t + GAP, b); far = Math.max(far, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])); } assert.ok(far < 0.8, `${far}`);
+});
+
+test('a camera flying along keeps out of a post on the way', () => {
+  const reel = new Reel(60); flight(30, reel);
+  for (const place of [6, 9, 12, 17, 21]) {
+    const open = new Director(reel, world(), 0.25), e = {}, l = {}; let post = null;
+    for (let t = place; t < place + 3 && !post; t += 0.05) if (open.shot(t).kind !== 'stand') { open.frame(t, e, l); post = { ...e }; }
+    if (!post) continue;
+    const w = world(), solid = (x, y, z, r) => (Math.hypot(x - post.x, z - post.z) < 0.15 + r ? 1 : 0);
+    const d = new Director(reel, { groundAt: () => 0, waterAt: () => NaN, foliage: () => 0, touch: solid, sweep: () => null }, 0.25);
+    for (let t = 0; t < reel.length; t += 1 / 30) { d.frame(t, e, l); assert.ok(!solid(e.x, e.y, e.z, 0), `in the post at ${t.toFixed(2)}`); }
+  }
+});

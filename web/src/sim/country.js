@@ -641,9 +641,9 @@ export class Country {
   // Cars on the move. Shadows are drawn once for a whole patch, so these bring a soft one of their own
   drive(dt, eye) {
     if (!this.settled) return;
-    if (!this.traffic) {
-      const n = this.small ? 24 : 60, at = (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN);
-      this.traffic = new Traffic({ groundAt: at, max: n });
+    if (!this.traffic) this.traffic = new Traffic({ groundAt: (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), max: this.small ? 24 : 60 });
+    if (!this.moving) {
+      const n = this.small ? 24 : 60;
       this.moving = trafficMesh(n, this.m.body);
       this.under = new THREE.InstancedMesh(new THREE.PlaneGeometry(5.6, 3.0).rotateX(-Math.PI / 2), this.m.shade, n);
       this.under.frustumCulled = false; this.under.count = 0; this.under.renderOrder = 1;
@@ -660,6 +660,14 @@ export class Country {
     this.under.count = n;
     for (let i = 0; i < n; i++) this.under.setMatrixAt(i, M.compose(p.set(pos[i * 3], pos[i * 3 + 1] + 0.05, pos[i * 3 + 2]), q.fromArray(dir, i * 4), ONE));
     this.under.instanceMatrix.needsUpdate = true;
+  }
+
+  // A replay has cars of its own: the real ones wait where they were
+  filmCars(on, eye) {
+    if (on) { this.realCars = { traffic: this.traffic }; this.traffic = null; this.laneAt = null; return; }
+    if (!this.realCars) return;
+    this.traffic = this.realCars.traffic; this.realCars = this.laneAt = null;
+    if (this.traffic && this.moving) this.drive(0, eye);
   }
 
   noCars(off) { if (this.moving) this.moving.visible = this.under.visible = !off; }

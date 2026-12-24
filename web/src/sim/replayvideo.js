@@ -17,22 +17,24 @@ export function saveReplay(sim, replay, { wide, onClose }) {
     satReady: () => Promise.resolve(),
     beginVideo(w, h) {
       if (p.vid || this.disposed) throw new Error('the 3D view is busy');
-      const was = { ratio: r.getPixelRatio(), t: replay.t, playing: replay.playing, water: p.waterU?.uTime.value || 0, scale: sim.goggles.scale };
+      const was = { ratio: r.getPixelRatio(), t: replay.t, playing: replay.playing, water: p.waterU?.uTime.value || 0, scale: sim.goggles.scale, exposure: sim.exposure };
       const v = p.vid = { water: was.water };          // the page leaves the canvas alone meanwhile
       v.done = new Promise((ok) => { v.finished = ok; });
       v.end = () => {
         if (p.vid !== v) return;
         p.vid = null; sim.filming = false; v.finished();
         if (!sim.on || p.disposed) return;
-        sim.goggles.scale = was.scale;
+        sim.goggles.scale = was.scale; sim.exposure = was.exposure;
         r.setPixelRatio(was.ratio); p.resize();
         replay.seek(was.t); replay.toggle(was.playing);
       };
-      sim.filming = true;
-      sim.sound?.hush();
-      sim.goggles.scale = 1;
-      r.setPixelRatio(r.getContext().getContextAttributes()?.antialias || replay.camera === 'goggles' ? 1 : 1.5);
-      r.setSize(w, h, false);
+      try {
+        sim.filming = true;
+        sim.sound?.hush();
+        sim.goggles.scale = 1;
+        r.setPixelRatio(r.getContext().getContextAttributes()?.antialias || replay.camera === 'goggles' ? 1 : 1.5);
+        r.setSize(w, h, false);
+      } catch (e) { v.end(); throw e; }
       return v.end;
     },
     async videoFrame(t, dt, first) {

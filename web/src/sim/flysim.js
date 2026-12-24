@@ -145,6 +145,7 @@ export class FlySim {
     this.onBlur = () => {
       this.keys.clear();
       clearTimeout(this.away);
+      if (document.hidden && this.replay?.playing && !this.filming) this.replay.toggle(false);          // frames stop, the sound wouldn't
       if (document.hidden && this.state === 'fly') this.away = setTimeout(() => { if (document.hidden) this.pause(); }, 1200);
     };
     this.onFull = () => { if (document.fullscreenElement) return; if (this.wentFull && this.state === 'fly') this.pause(); this.wentFull = false; };
@@ -1234,6 +1235,7 @@ export class FlySim {
   watch() {
     if (this.state === 'fly') this.pause();
     if (this.state !== 'paused' || !worthWatching(this.reel)) return;
+    this.country?.filmCars(true);
     this.replay = new Replay(this, this.reel);
     this.state = 'replay';
     this.quad = this.replay.quad;
@@ -1249,6 +1251,7 @@ export class FlySim {
     this.sound?.hush();
     this.replay = null;
     this.quad = r.was.quad;
+    this.country?.filmCars(false, this.eyeOf(this.quad.p));
     this.exposure = r.was.exposure;
     this.setView(r.was.view);
     this.linearSky(false);
@@ -1390,7 +1393,7 @@ export class FlySim {
     if (this.country) {
       const at = this.state !== 'menu' ? this.quad.p : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
       this.country.update(eye);
-      if (this.set.traffic && !this.loading && this.state !== 'paused') this.country.drive(dt, eye);
+      if (this.set.traffic && !this.loading && this.state !== 'paused') this.country.drive(this.replay ? this.replay.pace * dt : dt, eye);
       if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = now / 1000;
       this.p.skyMesh.position.copy(eye);
       this.haze();
@@ -1516,7 +1519,7 @@ export class FlySim {
       link = this.link.field(mean, state, { antenna: s.antenna, dt });
     }
     const dx = this.home[0] - q.p[0], dz = this.home[2] - q.p[2];
-    const tr = this.touring ? this.tourRun : null, r = tr || (this.racing ? this.run : null), target = tr ? tr.target : r && !r.done ? this.course.rings[r.next] : null;
+    const tr = this.touring && !this.replay ? this.tourRun : null, r = tr || (this.racing && !this.replay ? this.run : null), target = tr ? tr.target : r && !r.done ? this.course.rings[r.next] : null;
     let turn = null;
     if (target) {
       const d = (this.aim ||= new THREE.Vector3()).set(...target.c).sub(cam.position).applyQuaternion((this.inv ||= new THREE.Quaternion()).copy(cam.quaternion).invert());

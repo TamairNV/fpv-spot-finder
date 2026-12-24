@@ -13,7 +13,7 @@ export class Reel {
 
   /** Once a physics step or so. q: a Quad */
   add(q, dt) {
-    if (!q.armed && !q.crashed) return;
+    if (!q.armed && !q.crashed && (this.stale || !this.n)) return;          // disarmed in the air: it still falls
     this.wait -= dt;
     if (this.wait > 0) return;
     const quiet = q.v[0] ** 2 + q.v[1] ** 2 + q.v[2] ** 2 < 0.04 && q.w[0] ** 2 + q.w[1] ** 2 + q.w[2] ** 2 < 0.04;
