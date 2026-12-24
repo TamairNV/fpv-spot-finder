@@ -262,12 +262,27 @@ export class FlySim {
       // one goggle picture for real, so that nothing is made for the first time in the air. The menu is drawn over it at once
       // All the way round, or the first turn does it
       const q = this.quad, was = [...q.q];
+      // three draws all plain shadows with one material, and which shader that gets hangs on what was drawn before it: one that wasn't needed
+      // here would be made in the air. So each kind once, with a material of its own that stays until the end
+      const plane = new THREE.PlaneGeometry(0.02, 0.02), pic = this.p.sat?.texture || null, kinds = [];
+      for (const side of [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide]) for (const map of pic ? [null, pic] : [null]) kinds.push([side, map]);
+      const roofs = kinds.map(([side, map]) => {
+        const o = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ map, side }));
+        o.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+        (this.depths ||= []).push(o.customDepthMaterial);
+        o.position.set(...q.p); o.castShadow = true; o.frustumCulled = false;
+        return o;
+      });
+      this.p.scene.add(...roofs); this.p.markShadowsDirty();
       for (let k = 0; k < 4 && this.on; k++) {
         const a = Math.PI * k / 4; q.q = [0, Math.sin(a), 0, Math.cos(a)];
         try { this.goggleFrame(performance.now() / 1000, 1 / 60); this.menuFrame(performance.now() / 1000); } finally { q.q = [...was]; }
         this.load(0.9 + k * 0.02);
         await wait(0);
       }
+      for (const o of roofs) { o.removeFromParent(); o.material.dispose(); }
+      plane.dispose();
+      this.p.markShadowsDirty();
       await this.tryOut();
       // then a few frames at their proper pace before the curtain goes up
       if (this.loading) { this.loading.show = true; this.loading.calm = 0; }
@@ -337,6 +352,7 @@ export class FlySim {
     this.ghost?.dispose();
     this.dropCourse();
     this.grass?.dispose();
+    for (const m of this.depths || []) m.dispose();
     if (this.bushes) { for (const g of this.bushes.userData.makes) g.dispose(); this.bushes.material.map?.dispose(); this.bushes.material.dispose(); this.bushes.dispose(); this.bushes.removeFromParent(); p.bushInst.visible = true; }
     if (p.skyUniforms) p.skyUniforms.uClouds.value = 0;
     this.dropPilot();
