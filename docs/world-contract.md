@@ -70,3 +70,10 @@ The map draws a pier or quay as land: big low things nobody mapped at the sea or
 `python -m spotfinder.waterside <region> <dir> [--web <web data dir>] --write`, after stands and before borders. `water` becomes the map's
 whole water, also under decks, crowns and piers (a grid cell has one class); spot files get the same key on the preview's grid. Building
 parts that hold a deck up, and unmapped ones in the water, get kind `pier`: plain masonry, no windows. Poles taken for trees there go.
+
+## The open sea
+
+`index.json` may carry `sea`: `{ x0, y0, w, h, v }`, h rows of w digits, south row first, `x0`/`y0` the first square's numbers. A digit is
+how much of the 480 m round a square's middle is open sea (0 none, 9 all). Estuaries and harbours narrower than ~500 m don't count.
+Made by `python -m spotfinder.shore <region> <published world dir>`, the very last step, after borders. The page puts surf there, and wet
+sand below the spring-tide mark where the picture still shows the sea.

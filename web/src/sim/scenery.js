@@ -85,7 +85,7 @@ export class Grass {
   // Bright green ground on the picture (or grass by class, without one)
   tint(x, z) {
     const { p } = this, k = p.idx(x, z), far = this.sim?.country;
-    if (far?.hard(x, z)) return null;          // a road, a pavement, a car park
+    if (far?.hard(x, z) || far?.tidal(x, z)) return null;          // a road, a pavement, a car park, the beach
     if (far && Math.max(Math.abs(x), Math.abs(z)) > far.edge) {
       const v = far.colour(x, z);
       if (v === undefined) return undefined;

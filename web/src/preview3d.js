@@ -162,7 +162,7 @@ const REDUCED_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-r
 // Moving ripples on the water: the normal is tilted by a few travelling sine waves in world space, so the
 // sun's highlight glints and drifts across the surface; a faint brightness swell rides along with it.
 // sky (simulator): the sky's own uniforms; the water then mirrors it, sun and all
-export function shimmer(mat, uniforms, { sky = null } = {}) {
+export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
   mat.customProgramCacheKey = () => `spotter-water-shimmer${sky ? '-mirror' : ''}`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = uniforms.uTime;
@@ -188,6 +188,11 @@ export function shimmer(mat, uniforms, { sky = null } = {}) {
           float dz = cos(p.y * 0.6 - t * 1.1) * 0.6 + cos((p.x - p.y) * 1.3 + t * 1.7) * 0.3 + cos(p.x * 2.1 - t * 2.3) * 0.15;
           normal = normalize(normal + (viewMatrix * vec4(dx * 0.1, 0.0, dz * 0.1, 0.0)).xyz); }`);
     if (!sky) return;
+    if (sea) {
+      sh.uniforms.uSea = sea.map; sh.uniforms.uSeaAt = sea.at;
+      sh.vertexShader = sh.vertexShader.replace('varying vec3 vWPos;', 'varying vec3 vWPos; attribute float aShore; uniform sampler2D uSea; uniform vec4 uSeaAt; varying vec2 vSurf;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvSurf = vec2(aShore, smoothstep(0.12, 0.42, texture2D(uSea, uSeaAt.xy + (modelMatrix * vec4(transformed, 1.0)).xz * vec2(1.0, -1.0) * uSeaAt.zw).r));');
+    }
     sh.uniforms.uSunDir = sky.uSunDir; sh.uniforms.uZenith = sky.uZenith; sh.uniforms.uHorizon = sky.uHorizon;
     sh.fragmentShader = sh.fragmentShader
       .replace('uniform float uTime;', `uniform float uTime; uniform vec3 uSunDir, uZenith, uHorizon;
@@ -198,6 +203,8 @@ export function shimmer(mat, uniforms, { sky = null } = {}) {
           float a = wh(i), b = wh(i + vec2(1.0, 0.0)), c = wh(i + vec2(0.0, 1.0)), e = wh(i + 1.0), k = a - b - c + e;
           return d * vec2(b - a + k * u.y, c - a + k * u.x);
         }
+        float wn(vec2 p) { vec2 i = mod(floor(p), 1024.0), t = fract(p); t = t * t * (3.0 - 2.0 * t); return mix(mix(wh(i), wh(i + vec2(1.0, 0.0)), t.x), mix(wh(i + vec2(0.0, 1.0)), wh(i + 1.0), t.x), t.y); }
+        ${sea ? 'varying vec2 vSurf;' : ''}
         float ruffled(vec2 p) { return 0.5 + 0.5 * sin(p.x * 0.013 + uTime * 0.05) * sin(p.y * 0.017 - p.x * 0.006 - uTime * 0.04); }`)
       .replace('#include <normal_fragment_begin>', `{          // river water: brown-green at the edge, nearly black in the middle
           float edge = 0.0;
@@ -226,6 +233,16 @@ export function shimmer(mat, uniforms, { sky = null } = {}) {
             rim = smoothstep(0.02, 0.3, vColor.g) * (1.0 - smoothstep(25.0, 48.0, away));      // see-through only at the edge and close by
           #endif
           diffuseColor.a = mix(mix(1.0, 0.8, rim), 1.0, f);
+          ${sea ? `if (vSurf.y > 0.01 && away < 700.0) {          // surf: rows of it roll in, break and run out as lace on the sand
+            float d = vSurf.x + (wn(p * 0.11) - 0.5) * 6.0, k = fract(d / 9.0 + uTime * 0.12 + wn(p * 0.027) * 1.6);
+            float lace = wn(p * 1.7 + vec2(uTime * 0.25, 0.0)) * 0.55 + wn(p * 4.3 - vec2(0.0, uTime * 0.4)) * 0.45;
+            lace = mix(lace, 0.5, smoothstep(60.0, 260.0, away));
+            float row = smoothstep(0.0, 0.07, k) * (1.0 - smoothstep(0.07, 0.42, k)) * (1.0 - smoothstep(9.0, 20.0, d)) * smoothstep(0.3, 0.62, wn(p * 0.05 + 9.0) * 0.6 + 0.35);
+            float wash = (1.0 - smoothstep(0.5, 4.5, d + 1.3 * sin(uTime * 0.75 + wn(p * 0.027) * 10.0)));
+            float foam = vSurf.y * max(row * smoothstep(0.30, 0.62, lace + row * 0.35), wash * smoothstep(0.42, 0.66, lace) * 0.85);
+            outgoingLight = mix(outgoingLight, low * 0.45 + 0.36, foam);
+            diffuseColor.a = max(diffuseColor.a, foam);
+          }` : ''}
         }
         #include <opaque_fragment>`);
   };

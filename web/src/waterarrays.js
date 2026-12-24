@@ -43,14 +43,14 @@ export function waterLevels(cls, g, n) {
   return out;
 }
 
-const WATER_ISO = 0.375;
+const WATER_ISO = 0.375, SURF = 12;      // cells from the shore that surf reaches (shimmer() in preview3d.js)
 const SHALLOW = srgbTripletToLinear(hexToSrgb(0x3f9bb0));
 const DEEP = srgbTripletToLinear(hexToSrgb(0x123f63));
 
-// Triangles { position, color, normal }, or null
-export function waterArrays(cls, wl, n, res, half) {
+// Triangles { position, color, normal, aShore: metres from the shore, 24 at most }, or null. cut: cells that are water but not to be drawn
+export function waterArrays(cls, wl, n, res, half, cut = null) {
   const N = n + 1;                       // corner grid
-  const f = new Float32Array(N * N), H = new Float32Array(N * N), D = new Float32Array(N * N);
+  const f = new Float32Array(N * N), H = new Float32Array(N * N), D = new Float32Array(N * N), S = new Float32Array(N * N);
   // distance (cells) from the shore, for depth shading
   const dist = new Float32Array(n * n).fill(0);
   let frontier = [];
@@ -61,7 +61,7 @@ export function waterArrays(cls, wl, n, res, half) {
     const edge = (j > 0 && cls[k - 1] !== 1) || (j < n - 1 && cls[k + 1] !== 1) || (i > 0 && cls[k - n] !== 1) || (i < n - 1 && cls[k + n] !== 1);
     if (edge) { dist[k] = 1; frontier.push(k); } else dist[k] = Infinity;
   }
-  for (let d = 2; frontier.length && d <= 6; d++) {
+  for (let d = 2; frontier.length && d <= SURF; d++) {
     const next = [];
     for (const k of frontier) {
       for (const kk of [k - 1, k + 1, k - n, k + n]) {
@@ -72,28 +72,30 @@ export function waterArrays(cls, wl, n, res, half) {
   }
   for (let ci = 0; ci < N; ci++) {
     for (let cj = 0; cj < N; cj++) {
-      let w = 0, tot = 0, h = 0, dd = 0;
+      let w = 0, tot = 0, h = 0, dd = 0, ss = 0;
       for (const [i, j] of [[ci - 1, cj - 1], [ci - 1, cj], [ci, cj - 1], [ci, cj]]) {
         if (i < 0 || j < 0 || i >= n || j >= n) continue;
         tot++;
         const k = i * n + j;
-        if (cls[k] === 1) { w++; h += wl[k]; dd += Math.min(dist[k], 6); }
+        if (cls[k] === 1) { w++; h += wl[k]; dd += Math.min(dist[k], 6); ss += Math.min(dist[k], SURF); }
       }
       const c = ci * N + cj;
       f[c] = tot ? w / tot : 0;
       H[c] = w ? h / w : NaN;
       D[c] = w ? dd / w : 0;
+      S[c] = w ? ss / w : 0;
     }
   }
-  const pos = [], col = [];
-  const put = (x, y, z, depth) => {
-    pos.push(x, y, z);
+  const pos = [], col = [], shore = [];
+  const put = (x, y, z, depth, off) => {
+    pos.push(x, y, z); shore.push(off * res);
     const t = Math.min(1, Math.max(0, (depth - 0.5) / 4));
     for (let q = 0; q < 3; q++) col.push(SHALLOW[q] + (DEEP[q] - SHALLOW[q]) * t);
   };
-  const cornerPt = (c) => [(c % N) * res - half, H[c], ((c / N) | 0) * res - half, D[c]];
+  const cornerPt = (c) => [(c % N) * res - half, H[c], ((c / N) | 0) * res - half, D[c], S[c]];
   for (let i = 0; i < n; i++) {
     for (let j = 0; j < n; j++) {
+      if (cut?.[i * n + j]) continue;
       const cs = [i * N + j, i * N + j + 1, (i + 1) * N + j + 1, (i + 1) * N + j];
       const inside = cs.map((c) => f[c] >= WATER_ISO);
       const cnt = inside.filter(Boolean).length;
@@ -111,17 +113,17 @@ export function waterArrays(cls, wl, n, res, half) {
             const t = (WATER_ISO - f[a]) / (f[b] - f[a]);
             const pa = cornerPt(a), pb = cornerPt(b);
             const wet = inside[e] ? pa : pb;
-            poly.push([pa[0] + (pb[0] - pa[0]) * t, wet[1], pa[2] + (pb[2] - pa[2]) * t, 0]);
+            poly.push([pa[0] + (pb[0] - pa[0]) * t, wet[1], pa[2] + (pb[2] - pa[2]) * t, 0, 0]);
           }
         }
       }
       for (let q = 1; q + 1 < poly.length; q++) {
-        for (const p of [poly[0], poly[q + 1], poly[q]]) put(p[0], p[1], p[2], p[3]);
+        for (const p of [poly[0], poly[q + 1], poly[q]]) put(p[0], p[1], p[2], p[3], p[4]);
       }
     }
   }
   if (!pos.length) return null;
   const normal = new Float32Array(pos.length);
   for (let q = 1; q < normal.length; q += 3) normal[q] = 1;   // flat water: straight-up normals, even highlights
-  return { position: new Float32Array(pos), color: new Float32Array(col), normal };
+  return { position: new Float32Array(pos), color: new Float32Array(col), normal, aShore: new Float32Array(shore) };
 }

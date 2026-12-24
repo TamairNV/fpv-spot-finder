@@ -94,8 +94,10 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   for (const [k, parts] of Object.entries(kinds)) { const d = (bridges[k] = buildBridgeArrays(parts, at)); for (let q = 0; q < d.vertexCount; q++) { const x = d.position[q * 3], z = d.position[q * 3 + 2]; d.uv[q * 2] = U(x, z); d.uv[q * 2 + 1] = V(x, z); } }
 
   const wl = level && level.slice();
-  if (wl && hole) for (let k = 0; k < n * n; k++) if (cls[k] && inHole((k % n + 0.5) * RES - half, (Math.floor(k / n) + 0.5) * RES - half, -1)) { cls[k] = 0; wl[k] = NaN; }
-  const water = wl ? waterArrays(cls, wl, n, RES, half) : null;
+  const cut = wl && hole ? new Uint8Array(n * n) : null;          // the spot draws that part. Not a shore: the water goes on there
+  if (cut) for (let k = 0; k < n * n; k++) if (cls[k] && inHole((k % n + 0.5) * RES - half, (Math.floor(k / n) + 0.5) * RES - half, -1)) cut[k] = 1;
+  const water = wl ? waterArrays(cls, wl, n, RES, half, cut) : null;
+  if (cut) for (let k = 0; k < n * n; k++) if (cut[k]) { cls[k] = 0; wl[k] = NaN; }
 
   const trees = [], hits = [];
   for (const t of s.trees) {

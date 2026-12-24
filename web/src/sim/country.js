@@ -10,7 +10,7 @@ import { patchBridgeMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMe
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
 import { bark } from './bark.js';
 import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
-import { nearDetail, uRoad, uRoadAt, uShut, uShutAt, noRoads } from '../terraindetail.js';
+import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, noRoads } from '../terraindetail.js';
 import { carRoom, dryRoads, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place } from './traffic.js';
@@ -18,6 +18,7 @@ import { NearCars, bodyMaterial, leaveOut, REACH as CARS } from './carbody.js';
 import { skyReflections } from './dronemodel.js';
 import { shimmer } from '../preview3d.js';
 
+const TIDE = 2.9;          // metres above sea level that a spring tide reaches
 const REACH = 1150, NEAR = 650, KEEP = 350;   // metres to a square's nearest edge: fetched (all of it, a slow machine), and let go of this much further out
 const FAR_SPAN = 14080, FAR_DROP = 2;         // the hills
 const LEAFY = 90, LIGHT = 420;                // trees: every leaf, a lighter crown, then flat pictures of one
@@ -140,7 +141,7 @@ export class Country {
       ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, patchBridgeMaterial(std({ ...look, side: THREE.DoubleSide }), k)])),
     };
     patchWallMaterial(this.m.wall, none, false);
-    shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }), { sky: this.p.skyUniforms });
+    shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }), { sky: this.p.skyUniforms, sea: this.seaMap() });
     this.crowns = SHAPES.map((_, s) => [boughGeometry(s), lightCrownGeometry(s)]);
     this.spray = sprayTexture(this.small ? 512 : 1024);
     this.m.bough = boughMaterial(this.spray);
@@ -181,6 +182,20 @@ export class Country {
     nearDetail(m, this.uDetail, hole ? { uHole: this.uHole } : null);
     return m;
   }
+
+  // Where there's surf: spotfinder/shore.py's map as a tiny picture, a dot a square
+  seaMap() {
+    const { sea, home: [hx, hy], size } = this.atlas, w = sea?.w || 1, h = sea?.h || 1;
+    const px = new Uint8Array(w * h); for (let k = 0; sea && k < px.length; k++) px[k] = (Number(sea.v[k]) || 0) * 28;
+    const map = new THREE.DataTexture(px, w, h, THREE.RedFormat); map.unpackAlignment = 1; map.magFilter = map.minFilter = THREE.LinearFilter; map.needsUpdate = true;
+    this.seaPic = map;
+    if (sea) { uSea.value = map; uTide.value = this.drop + TIDE; }
+    uSeaAt.value.set(sea ? (hx / size - sea.x0) / w : 0, sea ? (hy / size - sea.y0) / h : 0, 1 / (size * w), 1 / (size * h));
+    return { map: { value: map }, at: uSeaAt };
+  }
+
+  // Beach the tide covers: no grass there, whatever colour the picture is
+  tidal(x, z) { const s = this.atlas.sea; if (!s || this.world.groundAt(x, z) > this.drop + TIDE + 0.3) return false; const [tx, ty] = this.atlas.keyAt(x, z).split('_'); return Number(s.v[(ty - s.y0) * s.w + (tx - s.x0)]) > 1; }
 
   // The spot's own trees in the same leaves
   dress() {
@@ -479,7 +494,7 @@ export class Country {
     step(() => mesh(d.walls, m.wall, { color: true, more: { aWallUV: 4, aWallStyle: 4 } }));
     for (const k of ['stone', 'fence', 'hedge']) step(() => mesh(d.bars[k], m[k], { color: true }));
     for (const [k, a] of Object.entries(d.bridges)) { if (k === 'deck') t.skin.deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide })); step(() => mesh(a, k === 'deck' ? t.skin.deck : m[`br_${k}`], { uv: k === 'deck' })); }
-    step(() => { const w = mesh(d.water, m.water, { color: true }, false); if (w) w.renderOrder = 1; });
+    step(() => { const w = mesh(d.water, m.water, { color: true, more: { aShore: 1 } }, false); if (w) w.renderOrder = 1; });
     if (d.power.towers.length || d.power.cables.length) step(() => {
       const s = (t.power = buildSceneMeshes({ hasPower: true, power: { towers: d.power.towers, cables: [] }, b: [], bar: [], br: [], poles: [] }, { n: 160, res: 2, half: 160, groundAt: () => 0, groundMinAlongWall: () => 0, resolution: { x: 1000, y: 750 } }));
       s.setHazards(false); g.add(s.group);
@@ -749,7 +764,7 @@ export class Country {
     if (!this.atlas) return;
     this.sample?.removeFromParent(); this.sample?.userData.own.forEach((x) => x.dispose()); this.sample?.children.forEach((o) => { if (o.isInstancedMesh) o.dispose(); });
     this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
-    this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose();
+    this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose(); this.seaPic?.dispose();
     for (const m of Object.values(this.m || {})) m.dispose();
     for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo, this.carGeo]) g?.dispose();
     if (p.disposed || !p.scene) return;

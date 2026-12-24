@@ -15,13 +15,15 @@ none.needsUpdate = true;
 export const uRoad = { value: none }, uRoadAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** What's open to the sky round you (sim/shadeground.js): dark along walls and under trees. Same layout */
 export const uShut = { value: none }, uShutAt = { value: new THREE.Vector4(0, 0, 1, 0) };
-export function noRoads() { uRoad.value = uShut.value = none; uRoadAt.value.w = uShutAt.value.w = 0; }
+/** The open sea round you (spotfinder/shore.py, set by sim/country.js): the map, where it lies, and how high the tide comes */
+export const uSea = { value: none }, uSeaAt = { value: new THREE.Vector4() }, uTide = { value: -1e6 };
+export function noRoads() { uRoad.value = uShut.value = uSea.value = none; uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
 
 export function nearDetail(mat, uDetail, cut = null) {
   mat.customProgramCacheKey = () => `spotter-ground-detail${cut ? (cut.uMask ? '-hills' : '-hole') : ''}`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = uDetail;
-    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt;
+    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt; sh.uniforms.uSea = uSea; sh.uniforms.uSeaAt = uSeaAt; sh.uniforms.uTide = uTide;
     satUniforms(sh, mat); Object.assign(sh.uniforms, cut);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos; varying vec3 vGN;')
@@ -29,7 +31,7 @@ export function nearDetail(mat, uDetail, cut = null) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos; varying vec3 vGN;
-        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; float gBump = 0.0;${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
+        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; float gBump = 0.0;${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
         ${SAT_GROUND}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -53,6 +55,14 @@ export function nearDetail(mat, uDetail, cut = null) {
         if (uDetail > 0.0) {
           float gd = length(vGPos - cameraPosition);
           vec2 gp = vGPos.xz, ru = (gp - uRoadAt.xy) / uRoadAt.z;
+          // the beach below the high-tide mark: the picture often has the sea over it
+          if (vGPos.y < uTide + 1.5) {
+            float open = smoothstep(0.12, 0.42, textureLod(uSea, uSeaAt.xy + gp * vec2(1.0, -1.0) * uSeaAt.zw, 0.0).r), n1 = gNoise(gp * 0.07), n2 = gNoise(gp * 0.6 + 4.0);
+            float beach = open * (1.0 - smoothstep(-0.5, 0.9, vGPos.y - uTide + (n1 - 0.5) * 1.2)) * (1.0 - smoothstep(0.02, 0.07, diffuseColor.r - diffuseColor.b));
+            float dry = smoothstep(-3.5, 0.0, vGPos.y - uTide);
+            vec3 sand = mix(vec3(0.200, 0.165, 0.122), vec3(0.400, 0.335, 0.240), dry) * (0.82 + 0.22 * n1 + 0.16 * n2) * clamp(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15)) * 1.2 + 0.72, 0.75, 1.15);
+            diffuseColor.rgb = mix(diffuseColor.rgb, sand, beach);
+          }
           // too steep for a lawn or a road: a quay, a cutting, a sea cliff. Seen from the side, or it would be drawn out into streaks
           vec3 gn = normalize(vGN);
           float steep = gn.y < 0.84 ? 1.0 : 0.0, crag = 0.0, bed = 0.0;
