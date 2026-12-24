@@ -83,6 +83,7 @@
 .sim :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 .sim-hud { position: absolute; right: 12px; top: 12px; display: flex; gap: 6px; opacity: .28; transition: opacity .15s; }
 .sim-hud:hover, .sim-hud:focus-within { opacity: 1; cursor: auto; }
+.sim-dare { padding: 9px 12px; border-radius: 10px; background: #c6f432; color: #201d1a !important; }
 .sim-style { position: absolute; left: 50%; top: 15%; transform: translateX(-50%); display: grid; justify-items: center; gap: 2px; text-align: center; text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 12px rgba(0, 0, 0, .45); pointer-events: none; }
 .sim-style[hidden] { display: none; }
 .sim-style i { font: 700 17px var(--font-mono, monospace); color: #fff; }

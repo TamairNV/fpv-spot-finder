@@ -29,3 +29,9 @@ export function satTiles([lon, lat], w, h, z = 16) {
   for (let y = Math.floor(Y / 256); y * 256 < Y + h; y++) for (let x = Math.floor(X / 256); x * 256 < X + w; x++) out.push({ url: SAT(z, x, y), x: Math.round(x * 256 - X), y: Math.round(y * 256 - Y) });
   return out;
 }
+
+/** A challenge in a link, beat=<points>.<quad>: { beat, quad }, or nothing if it's not one */
+export function readDare(s) {
+  const m = /^([1-9]\d{0,5})\.([a-z0-9]{3,12})$/.exec(s || '');
+  return m ? { beat: Number(m[1]), quad: m[2] } : null;
+}

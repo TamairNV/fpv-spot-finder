@@ -17,3 +17,9 @@ test('satellite tiles cover the picture with the place in the middle', () => {
   assert.ok(Math.min(...t.map((q) => q.x)) <= 0 && Math.max(...t.map((q) => q.x)) + 256 >= 173 && Math.min(...t.map((q) => q.y)) <= 0 && Math.max(...t.map((q) => q.y)) + 256 >= 130);
   assert.match(t[0].url, /tile\/16\/20\d\d\d\/32\d\d\d$/);
 });
+
+test('a challenge in a link: points and quad, or nothing', async () => {
+  const { readDare } = await import('../src/simplaces.js');
+  assert.deepEqual(readDare('1190.freestyle5'), { beat: 1190, quad: 'freestyle5' });
+  for (const s of [null, '', '0.freestyle5', '-5.freestyle5', '12', '1e9.x', '1190.<b>x</b>', '99999999.cine5']) assert.equal(readDare(s), null, String(s));
+});

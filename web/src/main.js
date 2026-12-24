@@ -1,5 +1,5 @@
 import { nudge } from './nudge.js';
-import { host as simHost } from './simplaces.js';
+import { host as simHost, readDare } from './simplaces.js';
 import { mapSettled, markMapSettled, pfetch, slowNet, whenForegroundIdle } from './settle.js';
 // MapLibre (~215 KB gzipped) loads alongside, not ahead of, the first screen: on a slow phone link the
 // spot list renders from the head-prefetched data seconds before the map engine has arrived.
@@ -2326,8 +2326,11 @@ async function openFromHash() {
     select(f.properties.id, true, false, line ? { sharedLine: line, explore: true, autoPlay: true } : undefined);
     if (params.get('fly')) {
       params.delete('fly');
+      simHost.dare = { id: f.properties.id, ...readDare(params.get('beat')) };
+      params.delete('beat');
       const u = new URL(location.href);
       u.searchParams.delete('fly');
+      u.searchParams.delete('beat');
       history.replaceState(history.state, '', u);
       simHost.go?.(f.properties.id);
     }          // once, not on every step back

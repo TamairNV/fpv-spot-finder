@@ -37,6 +37,7 @@ import { weather, weatherCredit } from '../conditions.js';
 import { SIM_KEY, cleanSettings } from './settings.js';
 import { SKIES, bare, wear } from './skies.js';
 import { clearUpTo, hidden, standFor } from './outside.js';
+import { KeyTrick, ROOM_M } from './keytrick.js';
 import { Freestyle, RUN_S, cleanScores, roomRound, styleKey } from './freestyle.js';
 import {
   STICKS, SWITCHES, pickPad, radioKey, radioName, guessMap, readSticks, widen, switchOn, SwitchFinder, Teacher, PAD_MAP,
@@ -78,7 +79,7 @@ export class FlySim {
     this.set = cleanSettings(store(SIM_KEY, {}), this.kit);
     this.state = 'menu';
     this.tab = Object.keys(this.set.radios).length ? 'flight' : 'controls';
-    if (places.jumped) this.tab = 'flight';
+    if (places.jumped || places.dare?.beat) this.tab = 'flight';
     places.jumped = false;
     this.view = 'goggles';
     this.keys = new Set();
@@ -120,6 +121,8 @@ export class FlySim {
     this.msg = el('div', { class: 'sim-msg', role: 'status', hidden: true });
     this.trace = new StickTrace();
     this.style = new Freestyle();
+    if (places.dare?.beat && places.dare.id === p.spot?.id) { this.dare = places.dare; this.set.fly = 'style'; }          // somebody's score to beat, from their link
+    places.dare = null;
     this.styleBox = el('div', { class: 'sim-style', hidden: true }, el('i'), el('b'), el('span'), el('div', { class: 'sim-pop', role: 'status' }), el('p', { role: 'status' }));
     this.makePilot();
     this.makeCourse();
@@ -491,7 +494,8 @@ export class FlySim {
     const was = this.styleBest, top = this.style.best1;
     if (n.score > was) { const all = cleanScores(store(STYLE_KEY, {})); delete all[this.styleId]; all[this.styleId] = n.score; save(STYLE_KEY, cleanScores(all)); }
     this.sound?.ping(3);
-    this.styleEnd = `${!was ? (n.score ? 'That\u2019s the score to beat.' : 'Fly some tricks next time.') : n.score > was ? `New best, ${n.score - was} more.` : `Best is ${was}.`}${top && top.moves.length > 1 ? ` Best combo: ${top.moves.slice(0, 4).join(', ')}${top.moves.length > 4 ? '\u2026' : ''}, ${top.pts}.` : ''} Reset to go again.`;
+    const d = this.dare, left = d && n.score - d.beat;
+    this.styleEnd = `${d ? (left > 0 ? `You beat the challenge by ${left}! ` : left ? `${-left} short of the challenge. ` : 'Level with the challenge. ') : ''}${!was ? (n.score ? 'That\u2019s the score to beat.' : 'Fly some tricks next time.') : n.score > was ? `New best, ${n.score - was} more.` : `Best is ${was}.`}${top && top.moves.length > 1 ? ` Best combo: ${top.moves.slice(0, 4).join(', ')}${top.moves.length > 4 ? '\u2026' : ''}, ${top.pts}.` : ''} Reset to go again.`;
   }
 
   // Clock, score and the combo that's still open. Only touched when a word of it changes
@@ -500,7 +504,7 @@ export class FlySim {
     if (b.hidden === on) b.hidden = !on;
     if (!on) return;
     if (this.stylePop && (this.stylePop.for -= dt) < 0) this.stylePop = null;
-    const s = Math.ceil(r.left), pop = this.stylePop, put = [`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, String(r.score), r.moves.length ? `${r.moves.slice(-3).map((m) => m.name).join(' + ')}${r.multiplier > 1 ? `  \u00d7${r.multiplier}` : ''}` : '', pop?.text || '', r.done ? this.styleEnd : ''];
+    const s = Math.ceil(r.left), pop = this.stylePop, put = [`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}${this.dare ? `  \u00b7  ${r.score > this.dare.beat ? 'ahead of' : 'beat'} ${this.dare.beat}` : ''}`, String(r.score), r.moves.length ? `${r.moves.slice(-3).map((m) => m.name).join(' + ')}${r.multiplier > 1 ? `  \u00d7${r.multiplier}` : ''}` : '', pop?.text || '', r.done ? this.styleEnd : ''];
     const all = put.join('|') + (pop?.bad ? 'b' : pop?.good ? 'g' : '');
     if (all === this.styleSaid) return;
     this.styleSaid = all;
@@ -509,15 +513,26 @@ export class FlySim {
     b.classList.toggle('last', r.going && s <= 10 && !r.done);
   }
 
+  // A link that opens this spot in the simulator. The address itself is shown where it can't be copied
+  copyLink(button, said, more = {}) {
+    const u = new URL(location.href);
+    for (const [k, v] of Object.entries({ fly: '1', ...more })) u.searchParams.set(k, v);
+    const show = () => { button.textContent = u.href; };
+    if (navigator.clipboard) navigator.clipboard.writeText(u.href).then(() => { button.textContent = said; }, show); else show();
+  }
+
   styleNote() {
     const best = this.styleBest;
-    return el('div', {}, el('p', {}, `Two minutes from take-off. Rolls, flips, power loops, split-S, yaw spins, dives, gaps and flying close all score. `, best ? el('b', {}, `Your best: ${best}`) : 'No score set yet.'),
+    return el('div', {}, this.dare ? el('p', { class: 'sim-dare' }, el('b', {}, `You\u2019ve been challenged: beat ${this.dare.beat} points here.`), Object.hasOwn(QUADS, this.dare.quad) ? ` Flown with the ${QUADS[this.dare.quad].label}.` : '') : null,
+      el('p', {}, `Two minutes from take-off. Rolls, flips, power loops, split-S, yaw spins, dives, gaps and flying close all score. `, best ? el('b', {}, `Your best: ${best}`) : 'No score set yet.'),
       el('p', { class: 'sim-note' }, 'String different moves together: each new one makes the whole combo worth more. Crash and you lose the combo, not the rest.'),
-      this.set.mode === 'angle' && !this.map?.switches?.mode ? el('p', { class: 'sim-note' }, 'Self-level won\u2019t let you roll or flip. For those, choose Acro under Quad.') : null);
+      !this.pad ? el('p', { class: 'sim-note' }, 'On the keyboard: hold Shift and press an arrow to flip or roll.') :
+      this.set.mode === 'angle' && !this.map?.switches?.mode ? el('p', { class: 'sim-note' }, 'Self-level won\u2019t let you roll or flip. For those, choose Acro under Quad.') : null,
+      best ? el('button', { class: 'sim-link', onclick: (e) => this.copyLink(e.currentTarget, 'Challenge copied. Send it to someone', { beat: `${best}.${this.key}` }) }, 'Challenge a friend to beat it') : null);
   }
 
   startRun() {
-    this.style.reset(); this.stylePop = this.styleEnd = null; this.room3 = null;
+    this.trick = null; this.style.reset(); this.stylePop = this.styleEnd = null; this.room3 = null;
     this.tourRun?.reset();
     this.run?.reset();
     this.lineShow?.forget();
@@ -719,7 +734,7 @@ export class FlySim {
           el('li', {}, 'Move a stick.')),
         el('p', { class: 'sim-wait' }, 'Looking for it\u2026'),
         el('h3', {}, 'No radio?'),
-        el('p', {}, el('kbd', {}, 'W'), el('kbd', {}, 'S'), ' up and down, ', el('kbd', {}, 'A'), el('kbd', {}, 'D'), ' turn, arrow keys lean. It levels and holds height by itself. A gamepad works too.'),
+        el('p', {}, el('kbd', {}, 'W'), el('kbd', {}, 'S'), ' up and down, ', el('kbd', {}, 'A'), el('kbd', {}, 'D'), ' turn, arrow keys lean. ', el('kbd', {}, 'Shift'), ' with an arrow does a flip or a roll. It levels and holds height by itself. A gamepad works too.'),
       ];
     }
     const pic = this.stickPicture();
@@ -901,7 +916,7 @@ export class FlySim {
       this.toggle('After a crash, carry on from where it landed', 'flip'),
       this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
       this.toggle('Show every gap and power lines', 'guides', () => this.applyGuides()),
-      el('button', { class: 'sim-link', onclick: (e) => { const u = new URL(location.href), b = e.currentTarget; u.searchParams.set('fly', '1'); navigator.clipboard?.writeText(u.href).then(() => { b.textContent = 'Link copied. It opens straight into the simulator'; }, () => { b.textContent = u.href; }); } }, 'Copy a link to fly here'),
+      el('button', { class: 'sim-link', onclick: (e) => this.copyLink(e.currentTarget, 'Link copied. It opens straight into the simulator') }, 'Copy a link to fly here'),
     ];
   }
 
@@ -1046,6 +1061,7 @@ export class FlySim {
       return;
     }
     e.stopPropagation();
+    if (down && e.shiftKey && e.code.startsWith('Arrow') && !(this.radio && !this.map.sprung)) { e.preventDefault(); if (!e.repeat) this.keyTrick(...KEYS[e.code]); return; }
     if (KEYS[e.code]) { e.preventDefault(); if (down) this.keys.add(e.code); else this.keys.delete(e.code); return; }
     if (!down || e.repeat) return;
     if (e.key === 'Escape') this.pause();
@@ -1053,6 +1069,14 @@ export class FlySim {
     else if (e.code === 'KeyV') this.nextView();
     else return;
     e.preventDefault();
+  }
+
+  // Shift and an arrow: once round, for whoever has no radio
+  keyTrick(axis, dir) {
+    const q = this.quad;
+    if (this.trick || !q.armed || q.crashed) return;
+    if (q.p[1] - this.world.groundAt(q.p[0], q.p[2]) < ROOM_M) { this.say('Climb a little first: a flip needs room'); this.sayFor = 1.6; return; }
+    this.trick = new KeyTrick(axis, dir);
   }
 
   // ---------- flying
@@ -1249,6 +1273,7 @@ export class FlySim {
       for (const a of Object.keys(want)) this.ease[a] += (Math.max(-1, Math.min(1, want[a])) - this.ease[a]) * Math.min(1, dt * rate);
       Object.assign(c, { roll: this.ease.roll * 0.85, pitch: this.ease.pitch * 0.85, yaw: this.ease.yaw * 0.35, throttle: 0, climb: this.ease.climb * 7 });
       q.mode = 'angle';
+      if (this.trick?.step(q, c, dt)) this.trick = null;
       if (q.crashed) {
         this.downFor = (this.downFor || 0) + dt;
         const goOn = this.set.flip && q.canGoOn;
