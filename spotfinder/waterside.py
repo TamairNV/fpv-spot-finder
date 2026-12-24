@@ -200,9 +200,11 @@ def main(argv=None) -> None:
     shapely.prepare(piers)
     river = shapely.union_all(w.geometry[w["class"].isin(["river", "dock"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].values)
     shapely.prepare(river)
-    big = w.geometry[w["subtype"].isin(["river", "canal"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].values
+    runs_ = w["subtype"].isin(["river", "canal", "stream"])
+    line = w.geometry.geom_type.isin(["LineString", "MultiLineString"])          # as wide as rasterize.py has them
+    big = [*w.geometry[runs_ & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])], *w.geometry[runs_ & line].buffer(np.where(w["class"][runs_ & line] == "stream", 1.0, 3.0))]
     tides = tide.Tide(sea, shapely.union_all(big), Heights(load_dtm(region)[0], region.bbox).z, region.bbox,
-                      shapely.union_all(w.geometry[~w["subtype"].isin(["ocean", "river", "canal", "physical"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].values))
+                      shapely.union_all(w.geometry[~w["subtype"].isin(["ocean", "river", "canal", "stream", "physical"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].values))
 
     def harbour(g) -> np.ndarray:
         return np.where(shapely.area(shapely.intersection(g, piers)) > 0.5 * shapely.area(g), 2, np.where(shapely.dwithin(sea, g, 60) | shapely.dwithin(river, g, 4), 1, 0))
@@ -214,7 +216,9 @@ def main(argv=None) -> None:
         s = json.loads(f.read_text())
         grid = water_grid(ds, frame)
         was = json.dumps([s.get("g"), s.get("tide"), s.get("dry")])
-        if tides.near(frame.cx, frame.cy) and grid.any():
+        for q in ("tide", "dry"):
+            s.pop(q, None)
+        if tides.near(frame.cx, frame.cy):          # also a square without water of its own: its border is somebody's shore
             grid = tide.spot(s, frame, tides, grid, runs) if a.web else tide.square(s, frame, tides, grid)
         moved = was != json.dumps([s.get("g"), s.get("tide"), s.get("dry")])
         if not grid.any() and not moved and not s.get("br") and not s.get("water"):

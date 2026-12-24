@@ -4,6 +4,8 @@ import { hexToSrgb, srgbTripletToLinear } from './scene3d.js';
 
 // ---------- water helpers (class 1 = water)
 
+const ABOVE = 0.12;       // the water is drawn this far above the ground found under it
+
 // Per-cell water surface height (NaN off the water): the lowest ground within 2 cells, then averaged over
 // 5x5, so LiDAR noise on the surface and bank cells don't make the river step up and down.
 export function waterLevels(cls, g, n) {
@@ -37,7 +39,7 @@ export function waterLevels(cls, g, n) {
         const v = lo[ii * n + jj];
         if (v === v) { sum += v; c++; }
       }
-      out[k] = sum / c + 0.12;
+      out[k] = sum / c + ABOVE;
     }
   }
   return out;
@@ -102,10 +104,18 @@ function softShore(cls, n) {
   return out;
 }
 
-/** The level the tide stands at in a spot, where its scene says (spotfinder/tide.py): [[level, row, first, count, ...], ...] */
-export function tideLevels(wl, cls, tide, n) {
-  if (wl) for (const [level, ...r] of tide || []) for (let q = 0; q + 2 < r.length; q += 3) for (let k = r[q] * n + r[q + 1], to = k + r[q + 2]; k < to; k++) if (cls[k] === 1) wl[k] = level;
-  return wl;
+/** Every cell of runs [row, first column, columns, ...], however broken they are */
+export function eachCell(runs, n, fn) {
+  for (let q = 0; q + 2 < runs.length; q += 3) if (runs[q] < n) for (let k = runs[q] * n + runs[q + 1], to = Math.min(k + runs[q + 2], (runs[q] + 1) * n); k < to; k++) fn(k);
+}
+
+/** A spot's ground with the sea's bed just under the level the tide stands at, where its scene says (spotfinder/tide.py): waterLevels()
+ * then finds the same water as in the squares round it. [[level, row, first, count, ...], ...] */
+export function tideBed(g, tide, n) {
+  if (!tide?.length) return g;
+  const out = Float32Array.from(g);
+  for (const [level, ...r] of tide) eachCell(r, n, (k) => { out[k] = level - ABOVE; });
+  return out;
 }
 
 /** The dry cells just outside a square (row, column, ...) that touch water: `beyond` below. wet(i, j) is asked for cells inside and out */

@@ -1,3 +1,4 @@
+import { eachCell } from './waterarrays.js';
 import { buildFootprintMask, WALL_ECHO_M } from './scene3d.js';
 import { bridgeSpans } from './spans.js';
 
@@ -37,8 +38,8 @@ export function previewObjectFilter(scene, n, res, half) {
 /** What the map draws as sea and is beach at half tide becomes ground. Returns a new array, or cls. */
 export function dryBeach(cls, scene, n) {
   if (!scene?.dry?.length) return cls;
-  const out = cls.slice(), d = scene.dry;
-  for (let q = 0; q + 2 < d.length; q += 3) for (let k = d[q] * n + d[q + 1], to = k + d[q + 2]; k < to; k++) if (out[k] === 1) out[k] = 0;
+  const out = cls.slice();
+  eachCell(scene.dry, n, (k) => { if (out[k] === 1) out[k] = 0; });
   return out;
 }
 
@@ -48,7 +49,7 @@ export function fillWater(cls, scene, n, spans) {
   if (!scene?.water?.length) return cls;
   const out = cls.slice();
   const drawn = (k, c) => (c === 4 ? scene.hasTrees : c === 5 ? scene.hasBuildings : c === 6 ? Boolean(spans && besideSpan(spans, k, n)) : c === HARD ? Boolean(scene.blk) : c === 0);
-  for (let q = 0; q + 2 < scene.water.length; q += 3) for (let k = scene.water[q] * n + scene.water[q + 1], to = k + scene.water[q + 2]; k < to; k++) if (out[k] !== 1 && drawn(k, out[k])) out[k] = 1;
+  eachCell(scene.water, n, (k) => { if (out[k] !== 1 && drawn(k, out[k])) out[k] = 1; });
   return out;
 }
 

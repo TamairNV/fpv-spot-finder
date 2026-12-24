@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { waterArrays, waterLevels, tideLevels, shoreBeyond } from '../src/waterarrays.js';
+import { waterArrays, waterLevels, tideBed, eachCell, shoreBeyond } from '../src/waterarrays.js';
 
 const grid = (n, wet) => { const c = new Uint8Array(n * n); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) c[i * n + j] = wet(i, j) ? 1 : 0; return c; };
 const make = (cls, n, res, o) => waterArrays(cls, waterLevels(cls, new Float32Array(n * n), n), n, res, (n * res) / 2, o);
@@ -48,9 +48,11 @@ test('streams, islets and causeways by wide water stay what they are', () => {
   const road = make(grid(n, (i, j) => j < 29 || j > 30), n, res); assert.ok([-20, 0, 20].every((z) => !covers(road, 0.07, z + 0.31)));
 });
 
-test('the tide stands where the scene says', () => {
-  const n = 4, wl = new Float32Array(16).fill(1), cls = new Uint8Array(16).fill(1); cls[5] = 0; wl[5] = NaN;
-  assert.deepEqual([...tideLevels(wl, cls, [[2.5, 1, 0, 3], [2, 3, 3, 1]], n)].map((v) => (v === v ? v : 'dry')), [1, 1, 1, 1, 2.5, 'dry', 2.5, 1, 1, 1, 1, 1, 1, 1, 1, 2]); assert.equal(tideLevels(null, cls, [], n), null);
+test('the tide stands where the scene says, and carries on into a dock', () => {
+  const n = 20, cls = new Uint8Array(400).fill(1), g = new Float32Array(400).fill(-2); for (let i = 0; i < n; i++) for (let j = 10; j < n; j++) g[i * n + j] = 0.58;
+  const runs = []; for (let i = 0; i < n; i++) runs.push(i, 0, 10);
+  const wl = waterLevels(cls, tideBed(g, [[0.7, ...runs]], n), n); assert.ok(wl.every((v) => Math.abs(v - 0.7) < 1e-5)); assert.equal(g[0], -2);
+  let c = 0; eachCell([0, 0, 1e12, 3, 18, 50, 99, 0, 5], n, () => c++); assert.equal(c, 22);
 });
 
 test('a shore outside the square is found, and only there', () => {

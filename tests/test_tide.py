@@ -55,7 +55,7 @@ def test_neighbours_agree_on_their_border():
 def test_a_spot_gets_its_level_and_what_is_dry():
     t, _ = coast()
     f = frame(480, 480); f.cls[:] = 1
-    s = {"tide": "old", "dry": "old"}
+    s = {}
     out = T.spot(s, f, t, np.ones((160, 160), bool), runs)
     assert s["tide"] == [[270, int(out.sum())]] and s["dry"] == [int((~out).sum())]
     assert np.allclose(f.ground[out], T.LEVEL_M - T.UNDER_M + 2)
@@ -66,7 +66,16 @@ def test_rivers_rise_near_the_sea_only():
     f = frame(160, 160); s = {"g": [-100] * 65 * 65}
     T.square(s, f, t, np.zeros((160, 160), bool)); g = np.reshape(s["g"], (65, 65)) / 100
     assert abs(g[int((320 - 110) / 5), 50] - (T.LEVEL_M - T.UNDER_M)) < 0.05 and g[5, 20] == -1
-    assert abs(float(t.level([0], [110])[0]) - (T.LEVEL_M - 0.07)) < 0.02
+    t.off[:] = 1900; assert abs(float(t.raised([0], [110], np.array([-1.0]))[0]) + 0.21) < 0.01          # half the way up
+    t.off[:] = 3100; assert float(t.raised([0], [110], np.array([-1.0]))[0]) == -1
+
+
+def test_a_square_without_water_agrees_with_its_neighbour():
+    t, _ = coast()
+    t.sea[:] = False; t.sea[:, 65:] = True; t.by[:] = False; t.by[:, 64] = True          # the sea begins 5 m east of x = 320
+    a, b = ({"g": [-100] * 65 * 65} for _ in range(2))
+    T.square(a, frame(160, 480), t, np.zeros((160, 160), bool)); T.square(b, frame(480, 480), t, np.ones((160, 160), bool))
+    assert (np.reshape(a["g"], (65, 65))[:, -1] == np.reshape(b["g"], (65, 65))[:, 0]).all()
 
 
 def test_far_hills(tmp_path):

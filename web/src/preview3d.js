@@ -31,7 +31,7 @@ import { LineEditor } from './lineeditor.js';
 import { toCustom, encodeLine } from './lineedit.js';
 import { myLine, saveMyLine, forgetSharedLink } from './mylines.js';
 import { videoSupport } from './videoplan.js';
-import { waterLevels, tideLevels, waterGeometry, shoreBeyond, SURF_M } from './water3d.js';
+import { waterLevels, tideBed, waterGeometry, shoreBeyond, SURF_M } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
 import { bridgeSpans, DECK, DECK_T, topFor } from './spans.js';
 import { decodeCls, fillWater, dryBeach, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
@@ -859,7 +859,7 @@ export class Preview3D {
     const pos = new Float32Array(m * m * 3);
     const col = new Float32Array(m * m * 3);
     const uv = new Float32Array(m * m * 2);
-    const wl = this.waterLevel = tideLevels(waterLevels(this.wet, this.g, n), this.wet, this.sceneData?.tide, n);
+    const wl = this.waterLevel = waterLevels(this.wet, tideBed(this.g, this.sceneData?.tide, n), n);
     const c = new THREE.Color();
     for (let ri = 0; ri < m; ri++) {
       const i = idxs[ri];

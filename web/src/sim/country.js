@@ -228,7 +228,8 @@ export class Country {
   // Is the land all round the spot there, as far as its shores matter to it?
   ringed() {
     const e = this.edge + 25;
-    for (let v = -e; v <= e; v += 2 * e / 8) if (!this.world.known(v, e) || !this.world.known(v, -e) || !this.world.known(e, v) || !this.world.known(-e, v)) return false;
+    const gone = (x, z) => { const k = this.atlas.keyAt(x, z); return !this.world.known(x, z) && this.atlas.tiles.has(k) && !this.tiles.get(k)?.bad; };          // the edge of the world is never coming
+    for (let v = -e; v <= e; v += 2 * e / 8) if (gone(v, e) || gone(v, -e) || gone(e, v) || gone(-e, v)) return false;
     return true;
   }
 
