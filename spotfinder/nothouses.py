@@ -75,6 +75,7 @@ def clear(scene: dict, to_bng, known, trees) -> tuple[int, int]:
     named |= np.bincount(group, known(bng), n) > 0
     out, new, kinds = set(), [], []
     edge = scene["size"] / 200 - 0.3
+    square = shapely.box(-edge, -edge, edge, edge)
     old = np.asarray(scene.get("trees") or [], dtype="float64").reshape(-1, 5) / 100
     for q in np.flatnonzero(~named):
         ks = np.flatnonzero(group == q)
@@ -86,14 +87,24 @@ def clear(scene: dict, to_bng, known, trees) -> tuple[int, int]:
         inside, around = trees(float(e[0]), float(m[0]), whole.area)
         if inside < INSIDE or around < AROUND:
             continue
+        ours = shapely.intersection(whole, square)          # a building can reach out over the square's border, a tree stands in it
+        if ours.area < 0.01:
+            continue
         out.update(ks.tolist())
-        at = spread(whole)
-        r = float(np.clip((whole.area / len(at) / np.pi) ** 0.5 * 1.25, 1.2, 4.5))
+        at = spread(ours)
+        r = float(np.clip((ours.area / len(at) / np.pi) ** 0.5 * 1.25, 1.2, 4.5))
+        here = [k for k in ks if shapely.intersection(g[k], square).area > 0]
+        tall = max(here, key=lambda k: max(b[k]["v"][1::3]) - b[k]["base"])
+        top = (max(b[tall]["v"][1::3]) - b[tall]["base"]) / 100
+        peak = shapely.intersection(g[tall], square).point_on_surface()
+        put = []
         for x, z in at:
-            near = [k for k in ks if g[k].distance(shapely.Point(x, z)) < 0.5] or ks
+            near = [k for k in here if g[k].distance(shapely.Point(x, z)) < 0.5] or here
             h = max(max(b[k]["v"][1::3]) - b[k]["base"] for k in near) / 100
-            h = top if h < HIGH_M / 2 else h          # a low bit of it: no reason to lose the tree
-            x, z = (min(max(q, -edge), edge) for q in (x, z))          # a building can reach out over the square's border, a tree stands in it
+            put.append((x, z, top if h < HIGH_M / 2 else h))          # a low bit of it: no reason to lose the tree
+        if max(q[2] for q in put) < top - 0.5:
+            put.insert(0, (peak.x, peak.y, top))          # its highest part fell between them
+        for x, z, h in put:
             if (len(old) and ((np.hypot(old[:, 0] - x, old[:, 1] - z) < THERE_M) & (old[:, 2] > THERE * h)).any()):
                 continue
             new += [round(x * 100), round(z * 100), round(h * 100), round(min(r, 0.45 * h) * 100), round(h * 22)]

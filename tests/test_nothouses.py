@@ -61,3 +61,25 @@ def test_trees_stay_in_the_square_off_a_courtyard_and_as_high_as_what_they_repla
     assert got == (1, 1) and max(abs(s["trees"][0]), abs(s["trees"][1])) >= 500
     s, got = run([box(0, 0, 7, 7, 1), box(7, 0, 8, 1, 8)], [(-30, -30, 30, 30)], tk=[], trees=[])
     assert got[0] == 1 and got[1] == len(s["tk"]) == len(s["trees"]) // 5 > 0 and s["trees"][2] == 800
+
+
+def test_at_the_border_no_tree_stands_twice_or_in_a_courtyard():
+    wood = [(10, -30, 90, 30)]
+    s, _ = run([box(36, -8, 63, 8)], wood, size=10000)
+    at = list(zip(s["trees"][0::5], s["trees"][1::5]))
+    assert len(at) == len(set(at)) and max(x for x, _ in at) <= 5000
+    ring = [box(38, -8, 54, -5, 9), box(38, 5, 54, 8, 9), box(38, -5, 41, 5, 9), box(50, -5, 54, 5, 9)]
+    s, got = run(ring, wood, size=10000)
+    assert got[1] and not any(4100 < x < 5000 and -500 < z < 500 for x, z in zip(s["trees"][0::5], s["trees"][1::5]))
+
+
+def test_the_highest_part_keeps_a_tree_of_its_height():
+    s, got = run([box(0, 0, 7, 7, 3), box(7, 0, 8, 1, 8)], [(-30, -30, 30, 30)], trees=[250, 250, 200, 90, 40])
+    assert got == (1, 1) and s["trees"][7] == 800
+
+
+def test_what_is_highest_outside_the_square_counts_for_nothing_in_it():
+    s, _ = run([box(43, 0, 50, 7, 3), box(50, 0, 52, 2, 12)], [(20, -30, 90, 30)], size=10000)
+    assert max(s["trees"][2::5]) == 300
+    s, _ = run([box(42.1, 0, 50, 6, 3), box(50, 0, 52, 6, 12)], [(20, -30, 90, 30)], size=10000)
+    assert not s.get("trees") or max(s["trees"][2::5]) == 300

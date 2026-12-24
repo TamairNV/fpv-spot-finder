@@ -102,3 +102,28 @@ def test_a_slim_green_line_at_a_facade_goes_but_a_poplar_in_the_open_stays():
     s = {"size": 32000, "b": [block(-10, -10, 10, 10, 18)], "trees": tree(12.5, 0, 20.6, 1.1) + tree(40, 0, 20.6, 1.1) + tree(13, 5, 16, 3.5)}
     assert nottrees.clear(s)["walls"] == 1
     assert left(s) == [4000, 1300]
+
+
+def test_a_pole_under_a_cable_is_the_cable():
+    s = {"size": 32000, "b": [], "power": {"cables": [{"k": "line", "p": [-16000, 9000, 0, 16000, 9000, 0]}]},
+         "trees": tree(10, 1, 25, 1.2) + tree(40, 1, 12, 3) + tree(70, 9, 20, 1.2) + tree(90, 1, 6, 0.5), "tk": [0, 1, 0, 0]}
+    assert nottrees.clear(s)["wires"] == 1 and left(s) == [4000, 7000, 9000] and s["tk"] == [1, 0, 0]
+
+
+def test_a_tree_measured_too_thin_gets_a_crown_but_not_into_a_wall():
+    s = {"size": 32000, "b": [block(0, 0, 10, 10, 7)], "trees": tree(50, 0, 20, 1.2) + tree(12, 5, 20, 1.2) + tree(10.5, 5, 20, 1.2) + tree(80, 0, 20, 5) + tree(90, 0, 6, 0.5)}
+    assert nottrees.fuller(s) == 2
+    assert np.asarray(s["trees"]).reshape(-1, 5)[:, 3].tolist() == [320, 200, 120, 500, 50]
+    assert nottrees.fuller(s) == 0
+    s = {"size": 32000, "b": [], "trees": tree(159, 0, 20, 1.2)}          # the wall is next door
+    near = nottrees.at_edge(nottrees.footprints([block(-159, -5, -150, 5, 7), block(0, 0, 5, 5, 7)]), 160)
+    assert len(near) == 1 and nottrees.fuller(s, [(320, 0, near)]) == 1 and s["trees"][3] == 200
+
+
+def test_under_a_small_line_trees_stay_and_a_cable_doesnt_count_as_wood():
+    s = {"size": 32000, "b": [], "power": {"cables": [{"k": "minor_line", "p": [-16000, 9000, 0, 16000, 9000, 0]}]}, "trees": tree(10, 1, 14, 1.2)}
+    assert nottrees.clear(s)["wires"] == 0
+    wood = [t for x in (-10, 0, 10) for z in (-10, 0, 10) if x or z for t in tree(x, z, 20, 1 if x == z == 10 else 4)]
+    s = {"size": 32000, "b": [], "power": {"cables": [{"k": "line", "p": [900, 9000, 1000, 1100, 9000, 1000]}]}, "trees": tree(0, 0, 34, 4) + wood}
+    first = nottrees.clear(s)
+    assert first["wires"] == 1 and not any(nottrees.clear(s).values())

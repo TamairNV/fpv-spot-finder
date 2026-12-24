@@ -111,7 +111,7 @@ round a spot, and the quad's own ground contact, which meets the quay's triangle
 
 The same step makes plain buildings up to 10 m that stand mostly in a river kind `pier`, and drops trees over 4 m out from the bank.
 
-ORDER, whole: world -> nottrees -> roads -> rooftops -> stands -> wholebridges -> cliffs -> waterside -> nothouses -> borders (empty folder) -> shore -> landmarks -> quays -> nottrees (again: it also finds slim poles at walls).
+ORDER, whole: world -> nottrees -> roads -> rooftops -> stands -> wholebridges -> cliffs -> waterside -> nothouses -> borders (empty folder) -> shore -> landmarks -> quays -> lumps -> nottrees --crowns (again: it also finds slim poles at walls).
 
 A building cut at a square's border carries `s`, the name its colours come from; `towers()` in borders.py and in scene3d.js must stay the same rule.
 
@@ -120,3 +120,14 @@ A building cut at a square's border carries `s`, the name its colours come from;
 `spotfinder/nothouses.py`, on whole buildings (before borders). A group of touching parts over 5 m high that has no kind, is more than 4 m from any mapped
 building, and stands where the tree-height map has trees both on it (70%) and round it (10%) becomes trees of the same height. Lower ones are left alone: about a
 quarter of those are real garages, sheds and vans. Needs `lidar_vom_1m.tif` in the region's cache.
+
+## Poles that are cables, and thin crowns
+
+`nottrees.py` also takes out slim "trees" within 3 m of a high-voltage cable (kind `line`): the laser hits the cables. Under small lines there are no more of them than elsewhere, so those stay. `--crowns`, only in the very last run, gives trees over 10 m
+measured thinner than 0.16 of their height that much crown (a guess: 95% of trees have more), or as much as the nearest wall allows.
+
+## Tall lumps
+
+`spotfinder/lumps.py`: columns (`blk`) over 3 m, drawn as bare slabs, are sorted: among trees (tree-height map) -> tree; within 5 m of a wall and no higher -> gone;
+at a high-voltage cable or a pylon's foot -> gone; one or two in the open -> one pole of kind `mast`; bigger heaps stay. Newcastle: 17,549 -> ~2,400. Known: at a square's
+border two trees can end up 2 m apart, and a post can go missing where a cable is involved.
