@@ -83,6 +83,18 @@
 .sim :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 .sim-hud { position: absolute; right: 12px; top: 12px; display: flex; gap: 6px; opacity: .28; transition: opacity .15s; }
 .sim-hud:hover, .sim-hud:focus-within { opacity: 1; cursor: auto; }
+.sim-style { position: absolute; left: 50%; top: 15%; transform: translateX(-50%); display: grid; justify-items: center; gap: 2px; text-align: center; text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 12px rgba(0, 0, 0, .45); pointer-events: none; }
+.sim-style[hidden] { display: none; }
+.sim-style i { font: 700 17px var(--font-mono, monospace); color: #fff; }
+.sim-style.last i { color: #ff8a70; }
+.sim-style b { font: 800 34px/1.05 var(--font-display, inherit); font-variant-numeric: tabular-nums; }
+.sim-style span { min-height: 20px; font-weight: 700; font-size: 15px; color: #c6f432; white-space: nowrap; }
+.sim-style p { margin: 0; max-width: min(520px, 86vw); font-weight: 700; font-size: 17px; }
+.sim-style p:not(:empty) { background: rgba(20, 17, 15, .86); border-radius: 12px; padding: 11px 18px; text-shadow: none; }
+.sim-pop { min-height: 34px; margin-top: 10px; font: 800 26px/1.2 var(--font-display, inherit); opacity: 0; transition: opacity .2s; white-space: nowrap; }
+.sim-pop.on { opacity: 1; }
+.sim-pop.good { color: #c6f432; }
+.sim-pop.bad { color: #ff8a70; }
 .sim-msg {
   position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); max-width: calc(100vw - 40px); text-align: center;
   background: rgba(20, 17, 15, .86); border-radius: 12px; padding: 11px 18px; font-weight: 700; font-size: 17px;
