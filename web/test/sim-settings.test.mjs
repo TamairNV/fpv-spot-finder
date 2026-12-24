@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanSettings, cleanRates } from '../src/sim/settings.js';
+import { cleanSettings, mergeSettings, cleanRates } from '../src/sim/settings.js';
 import { QUADS } from '../src/sim/quads.js';
 
 test('settings: nothing saved, or rubbish saved, gives a flyable default', () => {
@@ -38,4 +38,13 @@ test('every sky can be chosen and saved, a made-up one cannot', async () => {
   const v = sunAt(0, 90);
   assert.ok(Math.abs(v.x - 1) < 1e-9 && Math.abs(v.z) < 1e-9);          // east is x
   assert.ok(sunAt(10, 0).z < -0.98);                                      // north is -z
+});
+
+test('two tabs: a setting changed here leaves the radio set up over there alone', () => {
+  const was = cleanSettings({}), here = structuredClone(was), there = { ...structuredClone(was), radios: { 'a|b': { name: 'B', map: { sticks: {} } } }, volume: 0.9 };
+  here.wind = 'none'; here.tune.cine5.tilt = 11;
+  const out = mergeSettings(there, was, here);
+  assert.equal(out.wind, 'none'); assert.equal(out.volume, 0.9); assert.equal(out.radios['a|b'].name, 'B'); assert.equal(out.tune.cine5.tilt, 11);
+  assert.deepEqual(mergeSettings(null, was, here).wind, 'none');
+  assert.equal(cleanSettings({ quad: 'constructor' }).quad, null);
 });

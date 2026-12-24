@@ -36,7 +36,7 @@ import { buildCourse, courseId, cleanBests, Run, Tape, lapTime } from './course.
 import { leafyBushes, Grass } from './scenery.js';
 import { LineShow } from './lineshow.js';
 import { weather, weatherCredit } from '../conditions.js';
-import { SIM_KEY, cleanSettings } from './settings.js';
+import { SIM_KEY, cleanSettings, mergeSettings } from './settings.js';
 import { SKIES, bare, wear } from './skies.js';
 import { clearUpTo, hidden, standFor } from './outside.js';
 import { Reel } from './reel.js';
@@ -90,7 +90,7 @@ export class FlySim {
     pace.moved();
     this.work = 0;
     this.kit = savedSignalSettings();
-    this.set = cleanSettings(store(SIM_KEY, {}), this.kit);
+    this.set = cleanSettings(store(SIM_KEY, {}), this.kit); this.setWas = structuredClone(this.set);
     this.state = 'menu';
     this.tab = Object.keys(this.set.radios).length ? 'flight' : 'controls';
     if (places.jumped || places.dare?.beat) this.tab = 'flight';
@@ -108,7 +108,7 @@ export class FlySim {
   get spec() { return QUADS[this.key]; }
   get tune() { return this.set.tune[this.key]; }
 
-  save() { save(SIM_KEY, this.set); }
+  save() { if (save(SIM_KEY, mergeSettings(store(SIM_KEY, {}), this.setWas, this.set))) this.setWas = structuredClone(this.set); }
 
   // ---------- open / close
 
@@ -163,7 +163,8 @@ export class FlySim {
       this.keys.clear();
       clearTimeout(this.away);
       if (document.hidden && this.replay?.playing && !this.filming) this.replay.toggle(false);          // frames stop, the sound wouldn't
-      if (document.hidden && this.state === 'fly') this.away = setTimeout(() => { if (document.hidden) this.pause(); }, 1200);
+      const gone = () => document.hidden || !document.hasFocus();          // or somebody busy in another window
+      if (this.state === 'fly' && gone()) this.away = setTimeout(() => { if (gone()) this.pause(); }, 1200);
     };
     this.onFull = () => { if (document.fullscreenElement) return; if (this.wentFull && this.state === 'fly') this.pause(); this.wentFull = false; };
     window.addEventListener('keydown', this.onKeyDown, true);
@@ -655,7 +656,11 @@ export class FlySim {
     if ((this.bookFor = (this.bookFor || 0) + dt) > 30) this.keepBook();
   }
 
-  keepBook() { this.bookFor = 0; if (this.book.dirty) save(LOG_KEY, this.book.toSave(store(LOG_KEY, null))); }
+  keepBook() {
+    this.bookFor = 0; if (!this.book.dirty) return;
+    const { log, from } = this.book;
+    if (!save(LOG_KEY, this.book.toSave(store(LOG_KEY, null)))) Object.assign(this.book, { log, from, dirty: true });          // nowhere to put it: go on counting from where we were
+  }
 
   // One line at a time, out of the way of the flying
   showGoal(dt) {
@@ -1009,7 +1014,7 @@ export class FlySim {
     }
     const label = { arm: ['Arm', 'by itself'], mode: ['Self-level', 'off'], reset: ['Reset', 'R key, or by itself'] };
     const what = (s) => (s.b != null ? `CH${s.b + 9}` : `CH${s.a + 1}`);
-    const rows = SWITCHES.map((k) => {
+    const rows = SWITCHES.filter((k) => !this.map.sprung || k === 'reset').map((k) => {          // a gamepad arms and levels by itself
       const sw = this.map.switches[k], busy = this.finder?.for === k;
       const lamp = el('i', { class: 'sim-lamp' });
       return { k, lamp, row: el('div', { class: 'sim-row' }, lamp, el('span', {}, label[k][0]),
@@ -1133,7 +1138,7 @@ export class FlySim {
     const name = this.pad && (this.set.radios[this.padKey]?.name || radioName(this.pad.id));
     return [
       el('p', { class: 'sim-note sim-ready' }, !this.pad ? 'No radio plugged in. The keyboard works too: see Controls.' : this.map ? `${name} ready.` : `${name} needs setting up: see Controls.`),
-      this.choice('What to do', [['first', 'First flight'], ['free', 'Fly around'], ['style', 'Freestyle'], this.course && ['line', 'Fly the line'], this.country && ['tour', 'Tour']].filter(Boolean), s.fly === 'tour' && !this.country ? 'free' : s.fly, (v) => { s.fly = v; this.newcomer = false; this.learntFor = 0; this.restart = true; this.save(); this.setWind(); this.setLesson(); this.setTour(); if (this.seeking) this.respawn(); else this.startRun(); this.drawCard(); }),
+      this.choice('What to do', [['first', 'First flight'], ['free', 'Fly around'], ['style', 'Freestyle'], this.course && ['line', 'Fly the line'], this.country && ['tour', 'Tour']].filter(Boolean), s.fly === 'tour' && !this.country ? 'free' : s.fly, (v) => { this.newcomer = false; if (v === s.fly) return; s.fly = v; this.learntFor = 0; this.restart = true; this.save(); this.setWind(); this.setLesson(); this.setTour(); if (this.seeking) this.respawn(); else this.startRun(); this.drawCard(); }),
       s.fly === 'first' ? el('p', {}, 'Never flown? Five small steps, a couple of minutes: climb, hold still, turn, fly to a light and land. No wind, and it levels itself.') :
       s.fly === 'style' ? this.styleNote() :
       s.fly === 'tour' && this.country ? this.tourNote() :
@@ -1186,7 +1191,7 @@ export class FlySim {
     });
     return [
       el('div', { class: 'sim-quads', role: 'radiogroup', 'aria-label': 'Quad' }, QUAD_KEYS.map((k) => el('button', {
-        role: 'radio', 'aria-checked': String(k === this.key), onclick: () => { this.set.quad = k; this.save(); if (this.state !== 'paused') this.state = 'menu'; this.makeQuad(); this.drawCard(); },
+        role: 'radio', 'aria-checked': String(k === this.key), onclick: () => { const was = this.key; this.set.quad = k; this.save(); if (k === was) return; if (this.state !== 'paused') this.state = 'menu'; this.makeQuad(); this.drawCard(); },
       }, el('b', {}, QUADS[k].label), el('span', {}, QUADS[k].blurb)))),
       this.choice('Flight mode', [['acro', 'Acro'], ['angle', 'Self-level']], this.set.mode, (v) => { this.set.mode = v; this.save(); this.drawCard(); }),
       this.slider('Camera tilt', t.tilt, { min: 0, max: 60, unit: '\u00b0' }, (v) => { t.tilt = v; this.save(); }),
@@ -1254,8 +1259,8 @@ export class FlySim {
     if (!pad && this.padKey && this.state === 'fly' && performance.now() - (this.blindAt ||= performance.now()) < 1200) return;
     this.blindAt = 0;
     this.pad = pad;
-    if (key !== this.padKey) {
-      this.padKey = key;
+    if (key !== this.padKey || (pad && pad.index !== this.padAt)) {          // two of the same radio: the other one
+      this.padKey = key; this.padAt = pad?.index;
       this.teacher = this.finder = null;
       this.held = {};
       this.map = pad ? this.set.radios[key]?.map || (pad.mapping === 'standard' ? JSON.parse(JSON.stringify(PAD_MAP)) : null) : null;
@@ -1269,7 +1274,7 @@ export class FlySim {
     if (!pad) return;
     if (this.teacher) {
       this.teacher.feed(pad, dt);
-      if (this.teacher.done) this.learn({ ...this.teacher.map, switches: this.map?.switches || {}, ...(this.map?.swap ? { swap: true } : {}) }, radioName(pad.id));
+      if (this.teacher.done) this.learn({ ...this.teacher.map, switches: this.map?.switches || {} }, radioName(pad.id));
       return;
     }
     if (this.finder) {
@@ -1289,6 +1294,7 @@ export class FlySim {
     if (e.key === 'Escape' && e.target?.matches?.('input[type="search"]') && e.target.value) { e.stopPropagation(); return; }     // clears the box first
     // by what is printed on the key: on many keyboards a bracket needs Alt
     if (down && this.state === 'fly' && !e.metaKey && (e.key === '[' || e.key === ']')) { e.preventDefault(); e.stopPropagation(); this.mixBy(e.key === '[' ? -0.1 : 0.1); return; }
+    if (!down) this.keys.delete(e.code);          // also with Ctrl held, or it stays down
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (this.replay) { if (this.replay.key(e, down)) { e.preventDefault(); e.stopPropagation(); } return; }
     if (this.state !== 'fly') {
@@ -1464,6 +1470,7 @@ export class FlySim {
     this.replay = new Replay(this, this.reel);
     this.state = 'replay';
     this.quad = this.replay.quad;
+    if (this.ghost) this.ghost.group.visible = false;          // it isn't in the film
     this.card.hidden = true;
     this.setView('chase');
     this.root.append(this.replay.root);
@@ -1587,11 +1594,11 @@ export class FlySim {
     if (q.armed && this.said && !this.sticky && !this.sayFor) this.say('');
   }
 
-  bounds() {
+  bounds(dt) {
     if (this.country) {                 // the edge is where the map stops, not where the spot does
       const [x, , z] = this.quad.p, [vx, , vz] = this.quad.v;
-      this.offMap = this.country.footing(x, z) === 'none' ? (this.offMap || 0) + 1 : 0;
-      if (this.offMap > 240) { this.offMap = 0; this.respawn(); return; }
+      this.offMap = this.country.footing(x, z) === 'none' ? (this.offMap || 0) + dt : 0;
+      if (this.offMap > 4) { this.offMap = 0; this.respawn(); return; }
       this.sticky = this.country.footing(x + vx * 2.5, z + vz * 2.5) === 'none';
       if (this.sticky && !this.quad.crashed) this.say('Turn back: the map stops here');
       return;
@@ -1667,7 +1674,7 @@ export class FlySim {
       this.acc -= STEP;
     }
     this.placeGhost();
-    this.bounds();
+    this.bounds(dt);
     if (q.hit) { this.sound?.knock(q.hit.speed); q.hit = null; }
     if (q.crashed && this.crashSaid !== q.crashed) {
       this.crashSaid = q.crashed;

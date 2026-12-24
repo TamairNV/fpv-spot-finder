@@ -16,6 +16,19 @@ export function cleanRates(r, d = BF_DEFAULT) {
   return { type: pick(r.type, RATE_TYPES, d.type), roll: axis('roll'), pitch: axis('pitch'), yaw: axis('yaw'), thrMid: num(r.thrMid, 0, 100, 50), thrExpo: num(r.thrExpo, 0, 100, 0) };
 }
 
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** Two tabs, one store: what this one changed since `was` goes over what's saved now; radios and quads one by one */
+export function mergeSettings(saved, was, mine) {
+  const s = saved && typeof saved === 'object' ? saved : {}, out = { ...s };
+  for (const k of Object.keys(mine)) {
+    if (k === 'radios' || k === 'tune') {
+      const at = s[k] && typeof s[k] === 'object' ? s[k] : {}; out[k] = { ...at };
+      for (const q of Object.keys(mine[k])) if (!at[q] || !same(mine[k][q], was[k]?.[q])) out[k][q] = mine[k][q];
+    } else if (!(k in s) || !same(mine[k], was[k])) out[k] = mine[k];
+  }
+  return out;
+}
+
 export function cleanSettings(raw = {}, kit = {}) {
   const s = raw && typeof raw === 'object' ? raw : {};
   const tune = {};
@@ -28,7 +41,7 @@ export function cleanSettings(raw = {}, kit = {}) {
     if (validMap(r?.map)) radios[k] = { name: String(r.name || 'Radio').slice(0, 60), map: { ...r.map, switches: r.map.switches || {} } };
   }
   return {
-    quad: QUADS[s.quad] ? s.quad : null,             // null: whatever suits the spot
+    quad: Object.hasOwn(QUADS, s.quad) ? s.quad : null,             // null: whatever suits the spot
     mode: pick(s.mode, ['acro', 'angle'], 'acro'),
     tune,
     radios,

@@ -837,7 +837,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
   const norm = [];
   const col = [];
   const wallUV = [];    // (u, wallWidth, y - base, eave - base)
-  const wallStyle = []; // (winMode, spacing (a church: how far the gable rises here), seed, bldId)
+  const wallStyle = []; // (winMode, spacing (a church: how far the gable rises here, -1 = a tower), seed, bldId)
   const bldId = [];
   const bBoxes = new Array(buildings.length);
   const triRanges = new Int32Array(buildings.length * 2);
@@ -916,6 +916,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       : wMode === WIN_MODE.NONE && isShed(b, lowest) ? (/garage|carport/.test(b.k || '') || (b.k !== 'shed' && h0 > 0.55) ? 4.3 : 4.2)          // garage doors, or boards
       : wMode;
 
+    const tower = wMode === WIN_MODE.CHURCH && b.t === 'flat' && lowest > 9 && fronts[0].length > 0 && fronts[0].reduce((o, e) => o + e.len, 0) < 48;
     for (let ri = 0; ri < b.w.length; ri++) {
       const ring = b.w[ri];
       const edges = fronts[ri];
@@ -947,7 +948,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
           [e.x0, yTop0, e.z0],
           nx, 0, nz,
           lr, lg, lb,
-          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, mode, wMode === WIN_MODE.CHURCH ? e.gable : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi,
+          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi,
         );
 
         if (inset) {
@@ -979,17 +980,28 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 
     const eaveH = lowest;
     const endVert = pos.length / 3;          // (what follows keeps its own colours: not part of wallMeta)
+    const side = (P, y0, y1, c, seedAt) => {        // a prism with a lid; P runs so that the outside is to its right
+      let u = 0;
+      for (let q = 0; q < P.length; q++) {
+        const [ax, az] = P[q], [bx, bz] = P[(q + 1) % P.length], len = Math.hypot(bx - ax, bz - az) || 1e-6;
+        pushQuad([ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az], -(bz - az) / len, 0, (bx - ax) / len, ...c, u, u + len, 0, b.base, eaveH, WIN_MODE.NONE, spacing, seedAt, bi);
+        growBox(ax, y0, az); growBox(ax, y1, az); u += len;
+      }
+      for (let q = 1; q + 1 < P.length; q++) for (const [x, z] of [P[0], P[q], P[q + 1]]) pushVert(x, y1, z, 0, 1, 0, ...c, 0, 0, y1 - b.base, eaveH, WIN_MODE.NONE, spacing, seedAt, bi);
+    };
+    // battlements on a church's tower: nearly every one here has them, though nobody measured these
+    if (tower) {
+      for (const e of fronts[0]) {
+        if (e.len < 2.2 || isCut(b.cut, e.x0, e.z0, e.x1, e.z1)) continue;
+        const many = Math.max(2, Math.round((e.len + 0.7) / 1.4)), w = e.len / (2 * many - 1), top = e.y0 + PARAPET_H;          // a tooth on each corner
+        for (let q = 0; q < many; q++) {
+          const at = (l, d) => [e.x0 + e.dx * l + e.dz * d, e.z0 + e.dz * l - e.dx * d], l0 = 2 * q * w, l1 = l0 + w;          // d: metres in from the wall's face
+          side([at(l0, 0), at(l1, 0), at(l1, 0.3), at(l0, 0.3)], top - 0.05, top + 0.6, [lr, lg, lb], seed);
+        }
+      }
+    }
     if (b.tops?.length) {
       const brick = BRICKS[Math.min(4, Math.floor(hash2(Math.floor(cx / 110) + 0.37, Math.floor(cz / 110) - 0.61) * 5))], stack = srgbTripletToLinear(b.m === 'stone' ? baseSrgb : shiftSrgb(brick[Math.floor(h0 * brick.length)], -0.03));
-      const side = (P, y0, y1, c, seedAt) => {        // a prism with a lid; P runs so that the outside is to its right
-        let u = 0;
-        for (let q = 0; q < P.length; q++) {
-          const [ax, az] = P[q], [bx, bz] = P[(q + 1) % P.length], len = Math.hypot(bx - ax, bz - az) || 1e-6;
-          pushQuad([ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az], -(bz - az) / len, 0, (bx - ax) / len, ...c, u, u + len, 0, b.base, eaveH, WIN_MODE.NONE, spacing, seedAt, bi);
-          growBox(ax, y0, az); growBox(ax, y1, az); u += len;
-        }
-        for (let q = 1; q + 1 < P.length; q++) for (const [x, z] of [P[0], P[q], P[q + 1]]) pushVert(x, y1, z, 0, 1, 0, ...c, 0, 0, y1 - b.base, eaveH, WIN_MODE.NONE, spacing, seedAt, bi);
-      };
       for (const t of b.tops) {
         const c = Math.cos(t.yaw), d = Math.sin(t.yaw), at = (a, e) => [t.x + a * c - e * d, t.z + a * d + e * c];
         const box = (l, w) => [at(-l / 2, w / 2), at(l / 2, w / 2), at(l / 2, -w / 2), at(-l / 2, -w / 2)];

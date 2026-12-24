@@ -220,6 +220,9 @@ test('a church gets pointed windows, and its end walls know how far the gable ri
   const w = buildWallArrays([one], () => 0, { n: 160, res: 2, half: 160 }), rises = new Set();
   for (let i = 0; i < w.aWallStyle.length; i += 4) { assert.equal(w.aWallStyle[i], WIN_MODE.CHURCH); rises.add(Math.round(w.aWallStyle[i + 1])); }
   assert.deepEqual([...rises].sort(), [0, 3]);
+  const t = parseScene({ v: 1, size: 32000, b: [makeFlatBuilding(0, 0, 2.5, 0, 14, { k: 'church', m: 'stone' }), makeFlatBuilding(40, 0, 2.5, 0, 6, { k: 'church', m: 'stone' })] }).scene.b, q = buildWallArrays(t, () => 0, { n: 160, res: 2, half: 160 });
+  const top = (at) => { let y = 0; for (let i = 0; i < q.position.length; i += 3) if (Math.abs(q.position[i] - at) < 9) y = Math.max(y, q.position[i + 1]); return y; };
+  assert.ok(top(0) > 14.8 && top(40) < 6.5);          // battlements on the tower only
 });
 
 test('roof and wall colours: est is paler, metal/ruin modes set properly, linearised', () => {

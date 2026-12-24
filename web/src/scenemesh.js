@@ -612,7 +612,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             if (wallW > 2.2 && y1 - y0 > 0.85 && under > 0.5) {
               float spring = y1 - a * 1.732, over = y - spring, d = max(over < 0.0 ? ax - a : length(vec2(ax + a, over)) - 2.0 * a, y0 - y);          // how far outside the opening
               float far = 1.0 - smoothstep(0.5, 1.6, px / a), hole = (1.0 - smoothstep(-px, px, d)) * far, trim = (1.0 - smoothstep(0.24 - px * 0.5, 0.24 + px, d)) * (1.0 - hole) * far;
-              float belfry = step(gable, 0.0) * step(12.0, eaveH) * step(wallW, 13.0) * step(tiers - 1.5, tier) * step(1.5, tiers), id = spotWinHash(vec2(floor(u / bay) + seed, tier + 3.0));
+              float belfry = step(vWallStyle.y, -0.5) * step(12.0, eaveH) * step(tiers - 1.5, tier) * step(1.5, tiers), id = spotWinHash(vec2(floor(u / bay) + seed, tier + 3.0));
               diffuseColor.rgb *= 1.0 + 0.17 * trim * step(0.12, d) - 0.22 * trim * step(d, 0.12);
               // stone bars: one up the middle, two in a wide one, that part into arches at the top
               float lights = a > 1.1 ? 3.0 : a > 0.5 ? 2.0 : 1.0, lw = 2.0 * a / lights, lx = abs(mod(cx + a, lw) - 0.5 * lw), la = 0.5 * lw;

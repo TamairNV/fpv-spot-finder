@@ -79,7 +79,8 @@ export function store(key, fallback) {
 export function save(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* private mode or storage full: ratings just won't persist */
+    return false;          // private mode or storage full: ratings just won't persist
   }
 }
