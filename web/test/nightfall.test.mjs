@@ -10,7 +10,7 @@ test('lamps stand beside streets, side by side, never on tarmac or in a crowd', 
   assert.equal(at.length, 10); assert.ok(at.every((l) => Math.abs(Math.abs(l.z) - 3.75) < 1e-6)); assert.ok(at.some((l) => l.z > 0) && at.some((l) => l.z < 0));
   assert.ok(at.every((l) => l.dz === -Math.sign(l.z) && l.h === 6));          // the arm reaches over the road
   const cross = lampsAlong([road([-150, 0, 150, 0]), road([0, -150, 0, 150]), road([-150, 1, 150, 1])], 320);
-  cross.forEach((a, i) => { assert.ok(!(Math.abs(a.x) < 2.9 || Math.abs(a.z) < 2.9), 'off the road'); cross.slice(i + 1).forEach((b) => assert.ok(Math.hypot(a.x - b.x, a.z - b.z) >= CLOSE)); });
+  cross.forEach((a, i) => { assert.ok(!(Math.abs(a.x) < 3.3 || Math.abs(a.z) < 3.3), 'off the road'); cross.slice(i + 1).forEach((b) => assert.ok(Math.hypot(a.x - b.x, a.z - b.z) >= CLOSE)); });
 });
 
 test('no lamps along country lanes, footpaths and railways, or without roads', () => {

@@ -2,7 +2,6 @@
 // they stand where British streets have them: beside every road with pavements, some thirty metres apart, from side to side. Being a
 // guess, they can't be hit. Lit windows are in scenemesh.js (uNight), stars and moon in the sky shader (preview3d.js).
 import * as THREE from 'three';
-import { hardCells } from './roads.js';
 
 export const APART = 31, CLOSE = 17;          // metres from lamp to lamp along a street, and the least there is between any two
 
@@ -10,7 +9,14 @@ export const APART = 31, CLOSE = 17;          // metres from lamp to lamp along 
 export function lampsAlong(roads, size) {
   const lit = roads.filter((r) => r.kind <= 1 && r.pave), out = [];
   if (!lit.length) return out;
-  const n = Math.ceil(size / 2), tar = hardCells(roads.filter((r) => r.kind < 3).map((r) => ({ ...r, pave: false, w: Math.max(1, r.w - 2) })), n, size), grid = new Map();
+  const tar = roads.filter((r) => r.kind < 3), grid = new Map();
+  const onRoad = (x, z) => tar.some(({ w, p }) => {
+    for (let q = 0; q + 3 < p.length; q += 2) {
+      const dx = p[q + 2] - p[q], dz = p[q + 3] - p[q + 1], t = Math.max(0, Math.min(1, ((x - p[q]) * dx + (z - p[q + 1]) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(x - p[q] - t * dx, z - p[q + 1] - t * dz) < w / 2 + 0.3) return true;
+    }
+    return false;
+  });
   const cell = (x, z) => [Math.floor(x / CLOSE), Math.floor(z / CLOSE)];
   const crowded = (x, z) => { const [a, b] = cell(x, z); for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const o of grid.get(`${a + i},${b + j}`) || []) if (Math.hypot(o.x - x, o.z - z) < CLOSE) return true; return false; };
   for (const { w, p } of lit) {
@@ -21,8 +27,7 @@ export function lampsAlong(roads, size) {
       for (; next < gone + l; next += APART) {
         const t = (next - gone) / l, nx = (-dz / l) * side, nz = (dx / l) * side, x = p[q] + dx * t + nx * (w / 2 + 0.75), z = p[q + 1] + dz * t + nz * (w / 2 + 0.75);
         side = -side;
-        const i = Math.floor((z / size + 0.5) * n), j = Math.floor((x / size + 0.5) * n);
-        if (i < 0 || j < 0 || i >= n || j >= n || tar[i * n + j] || crowded(x, z)) continue;
+        if (Math.abs(x) > size / 2 || Math.abs(z) > size / 2 || crowded(x, z) || onRoad(x, z)) continue;
         const o = { x, z, dx: -nx, dz: -nz, h: w > 6.5 ? 8 : 6 }, k = cell(x, z).join();
         out.push(o); grid.has(k) ? grid.get(k).push(o) : grid.set(k, [o]);
       }

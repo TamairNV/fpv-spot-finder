@@ -539,7 +539,7 @@ export class Country {
       this.wear(t);
     });
     // it shows once it has a picture (or there's none to be had): no flash of bare ground
-    if (this.night) step(() => this.lamps(t));
+    step(() => this.lamps(t));
     step(() => this.show(t));
     const run = () => { if (this.tiles.get(t.key) !== t) return; todo.shift()(); if (todo.length) this.queue.unshift(run); };
     this.queue.unshift(run);
@@ -547,16 +547,17 @@ export class Country {
 
   /** The street lamps and the cars' lights, on or off */
   nightfall(on) {
-    this.m.body.envMapIntensity = on ? 0.05 : this.bodyShine ??= this.m.body.envMapIntensity;
+    this.bodyShine ??= this.m.body.envMapIntensity;
+    this.m.body.envMapIntensity = on ? 0.05 : this.bodyShine;
     if (!on) { this.tiles.forEach((t) => { if (t.lamps) t.lamps.visible = false; }); if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = false; this.dark = false; return; }
     this.dark = true;
     this.night ||= new Nightfall({ groundAt: (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), drop: this.drop, size: this.atlas.size, post: this.m.pole, dense: this.p.scene.fog.density || 2.3e-4 });
-    if (this.night.lights) this.night.lights.visible = this.night.beams.visible = true;
-    this.tiles.forEach((t) => { if (t.lamps) t.lamps.visible = true; else if (t.shown) this.queue.push(() => { if (this.tiles.get(t.key) === t) this.lamps(t); }); });
+    if (this.night.lights) this.night.lights.visible = this.night.beams.visible = Boolean(this.moving?.visible);
+    this.tiles.forEach((t) => { if (t.lamps) t.lamps.visible = true; else if (t.group) this.queue.push(() => { if (this.tiles.get(t.key) === t) this.lamps(t); }); });
   }
 
   lamps(t) {
-    if (t.lamps || !this.dark || !t.roads?.length) return;
+    if (t.lamps || !this.dark || !t.roads?.length || !t.group) return;
     t.lamps = this.night.street(t.roads, t.x, t.z);
     if (t.lamps) t.group.add(t.lamps);
   }
