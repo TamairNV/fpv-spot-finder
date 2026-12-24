@@ -122,7 +122,7 @@ self.addEventListener('fetch', (e) => {
   // the server's API is always live, except flight photos, which never change and should work offline
   if (url.pathname.includes('/api/') && !url.pathname.includes('/api/photos/')) return;
   // the simulator's map squares: thousands of them, so the browser's own cache (a week) looks after them
-  if (/^\/data\/[^/]+\/world\//.test(url.pathname)) return;
+  if (/^\/data\/([^/]+\/world\/|worlds\.json$)/.test(url.pathname)) return;
   if (isScene(url)) {
     e.respondWith(cacheScene(req));
     return;
