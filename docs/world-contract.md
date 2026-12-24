@@ -18,6 +18,31 @@ Where water starts exactly on a square's border its two edges can differ by up t
 
 After a region's re-score the squares stay valid (they don't depend on spots), except round new spots with no square yet.
 
+## Joining regions
+
+After installing the squares and setting `sources.world`, run
+`python web/scripts/build_worlds.py --data <web data dir>`. Publish the resulting `worlds.json` beside
+`regions.json`. The script replaces it by rename. It keeps the order in `regions.json` and skips regions
+without an enabled, non-empty world.
+
+```json
+{"v":1,"regions":[{"key":"newcastle","bbox":[405120,545280,444800,584960],"rev":"2612241146"}]}
+```
+
+`bbox` runs from the south-west to the north-east **outer edges of the listed squares**, in national grid
+metres. It includes gaps. Only the region's index says which squares exist. `rev` comes from that index
+(empty for old builds). Regenerate the list whenever coverage or revisions change.
+
+The simulator starts the spot's own squares independently of this optional list. A missing or broken list
+leaves that region on its own. Within streaming distance of a box it asks once for that index, keeps it
+for the flight and cancels outstanding requests on close. The spot's region wins overlaps, then list order,
+regardless of reply order. Famous places always come from the spot's region alone.
+
+`web/src/sim/worlds.js` keeps the spot's grid origin for every mesh. Each square uses its owner's folder,
+revision and picture fit. The moving view of the hills uses the fit at its centre and samples one mesh
+from the available height maps, blending over their outer kilometre. Beyond coverage it extends the
+nearest edge. No extra squares or measured heights can be recovered where the source data has gaps.
+
 ## `rd`: roads for the ground close to you
 
 A list of `[kind, width, pavement, x, z, x, z, ...]`, decimetres from the square's middle (z south), whole numbers. kind: 0 road with
