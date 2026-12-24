@@ -73,6 +73,15 @@ const KEYS = { KeyW: ['climb', 1], KeyS: ['climb', -1], KeyA: ['yaw', -1], KeyD:
 
 const pace = new Pace();             // kept from place to place: it's the same machine
 
+const TIPS = [
+  'B plays your last two minutes back, filmed from outside. You can save it as a video.',
+  'V changes the view: goggles, chase or from the ground.',
+  'The [ and ] keys fade the satellite picture into painted ground while you fly.',
+  'The static is worked out from where the pilot stands. Climb to get the picture back.',
+  'Surprise me, under Places, picks somewhere new to fly.',
+  'Golden hour, mist and night are under Light on the Flight tab.',
+];
+
 export class FlySim {
   constructor(preview) {
     this.p = preview;
@@ -217,8 +226,16 @@ export class FlySim {
     const l = this.loading; if (!l) return null;
     const name = this.p.spotName || document.querySelector('#view-spot h2')?.textContent || 'this spot';
     l.bar = el('i', {}); l.what = el('span', {}, 'Fetching the map');
-    l.el = el('div', { class: 'sim-load', role: 'progressbar', 'aria-label': 'Loading the simulator', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' },
+    // the place from above, streamed: half the size it's shown at, it lies dim behind the words
+    const pic = el('div', { class: 'sim-load-pic', 'aria-hidden': 'true' }), at = this.p.spot?.preview?.center;
+    if (at) {
+      const t = satTiles(at, 960, 600);
+      pic.append(el('i', { style: `background-image: ${t.map((q) => `url("${q.url}")`).join(',')}; background-position: ${t.map((q) => `${q.x}px ${q.y}px`).join(',')}` }));
+    }
+    l.el = el('div', { class: 'sim-load', role: 'progressbar', 'aria-label': 'Loading the simulator', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, pic,
       el('b', {}, name), el('div', { class: 'sim-load-bar' }, l.bar), l.what,
+      el('p', { class: 'sim-load-tip' }, TIPS[Math.floor(Math.random() * TIPS.length)]),
+      at && el('small', {}, 'Imagery © Esri, Maxar, Earthstar Geographics'),
       el('button', { class: 'sim-x', 'aria-label': 'Leave the simulator', html: svgMarkup('close'), onclick: () => this.close() }));
     return l.el;
   }
@@ -977,7 +994,7 @@ export class FlySim {
 
   rangeRow() {
     return el('label', { class: 'sim-row' }, el('span', {}, 'Range'),
-      this.select([['real', 'Real: fly too far and you lose the picture'], ['free', 'Free: the picture never drops']], this.set.range, (v) => { this.set.range = v; this.save(); }));
+      this.select([['real', 'Real, it can drop out'], ['free', 'Never drops out']], this.set.range, (v) => { this.set.range = v; this.save(); }));
   }
 
   select(options, value, on) {
@@ -1011,7 +1028,7 @@ export class FlySim {
     const name = this.pad && (this.set.radios[this.padKey]?.name || radioName(this.pad.id));
     return [
       el('p', { class: 'sim-note sim-ready' }, !this.pad ? 'No radio plugged in. The keyboard works too: see Controls.' : this.map ? `${name} ready.` : `${name} needs setting up: see Controls.`),
-      this.choice('What to do', [['first', 'First flight'], ['free', 'Fly around'], ['style', 'Freestyle'], this.course && ['line', 'Fly the line'], this.country && ['tour', 'Tour the area']].filter(Boolean), s.fly === 'tour' && !this.country ? 'free' : s.fly, (v) => { s.fly = v; this.newcomer = false; this.learntFor = 0; this.restart = true; this.save(); this.setWind(); this.setLesson(); this.setTour(); if (this.seeking) this.respawn(); else this.startRun(); this.drawCard(); }),
+      this.choice('What to do', [['first', 'First flight'], ['free', 'Fly around'], ['style', 'Freestyle'], this.course && ['line', 'Fly the line'], this.country && ['tour', 'Tour']].filter(Boolean), s.fly === 'tour' && !this.country ? 'free' : s.fly, (v) => { s.fly = v; this.newcomer = false; this.learntFor = 0; this.restart = true; this.save(); this.setWind(); this.setLesson(); this.setTour(); if (this.seeking) this.respawn(); else this.startRun(); this.drawCard(); }),
       s.fly === 'first' ? el('p', {}, 'Never flown? Five small steps, a couple of minutes: climb, hold still, turn, fly to a light and land. No wind, and it levels itself.') :
       s.fly === 'style' ? this.styleNote() :
       s.fly === 'tour' && this.country ? this.tourNote() :

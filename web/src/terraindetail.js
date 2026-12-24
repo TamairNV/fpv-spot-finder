@@ -40,7 +40,7 @@ export function nearDetail(mat, uDetail, cut = null) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos; varying vec3 vGN;
-        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; float gBump = 0.0;${ROAD_TOP}
+        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; vec3 gFine = vec3(0.5), gFineK = vec3(0.0), gWide = vec3(0.0), gWideK = vec3(0.0);${ROAD_TOP}
         ${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
         ${SAT_GROUND}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -109,25 +109,29 @@ export function nearDetail(mat, uDetail, cut = null) {
           float grassy = smoothstep(-0.02, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92);
           float bare = smoothstep(0.16, 0.42, (hi - lo) / (hi + 0.01)) * (1.0 - grassy);
           vec3 kind = vec3(grassy, (1.0 - grassy) * (1.0 - bare), bare);
-          float a1 = 0.5, a2 = 0.5, a3 = 0.5;
+          float a1 = 0.5, a2 = 0.5, a3 = 0.5; vec3 mid = vec3(0.5);
           mat2 t2 = mat2(0.8, -0.6, 0.6, 0.8) * 0.127, t3 = mat2(0.28, 0.96, -0.96, 0.28) * 0.031;
           if (gd < 60.0) a1 = dot(textureGrad(uGrain, gp * 0.42, gdx * 0.42, gdy * 0.42).rgb, kind);
-          if (gd < 150.0) a2 = dot(textureGrad(uGrain, t2 * gp, t2 * gdx, t2 * gdy).rgb, kind);
+          if (gd < 150.0) { mid = textureGrad(uGrain, t2 * gp, t2 * gdx, t2 * gdy).rgb; a2 = dot(mid, kind); }
           if (gd < 320.0) a3 = dot(textureGrad(uGrain, t3 * gp, t3 * gdx, t3 * gdy).rgb, kind);       // no repeats to be seen from higher up
-          float far = 1.0 - smoothstep(90.0, 260.0, gd), tuft = 0.0, turf = smoothstep(0.03, 0.12, (diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.98) / (hi + 0.01));          // green itself, not tarmac that's a shade off grey
-          if (turf > 0.01 && far > 0.0) {          // tussocks and longer patches: what goes by under you from ten metres up
+          float far = 1.0 - smoothstep(90.0, 260.0, gd), tuft = 0.0, lush = (diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.98) / (hi + 0.01), turf = smoothstep(0.03, 0.12, lush);          // green itself, not tarmac that's a shade off grey
+          if (lush > -0.04 && far > 0.0) {          // a little past where it shows, so that its shape has no edge there          // tussocks and longer patches: what goes by under you from ten metres up
             float p1 = gNoise(gp * 0.085), p2 = gNoise(gp * 0.27 + 7.3), t1 = gNoise(gp * 0.8 + 3.1), t2 = gNoise(gp * 1.9 + 11.7);
             float rough = smoothstep(0.35, 0.75, p1 * 0.6 + p2 * 0.4);          // some of it long, some of it short
-            tuft = smoothstep(0.42, 0.9, t1 * 0.62 + t2 * 0.38) * (0.35 + 0.65 * rough) * turf * uDetail;
+            gWide.x = smoothstep(0.42, 0.9, t1 * 0.62 + t2 * 0.38) * (0.35 + 0.65 * rough);
+            tuft = gWide.x * turf * uDetail;
             float show = far * turf * uDetail;
             diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.90, 0.97, 0.90), vec3(1.16, 1.03, 0.98), p2 * 0.6 + p1 * 0.4), show);
             diffuseColor.rgb *= 1.0 + show * (0.30 * tuft - 0.16 * (1.0 - smoothstep(0.2, 0.5, t1)) * (0.4 + 0.6 * rough));
           }
           float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * (0.8 + 0.75 * grassy * smoothstep(6.0, 22.0, gd)) * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * (0.45 + 0.5 * grassy) * (1.0 - smoothstep(150.0, 320.0, gd));
           diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
-          gBump = (a1 + 0.6 * a2) * dot(kind, vec3(0.05, 0.008, 0.035)) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd)) * smoothstep(0.2, 0.9, length(gdx) * 215.0);      // not where one dot of the picture fills many on screen
-          gBump += tuft * 0.16 * (1.0 - steep) * (1.0 - smoothstep(45.0, 130.0, gd));
-          gBump += steep * bed * 0.55 * (1.0 - smoothstep(40.0, 140.0, gd));
+          // Bumps: shapes, and apart from them how strong each is. Slopes are only taken of the shapes: strengths come from the colours of the
+          // picture, which go in steps, and the slope of a step is a black speck. The grain is softened to a few dots on screen for the same reason
+          if (gd < 26.0) gFine = textureGrad(uGrain, gp * 0.42, gdx * 1.5, gdy * 1.5).rgb + 0.6 * mid;
+          gFineK = kind * vec3(0.05, 0.008, 0.035) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd)) * smoothstep(0.2, 0.9, length(gdx) * 215.0);      // not where one dot of the picture fills many on screen
+          gWideK.x = turf * uDetail * 0.16 * (1.0 - steep) * (1.0 - smoothstep(45.0, 130.0, gd));
+          gWide.y = bed; gWideK.y = steep * 0.55 * (1.0 - smoothstep(40.0, 140.0, gd));
         }`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         if (uShutAt.w > 0.0) {          // light from the sky only: the sun casts its own shadows
@@ -137,10 +141,10 @@ export function nearDetail(mat, uDetail, cut = null) {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {          // light and shade on it
           vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
-          float det = dot(sx, r1), bx = dFdx(gBump), by = dFdy(gBump);
+          float det = dot(sx, r1), bx = dot(dFdx(gFine), gFineK) + dot(dFdx(gWide), gWideK), by = dot(dFdy(gFine), gFineK) + dot(dFdy(gWide), gWideK);
           vec3 bent = abs(det) * normal - sign(det) * (bx * r1 + by * r2);
           float bl = dot(bent, bent);
-          if (gBump > 0.0 && bl > 1e-20) normal = bent * inversesqrt(bl);
+          if (bl > 1e-20) normal = bent * inversesqrt(bl);
         }`);
   };
 }

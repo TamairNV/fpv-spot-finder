@@ -83,3 +83,53 @@ def test_what_is_highest_outside_the_square_counts_for_nothing_in_it():
     assert max(s["trees"][2::5]) == 300
     s, _ = run([box(42.1, 0, 50, 6, 3), box(50, 0, 52, 6, 12)], [(20, -30, 90, 30)], size=10000)
     assert not s.get("trees") or max(s["trees"][2::5]) == 300
+
+
+def test_a_slim_tower_nobody_measured_is_a_hut():
+    import shapely
+
+    def one(p, mapped, slope=0, est=1):
+        p = {**p, "ridge": p["eave"], "w": [[p["v"][0], p["v"][2], p["v"][1]]], "o": [1], "est": est}
+        s = {"size": 32000, "b": [p]}
+        args = (lambda x, z: (x, -z), N.Footprints([shapely.box(x0, -z1, x1, -z0) for x0, z0, x1, z1 in mapped]), lambda x, z: 1000 + np.asarray(x) * slope)
+        n = N.huts(s, *args)
+        assert N.huts(s, *args) == 0
+        return n, s["b"][0]["ridge"], s["b"][0]
+    n, top, p = one(box(0, 0, 7, 7, 15), [(0, 0, 7, 7)])
+    assert (n, top, p["v"][1], p["w"][0][2], "o" in p) == (1, 1300, 1300, 1300, False)
+    assert one(box(0, 0, 7, 7, 15), [(0, 0, 7, 7)], est=0)[0] == 0          # the laser saw it
+    assert one(box(0, 0, 7, 7, 8), [(0, 0, 7, 7)])[0] == 0                  # as wide as it's tall
+    assert one(box(0, 0, 5, 6, 8, "house"), [(0, 0, 5, 6)])[0] == 0         # a narrow house
+    assert one(box(0, 0, 3, 3, 8, "storage_tank"), [(0, 0, 3, 3)])[0] == 0
+    assert one(box(0, 0, 4, 4, 12), [(0, 0, 4, 4), (4, 0, 20, 12)])[0] == 0          # part of something, wherever that is kept
+    assert one(box(0, 0, 2, 10, 10), [(0, 0, 10, 10)])[0] == 0              # a strip of a wide one at a spot's edge
+    assert one(box(0, 0, 4, 4, 12), [])[0] == 0
+    assert one(box(0, 0, 4, 4, 12), [(0, 0, 4, 4)], slope=1)[1] == 1550     # on a slope: over the highest ground
+
+
+def test_an_extension_is_part_of_its_house():
+    def part(x0, z0, x1, z1, up, m="concrete", k=""):
+        return {**box(x0, z0, x1, z1, up, k), "m": m}
+    house, far = part(0, 0, 8, 8, 7, "render", "house"), part(100, 0, 108, 8, 7, "brick", "house")
+    s = {"size": 32000, "b": [house, part(0, 0, 8, 8, 9, "render", "house"), far, part(2, 11, 4, 13, 2.5), part(2, 8.5, 6, 11, 3), part(20, 0, 23, 3, 3), part(0, -4, 4, -0.2, 12), part(8, 0, 30, 8, 5)]}
+    was = [str(p["v"]) for p in s["b"]]
+    assert N.extensions(s) == 2
+    assert [p["m"] for p in s["b"]] == ["render", "render", "brick", "render", "render"] + ["concrete"] * 3          # its porch and the kitchen; not the shed, the tower, the hall
+    assert [p.get("s") for p in s["b"]] == [[400, 400, 900]] * 2 + [None] + [[400, 400, 900]] * 2 + [None] * 3
+    assert [str(p["v"]) for p in s["b"]] == was and [p["k"] for p in s["b"]] == ["house"] * 3 + [""] * 5
+    assert N.extensions(s) == 0
+    from spotfinder.borders import anchors
+    assert [anchors(s["b"])[k] for k in (0, 1, 3, 4)] == [[400, 400, 900]] * 4
+
+
+def test_a_long_row_of_sheds_goes_with_the_house_at_once():
+    row = [{**box(8 + 2 * i, 0, 10 + 2 * i, 2, 3), "m": "concrete"} for i in range(6)]
+    s = {"size": 32000, "b": [box(0, 0, 8, 8, 7, "house"), *row]}
+    assert (N.extensions(s), N.extensions(s)) == (6, 0)
+
+
+def test_a_given_name_stays_next_to_a_tower():
+    from spotfinder.borders import anchors
+    s = {"size": 32000, "b": [box(150, 0, 156, 8, 7, "house"), {**box(156, 1, 161, 5, 3), "m": "concrete"}, box(156, 5, 162, 11, 22), box(162, 5, 168, 11, 22)]}
+    assert N.extensions(s) == 1
+    assert [round(a) for a in anchors(s["b"])[1]] == s["b"][1]["s"] == [15300, 400, 700]

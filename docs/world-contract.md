@@ -134,3 +134,7 @@ border two trees can end up 2 m apart, and a post can go missing where a cable i
 
 `Landmark.old`: areas where buildings are old stone or ruins (Tynemouth Priory and Castle): material only, the shapes stay measured. The Glasshouse's roof is
 smoothed within ~6 m of its edge, where the laser frays. The Tyne Bridge towers' pilasters and mouldings are typical, not measured.
+
+### Extensions and huts (`nothouses.py`, before borders)
+What the laser saw against a house and no map has is an extension: it takes the house's `m`, and both carry `s` (the house's colour name), also uncut (no `x`).
+A free-standing building nobody measured (`est`) that is taller than 1.25 times the side of its mapped footprint is lowered to 3 m, homes from 25 m2 and tanks, towers and churches excepted.

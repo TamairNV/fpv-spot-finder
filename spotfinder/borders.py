@@ -27,6 +27,10 @@ def anchors(b: list[dict]) -> list[list[int]]:
     """What the page seeds each part's colours with (buildingAnchors in scene3d.js): parts that touch share one."""
     out, box, last, at = [], None, None, None
     for p in b:
+        if p.get("s"):          # named already (nothouses.extensions)
+            box = None
+            out.append(p["s"])
+            continue
         v = np.asarray(p["v"], dtype="int64").reshape(-1, 3)[:, [0, 2]]
         lo, hi = v.min(0), v.max(0)
         same = box is not None and p.get("m") == last.get("m") and p.get("k") == last.get("k") and (lo < box[1] + 30).all() and (hi > box[0] - 30).all()
@@ -39,7 +43,7 @@ def anchors(b: list[dict]) -> list[list[int]]:
         at[2] = max(at[2], p["eave"] - p["base"])
         last = p
         out.append(at)
-    return towers(b, [list(a) for a in out])
+    return [p.get("s") or a for p, a in zip(b, towers(b, [list(a) for a in out]))]          # a given name stays, next to a tower too
 
 
 TOWER_CM, CORNER_CM2 = 2000, 600000
