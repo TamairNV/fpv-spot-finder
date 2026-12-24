@@ -516,10 +516,14 @@ export class FlySim {
   // A link that opens this spot in the simulator. The address itself is shown where it can't be copied
   copyLink(button, said, more = {}) {
     const u = new URL(location.href);
+    for (const k of ['fly', 'beat', 'line']) u.searchParams.delete(k);
     for (const [k, v] of Object.entries({ fly: '1', ...more })) u.searchParams.set(k, v);
-    const show = () => { button.textContent = u.href; };
+    const show = () => { const box = el('input', { class: 'sim-url', type: 'text', readonly: true, value: u.href, 'aria-label': 'The link, to copy' }); button.replaceWith(box); box.focus(); box.select(); };
     if (navigator.clipboard) navigator.clipboard.writeText(u.href).then(() => { button.textContent = said; }, show); else show();
   }
+
+  // An abandoned place has an address of its own kind, which doesn't lead to the simulator
+  get linkable() { return /^#(?!bando)[a-z0-9]+\../.test(location.hash); }
 
   styleNote() {
     const best = this.styleBest;
@@ -528,11 +532,11 @@ export class FlySim {
       el('p', { class: 'sim-note' }, 'String different moves together: each new one makes the whole combo worth more. Crash and you lose the combo, not the rest.'),
       !this.pad ? el('p', { class: 'sim-note' }, 'On the keyboard: hold Shift and press an arrow to flip or roll.') :
       this.set.mode === 'angle' && !this.map?.switches?.mode ? el('p', { class: 'sim-note' }, 'Self-level won\u2019t let you roll or flip. For those, choose Acro under Quad.') : null,
-      best ? el('button', { class: 'sim-link', onclick: (e) => this.copyLink(e.currentTarget, 'Challenge copied. Send it to someone', { beat: `${best}.${this.key}` }) }, 'Challenge a friend to beat it') : null);
+      best && this.linkable ? el('button', { class: 'sim-link', onclick: (e) => this.copyLink(e.currentTarget, 'Challenge copied. Send it to someone', { beat: `${best}.${this.key}` }) }, 'Challenge a friend to beat it') : null);
   }
 
   startRun() {
-    this.trick = null; this.style.reset(); this.stylePop = this.styleEnd = null; this.room3 = null;
+    this.style.reset(); this.stylePop = this.styleEnd = null; this.room3 = null;
     this.tourRun?.reset();
     this.run?.reset();
     this.lineShow?.forget();
@@ -916,7 +920,7 @@ export class FlySim {
       this.toggle('After a crash, carry on from where it landed', 'flip'),
       this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
       this.toggle('Show every gap and power lines', 'guides', () => this.applyGuides()),
-      el('button', { class: 'sim-link', onclick: (e) => this.copyLink(e.currentTarget, 'Link copied. It opens straight into the simulator') }, 'Copy a link to fly here'),
+      this.linkable && el('button', { class: 'sim-link', onclick: (e) => this.copyLink(e.currentTarget, 'Link copied. It opens straight into the simulator') }, 'Copy a link to fly here'),
     ];
   }
 
@@ -1159,6 +1163,7 @@ export class FlySim {
   }
 
   respawn() {
+    this.trick = null;
     const g = this.world.groundAt(this.padX, this.padZ);
     this.layPad();
     this.link.forget();
@@ -1228,6 +1233,7 @@ export class FlySim {
 
   control(dt) {
     const q = this.quad, c = q.cmd, sw = this.map?.switches || {};
+    if (this.trick && this.radio && !this.map.sprung) { this.trick.end(q); this.trick = null; }          // somebody took the sticks
     const flick = (k) => {                            // true once, as the switch goes on
       const on = switchOn(sw[k], this.pad), was = this.held?.[k];
       this.held = { ...this.held, [k]: on };

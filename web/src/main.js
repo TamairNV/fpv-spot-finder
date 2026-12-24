@@ -2336,6 +2336,8 @@ async function openFromHash() {
     }          // once, not on every step back
   } else {
     // an old link: the spot isn't in this ranking any more (or a built spot that's no longer shared)
+    for (const k of ['fly', 'beat']) params.delete(k);
+    { const u = new URL(location.href); u.searchParams.delete('fly'); u.searchParams.delete('beat'); history.replaceState(history.state, '', u); }      // or the next spot would be taken for the challenge
     setHash('', false);
     if (/^s/.test(id) && isBuiltId(id)) return sharedGone();
     const note = $('#taste-note');

@@ -45,6 +45,7 @@ export class Quad {
 
   // heading: degrees clockwise from north
   reset(x, y, z, heading = 0) {
+    this.turnAt = null;
     const a = -heading * RAD / 2;
     this.p = [x, y, z];
     this.v = [0, 0, 0];
@@ -105,6 +106,7 @@ export class Quad {
 
   setpoint() {
     const c = this.cmd, r = this.rates;
+    if (this.turnAt) return this.turnAt;          // a flip for the keyboard (keytrick.js), the same at any rates
     let pitch, roll;
     if (this.mode === 'angle') {
       const [tp, tr] = this.tilt();
