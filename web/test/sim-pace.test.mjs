@@ -94,5 +94,7 @@ test('behind the loading screen: a slow card gives things up at once, a fast one
   assert.deepEqual([s.taken.length, ...Object.values(s.level)], [0, 0, 0, 0, 0]);
   for (let i = 0; i < 2000; i++) s.frame(1 / 30, 0.006);
   assert.equal(s.taken.length, 0, 'nor later, in flight');
+  assert.equal(run(() => [1 / 30, 0.017]).taken.length, 0, 'half the time spent on our own work is no reason either');
+  assert.ok(run(() => [1 / 37.5, 0.004]).taken.length >= 6); assert.ok(run(() => [1 / 40, 0.004]).taken.length >= 6);          // a card that just can't
   assert.ok(run(() => [1 / 25, 0.035]).taken.length >= 3);          // a slow processor that nothing helps keeps them off
 });

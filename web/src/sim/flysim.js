@@ -258,20 +258,27 @@ export class FlySim {
 
   // Can this machine keep up? Better found out now than in the first ten seconds of a flight. The goggle picture, looking slowly round
   tryOut() {
-    const q = this.quad, wide = !!this.country && !this.country.small, can = { pixels: true, near: wide, trees: wide, grass: this.set.grass }, start = performance.now();
+    const q = this.quad, wide = !!this.country && !this.country.small, can = { pixels: true, near: wide, trees: wide, grass: this.set.grass }, body = this.model.group, blades = this.grass.mesh;
     return new Promise((ok) => {
-      let last = 0, frames = [], skip = 3, n = 0;
+      let last = 0, frames = [], skip = 3, n = 0, over = false;
+      const end = () => { over = true; ok(); };
+      setTimeout(end, 5500);          // a hidden page gets no frames at all
       const look = (now) => {
-        if (!this.on || this.p.disposed || document.hidden || now - start > 4000) return ok();
-        const dt = (now - last) / 1000, t0 = performance.now(), was = [...q.q], a = (n++ % 48) * Math.PI / 48;
-        last = now; q.q = [0, Math.sin(a), 0, Math.cos(a)];
-        try { this.goggleFrame(now / 1000, 1 / 60); } catch (e) { console.warn('try-out', e); return ok(); } finally { q.q = was; }
-        const work = (performance.now() - t0) / 1000;
-        if (skip-- <= 0) frames.push([dt, work]);
-        if (frames.length >= 11) {
-          if (!this.pace.gauge(frames, can)) return ok();
-          this.easeOff(); frames = []; skip = 4;          // the first ones after a change are slow by themselves
-        }
+        if (over) return;
+        if (!this.on || this.p.disposed) return end();
+        const dt = (now - last) / 1000, t0 = performance.now(), was = [q.q, body.visible, blades.visible], a = (n++ % 48) * Math.PI / 48;
+        last = now;
+        try {
+          q.q = [0, Math.sin(a), 0, Math.cos(a)]; body.visible = false; blades.visible = this.grassy;          // as in flight
+          this.goggleFrame(now / 1000, 1 / 60);
+        } catch (e) { console.warn('try-out', e); return end(); } finally { [q.q, body.visible, blades.visible] = was; }
+        if (skip-- <= 0) frames.push([dt, (performance.now() - t0) / 1000]);
+        try {
+          if (frames.length >= 11) {
+            if (!this.pace.gauge(frames, can)) return end();
+            this.easeOff(); frames = []; skip = 4;          // the first ones after a change are slow by themselves
+          }
+        } catch (e) { console.warn('try-out', e); return end(); }
         requestAnimationFrame(look);
       };
       requestAnimationFrame(look);

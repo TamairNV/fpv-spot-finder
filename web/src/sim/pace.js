@@ -46,13 +46,11 @@ export class Pace {
     if (!(dt > Math.max(FINE, this.cap) * 1.15) || dt > 1) return false;
     this.seen = 1; this.busy = Math.min(1, mid(1) / dt);
     const t = (this.tried ||= { dt, n: 0 });
-    if (t.n >= 3 && dt > 0.95 * t.dt && this.busy < 0.5) {          // nothing helps and we aren't busy: the screen itself is this slow (30 a second to save power)
-      for (; t.n > 0; t.n--) this.level[this.taken.pop()]--;
-      this.cap = dt;
-      return true;
-    }
-    if (!this.down(can)) return false;
-    t.n++;
+    if (this.down(can)) { t.n++; return true; }
+    if (!t.n || dt < 0.95 * t.dt || Math.abs(dt - 1 / 30) > 0.0015 || this.busy > 0.8) return false;
+    // everything given up and not a hair faster, at 30 a second sharp: the screen itself is held to that, to save power
+    for (; t.n > 0; t.n--) this.level[this.taken.pop()]--;
+    this.cap = dt;
     return true;
   }
 
