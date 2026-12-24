@@ -705,6 +705,9 @@ export class Country {
     return this.atlas.tiles.has(k) && !this.tiles.get(k)?.bad ? 'coming' : 'none';
   }
 
+  /** Is everything near here drawn, so nothing pops up in a film? */
+  allHere(x, z, reach = 420) { return !this.atlas.near(x, z, reach).some((t) => !this.tiles.get(t.key)?.shown && !this.tiles.get(t.key)?.bad); }
+
   // ---------- every frame
 
   update(eye) {

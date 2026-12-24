@@ -32,7 +32,7 @@ export class Osd {
 
   // d: { t, cell, cells, mah, amps, throttle, speed m/s, alt, homeDist, homeDir (rad, 0 = ahead), mode, armed, warn, bars 0..1 }
   draw(d, now) {
-    if (now - this.last < 0.1) return this.tex;
+    if (now >= this.last && now - this.last < 0.1) return this.tex;          // a film has a clock of its own, which may be behind
     this.last = now;
     const { g } = this;
     g.clearRect(0, 0, W, H);

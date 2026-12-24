@@ -1,4 +1,10 @@
 // Motors: one buzzy voice each at the blade-pass frequency, so rolls and prop wash can be heard, plus rushing air.
+/** How much higher (or lower) a quad at p, moving at v, sounds to somebody standing at `ear`: it drops as it goes by */
+export function doppler(p, v, ear) {
+  const x = p[0] - ear.x, y = p[1] - ear.y, z = p[2] - ear.z, away = (v[0] * x + v[1] * y + v[2] * z) / Math.max(0.5, Math.hypot(x, y, z));
+  return 343 / (343 + Math.max(-120, Math.min(120, away)));
+}
+
 export class MotorSound {
   constructor(spec, volume) {
     this.spec = spec;
@@ -58,12 +64,13 @@ export class MotorSound {
   }
 
   // near: 0..1, how close the listener is (1 = on board)
-  update(n, speed, near = 1) {
+  // pitch: 1, or doppler()
+  update(n, speed, near = 1, pitch = 1) {
     if (!this.ac) return;
     const t = this.ac.currentTime, s = this.spec;
     let sum = 0;
     this.voices.forEach((v, i) => {
-      const f = Math.max(20, (n[i] * s.maxRpm / 60) * s.blades);
+      const f = Math.max(20, (n[i] * s.maxRpm / 60) * s.blades * pitch);
       v.o.frequency.setTargetAtTime(f, t, 0.012);
       v.o2.frequency.setTargetAtTime(f * 2, t, 0.012);
       v.g.gain.setTargetAtTime(0.16 * n[i] ** 1.4 * near, t, 0.015);
