@@ -48,7 +48,7 @@ const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-we
 const LOW = 0.05;                 // throttle counts as down
 const EYE = 1.7;
 const FIELD_MS = 10.5;
-const VIEWS = ['goggles', 'chase', 'pilot'];
+const VIEWS = ['goggles', 'chase', 'pilot'], V3 = new THREE.Vector3();
 const VIEW_LABEL = { goggles: 'Goggles', chase: 'Chase', pilot: 'From the ground' };
 const HIT_NAME = { car: 'a car', ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
 const TEACH = {
@@ -114,7 +114,7 @@ export class FlySim {
     this.osd = new Osd();
     this.link = new VideoLink();
     this.cam = new THREE.PerspectiveCamera(50, 1, 0.02, 3000);
-    this.chase = null;
+    this.chase = this.off = null;
     this.exposure = 1;
     this.msg = el('div', { class: 'sim-msg', role: 'status', hidden: true });
     this.trace = new StickTrace();
@@ -1092,7 +1092,7 @@ export class FlySim {
     this.quad.amps = 0;
     this.quad.cell = 4.2;
     this.lowFor = this.downFor = 0;
-    this.chase = null;
+    this.chase = this.off = null;
     this.home = [...this.quad.p];
     this.rest = this.quad.p[1] - this.world.groundAt(this.quad.p[0], this.quad.p[2]);
     this.wind?.calm();
@@ -1389,7 +1389,7 @@ export class FlySim {
     cam.aspect = v.w / v.h;
     if (this.view === 'pilot') {
       // from where you stand, or the nearest place with a view: two seconds behind a tree and it's time to step aside
-      if ((this.lookT = (this.lookT || 0) + dt) > 0.25) { this.blind = this.stood && hidden(this.world, this.stood, at) > 1 ? (this.blind || 0) + this.lookT : 0; this.lookT = 0; }
+      if ((this.lookT = (this.lookT || 0) + dt) > 0.25) { this.blind = this.stood && hidden(this.world, this.stood, at) >= 1 ? (this.blind || 0) + this.lookT : 0; this.lookT = 0; }
       if (!this.stood || this.blind > 2) { this.stood = standFor(this.world, this.pilot, at); this.blind = 0; }
       cam.position.set(this.stood.x, this.stood.y, this.stood.z);
       cam.fov = Math.max(6, Math.min(50, 260 / Math.max(4, cam.position.distanceTo(at))));
@@ -1411,8 +1411,10 @@ export class FlySim {
         const over = at.clone().lerp(this.chase, 0.25).setY(at.y + size * 0.95), k = clearUpTo(this.world, at, over, own);
         if (k > room) { room = k; eye.copy(over); }
       }
+      if (room * eye.distanceTo(at) < this.spec.arm[0] * 2.4) eye.copy(at).setY(at.y + this.spec.arm[0] * 2.4).add(V3.set(-h[0] / l, 0, -h[1] / l).multiplyScalar(0.02)), room = 1;          // boxed in: from right above
       eye.sub(at).multiplyScalar(room);
       this.off = this.off ? this.off.lerp(eye, 1 - Math.exp(-dt * (eye.lengthSq() < this.off.lengthSq() ? 16 : 3.5))) : eye;
+      if (this.off !== eye) { const k = clearUpTo(this.world, at, V3.copy(at).add(this.off), own); if (k < 1 && k * this.off.length() > this.spec.arm[0] * 2.4) this.off.multiplyScalar(k); }          // on the way there too
       cam.position.copy(at).add(this.off);
       cam.fov = 62;
       cam.lookAt(at);

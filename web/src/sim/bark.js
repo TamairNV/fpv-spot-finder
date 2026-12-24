@@ -25,18 +25,19 @@ export function bark(mat) {
         vAway = -mvPosition.z;`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        float bNear = 1.0 - smoothstep(14.0, 34.0, vAway), bRidge = 0.62;
+        // slopes are asked for outside every if: next to one they're anybody's guess
+        float bNear = 1.0 - smoothstep(14.0, 34.0, vAway), bFine = bNear * (1.0 - smoothstep(0.02, 0.09, length(fwidth(vBark))));
+        float bRaw = bNear > 0.0 ? ridges(vBark) : 0.62, bHx = clamp(dFdx(bRaw), -0.6, 0.6), bHy = clamp(dFdy(bRaw), -0.6, 0.6), bRidge = mix(0.62, bRaw, bFine);
         if (bNear > 0.0) {
-          bRidge = mix(0.62, ridges(vBark), bNear * (1.0 - smoothstep(0.02, 0.09, length(fwidth(vBark)))));
           float moss = smoothstep(0.52, 0.8, bNoise(vBark * vec3(1.7, 0.8, 1.7) + 9.0)) * bNear;
-          diffuseColor.rgb *= 0.5 + 1.02 * bRidge * mix(0.82, 1.2, bNoise(vBark * 2.3));
+          diffuseColor.rgb *= mix(1.0, 0.5 + 1.02 * bRidge * mix(0.82, 1.2, bNoise(vBark * 2.3)), bNear);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.085, 0.115, 0.036) * (0.5 + bRidge), moss * 0.5);
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        if (bNear > 0.0) {      // the ridges catch the light
+        {      // the ridges catch the light
           vec3 bx = dFdx(-vViewPosition), by = dFdy(-vViewPosition), r1 = cross(by, normal), r2 = cross(normal, bx);
-          float bd = dot(bx, r1), hx = dFdx(bRidge) * 0.012, hy = dFdy(bRidge) * 0.012;
-          normal = normalize(abs(bd) * normal - sign(bd) * (hx * r1 + hy * r2) * bNear);
+          float bd = dot(bx, r1); vec3 bent = abs(bd) * normal - sign(bd) * (bHx * r1 + bHy * r2) * 0.012 * bFine;
+          if (dot(bent, bent) > 1e-24) normal = normalize(bent);
         }`);
   };
   return mat;

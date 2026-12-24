@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { uWind } from './sway.js';
 
 /** sq: metres of a square, n: squares a side, each: blades in one, wide: half a blade (m), tall: against the thin one, full: where it starts to thin out */
-export const RINGS = [{ sq: 0.5, n: 32, each: 100, wide: 0.0021, tall: 1, full: 0.4 }, { sq: 0.14, n: 30, each: 46, wide: 0.0014, tall: 0.62, full: 0.3 }];
+export const RINGS = [{ sq: 0.5, n: 32, each: 100, wide: 0.0021, tall: 1, full: 0.4 }, { sq: 0.14, n: 36, each: 46, wide: 0.0015, tall: 0.68, full: 0.5 }];
 
 const rnd = (n) => { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
 

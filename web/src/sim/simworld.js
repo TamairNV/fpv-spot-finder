@@ -55,6 +55,7 @@ export function clearPad(world, x, z) {
     if (world.waterAt(a, b) > g) return false;
     for (const h of [0.45, 1.2, 2.2, 3.5]) if (world.touch(a, g + h, b, 0.4)) return false;
     for (let h = 0.45; h < 30; h += 1.2) if (world.foliage(a, g + h, b)) return false;     // straight up is how most people start
+    for (let q = 0; q < 8; q++) for (const h of [0.3, 1.1]) if (world.foliage(a + 1.3 * Math.cos(q * 0.7854), g + h, b + 1.3 * Math.sin(q * 0.7854))) return false;      // leaves reach further than the bush they're on
     return Math.abs(world.groundAt(a + 0.5, b) - world.groundAt(a - 0.5, b)) < 0.35 && Math.abs(world.groundAt(a, b + 0.5) - world.groundAt(a, b - 0.5)) < 0.35;
   };
   for (let r = 0; r < 70; r += 1.5) {

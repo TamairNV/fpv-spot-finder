@@ -39,7 +39,7 @@ export class Grass {
     this.clear = clear;
     const pos = [], idx = [];
     for (let b = 0; b < 11; b++) {
-      const a = b * 2.4, x = Math.cos(a) * 0.05 * (b % 5), z = Math.sin(a) * 0.05 * (b % 5), wx = Math.cos(a * 1.7) * 0.0045, wz = Math.sin(a * 1.7) * 0.0045;
+      const a = b * 2.4, x = Math.cos(a) * 0.05 * (b % 5), z = Math.sin(a) * 0.05 * (b % 5), wx = Math.cos(a * 1.7) * 0.0021, wz = Math.sin(a * 1.7) * 0.0021;
       const k = pos.length / 3, h = 0.6 + ((b * 37) % 10) / 24;
       pos.push(x - wx, 0, z - wz, x + wx, 0, z + wz, x + Math.cos(a) * 0.045, h, z + Math.sin(a) * 0.045);
       idx.push(k, k + 1, k + 2);
