@@ -44,7 +44,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   if (level) for (let i = 0; i < gn; i++) for (let j = 0; j < gn; j++) {
     let lo = Infinity;
     for (let a = Math.max(0, Math.floor((i - 0.7) * cells)); a < Math.min(n, (i + 0.7) * cells); a++) for (let b = Math.max(0, Math.floor((j - 0.7) * cells)); b < Math.min(n, (j + 0.7) * cells); b++) if (level[a * n + b] < lo) lo = level[a * n + b];
-    if (lo < Infinity) g[i * gn + j] = Math.min(g[i * gn + j], lo - 0.45);
+    if (lo < Infinity) g[i * gn + j] = Math.min(g[i * gn + j], lo - (cls[Math.min(n - 1, Math.floor(i * cells)) * n + Math.min(n - 1, Math.floor(j * cells))] ? 0.45 : 0.15));
   }
   // what stands here stands on the quay where there is one; houses reach down to the ground under it
   const quay = quayTops(s.br), paved = quayFloor(quay), earthAt = (x, z) => heightOn(g, gn, size, x, z), groundAt = (x, z) => Math.max(earthAt(x, z), paved(x, z));
@@ -101,7 +101,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const wl = level && level.slice();
   const cut = wl && hole ? new Uint8Array(n * n) : null;          // the spot draws that part. Not a shore: the water goes on there
   if (cut) for (let k = 0; k < n * n; k++) if (inHole((k % n + 0.5) * RES - half, (Math.floor(k / n) + 0.5) * RES - half, -1)) cut[k] = 1;
-  const water = wl ? waterArrays(cls, wl, n, RES, half, { cut, beyond: raw.sb }) : null;
+  const water = wl ? waterArrays(cls, wl, n, RES, half, { cut, beyond: raw.sb, land: (x, z) => heightOn(g, gn, size, x, z) }) : null;
   if (cut) for (let k = 0; k < n * n; k++) if (cut[k]) { cls[k] = 0; wl[k] = NaN; }
 
   const trees = [], hits = [];

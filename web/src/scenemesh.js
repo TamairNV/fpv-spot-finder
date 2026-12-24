@@ -6,7 +6,7 @@
 // - Ground-following stone walls, post+rail fences, lumpy flat-shaded hedges, and instanced poles
 import * as THREE from 'three';
 import { uSat, uSatNear, uLift, uCast, uCastAt, uCastFar, SAT_ROOF } from './satmix.js';
-import { ROAD_TOP, uDeck, uDeckAt, uGrain, uNear, uNearAt, uRoad, uRoadAt } from './terraindetail.js';
+import { ROAD_TOP, uGlassLow, uGlassHigh, uDeck, uDeckAt, uGrain, uNear, uNearAt, uRoad, uRoadAt } from './terraindetail.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -79,7 +79,7 @@ float spotBldFade(float id) {
 /** 1 in the simulator: slates, ribs and felt on roofs near you, where the satellite picture is a blur (0: the picture as it is) */
 export const uRoofNear = { value: 0 };
 /** The sky's colours low down and overhead, as the sky shader has them: what windows mirror */
-export const uGlassLow = { value: new THREE.Color(0xaed3ee) }, uGlassHigh = { value: new THREE.Color(0x2d6aa6) };
+export { uGlassLow, uGlassHigh };
 /** 0 by day, 1 at night: lights in the windows (simulator only) */
 export const uNight = { value: 0 };
 const NOISE = /* glsl */`

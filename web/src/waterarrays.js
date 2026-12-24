@@ -131,8 +131,9 @@ export function shoreBeyond(wet, n, reach) {
 }
 
 // Triangles { position, color, normal, aShore: metres from the shore, 24 at most }, or null. cut: cells that are water but not to be drawn. beyond: [row, column, ...] of
-// shore cells just outside the square, so distances carry on across its border
-export function waterArrays(cls, wl, n, res, half, { cut = null, beyond = null } = {}) {
+// shore cells just outside the square, so distances carry on across its border. land(x, z): the ground as it's drawn; the water's edge comes down
+// onto it, or on a flat beach it would hang over the sand like a sheet of glass
+export function waterArrays(cls, wl, n, res, half, { cut = null, beyond = null, land = null } = {}) {
   const SURF = Math.ceil(SURF_M / res);
   const N = n + 1;                       // corner grid
   const f = new Float32Array(N * N), H = new Float32Array(N * N), D = new Float32Array(N * N), S = new Float32Array(N * N);
@@ -190,7 +191,8 @@ export function waterArrays(cls, wl, n, res, half, { cut = null, beyond = null }
             const t = (WATER_ISO - f[a]) / (f[b] - f[a]);
             const pa = cornerPt(a), pb = cornerPt(b);
             const wet = inside[e] ? pa : pb;
-            poly.push([pa[0] + (pb[0] - pa[0]) * t, wet[1], pa[2] + (pb[2] - pa[2]) * t, 0, 0]);
+            const x = pa[0] + (pb[0] - pa[0]) * t, z = pa[2] + (pb[2] - pa[2]) * t;
+            poly.push([x, land ? Math.min(wet[1], land(x, z) + 0.02) : wet[1], z, 0, 0]);
           }
         }
       }

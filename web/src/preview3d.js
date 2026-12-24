@@ -240,6 +240,7 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
             rim = smoothstep(0.02, 0.3, vColor.g) * (1.0 - smoothstep(25.0, 48.0, away));      // see-through only at the edge and close by
           #endif
           diffuseColor.a = mix(mix(1.0, ${sea ? 'mix(0.96, 0.8, vSurf.y)' : '0.96'}, rim), 1.0, f);          // rivers here are murky
+          ${sea ? 'diffuseColor.a *= mix(1.0, smoothstep(0.1, 1.9, vSurf.x), vSurf.y);          // the last of it is a film on the sand' : ''}
           ${sea ? `if (vSurf.y > 0.01 && vSurf.x < 23.5 && away < 700.0) {          // surf: rows of it roll in, break and run out as lace on the sand
             float d = vSurf.x + (wn(p * 0.11) - 0.5) * 6.0, k = fract(d / 9.0 + uTime * 0.12 + wn(p * 0.027) * 1.6);
             float past = 1.0 - smoothstep(60.0, 260.0, away);
@@ -256,6 +257,7 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
             float row = wide * smoothstep(0.0, 0.03, lip) * max(1.0 - smoothstep(0.07, 0.16, torn), smoothstep(0.3 + 0.9 * k, 0.62 + 0.9 * k, lace) * (1.0 - smoothstep(0.5, 0.85, k)));
             float wash = (1.0 - smoothstep(0.5, 4.5, d + 1.3 * sin(uTime * 0.75 + wn(p * 0.027) * 10.0)));
             float foam = vSurf.y * clamp(max(row, wash * smoothstep(0.32, 0.6, lace) * 0.85), 0.0, 1.0);
+            foam *= smoothstep(0.15, 0.8, vSurf.x - 1.5 * wn(p * 0.9 + 17.0) * wn(p * 2.7));          // its edge is ragged, not the grid's
             outgoingLight *= 1.0 - 0.45 * vSurf.y * wide * smoothstep(0.8, 0.98, k);          // the wave's face, in front of the crest
             outgoingLight = mix(outgoingLight, (mix(low, vec3(dot(low, vec3(0.34))), 0.65) * 0.62 + 0.07) * (0.72 + 0.4 * tone), foam);
             diffuseColor.a = max(diffuseColor.a, foam);
@@ -923,7 +925,7 @@ export class Preview3D {
               if (ii >= 0 && jj >= 0 && ii < n && jj < n) { const L = wl[ii * n + jj]; if (L < lo) lo = L; }
             }
           }
-          if (lo < Infinity) y = Math.min(y, lo - 0.45);
+          if (lo < Infinity) y = Math.min(y, lo - (this.wet[k] === 1 ? 0.45 : 0.15));          // a flat beach only just goes under
         }
         pos[vk * 3 + 1] = y;
         vertsY[vk] = y;
@@ -998,7 +1000,7 @@ export class Preview3D {
     const { n, res, half } = this;
     const wl = this.waterLevel;
     if (!wl) return;
-    const geo = waterGeometry(this.wet, wl, n, res, half);
+    const geo = waterGeometry(this.wet, wl, n, res, half, { land: (x, z) => this.earthAt(x, z) });
     if (!geo) return;
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
@@ -1016,7 +1018,7 @@ export class Preview3D {
     if (!this.waterMesh) return;
     const beyond = shoreBeyond((i, j) => (i >= 0 && j >= 0 && i < n && j < n ? this.wet[i * n + j] === 1 : wet((j + 0.5) * res - half, (i + 0.5) * res - half)), n, Math.ceil(SURF_M / res));
     if (!beyond.length) return;
-    const geo = waterGeometry(this.wet, this.waterLevel, n, res, half, { beyond });
+    const geo = waterGeometry(this.wet, this.waterLevel, n, res, half, { beyond, land: (x, z) => this.earthAt(x, z) });
     if (geo) this.waterMesh.geometry = geo;          // the simulator restores the original on close
   }
 
