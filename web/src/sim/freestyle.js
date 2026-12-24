@@ -4,7 +4,6 @@
 export const RUN_S = 120, HOLD_S = 2.8;                 // how long a combo waits for the next move
 const TURN = 2 * Math.PI, START = 1.9, STOP = 1.2, QUIET = 0.12;
 const TIMES = ['', '', 'Double ', 'Triple ', 'Quad '];
-const times = (n) => TIMES[Math.min(n, 4)];
 
 export class Freestyle {
   constructor() { this.reset(); }
@@ -18,7 +17,7 @@ export class Freestyle {
   // Nothing half done: at the start, and after a crash
   calm() {
     this.ax = [0, 1, 2].map(() => ({ sum: 0, quiet: 0, on: false }));
-    this.half = null; this.dive = 0; this.close = { near: 0, low: 0, off: 0, offLow: 0 }; this.gapFor = 0; this.gapWait = 0; this.tight = false; this.wasUp = 1;
+    this.turned = null; this.was = null; this.dive = 0; this.close = { near: 0, low: 0, off: 0, offLow: 0 }; this.gapWait = 0; this.tight = false;
   }
 
   get multiplier() { return Math.min(5, 1 + 0.5 * Math.max(0, new Set(this.moves.map((m) => m.key)).size - 1)); }
@@ -61,14 +60,14 @@ export class Freestyle {
 
   watch(q, room, dt) {
     const y = q.p[1], speed = Math.hypot(...q.v);
-    if (this.half && (this.half.for += dt) > 1.3) this.half = null;
+    this.about(q, dt);
     for (let i = 0; i < 3; i++) {
       const a = this.ax[i], r = q.w[i];
-      if (!a.on) { if (Math.abs(r) > START) Object.assign(a, { on: true, sum: 0, quiet: 0, y0: y, top: y, h0: Math.hypot(q.v[0], q.v[2]), up0: q.up[1], by: [0, 0, 0] }); else continue; }
+      if (!a.on) { if (Math.abs(r) > START) Object.assign(a, { on: true, sum: 0, quiet: 0, y0: y, top: y, h0: Math.hypot(q.v[0], q.v[2]), up0: q.up[1], low: 1, by: [0, 0, 0] }); else continue; }
       const back = Math.sign(r) !== Math.sign(a.sum) && Math.abs(a.sum) > 0.6 && Math.abs(r) > STOP;
       if (!back) a.sum += r * dt;
       for (let k = 0; k < 3; k++) a.by[k] += Math.abs(q.w[k]) * dt;
-      a.top = Math.max(a.top, y);
+      a.top = Math.max(a.top, y); a.low = Math.min(a.low, q.up[1]);
       a.quiet = Math.abs(r) < STOP ? a.quiet + dt : 0;
       if (back || a.quiet > QUIET) { this.finish(i, a, q); a.on = false; }
     }
@@ -81,24 +80,29 @@ export class Freestyle {
   finish(i, a, q) {
     // one move, not a tumble: another axis turning nearly as much makes it neither. Yaw may help a roll along, that's how you roll round the camera
     for (let k = 0; k < 3; k++) if (k !== i && a.by[k] > Math.abs(a.sum) * (k === 1 ? 0.9 : 0.6)) return;
-    const n = Math.min(4, Math.floor(Math.abs(a.sum) / TURN + 0.14)), half = !n && Math.abs(a.sum) > 0.36 * TURN && Math.abs(a.sum) < 0.68 * TURN;
-    if (i === 1) { if (n && Math.abs(a.up0) > 0.3) this.add('yaw', `${times(n)}yaw spin`.replace(/^./, (c) => c.toUpperCase()), 90 * n ** 1.3); return; }
-    const other = i === 0 ? 2 : 0, pulled = i === 0 && a.sum > 0;
-    if (n) {
-      if (i === 2) this.add('roll', `${times(n)}roll`.replace(/^./, (c) => c.toUpperCase()), 100 * n ** 1.35);
-      else if (pulled && a.top - a.y0 > 2.5 && a.top - q.p[1] > 0.3 * (a.top - a.y0) && a.h0 > 3 && a.up0 > 0) this.add('loop', `${times(n)}power loop`.replace(/^./, (c) => c.toUpperCase()), 300 * n ** 1.3);
-      else this.add(pulled ? 'back' : 'front', `${times(n)}${pulled ? 'backflip' : 'front flip'}`.replace(/^./, (c) => c.toUpperCase()), 120 * n ** 1.35);
-      this.half = null;
-      return;
-    }
-    if (!half) return;
-    // two halves make one: over onto its back and pull through is a split-S, up and over and roll out an Immelmann
-    const h = this.half;
-    if (h && h.i === other && Math.abs(q.up[1]) > 0.3 && q.up[1] > 0) {
-      if (i === 0 && pulled && h.y - q.p[1] > 2.5) { this.add('split', 'Split-S', 260); this.half = null; return; }
-      if (i === 2 && h.pulled && q.p[1] - h.y0 > 2.5) { this.add('immelmann', 'Immelmann', 260); this.half = null; return; }
-    }
-    this.half = { i, for: 0, y: q.p[1], y0: a.y0, pulled };
+    const n = Math.min(4, Math.floor(Math.abs(a.sum) / TURN + 0.09)), name = (x) => `${TIMES[n]}${x}`.replace(/^./, (c) => c.toUpperCase());
+    if (!n) return;
+    if (i === 1) { if (Math.abs(a.up0) > 0.3) this.add('yaw', name('yaw spin'), 90 * n ** 1.3); return; }
+    if (a.low > -0.45) return;                              // never went over
+    this.turned = null;
+    const pulled = i === 0 && a.sum > 0;
+    if (i === 2) this.add('roll', name('roll'), 100 * n ** 1.35);
+    else if (pulled && a.top - a.y0 > 2.5 && a.top - q.p[1] > 0.3 * (a.top - a.y0) && a.h0 > 3 && a.up0 > 0) this.add('loop', name('power loop'), 300 * n ** 1.3);
+    else this.add(pulled ? 'back' : 'front', name(pulled ? 'backflip' : 'front flip'), 120 * n ** 1.35);
+  }
+
+  // Over onto its back and off the other way: lower is a split-S, higher an Immelmann. Told by where it ends up, because nobody rolls
+  // exactly half, stops, and then pulls (checked against real race flights)
+  about(q, dt) {
+    const up = q.up[1], h = Math.hypot(q.v[0], q.v[2]), dir = h > 2 ? [q.v[0] / h, q.v[2] / h] : null, y = q.p[1];
+    if (up > 0.5 && dir && !this.turned) this.was = { dir, y, for: 0 };
+    else if (this.was) this.was.for += dt;
+    if (up < -0.3 && !this.turned && this.was && this.was.for < 1.5) this.turned = { ...this.was, for: 0, back: 0 };
+    const t = this.turned;
+    if (!t) return;
+    t.for += dt;
+    if (up > 0.4) t.back += dt;
+    if (t.back && dir && dir[0] * t.dir[0] + dir[1] * t.dir[1] < -0.5 && Math.abs(t.y - y) > 2) { this.add(y < t.y ? 'split' : 'immelmann', y < t.y ? 'Split-S' : 'Immelmann', 260); this.turned = null; } else if (t.for > 4 || t.back > 0.9) this.turned = null;
   }
 
   rooms({ side = 9, over = 9, near = 9, low = 9 }, speed, dt) {

@@ -32,10 +32,9 @@ test('a power loop climbs, a backflip does not', () => {
   assert.deepEqual(names([...go(0.5, { w: [D / 0.5, 0, 0] }), ...go(0.3, { w: [0, 0, 0] })]), ['Backflip']);
 });
 
-test('half a roll and a pull through is a split-S', () => {
-  const { go } = pilot();
-  const a = go(0.25, { w: [0, 0, D / 0.5] }), b = go(0.2, { w: [0, 0, 0] }), c = go(0.7, { w: [Math.PI / 0.7, 0, 0], v: [0, -6, -3] }), d = go(0.3, { w: [0, 0, 0], v: [0, 0, -8] });
-  assert.deepEqual(names([...a, ...b, ...c, ...d]), ['Split-S']);
+test('over onto its back and off the other way: lower is a split-S, higher an Immelmann, neither if it goes on the way it was going', () => {
+  const half = (vy, back) => { const { go } = pilot(); return names([...go(0.3), ...go(0.25, { w: [0, 0, D / 0.5] }), ...go(0.2, { w: [0, 0, 0] }), ...go(0.7, { w: [0, 0, Math.PI / 0.7], v: [0, vy, 0] }), ...go(0.5, { w: [0, 0, 0], v: [0, 0, back] })]); };
+  assert.deepEqual(half(-6, 8), ['Split-S']); assert.deepEqual(half(6, 8), ['Immelmann']); assert.deepEqual(half(-6, -8), []);
 });
 
 test('different moves multiply, the same one wears out, a crash loses only what is not in the bank', () => {
