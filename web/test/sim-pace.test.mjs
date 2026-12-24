@@ -84,3 +84,15 @@ test('always a bit behind the screen counts as slow; keeping up with a slower sc
   assert.equal(fly([1 / 75], 30), 0);
   assert.equal(fly([...Array(300).fill(1 / 60), 0.4], 30), 0);
 });
+
+test('behind the loading screen: a slow card gives things up at once, a fast one nothing, a 30 Hz screen gets them back', () => {
+  const run = (cost) => { const p = new Pace(); let n = 0; while (n++ < 12) { const [dt, work] = cost(p.level); if (!p.gauge(Array(11).fill([dt, work]))) break; } return p; };
+  assert.equal(run(() => [1 / 60, 0.004]).taken.length, 0);
+  const p = run((l) => [Math.max(1 / 60, 0.038 * 0.7 ** l.pixels * 0.85 ** l.near), 0.006]);
+  assert.deepEqual(p.taken, ['pixels', 'near', 'pixels']);
+  const s = run(() => [1 / 30, 0.006]);
+  assert.deepEqual([s.taken.length, ...Object.values(s.level)], [0, 0, 0, 0, 0]);
+  for (let i = 0; i < 2000; i++) s.frame(1 / 30, 0.006);
+  assert.equal(s.taken.length, 0, 'nor later, in flight');
+  assert.ok(run(() => [1 / 25, 0.035]).taken.length >= 3);          // a slow processor that nothing helps keeps them off
+});

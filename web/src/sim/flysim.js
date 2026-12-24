@@ -243,6 +243,7 @@ export class FlySim {
         this.load(0.9 + k * 0.02);
         await wait(0);
       }
+      await this.tryOut();
       // then a few frames at their proper pace before the curtain goes up
       if (this.loading) { this.loading.show = true; this.loading.calm = 0; }
       for (const t = performance.now(); this.on && this.loading.calm < 12 && performance.now() - t < 2500;) await wait(30);
@@ -253,6 +254,28 @@ export class FlySim {
     done?.classList.add('off'); setTimeout(() => done?.remove(), 450);
     this.warm = true;
     this.syncGo();
+  }
+
+  // Can this machine keep up? Better found out now than in the first ten seconds of a flight. The goggle picture, looking slowly round
+  tryOut() {
+    const q = this.quad, wide = !!this.country && !this.country.small, can = { pixels: true, near: wide, trees: wide, grass: this.set.grass }, start = performance.now();
+    return new Promise((ok) => {
+      let last = 0, frames = [], skip = 3, n = 0;
+      const look = (now) => {
+        if (!this.on || this.p.disposed || document.hidden || now - start > 4000) return ok();
+        const dt = (now - last) / 1000, t0 = performance.now(), was = [...q.q], a = (n++ % 48) * Math.PI / 48;
+        last = now; q.q = [0, Math.sin(a), 0, Math.cos(a)];
+        try { this.goggleFrame(now / 1000, 1 / 60); } catch (e) { console.warn('try-out', e); return ok(); } finally { q.q = was; }
+        const work = (performance.now() - t0) / 1000;
+        if (skip-- <= 0) frames.push([dt, work]);
+        if (frames.length >= 11) {
+          if (!this.pace.gauge(frames, can)) return ok();
+          this.easeOff(); frames = []; skip = 4;          // the first ones after a change are slow by themselves
+        }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
   }
 
   close() {
@@ -1279,6 +1302,7 @@ export class FlySim {
     this.viewBtn.innerHTML = `${svgMarkup('camera')}<span>${VIEW_LABEL[v]}</span>`;
     this.chase = this.stood = this.off = null;
     this.linearSky(v === 'goggles');
+    this.sharpness();
   }
 
   // Far things fade into exactly the sky behind them
@@ -1482,14 +1506,21 @@ export class FlySim {
   keepUp(dt) {
     const wide = !!this.country && !this.country.small, work = this.work;
     this.work = 0;
-    if (this.pace.frame(dt, work, { pixels: this.view === 'goggles', near: wide, trees: wide, grass: this.set.grass && this.view !== 'pilot' })) this.easeOff();
+    if (this.pace.frame(dt, work, { pixels: true, near: wide, trees: wide, grass: this.set.grass && this.view !== 'pilot' })) this.easeOff();
   }
 
   easeOff() {
     const { level } = this.pace;
     this.goggles.scale = [1, 0.83, 0.66, 0.5][level.pixels];
     this.lite = level.grass > 0;
+    this.sharpness();
     this.country?.ease(level);
+  }
+
+  // The goggle picture has a size of its own; seen from outside it's the screen itself that gets fewer pixels
+  sharpness() {
+    const r = this.p.renderer, base = (this.sharp ||= r.getPixelRatio()), want = this.view === 'goggles' ? base : Math.max(0.6, base * this.goggles.scale);
+    if (r.getPixelRatio() !== want) r.setPixelRatio(want);
   }
 
   placeModel(dt) {

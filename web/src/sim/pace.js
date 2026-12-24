@@ -16,19 +16,21 @@ export class Pace {
   taken = [];                          // steps given up, last one last
   shut = new Set();                    // steps that failed to come back: not tried again at this place
   late = 0; busy = 0; seen = 0; good = 0; trial = null;
+  cap = 0; tried = null;               // gauge(): the slowest the screen itself goes; what was tried
   tick = 1 / 60; mean = 0; known = 0;  // the screen's own frame, as near as it shows; the average one here
 
   /** Another place: what didn't fit there may fit here */
-  moved() { this.shut.clear(); this.trial = null; this.late = this.busy = this.seen = this.good = this.mean = this.known = 0; }
+  moved() { this.shut.clear(); this.trial = null; this.late = this.busy = this.seen = this.good = this.mean = this.known = this.cap = 0; this.tried = null; }
 
   /** dt: since the last picture, s; work: what our own code took of it, s; can: the steps that make a difference right now.
    *  True when level changed */
   frame(dt, work, can = ALL) {
     if (!(dt > 0) || dt > 1) return false;      // a hidden page: says nothing about the machine
-    this.late = this.late * 0.98 + (dt > LATE ? 0.02 : 0);
+    const over = Math.max(LATE, this.cap * 1.25);
+    this.late = this.late * 0.98 + (dt > over ? 0.02 : 0);
     this.busy = this.busy * 0.98 + Math.min(1, work / dt) * 0.02;
     this.seen = this.seen * 0.98 + 0.02;           // how much of an average that is yet
-    this.good = dt > LATE ? Math.max(0, this.good - 1) : dt <= FINE ? this.good + dt : this.good + dt / 2;
+    this.good = dt > over ? Math.max(0, this.good - 1) : dt <= Math.max(FINE, this.cap * 1.1) ? this.good + dt : this.good + dt / 2;
     if (this.trial && can[this.trial.step] && (this.trial.left -= dt) <= 0) this.trial = null;
     this.tick = Math.max(1 / 61, Math.min(dt, this.tick + 0.0001));
     const slow = Math.min(dt, 0.05);               // one hiccup isn't a slow machine
@@ -36,6 +38,22 @@ export class Pace {
     if (this.late >= GIVE_UP || (this.known > 0.65 && this.mean > DULL * this.tick * this.known)) return this.down(can);
     if (this.good >= REST && !this.trial) return this.up(can);
     return false;
+  }
+
+  /** Behind the loading screen: a few frames of the real picture, [[dt, work], ...] in s. True when something had to go: measure again */
+  gauge(frames, can = ALL) {
+    const mid = (k) => frames.map((f) => f[k]).sort((a, b) => a - b)[frames.length >> 1], dt = mid(0);
+    if (!(dt > Math.max(FINE, this.cap) * 1.15) || dt > 1) return false;
+    this.seen = 1; this.busy = Math.min(1, mid(1) / dt);
+    const t = (this.tried ||= { dt, n: 0 });
+    if (t.n >= 3 && dt > 0.95 * t.dt && this.busy < 0.5) {          // nothing helps and we aren't busy: the screen itself is this slow (30 a second to save power)
+      for (; t.n > 0; t.n--) this.level[this.taken.pop()]--;
+      this.cap = dt;
+      return true;
+    }
+    if (!this.down(can)) return false;
+    t.n++;
+    return true;
   }
 
   down(can) {
