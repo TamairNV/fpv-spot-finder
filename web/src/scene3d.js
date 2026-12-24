@@ -1144,12 +1144,13 @@ export function overDips(g, r = 4) {
 export function buildBarrierArrays(barriers, groundAt) {
   const stone = { pos: [], norm: [], col: [] };
   const fence = { pos: [], norm: [], col: [] };
-  const hedge = { pos: [], norm: [], col: [] };
+  const panel = { pos: [], norm: [], col: [] };          // what fills a tall fence: upright steel pales, or (dark) welded mesh. Drawn by patchPanelMaterial
+  const hedge = { pos: [], norm: [], col: [] }, leafy = [];          // leafy: a row per ~2 m of hedge, for the simulator's leaves (sim/hedgerow.js)
 
   const STONE_BASE = hexToSrgb(0x9b9487);
   const FENCE_WOOD = hexToSrgb(0x7c6a55);
-  const FENCE_METAL = hexToSrgb(0x6c757d);
-  const HEDGE_BASE = hexToSrgb(0x3f6f32);
+  const FENCE_METAL = hexToSrgb(0x6c757d), MESH_GREEN = hexToSrgb(0x2c4a3a);
+  const HEDGE_BASE = hexToSrgb(0x52703a);
 
   for (let bi = 0; bi < (barriers?.length || 0); bi++) {
     const br = barriers[bi];
@@ -1189,18 +1190,22 @@ export function buildBarrierArrays(barriers, groundAt) {
         if (i === M - 2) pushBoxPrism(stone.pos, stone.norm, stone.col, br1, bl1, tl1, tr1, lin);
       }
     } else if (br.k === 'fence') {
-      const base = h >= 1.8 ? FENCE_METAL : FENCE_WOOD;
+      const tall = h >= 1.8, meshed = tall && (h < 2.15 || h >= 2.6), base = !tall ? FENCE_WOOD : meshed ? MESH_GREEN : FENCE_METAL;          // which of the two is a guess, by height alone so a fence stays the same past the spot's edge
       const linPost = srgbTripletToLinear(shiftSrgb(base, -0.04));
       const linRail = srgbTripletToLinear(shiftSrgb(base, 0.03));
       for (let i = 0; i < M; i++) {
         addPostBox(fence.pos, fence.norm, fence.col, pts[i][0], gs[i] - 0.3, ts[i] + h, pts[i][1], 0.055, linPost);
       }
-      const railFracs = h >= 1.5 ? [0.28, 0.6, 0.9] : [0.45, 0.88];
+      const railFracs = meshed ? [0.03, 0.98] : tall ? [0.14, 0.86] : h >= 1.5 ? [0.28, 0.6, 0.9] : [0.45, 0.88];
       const rh = 0.045, rw = 0.035;
       for (let i = 0; i < M - 1; i++) {
         const x0 = pts[i][0], z0 = pts[i][1], g0 = gs[i], t0 = ts[i];
         const x1 = pts[i + 1][0], z1 = pts[i + 1][1], g1 = gs[i + 1], t1 = ts[i + 1];
         const rx = nx[i] * rw, rz = nz[i] * rw;
+        if (tall) {
+          const lin = srgbTripletToLinear(meshed ? MESH_GREEN : hexToSrgb(0x8f979c)), top = meshed ? 0.98 : 1.02;
+          pushBoxPrism(panel.pos, panel.norm, panel.col, [x0, g0 + 0.04, z0], [x1, g1 + 0.04, z1], [x1, t1 + h * top, z1], [x0, t0 + h * top, z0], lin);
+        }
         for (const f of railFracs) {
           const y0 = t0 + h * f, y1 = t1 + h * f;
           const br0 = [x0 + rx, y0 - rh, z0 + rz], br1 = [x1 + rx, y1 - rh, z1 + rz];
@@ -1232,6 +1237,8 @@ export function buildBarrierArrays(barriers, groundAt) {
         ];
       }
       for (let i = 0; i < M - 1; i++) {
+        const dx = pts[i + 1][0] - pts[i][0], dz = pts[i + 1][1] - pts[i][1];
+        leafy.push((pts[i][0] + pts[i + 1][0]) / 2, (gs[i] + gs[i + 1]) / 2, (pts[i][1] + pts[i + 1][1]) / 2, Math.atan2(dx, dz), Math.hypot(dx, dz), hw, h);
         const shade = (hash2(pts[i][0], pts[i][1]) - 0.5) * 0.08;
         const lin = srgbTripletToLinear(shiftSrgb(HEDGE_BASE, shade, 0, -0.01));
         const a = prof[i], b = prof[i + 1];
@@ -1258,7 +1265,7 @@ export function buildBarrierArrays(barriers, groundAt) {
     normal: new Float32Array(o.norm),
     color: new Float32Array(o.col),
   });
-  return { stone: pack(stone), fence: pack(fence), hedge: pack(hedge) };
+  return { stone: pack(stone), fence: pack(fence), panel: pack(panel), hedge: pack(hedge), leafy: new Float32Array(leafy) };
 }
 
 // ---------- power cables preparation (measured vs est, segment endpoints + cumulative polyline distances)

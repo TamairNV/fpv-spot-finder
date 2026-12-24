@@ -1718,7 +1718,7 @@ export class FlySim {
     const eye = (this.eyeWant ||= new THREE.Vector3()), look = (this.lookWant ||= new THREE.Vector3()).copy(at);
     if (tour) {
       const R = this.sight ? 150 : 120, { sight } = this;
-      if (sight) look.set(sight.x, Math.max(0, this.world.groundAt(sight.x, sight.z)) + 14, sight.z);
+      if (sight) look.set(sight.x, (this.world.groundAt(sight.x, sight.z) || 0) + 14, sight.z);
       eye.set(look.x + Math.sin(a) * R, 0, look.z + Math.cos(a) * R);
       eye.y = Math.max(sight ? look.y - 14 : at.y, this.world.groundAt(eye.x, eye.z)) + (sight ? 38 : 62);
       for (let k = 0; k < 8 && this.world.touch(eye.x, eye.y, eye.z, 9); k++) eye.y += 12;         // over a tower, not through it

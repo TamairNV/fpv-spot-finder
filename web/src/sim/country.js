@@ -6,7 +6,7 @@ import { Atlas } from './atlas.js';
 import { WideWorld, COLLAR } from './wideworld.js';
 import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, crownColour, BARK, PALE, PINE } from '../trees3d.js';
-import { patchBridgeMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
+import { patchBridgeMaterial, patchBarrierMaterial, panelMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture } from './boughs.js';
 import { bark } from './bark.js';
 import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
@@ -16,6 +16,7 @@ import { carRoom, dryRoads, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place } from './traffic.js';
 import { NearCars, bodyMaterial, leaveOut, REACH as CARS } from './carbody.js';
+import { NearHedges, REACH as HEDGES } from './hedgerow.js';
 import { skyReflections } from './dronemodel.js';
 import { shimmer } from '../preview3d.js';
 
@@ -128,9 +129,10 @@ export class Country {
     this.uClose = { value: new THREE.Vector3(0, 0, 0) };          // the cars in here are drawn by carbody.js
     this.m = {
       wall: std({ vertexColors: true, roughness: 0.88, metalness: 0.04 }),
-      stone: std({ vertexColors: true, roughness: 0.92, metalness: 0.02 }),
+      stone: patchBarrierMaterial(std({ vertexColors: true, roughness: 0.92, metalness: 0.02 }), false),
       fence: std({ vertexColors: true, roughness: 0.85, metalness: 0.12 }),
-      hedge: std({ vertexColors: true, roughness: 0.9, flatShading: true }),
+      panel: panelMaterial(),
+      hedge: patchBarrierMaterial(std({ vertexColors: true, roughness: 0.9, flatShading: true }), true),
       water: std({ forceSinglePass: true, vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
       trunk: bark(std({ roughness: 0.95, side: THREE.DoubleSide })),
       leaf: leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })),
@@ -152,6 +154,7 @@ export class Country {
     this.bushGeo = [boughGeometry(0, { sprays: 44, seed: 5 }), crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
     this.carGeo = carGeometry();
     this.nearCars = new NearCars(this.m.body, this.uClose, this.m.shade); this.group.add(this.nearCars.group);
+    this.hedges = new NearHedges(this.m.bough); this.group.add(this.hedges.mesh);
     this.blockGeo = new THREE.BoxGeometry(1.8, 1, 1.8).translate(0, 0.5, 0);
     this.poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 1, 6).translate(0, 0.5, 0);
     this.flatTrees();
@@ -169,7 +172,7 @@ export class Country {
     patchRoofMaterial(roof, this.fades, false); patchRoofMaterial(bareRoof, this.fades, false); cut.map = px;
     put(['uv', 'color', 'aRoofKind', 'aRibCoord'], bareRoof); put(['uv'], bareDeck);
     put(['uv'], land); put(['uv'], cut); put(['uv', 'aRoofKind', 'aRibCoord'], roof); put(['uv'], deck); put(['color', 'aWallUV', 'aWallStyle'], m.wall);
-    for (const k of ['stone', 'fence', 'hedge', 'water']) put(['color'], m[k]);
+    for (const k of ['stone', 'fence', 'hedge', 'panel', 'water']) put(['color'], m[k]);
     for (const k of Object.keys(m)) if (k.startsWith('br_')) put([], m[k]);
     many(this.crowns[0][0], m.bough, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeo, m.car, true); for (const o of this.nearCars.meshes) many(o.geometry, m.body, true); many(this.nearCars.under.geometry, m.shade); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
     g.add(new THREE.LineSegments(bit([]), m.wire));
@@ -516,7 +519,8 @@ export class Country {
     step(() => mesh(d.ground, t.skin.ground, { uv: true }, false));
     step(() => mesh(d.roofs, t.skin.roof, { uv: true, color: true, more: { aRoofKind: 1, aRibCoord: 1 } }));
     step(() => mesh(d.walls, m.wall, { color: true, more: { aWallUV: 4, aWallStyle: 4 } }));
-    for (const k of ['stone', 'fence', 'hedge']) step(() => mesh(d.bars[k], m[k], { color: true }));
+    t.leafy = d.bars.leafy?.length ? d.bars.leafy : null;
+    for (const k of ['stone', 'fence', 'hedge', 'panel']) step(() => mesh(d.bars[k], m[k], { color: true }, k !== 'panel'));
     for (const [k, a] of Object.entries(d.bridges)) { if (k === 'deck') t.skin.deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide })); step(() => mesh(a, k === 'deck' ? t.skin.deck : m[`br_${k}`], { uv: k === 'deck' })); }
     step(() => { const w = mesh(d.water, m.water, { color: true, more: { aShore: 1 } }, false); if (w) w.renderOrder = 1; });
     if (d.power.towers.length || d.power.cables.length) step(() => {
@@ -585,6 +589,7 @@ export class Country {
     this.cover(t, 1);
     this.detail(t);
     if (t.cars && t.d < CARS + 30) this.nearCars.again();
+    if (t.leafy && t.d < HEDGES + 10) this.hedges.again();
     if (t.d < SUN_REACH) this.shadowDue = Math.min(this.shadowDue, performance.now() + 150);          // squares come in bunches: one new set of shadows for all
     this.joinUp();
     this.onNews();
@@ -774,6 +779,11 @@ export class Country {
     if (performance.now() > this.shadowDue) this.p.markShadowsDirty(), this.shadowDue = Infinity;
     this.queue.push(...this.later);
     this.cars(eye);
+    if (this.hedges.due(eye.x, eye.z, this.light)) {
+      const rows = this.p.sceneMeshes?.leafy?.length ? [[this.p.sceneMeshes.leafy, 0, 0, 0]] : [];
+      for (const t of this.tiles.values()) if (t.shown && t.leafy && t.d < HEDGES + 10) rows.push([t.leafy, t.x, this.drop, t.z]);
+      this.hedges.gather(rows, eye.x, eye.z, this.light);
+    }
     this.shade(eye);
     this.pave(eye);
   }
@@ -813,7 +823,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }

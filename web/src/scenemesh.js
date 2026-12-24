@@ -202,6 +202,60 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, vec3 m, float d, float fw, bool mapped) 
 }
 `;
 
+// Hedges and stone walls, near and far: clumps and leaves, courses of rough stone
+const BARRIER = /* glsl */`
+vec3 barrier(vec3 c, vec3 p, vec3 n, float fw, out vec3 bump) {
+  vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); vec2 q = abs(n.y) > 0.8 ? p.xz : vec2(dot(p.xz, vec2(-h.y, h.x)), p.y);
+  bump = vec3(0.0);
+#ifdef HEDGE
+  float clump = rfNoise(q * 1.7 + 31.0), mid = rfNoise(q * 6.0 + 7.0), leaf = rfNoise(q * 23.0), a = 1.0 - smoothstep(0.05, 0.22, fw), b = 1.0 - smoothstep(0.012, 0.05, fw);
+  bump = (vec3(rfNoise(q * 7.0 + 3.0), rfNoise(q * 7.0 + 40.0), rfNoise(q * 7.0 + 80.0)) - 0.5) * 1.5 * a + (vec3(rfHash(floor(q * 24.0)), rfHash(floor(q * 24.0) + 9.0), 0.5) - 0.5) * 1.1 * b;
+  return c * mix(vec3(0.86, 0.9, 0.8), vec3(1.16, 1.1, 0.95), clump) * mix(1.0, 0.42 + 1.12 * mid, 0.85 * a) * mix(1.0, 0.62 + 0.76 * leaf, b);
+#else
+  float show = 1.0 - smoothstep(0.03, 0.16, fw), fine = 1.0 - smoothstep(0.008, 0.05, fw), row, along;
+  vec2 f;
+  if (abs(n.y) > 0.8) { row = 3.0; along = (q.x + q.y) / 0.3; f = vec2(min(fract(along), 1.0 - fract(along)) * 0.3, 0.1); }          // coping stones
+  else { float v = q.y / 0.17 + 0.35 * rfNoise(q * vec2(0.8, 0.5)); row = floor(v); float w = 0.26 + 0.22 * rfHash(vec2(row, 5.0)); along = q.x / w + rfHash(vec2(row, 1.0)) * 7.0; f = vec2(min(fract(along), 1.0 - fract(along)) * w, min(fract(v), 1.0 - fract(v)) * 0.17); }
+  float own = rfHash(vec2(floor(along), row)), gap = smoothstep(0.006, 0.026 + fw, min(f.x, f.y));
+  bump = (vec3(rfHash(vec2(floor(along), row + 20.0)), 0.5, rfHash(vec2(floor(along), row + 50.0))) - 0.5) * 0.4 * show;
+  vec3 o = c * mix(vec3(0.95, 1.0, 1.05), vec3(1.07, 1.0, 0.88), rfHash(vec2(row, floor(along) + 3.0))) * mix(1.0, (0.72 + 0.5 * own) * (0.35 + 0.65 * gap), show);
+  o *= (0.86 + 0.24 * rfNoise(q * 0.9)) * mix(1.0, 0.85 + 0.3 * rfNoise(q * 38.0), fine);
+  return mix(o, vec3(0.2, 0.22, 0.12), 0.35 * smoothstep(0.6, 0.85, rfNoise(q * 1.3 + 60.0)));          // moss
+#endif
+}
+`;
+
+/** Fence panels: pales with sky between them, or wire. Far off they thin out to the share they cover */
+export function panelMaterial() {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide, alphaToCoverage: true });
+  mat.customProgramCacheKey = () => 'spotter-panel';
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNor;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vWPos, vWNor;
+        float wire(float q, float pitch, float w) { float f = max(fwidth(q), 1e-5), d = abs(fract(q / pitch) - 0.5) * pitch; return mix(clamp((w * 0.5 - d) / f + 0.5, 0.0, 1.0) * min(1.0, w / f + 0.35), w / pitch, smoothstep(0.35, 0.9, f / pitch)); }`)
+      .replace('#include <alphatest_fragment>', `{ vec2 h = normalize(vWNor.xz + vec2(1e-5, 0.0)); float u = dot(vWPos.xz, vec2(-h.y, h.x));
+          diffuseColor.a = vColor.r < 0.1 ? max(wire(u, 0.05, 0.007), wire(vWPos.y, 0.2, 0.009)) : wire(u, 0.155, 0.07);          // dark paint: welded mesh
+          if (diffuseColor.a < 0.04) discard; }`);
+  };
+  return mat;
+}
+
+export function patchBarrierMaterial(mat, hedge) {
+  if (hedge) mat.defines = { ...mat.defines, HEDGE: 1 };
+  mat.customProgramCacheKey = () => 'spotter-barrier';
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNor;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWPos, vWNor;\n${NOISE}${BARRIER}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 barrierBump; diffuseColor.rgb = barrier(diffuseColor.rgb, vWPos, normalize(vWNor), max(length(dFdx(vWPos)), length(dFdy(vWPos))), barrierBump);`)
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal + barrierBump);');
+  };
+  return mat;
+}
+
 export function patchBridgeMaterial(mat, kind) {
   mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5, green: 1, white: 5, red: 5, shell: 6, rust: 7 }[kind] || 0 };
   mat.customProgramCacheKey = () => 'spotter-bridge';
@@ -893,25 +947,32 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
     }
   }
 
+  let leafy = null;
   // 3. Barriers (walls stone, fences posts+rails, hedges lumpy green strip)
   if (sceneData.hasBarriers && sceneData.bar.length) {
     const bars = buildBarrierArrays(sceneData.bar, groundAt);
-    const addBarMesh = (data, matOpts) => {
+    leafy = bars.leafy;
+    const addBarMesh = (data, matOpts, dress = (m) => m) => {
       if (!data.vertexCount) return;
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(data.position, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(data.normal, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(data.color, 3));
       geo.computeBoundingSphere();
-      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, ...matOpts }));
+      const mesh = new THREE.Mesh(geo, dress(new THREE.MeshStandardMaterial({ vertexColors: true, ...matOpts })));
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
       losMeshes.push(mesh);
     };
-    addBarMesh(bars.stone, { roughness: 0.92, metalness: 0.02 });
+    addBarMesh(bars.stone, { roughness: 0.92, metalness: 0.02 }, (m) => patchBarrierMaterial(m, false));
     addBarMesh(bars.fence, { roughness: 0.85, metalness: 0.12 });
-    addBarMesh(bars.hedge, { roughness: 0.9, metalness: 0.0, flatShading: true });
+    if (bars.panel.vertexCount) {          // see-through: neither shadow nor line of sight stops at it
+      const geo = new THREE.BufferGeometry();
+      for (const k of ['position', 'normal', 'color']) geo.setAttribute(k, new THREE.BufferAttribute(bars.panel[k], 3));
+      const o = new THREE.Mesh(geo, panelMaterial()); o.receiveShadow = true; group.add(o);
+    }
+    addBarMesh(bars.hedge, { roughness: 0.9, metalness: 0.0, flatShading: true }, (m) => patchBarrierMaterial(m, true));
   }
 
   // 3b. Bridges: smooth decks (satellite picture on top), sides and parapets, arches, piers
@@ -1095,6 +1156,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
 
   return {
     group,
+    leafy,          // rows of hedge (buildBarrierArrays)
     losMeshes,
     roofMesh,
     roofGhostMesh,
