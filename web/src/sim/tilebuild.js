@@ -2,7 +2,7 @@
 // fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
 // Axes: metres from the square's middle, y above sea level.
 import { blockers } from './shadeground.js';
-import { findCars, isSurf, byWater, realCar } from './cars.js';
+import { cleared, findCars, isSurf, byWater, realCar } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
 import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
@@ -138,11 +138,12 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const cell = (x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1; };
   const inWater = (x, z) => { const k = level ? cell(x, z) : -1; return k >= 0 && level[k] === level[k]; }, wet = byWater(inWater);
   const decks = strokes(raw.bd), top = deckTops(decks.length ? s.br : null), over = decks.length ? overDecks(decks.filter((r) => r.kind < 3), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z))) : [];
+  const seen = rgb && ((x, z) => rgb(U(x, z), V(x, z)));
   if (found.cars.length) {
     const spans = bridgeSpans(s, n, RES, half), at = { wet: inWater, under: (x, z) => Boolean(spans?.has(cell(x, z))), low: decks.length ? (x, z) => top(x, z) - groundAt(x, z) < 3.5 : null, room: carRoom(roads, size), ground: groundAt };
-    found.cars = found.cars.filter((c) => realCar(c, at));
+    found.cars = found.cars.filter((c) => realCar(c, at) && !(seen && !at.room(c[0], c[1]) && cleared(c[0], c[1], seen, half)));
   }
-  for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; bushes.push(x, groundAt(x, z), z, h); }
+  for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; if (seen && cleared(x, z, seen, half)) continue; bushes.push(x, groundAt(x, z), z, h); }
   for (const [x, z, yaw, l, w, h] of found.cars) { const y = groundAt(x, z), c = Math.cos(yaw), d = Math.sin(yaw), slope = Math.atan2(groundAt(x + c * 1.4, z + d * 1.4) - groundAt(x - c * 1.4, z - d * 1.4), 2.8); cars.push(x, y, z, yaw, l, w, h, slope); for (const k of [-0.24, 0.24]) parked.push(x + c * l * k, y, z + d * l * k, h); }
   for (let q = 0; q + 2 < (s.blk?.length || 0); q += 3) {
     const [x, z, h] = [s.blk[q], s.blk[q + 1], s.blk[q + 2]];

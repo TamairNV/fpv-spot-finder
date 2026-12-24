@@ -10,7 +10,7 @@ import { patchBridgeMaterial, patchBarrierMaterial, panelMaterial, patchRoofMate
 import { boughGeometry, boughMaterial, sprayTexture, tufted } from './boughs.js';
 import { bushColour, Thicket } from './bushes.js';
 import { bark } from './bark.js';
-import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
+import { carGeometry, cleared, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall } from './nightfall.js';
 import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uYard, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
 import { floorAt } from './castshadow.js';
@@ -274,7 +274,7 @@ export class Country {
 
   combSurf() {
     this.homeLumps(this.roadsNear(0, 0, 340)); this.nearCars.again();
-    const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;
+    const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null, seen = (x, z) => p.sat.sampleRGB((x + p.half) / (2 * p.half), (p.half - z) / (2 * p.half)), gone = [];
     this.surf = null; const stay = [];
     const [parked, cars] = this.homeCars || [];           // nobody parks on the railway, or in the river
     if (parked) {
@@ -283,6 +283,7 @@ export class Country {
       const hit = [], { padX = 1e9, padZ = 1e9 } = p.sim || {};
       cars.forEach((c, i) => {
         if (Math.hypot(c[0] - padX, c[1] - padZ) < 4 || this.hard(c[0], c[1]) === RAILS || !realCar(c, where)) { parked.setMatrixAt(i, none); return; }
+        if (!where.room(c[0], c[1]) && cleared(c[0], c[1], seen, p.half)) { for (const q of cells) if (Math.hypot(q[0] - c[0], q[1] - c[1]) < c[3] / 2 + 0.5) gone.push(q); parked.setMatrixAt(i, none); return; }
         stay.push(c);
         const [x, z, yaw, l, , h] = c, y = this.world.groundAt(x, z) - this.drop;
         for (const k of [-0.24, 0.24]) { const a = x + Math.cos(yaw) * l * k, b = z + Math.sin(yaw) * l * k; hit.push(a - 0.9, y, b - 0.9, a + 0.9, y + h, b + 0.9); }
@@ -292,9 +293,11 @@ export class Country {
     }
     const wet = byWater((u, v) => !Number.isNaN(this.world.water(u, v)));
     cells.forEach(([x, z], i) => {
-      if (!keep.has(i) || !isSurf(x, z, this.world.groundAt(x, z) - this.drop, p.sat.sampleRGB((x + E) / (2 * E), (E - z) / (2 * E)), wet)) return;
+      if (!keep.has(i) || !(isSurf(x, z, this.world.groundAt(x, z) - this.drop, seen(x, z), wet) || cleared(x, z, seen, p.half))) return;
+      gone.push(cells[i]);
       bushes.setMatrixAt(i, none); if (soft) soft[i * 5 + 3] = 1e-3;
     });
+    this.radio.forget(gone, p.res);
     bushes.instanceMatrix.needsUpdate = true;
     this.thicket.again(); p.markShadowsDirty();
   }

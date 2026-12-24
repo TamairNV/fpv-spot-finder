@@ -37,6 +37,16 @@ export function findCars(cells, res, rgb) {
   return { cars, rest };
 }
 
+/** Cleared since the laser flew: the picture shows nothing but even, bare ground, ten metres across, where a bush or a car would be. Not
+ * for grass (a bush can look just like it), shade or cloud. rgb: as it comes; it covers -lim..lim, what's looked at stays inside. On 24 places looked at 22 were empty, the rest hard to tell */
+export function cleared(x, z, rgb, lim = Infinity) {
+  x = Math.max(5 - lim, Math.min(lim - 5, x)); z = Math.max(5 - lim, Math.min(lim - 5, z));
+  let r = 0, g = 0, b = 0, l = 0, ll = 0;
+  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const c = rgb(x + j * 2, z + i * 2), v = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; r += c[0] / 25; g += c[1] / 25; b += c[2] / 25; l += v / 25; ll += v * v / 25; }
+  const mean = (r + g + b) / 3;
+  return ll - l * l < 0.032 * 0.032 && mean > 0.2 && mean < 0.8 && r - b > 0.08 * r && 2 * g - r - b < 0.05 * (r + g + b);
+}
+
 const STEEPEST = 0.3;        // nobody parks on a slope like this: 17 degrees
 
 /** Quay walls, rocks and mud are as high and as grey as cars, and so is what lies under a bridge (the picture shows its deck). Beside

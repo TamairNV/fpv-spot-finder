@@ -56,3 +56,21 @@ test('nobody parks on a cliff', async () => {
   assert.ok(realCar([0, 0], { ...at, ground: (x) => x * 0.2 })); assert.ok(!realCar([0, 0], { ...at, ground: (x, z) => z * 0.5 }));
   assert.ok(realCar([0, 0, 0, 4.3, 1.8], { ...at, ground: (x, z) => (z > 2 ? 2 : 0) }));          // a bank beside the bay
 });
+
+test('nothing stands where the picture shows even, bare ground', async () => {
+  const { cleared } = await import('../src/sim/cars.js'), earth = () => [0.62, 0.57, 0.5];
+  assert.equal(cleared(0, 0, earth), true);
+  assert.equal(cleared(0, 0, (x, z) => (Math.hypot(x, z) < 2.5 ? [0.25, 0.3, 0.2] : earth())), false);        // a bush
+  assert.equal(cleared(0, 0, () => [0.3, 0.42, 0.22]), false);           // grass
+  assert.equal(cleared(0, 0, () => [0.1, 0.09, 0.08]), false);           // shade
+  assert.equal(cleared(0, 0, () => [0.9, 0.88, 0.8]), false);            // cloud
+});
+
+test('what is gone no longer stands in the way of the video link, in a copy', async () => {
+  const { WideRadio } = await import('../src/sim/wideradio.js');
+  const n = 64, fine = { n, res: 1, g: new Float32Array(n * n), h: new Float32Array(n * n), cls: new Uint8Array(n * n), cb: new Float32Array(n * n) }, at = (x, z) => (z + 32) * n + x + 32;
+  for (const [x, z] of [[4, 6], [5, 6], [4, 7], [5, 7]]) fine.h[at(x, z)] = 1.5; fine.h[at(8, 6)] = 9; fine.cls[at(4, 7)] = 4;
+  const r = new WideRadio(fine, 31, { groundAt: () => 0 }, 100), sum = () => r.grid.h.reduce((a, b) => a + b, 0), before = sum();
+  r.forget([[5, 7]], 2);
+  assert.equal(r.fine.h[at(4, 6)], 0); assert.equal(r.fine.h[at(4, 7)], 1.5); assert.equal(r.fine.h[at(8, 6)], 9); assert.equal(fine.h[at(4, 6)], 1.5); assert.ok(sum() <= before); assert.equal(r.fine.n, n);
+});

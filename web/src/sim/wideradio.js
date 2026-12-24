@@ -42,6 +42,18 @@ export class WideRadio {
     this.home();
   }
 
+  /** Low things at the spot that aren't there after all: [x, z][], each a cell of `res` metres. The spot's own grid is left alone: others use it */
+  forget(gone, res) {
+    if (!gone.length) return;
+    const f = this.fine, half = (f.n * f.res) / 2, h = f.h.slice(), { grid: w } = this, e = Math.floor(this.edge / CELL);
+    for (const [x, z] of gone) for (let i = Math.floor((z - res / 2 + half) / f.res + 1e-6); (i + 0.5) * f.res - half < z + res / 2; i++) for (let j = Math.floor((x - res / 2 + half) / f.res + 1e-6); (j + 0.5) * f.res - half < x + res / 2; j++) {
+      const k = i * f.n + j; if (i >= 0 && j >= 0 && i < f.n && j < f.n && f.cls[k] !== TREE && h[k] < 3.2) h[k] = 0;
+    }
+    this.fine = Object.create(f, { h: { value: h } });          // a new one: what link.js worked out goes by the grid
+    for (let i = -e; i < e; i++) for (let j = -e; j < e; j++) { const k = (i + w.n / 2) * w.n + j + w.n / 2; w.h[k] = w.cls[k] = w.cb[k] = 0; }
+    this.home();
+  }
+
   home() {
     const { fine: f, grid: w } = this, e = Math.floor(this.edge / CELL), half = (f.n * f.res) / 2;
     for (let i = -e; i < e; i++) for (let j = -e; j < e; j++) {
