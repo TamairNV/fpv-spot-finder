@@ -240,7 +240,8 @@ test('sheds and garages have no house windows, extensions keep them', () => {
   assert.ok([4.2, 4.3].some((q) => Math.abs(at({}) - q) < 1e-6));
   assert.ok(Math.abs(at({ k: 'garage' }) - 4.3) < 1e-6);
   assert.ok(Math.abs(at({ k: 'shed' }) - 4.2) < 1e-6);
-  assert.ok(at({ s: [0, 0, 500] }) < 0.5, 'an extension');
+  assert.ok(at({ s: [0, 0, 500] }) < 0.5 && at({ s: [0, 0, 500], x: 1 }) < 0.5, 'an extension, whole and cut');
+  for (const base of [1000, 1002, 1204]) assert.ok(Math.abs(at({ k: 'garage', base, eave: base + 360 }) - 4.3) < 1e-6);
   assert.ok(at({ k: 'house' }) < 0.5 && at({}, 6) < 0.5);
 });
 

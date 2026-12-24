@@ -440,10 +440,10 @@ export function roofColorSrgb(b, h0, h1) {
 
 /** Garages, garden sheds and huts: what is low and small and nobody calls a house. An extension (named after its house) isn't one. */
 export function isShed(b, wall) {
-  const k = b.k || '';
-  if (wall < 1.6 || wall > 3.6 || !['brick', 'render', 'concrete'].includes(b.m) || (b.seed && !b.piece)) return false;
+  const k = b.k || '', cm = Math.round(wall * 100);
+  if (cm < 160 || cm > 360 || !['brick', 'render', 'concrete'].includes(b.m)) return false;
   if (/garage|carport|^shed$|^hut$|allotment|outbuilding/.test(k)) return true;
-  if (k) return false;
+  if (k || b.seed) return false;          // named: an extension, or cut at a square's border, where both pieces must agree
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (let i = 0; i < b.v.length; i += 3) { x0 = Math.min(x0, b.v[i]); x1 = Math.max(x1, b.v[i]); z0 = Math.min(z0, b.v[i + 2]); z1 = Math.max(z1, b.v[i + 2]); }
   return (x1 - x0) * (z1 - z0) < 110;          // the box round it, up to twice its floor when it stands askew
@@ -891,7 +891,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     let main = lowest;
     if (lowest < 4.6) for (const edges of fronts) for (const e of edges) { const h = topOf(e); if (h >= 4.6 && (main < 4.6 || h < main)) main = h; }
     const mode = wMode === WIN_MODE.NORMAL ? storeyHeight(main) / 10
-      : wMode === WIN_MODE.METAL && lowest >= 4 && !/tank|silo|tower|chimney|gasometer|cooling/.test(b.k || '') ? wMode + (b.piece ? 0.4 : 0.3)          // doors and a brick foot; no trim down the corners of a piece cut at a square's border
+      : wMode === WIN_MODE.METAL && Math.round(lowest * 100) >= 400 && !/tank|silo|tower|chimney|gasometer|cooling/.test(b.k || '') ? wMode + (b.piece ? 0.4 : 0.3)          // doors and a brick foot; no trim down the corners of a piece cut at a square's border
       : wMode === WIN_MODE.NONE && isShed(b, lowest) ? (/garage|carport/.test(b.k || '') || (b.k !== 'shed' && h0 > 0.55) ? 4.3 : 4.2)          // garage doors, or boards
       : wMode;
 

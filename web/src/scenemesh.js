@@ -538,7 +538,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             float sp = garage > 0.5 ? 2.75 : 40.0, n = row > 0.5 ? floor((wallW - 0.4) / sp) : 1.0, wide = n > 1.5 ? sp : wallW, at = (u - 0.5 * (wallW - max(n, 1.0) * wide)) / wide;
             float x = abs(fract(at) - 0.5) * wide, inside = step(0.0, at) * step(at, max(n, 1.0)) * fine;
             float half_ = garage > 0.5 ? 1.08 : 0.42, top = min(garage > 0.5 ? 2.05 : 1.85, eaveH - 0.12), front = step(garage > 0.5 ? 2.5 : 1.5, wallW) * step(spotWinHash(vec2(floor(wallW * 7.0), seed)), garage > 0.5 ? 0.62 : 0.5);
-            if (garage > 0.5 && row > 0.5) front = step(0.0, (dot(wallN, vec3(0.83, 0.0, 0.56)) > 0.0 ? 1.0 : -1.0) * (fract(seed * 0.29) - 0.5));          // a row has its doors along one side
+            if (garage > 0.5 && row > 0.5) front = (dot(wallN, vec3(0.83, 0.0, 0.56)) > 0.0) == (fract(seed * 0.29) > 0.5) ? 1.0 : 0.0;          // a row has its doors along one side
             float frame = (1.0 - smoothstep(half_ + 0.07, half_ + 0.07 + fwU, x)) * (1.0 - smoothstep(top + 0.07, top + 0.07 + fwH, h)), leaf = (1.0 - smoothstep(half_, half_ + fwU, x)) * (1.0 - smoothstep(top, top + fwH, h));
             float pick = spotWinHash(vec2(floor(at) + 0.5, seed));
             vec3 door = garage > 0.5 ? (pick < 0.35 ? vec3(0.58, 0.58, 0.55) : pick < 0.55 ? vec3(0.10, 0.045, 0.03) : pick < 0.7 ? vec3(0.03, 0.09, 0.06) : pick < 0.85 ? vec3(0.035, 0.07, 0.16) : vec3(0.27, 0.28, 0.28)) : diffuseColor.rgb * 0.8;
