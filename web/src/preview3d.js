@@ -238,12 +238,18 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           diffuseColor.a = mix(mix(1.0, ${sea ? 'mix(0.96, 0.8, vSurf.y)' : '0.96'}, rim), 1.0, f);          // rivers here are murky
           ${sea ? `if (vSurf.y > 0.01 && vSurf.x < 23.5 && away < 700.0) {          // surf: rows of it roll in, break and run out as lace on the sand
             float d = vSurf.x + (wn(p * 0.11) - 0.5) * 6.0, k = fract(d / 9.0 + uTime * 0.12 + wn(p * 0.027) * 1.6);
-            float lace = wn(p * 1.7 + vec2(uTime * 0.25, 0.0)) * 0.55 + wn(p * 4.3 - vec2(0.0, uTime * 0.4)) * 0.45;
-            lace = mix(lace, 0.5, smoothstep(60.0, 260.0, away));
-            float row = smoothstep(0.0, 0.07, k) * (1.0 - smoothstep(0.07, 0.42, k)) * (1.0 - smoothstep(9.0, 20.0, d)) * smoothstep(0.3, 0.62, wn(p * 0.05 + 9.0) * 0.6 + 0.35);
+            float past = 1.0 - smoothstep(60.0, 260.0, away);
+            vec2 q = p + (vec2(wn(p * 0.6 + 3.0), wn(p * 0.6 + 31.0)) - 0.5) * 1.3 + vec2(uTime * 0.12, -uTime * 0.09);
+            float net = 1.0 - abs(2.0 * wn(q * 1.1) - 1.0), fine = 1.0 - abs(2.0 * wn(q * 3.1 + 7.0) - 1.0);          // foam is a net of thin threads
+            float lace = mix(0.5, max(net * net * net, 0.9 * fine * fine) * (0.45 + 0.5 * wn(q * 6.0)) + wn(p * 11.0) * 0.22, past);
+            float wide = (1.0 - smoothstep(9.0, 20.0, d)) * smoothstep(0.42, 0.68, wn(p * 0.05 + 9.0) * 0.6 + 0.35 + (wn(p * 0.35) - 0.5) * 0.16);
+            // the crest is solid and torn at its back; behind it the net thins out until the next one
+            float torn = k + (wn(p * 1.4 + 5.0) - 0.5) * 0.12 * past;
+            float row = wide * smoothstep(0.0, 0.03, k - 0.05 * wn(p * 2.3) * past) * max(1.0 - smoothstep(0.07, 0.16, torn), smoothstep(0.3 + 0.9 * k, 0.62 + 0.9 * k, lace) * (1.0 - smoothstep(0.5, 0.85, k)));
             float wash = (1.0 - smoothstep(0.5, 4.5, d + 1.3 * sin(uTime * 0.75 + wn(p * 0.027) * 10.0)));
-            float foam = vSurf.y * max(row * smoothstep(0.30, 0.62, lace + row * 0.35), wash * smoothstep(0.42, 0.66, lace) * 0.85);
-            outgoingLight = mix(outgoingLight, mix(low, vec3(dot(low, vec3(0.34))), 0.65) * 0.62 + 0.07, foam);
+            float foam = vSurf.y * clamp(max(row, wash * smoothstep(0.32, 0.6, lace) * 0.85), 0.0, 1.0);
+            outgoingLight *= 1.0 - 0.45 * vSurf.y * wide * smoothstep(0.8, 0.98, k);          // the wave's face, in front of the crest
+            outgoingLight = mix(outgoingLight, (mix(low, vec3(dot(low, vec3(0.34))), 0.65) * 0.62 + 0.07) * (0.72 + 0.4 * mix(0.6, wn(p * 5.0) * 0.5 + net * 0.5, past)), foam);
             diffuseColor.a = max(diffuseColor.a, foam);
           }` : ''}
         }
