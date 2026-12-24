@@ -96,7 +96,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const wl = level && level.slice();
   const cut = wl && hole ? new Uint8Array(n * n) : null;          // the spot draws that part. Not a shore: the water goes on there
   if (cut) for (let k = 0; k < n * n; k++) if (cls[k] && inHole((k % n + 0.5) * RES - half, (Math.floor(k / n) + 0.5) * RES - half, -1)) cut[k] = 1;
-  const water = wl ? waterArrays(cls, wl, n, RES, half, cut) : null;
+  const water = wl ? waterArrays(cls, wl, n, RES, half, { cut, beyond: raw.sb }) : null;
   if (cut) for (let k = 0; k < n * n; k++) if (cut[k]) { cls[k] = 0; wl[k] = NaN; }
 
   const trees = [], hits = [];

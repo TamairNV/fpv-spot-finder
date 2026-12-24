@@ -191,7 +191,7 @@ export class Country {
     this.seaPic = map;
     if (sea) { uSea.value = map; uTide.value = this.drop + TIDE; }
     uSeaAt.value.set(sea ? (hx / size - sea.x0) / w : 0, sea ? (hy / size - sea.y0) / h : 0, 1 / (size * w), 1 / (size * h));
-    return { map: { value: map }, at: uSeaAt };
+    return { map: { value: map }, at: uSeaAt, tide: uTide };
   }
 
   // Beach the tide covers: no grass there, whatever colour the picture is

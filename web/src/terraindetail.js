@@ -38,6 +38,7 @@ export function nearDetail(mat, uDetail, cut = null) {
           return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + 1.0), f.x), f.y); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec2 gdx = dFdx(vGPos.xz), gdy = dFdy(vGPos.xz);
+        vec3 pic = diffuseColor.rgb;          // before anything is painted over it
         #ifdef USE_MAP
           vec2 mdx = dFdx(vMapUv) * 32.0, mdy = dFdy(vMapUv) * 32.0;
         #endif
@@ -58,7 +59,7 @@ export function nearDetail(mat, uDetail, cut = null) {
           // the beach below the high-tide mark: the picture often has the sea over it
           if (vGPos.y < uTide + 1.5) {
             float open = smoothstep(0.12, 0.42, textureLod(uSea, uSeaAt.xy + gp * vec2(1.0, -1.0) * uSeaAt.zw, 0.0).r), n1 = gNoise(gp * 0.07), n2 = gNoise(gp * 0.6 + 4.0);
-            float beach = open * (1.0 - smoothstep(-0.5, 0.9, vGPos.y - uTide + (n1 - 0.5) * 1.2)) * (1.0 - smoothstep(0.02, 0.07, diffuseColor.r - diffuseColor.b));
+            float beach = open * (1.0 - smoothstep(-0.5, 0.9, vGPos.y - uTide + (n1 - 0.5) * 1.2)) * (1.0 - smoothstep(0.02, 0.07, pic.r - pic.b)) * smoothstep(0.62, 0.80, pic.b / (pic.g + 0.001));          // sea or grey, not sand already and not a field
             float dry = smoothstep(-3.5, 0.0, vGPos.y - uTide);
             vec3 sand = mix(vec3(0.200, 0.165, 0.122), vec3(0.400, 0.335, 0.240), dry) * (0.82 + 0.22 * n1 + 0.16 * n2) * clamp(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15)) * 1.2 + 0.72, 0.75, 1.15);
             diffuseColor.rgb = mix(diffuseColor.rgb, sand, beach);

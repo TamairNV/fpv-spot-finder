@@ -189,9 +189,9 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           normal = normalize(normal + (viewMatrix * vec4(dx * 0.1, 0.0, dz * 0.1, 0.0)).xyz); }`);
     if (!sky) return;
     if (sea) {
-      sh.uniforms.uSea = sea.map; sh.uniforms.uSeaAt = sea.at;
-      sh.vertexShader = sh.vertexShader.replace('varying vec3 vWPos;', 'varying vec3 vWPos; attribute float aShore; uniform sampler2D uSea; uniform vec4 uSeaAt; varying vec2 vSurf;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvSurf = vec2(aShore, smoothstep(0.12, 0.42, texture2D(uSea, uSeaAt.xy + (modelMatrix * vec4(transformed, 1.0)).xz * vec2(1.0, -1.0) * uSeaAt.zw).r));');
+      sh.uniforms.uSea = sea.map; sh.uniforms.uSeaAt = sea.at; sh.uniforms.uTide = sea.tide;
+      sh.vertexShader = sh.vertexShader.replace('varying vec3 vWPos;', 'varying vec3 vWPos; attribute float aShore; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; varying vec2 vSurf;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvSurf = vec2(aShore, smoothstep(0.12, 0.42, texture2D(uSea, uSeaAt.xy + (modelMatrix * vec4(transformed, 1.0)).xz * vec2(1.0, -1.0) * uSeaAt.zw).r) * step((modelMatrix * vec4(transformed, 1.0)).y, uTide - 0.6));          // a lake behind the beach lies higher');
     }
     sh.uniforms.uSunDir = sky.uSunDir; sh.uniforms.uZenith = sky.uZenith; sh.uniforms.uHorizon = sky.uHorizon;
     sh.fragmentShader = sh.fragmentShader
@@ -233,14 +233,14 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
             rim = smoothstep(0.02, 0.3, vColor.g) * (1.0 - smoothstep(25.0, 48.0, away));      // see-through only at the edge and close by
           #endif
           diffuseColor.a = mix(mix(1.0, 0.8, rim), 1.0, f);
-          ${sea ? `if (vSurf.y > 0.01 && away < 700.0) {          // surf: rows of it roll in, break and run out as lace on the sand
+          ${sea ? `if (vSurf.y > 0.01 && vSurf.x < 23.5 && away < 700.0) {          // surf: rows of it roll in, break and run out as lace on the sand
             float d = vSurf.x + (wn(p * 0.11) - 0.5) * 6.0, k = fract(d / 9.0 + uTime * 0.12 + wn(p * 0.027) * 1.6);
             float lace = wn(p * 1.7 + vec2(uTime * 0.25, 0.0)) * 0.55 + wn(p * 4.3 - vec2(0.0, uTime * 0.4)) * 0.45;
             lace = mix(lace, 0.5, smoothstep(60.0, 260.0, away));
             float row = smoothstep(0.0, 0.07, k) * (1.0 - smoothstep(0.07, 0.42, k)) * (1.0 - smoothstep(9.0, 20.0, d)) * smoothstep(0.3, 0.62, wn(p * 0.05 + 9.0) * 0.6 + 0.35);
             float wash = (1.0 - smoothstep(0.5, 4.5, d + 1.3 * sin(uTime * 0.75 + wn(p * 0.027) * 10.0)));
             float foam = vSurf.y * max(row * smoothstep(0.30, 0.62, lace + row * 0.35), wash * smoothstep(0.42, 0.66, lace) * 0.85);
-            outgoingLight = mix(outgoingLight, low * 0.45 + 0.36, foam);
+            outgoingLight = mix(outgoingLight, mix(low, vec3(dot(low, vec3(0.34))), 0.65) * 0.62 + 0.07, foam);
             diffuseColor.a = max(diffuseColor.a, foam);
           }` : ''}
         }

@@ -43,12 +43,14 @@ export function waterLevels(cls, g, n) {
   return out;
 }
 
-const WATER_ISO = 0.375, SURF = 12;      // cells from the shore that surf reaches (shimmer() in preview3d.js)
+const WATER_ISO = 0.375, SURF_M = 24;      // metres from the shore that surf reaches (shimmer() in preview3d.js)
 const SHALLOW = srgbTripletToLinear(hexToSrgb(0x3f9bb0));
 const DEEP = srgbTripletToLinear(hexToSrgb(0x123f63));
 
-// Triangles { position, color, normal, aShore: metres from the shore, 24 at most }, or null. cut: cells that are water but not to be drawn
-export function waterArrays(cls, wl, n, res, half, cut = null) {
+// Triangles { position, color, normal, aShore: metres from the shore, 24 at most }, or null. cut: cells that are water but not to be drawn. beyond: [row, column, ...] of
+// shore cells just outside the square, so distances carry on across its border
+export function waterArrays(cls, wl, n, res, half, { cut = null, beyond = null } = {}) {
+  const SURF = Math.ceil(SURF_M / res);
   const N = n + 1;                       // corner grid
   const f = new Float32Array(N * N), H = new Float32Array(N * N), D = new Float32Array(N * N), S = new Float32Array(N * N);
   // distance (cells) from the shore, for depth shading
@@ -69,6 +71,11 @@ export function waterArrays(cls, wl, n, res, half, cut = null) {
       }
     }
     frontier = next;
+  }
+  if (beyond?.length) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const k = i * n + j;
+    if (cls[k] !== 1 || Math.min(i, j, n - 1 - i, n - 1 - j) >= SURF) continue;
+    for (let q = 0; q < beyond.length; q += 2) { const d = Math.abs(beyond[q] - i) + Math.abs(beyond[q + 1] - j); if (d < dist[k]) dist[k] = d; }
   }
   for (let ci = 0; ci < N; ci++) {
     for (let cj = 0; cj < N; cj++) {
