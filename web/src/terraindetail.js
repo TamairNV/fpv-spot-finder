@@ -37,18 +37,20 @@ export const uDeck = { value: none }, uDeckAt = { value: new THREE.Vector4(0, 0,
 /** The sharper one: w is 1 for the ground's roads, 2 for the decks', 0 for none */
 export const uNear = { value: none }, uNearAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** What's open to the sky round you (sim/shadeground.js): dark along walls and under trees. Same layout */
+/** Yards and which way they're laid (yards() there), on the same square */
+export const uYard = { value: none };
 export const uShut = { value: none }, uShutAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** The open sea round you (spotfinder/shore.py, set by sim/country.js): the map, where it lies, and how high the tide comes */
 export const uSea = { value: none }, uSeaAt = { value: new THREE.Vector4() }, uTide = { value: -1e6 };
 export function noDecks() { uDeck.value = none; uDeckAt.value.w = 0; }
 export function noNear() { uNear.value = none; uNearAt.value.w = 0; }
-export function noRoads() { noNear(); uRoad.value = uDeck.value = uShut.value = uSea.value = none; uDeckAt.value.w = uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
+export function noRoads() { noNear(); uRoad.value = uDeck.value = uShut.value = uYard.value = uSea.value = none; uDeckAt.value.w = uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
 
 export function nearDetail(mat, uDetail, cut = null) {
   mat.customProgramCacheKey = () => `spotter-ground-detail${cut ? (cut.uMask ? '-hills' : '-hole') : ''}`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = uDetail;
-    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uNear = uNear; sh.uniforms.uNearAt = uNearAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt; sh.uniforms.uSea = uSea; sh.uniforms.uSeaAt = uSeaAt; sh.uniforms.uTide = uTide;
+    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uNear = uNear; sh.uniforms.uNearAt = uNearAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt; sh.uniforms.uYard = uYard; sh.uniforms.uSea = uSea; sh.uniforms.uSeaAt = uSeaAt; sh.uniforms.uTide = uTide;
     satUniforms(sh, mat); Object.assign(sh.uniforms, cut);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos; varying vec3 vGN;')
@@ -56,7 +58,7 @@ export function nearDetail(mat, uDetail, cut = null) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos; varying vec3 vGN;
-        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; vec3 gFine = vec3(0.5), gFineK = vec3(0.0), gWide = vec3(0.0), gWideK = vec3(0.0);${ROAD_TOP}
+        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uYard; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; vec3 gFine = vec3(0.5), gFineK = vec3(0.0), gWide = vec3(0.0), gWideK = vec3(0.0);${ROAD_TOP}
         ${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
         ${SAT_GROUND}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -76,7 +78,13 @@ export function nearDetail(mat, uDetail, cut = null) {
             vec3 wide = satWide(map, vMapUv, mdx / 32.0, mdy / 32.0, vec3(gdx, 0.0), vec3(gdy, 0.0), 3.0);
             float wl = dot(wide, vec3(0.3, 0.55, 0.15));
             diffuseColor.rgb = satLift(diffuseColor.rgb, wl);
-            if (shown < 0.995) diffuseColor.rgb = mix(satGround(satLift(wide, wl), vGPos.xz, gdx, gdy), diffuseColor.rgb, shown);
+            if (shown < 0.995) {
+              vec2 yu = (vGPos.xz - uShutAt.xy) / uShutAt.z;
+              float yard = uShutAt.w * (1.0 - smoothstep(0.36, 0.48, length(yu)));
+              if (yard > 0.0) yard *= textureLod(uYard, yu + 0.5, 0.0).r;
+              diffuseColor.rgb = mix(satGround(satLift(wide, wl), vGPos.xz, gdx, gdy, yard), diffuseColor.rgb, shown);
+              gPave *= 1.0 - shown;
+            }
           }
         #endif
         if (uDetail > 0.0) {
@@ -117,6 +125,7 @@ export function nearDetail(mat, uDetail, cut = null) {
                 top = mix(top, vec3(0.40, 0.39, 0.37) * age * (0.85 + 0.3 * worn), 0.75 * show * paved * smoothstep(0.22, 0.42, round.r));
               }
               diffuseColor.rgb = mix(diffuseColor.rgb, top, hard * rk);
+              gPave = mix(gPave, gYard * smoothstep(0.6, 0.95, rd.g - rd.r) * (1.0 - smoothstep(0.05, 0.3, rd.b)), smoothstep(0.1, 0.5, hard) * rk);          // pavements too, tarmac not
             }
           }
           if (steep > 0.0) {
@@ -125,6 +134,18 @@ export function nearDetail(mat, uDetail, cut = null) {
             float hold = green * smoothstep(0.42, 0.62, crag) * smoothstep(0.35, 0.6, gn.y);          // grass and ivy hold on here and there
             diffuseColor.rgb = mix(diffuseColor.rgb, rock, steep * (1.0 - 0.8 * hold));
           }
+          #ifdef USE_MAP
+          if (gPave > 0.02 && gd < 45.0) {          // slabs of 60 x 60 cm along the nearest wall, no two quite the same shade
+            float turn = texelFetch(uYard, ivec2(((gp - uShutAt.xy) / uShutAt.z + 0.5) * float(textureSize(uYard, 0).x)), 0).g * 255.0 / 60.0 * 1.5707963;
+            mat2 lay = mat2(cos(turn), -sin(turn), sin(turn), cos(turn));
+            vec2 st = lay * gp / 0.6, sx = lay * gdx / 0.6, sy = lay * gdy / 0.6;
+            st.x += 0.5 * mod(floor(st.y), 2.0);
+            vec2 px2 = max(vec2(0.012), (abs(sx) + abs(sy)) * 0.75), e = abs(fract(st) - 0.5);
+            vec2 gap = smoothstep(0.5 - px2 * 1.6, vec2(0.5) - px2 * 0.4, e) * min(vec2(1.0), 0.03 / px2);
+            float show = gPave * (1.0 - smoothstep(18.0, 45.0, gd)) * (1.0 - smoothstep(0.3, 0.9, max(px2.x, px2.y)));
+            diffuseColor.rgb *= 1.0 + show * ((gHash(floor(st)) - 0.5) * 0.17 - 0.42 * max(gap.x, gap.y));
+          }
+          #endif
           // green is grass; of the rest, grey is tarmac or concrete and brown is earth
           float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
           float grassy = smoothstep(-0.02, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92);

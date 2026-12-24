@@ -48,3 +48,44 @@ export function paintShut(g, list, x, z, px = SHUT_PX, span = SHUT_SPAN) {
   }
   g.globalAlpha = 1;
 }
+
+export const TURNS = 60;          // steps in a quarter turn
+const YARD = [7, 26];          // metres of paving round a house, round a big building
+
+/**
+ * Where bare ground is a yard rather than earth: near walls, the more the higher they are. Two bytes a dot, laid out as paintShut's picture:
+ * how much of a yard it is, and which way the nearest wall runs (a quarter turn in TURNS steps), for paving laid along it. Same list as paintShut.
+ */
+export function yards(list, x, z, px = SHUT_PX, span = SHUT_SPAN) {
+  const out = new Uint8Array(px * px * 2), k = px / span, half = span / 2, last = new Float32Array(px * px).fill(1e9);
+  // low walls and high ones apart: a high one further off can still count where a low one is nearer
+  for (const high of [0, 1]) {
+    const near = new Int32Array(px * px).fill(-1), W = [], reach = YARD[high] * k, most = reach + 2, best = new Float32Array(px * px).fill(most);          // and a bit past it: a dot's direction is read where its neighbour still shows
+    for (const t of list) for (let q = 0; q + 4 < t.walls.length; q += 5) {
+      const w = t.walls; if ((w[q + 4] > 9 ? 1 : 0) !== high) continue;
+      const ax = (w[q] + t.x - x + half) * k, az = (w[q + 1] + t.z - z + half) * k, bx = (w[q + 2] + t.x - x + half) * k, bz = (w[q + 3] + t.z - z + half) * k;
+      if (Math.min(ax, bx) > px + most || Math.max(ax, bx) < -most || Math.min(az, bz) > px + most || Math.max(az, bz) < -most) continue;
+      W.push(ax, az, bx - ax, bz - az, 1 / Math.max(1e-6, (bx - ax) ** 2 + (bz - az) ** 2));
+    }
+    if (!W.length) continue;
+    const tell = (n, i, j) => {
+      if (n < 0 || i < 0 || j < 0 || i >= px || j >= px) return;
+      const c = i * px + j; if (near[c] === n) return;
+      const dx = j + 0.5 - W[n], dz = i + 0.5 - W[n + 1], t = Math.max(0, Math.min(1, (dx * W[n + 2] + dz * W[n + 3]) * W[n + 4])), d = Math.sqrt((dx - t * W[n + 2]) ** 2 + (dz - t * W[n + 3]) ** 2);
+      if (d < best[c]) { best[c] = d; near[c] = n; }
+    };
+    for (let n = 0; n < W.length; n += 5) {
+      const s = Math.max(1, Math.ceil(Math.hypot(W[n + 2], W[n + 3])));
+      for (let q = 0; q <= s; q++) tell(n, Math.min(px - 1, Math.max(0, Math.floor(W[n + 1] + (W[n + 3] * q) / s))), Math.min(px - 1, Math.max(0, Math.floor(W[n] + (W[n + 2] * q) / s))));
+    }
+    // each dot hands the wall it knows on to its neighbours: down, then up again
+    for (let i = 0; i < px; i++) { for (let j = 0; j < px; j++) { const n = near[i * px + j]; if (n >= 0) { tell(n, i, j + 1); tell(n, i + 1, j - 1); tell(n, i + 1, j); tell(n, i + 1, j + 1); } } for (let j = px - 1; j > 0; j--) tell(near[i * px + j], i, j - 1); }
+    for (let i = px - 1; i >= 0; i--) { for (let j = px - 1; j >= 0; j--) { const n = near[i * px + j]; if (n >= 0) { tell(n, i, j - 1); tell(n, i - 1, j - 1); tell(n, i - 1, j); tell(n, i - 1, j + 1); } } for (let j = 0; j < px - 1; j++) tell(near[i * px + j], i, j + 1); }
+    for (let c = 0; c < near.length; c++) if (near[c] >= 0) {
+      const n = near[c];
+      out[2 * c] = Math.max(out[2 * c], Math.round(255 * Math.min(1, Math.max(0, (1 - best[c] / reach) / 0.3))));
+      if (best[c] < last[c]) { const turn = Math.atan2(W[n + 3], W[n + 2]) / (Math.PI / 2); last[c] = best[c]; out[2 * c + 1] = Math.round((turn - Math.floor(turn)) * TURNS) % TURNS; }
+    }
+  }
+  return out;
+}

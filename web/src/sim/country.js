@@ -12,12 +12,12 @@ import { bushColour, Thicket } from './bushes.js';
 import { bark } from './bark.js';
 import { carGeometry, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall } from './nightfall.js';
-import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
+import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uYard, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
 import { floorAt } from './castshadow.js';
 import { balance, carLumps, fillBays } from './bays.js';
 import { SimWorld } from './world.js';
 import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, RAILS } from './roads.js';
-import { SHUT_SPAN } from './shadeground.js';
+import { SHUT_PX, SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place } from './traffic.js';
 import { joinDecks } from './deckroads.js';
 import { NearCars, bodyMaterial, leaveOut, REACH as CARS } from './carbody.js';
@@ -810,7 +810,7 @@ export class Country {
     const wide = SHUT_SPAN / 2 + this.atlas.size / 2, shut = [];
     for (const t of this.tiles.values()) if (t.shut && Math.abs(t.x - x) < wide && Math.abs(t.z - z) < wide) shut.push({ x: t.x, z: t.z, ...t.shut });
     try {
-      const { im, sh, up } = await this.ask({ job: 'roads', list, decks, shut, x, z, span: ROAD_SPAN, px: this.small ? 1024 : 2048, deckPx: this.small ? 1024 : 1536 });
+      const { im, sh, up, yard } = await this.ask({ job: 'roads', list, decks, shut, x, z, span: ROAD_SPAN, px: this.small ? 1024 : 2048, deckPx: this.small ? 1024 : 1536 });
       if (this.dead) { im.close(); sh.close(); up?.close(); return; }
       const [tex, dim, over] = [im, sh, up].map((i) => { if (!i) return null; const q = this.texture(i); q.colorSpace = THREE.NoColorSpace; q.wrapS = q.wrapT = THREE.ClampToEdgeWrapping; return q; });
       this.queue.push(() => {
@@ -820,6 +820,8 @@ export class Country {
         uRoad.value = tex; uRoadAt.value.set(x, z, ROAD_SPAN, 1);
         was?.dispose();
         this.dimTex?.dispose(); this.dimTex = dim;
+        const lay = new THREE.DataTexture(yard, SHUT_PX, SHUT_PX, THREE.RGFormat); lay.minFilter = lay.magFilter = THREE.LinearFilter; lay.needsUpdate = true;
+        this.p.renderer.initTexture(lay); this.yardTex?.dispose(); this.yardTex = lay; uYard.value = lay;
         uShut.value = dim; uShutAt.value.set(x, z, SHUT_SPAN, 1);
       });
       this.queue.push(() => {          // its own turn: two big pictures in one frame would show
@@ -940,7 +942,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }

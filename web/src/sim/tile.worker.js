@@ -2,7 +2,7 @@
 import { buildTile, buffersOf } from './tilebuild.js';
 import { mapTiles } from './atlas.js';
 import { paint } from './roads.js';
-import { paintShut, SHUT_PX } from './shadeground.js';
+import { paintShut, yards, SHUT_PX } from './shadeground.js';
 
 const SAT = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
 const stop = new Map();
@@ -58,11 +58,12 @@ async function roads({ list, decks, shut, x, z, px, span, deckPx }) {
   dim ||= new OffscreenCanvas(SHUT_PX, SHUT_PX).getContext('2d', { alpha: false });
   paintShut(dim, shut, x, z);
   const sh = await createImageBitmap(dim.canvas);
-  if (!decks?.length) return [{ im, sh }, [im, sh]];
+  const yard = yards(shut, x, z);
+  if (!decks?.length) return [{ im, sh, yard }, [im, sh, yard.buffer]];
   deck ||= new OffscreenCanvas(deckPx, deckPx).getContext('2d', { alpha: false });          // the roads on bridges have a picture of their own: others run underneath
   paint(deck, decks, x, z, deckPx, span, true);
   const up = await createImageBitmap(deck.canvas);
-  return [{ im, sh, up }, [im, sh, up]];
+  return [{ im, sh, up, yard }, [im, sh, up, yard.buffer]];
 }
 
 let close = null;

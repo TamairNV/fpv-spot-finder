@@ -50,7 +50,9 @@ vec3 satLift(vec3 c, float l) {
 export const SAT_GROUND = /* glsl */`
 uniform float uSat, uSatNear, uLift; uniform sampler2D uPaint; uniform vec2 uPaintAt;
 ${WIDE}${LIFT}
-vec3 satGround(vec3 a, vec2 p, vec2 px, vec2 py) {
+float gPave = 0.0, gYard = 0.0;          // how much of it is paving, for the joints; how much a yard
+// yard: how near a building it is. Bare ground there is paved, not earth
+vec3 satGround(vec3 a, vec2 p, vec2 px, vec2 py, float yard) {
   float l = max(0.004, dot(a, vec3(0.3, 0.55, 0.15))), hi = max(a.r, max(a.g, a.b)), lo = min(a.r, min(a.g, a.b));
   float green = smoothstep(0.03, 0.2, (a.g - max(a.r, a.b) * 0.92) / l), dry = smoothstep(0.2, 0.45, (hi - lo) / (hi + 0.01)) * (1.0 - green);
   vec3 c = mix(vec3(0.122, 0.127, 0.134), vec3(0.300, 0.232, 0.120), dry);
@@ -63,6 +65,8 @@ vec3 satGround(vec3 a, vec2 p, vec2 px, vec2 py) {
     float lawn = smoothstep(0.05, 0.15, (made.g - max(made.r, made.b) * 0.92) / max(0.004, dot(made, vec3(0.3, 0.55, 0.15))));
     c = mix(c, made, in1 * (1.0 - lawn * (1.0 - green) * smoothstep(0.035, 0.09, l)));
   }
+  gYard = yard; gPave = yard * (1.0 - green) * max(dry * smoothstep(0.05, 0.10, l), smoothstep(0.17, 0.27, l));
+  c = mix(c, vec3(0.262, 0.252, 0.232) * mix(vec3(1.0), a / l, 0.35) * clamp(pow(l / 0.17, 0.4), 0.7, 1.3), gPave);
   // grass is as lush or as dry as the picture has it, and keeps more of its light and dark: one green for all is a carpet
   float leaf = uLift * green * smoothstep(0.05, 0.15, (c.g - max(c.r, c.b) * 0.92) / max(0.004, dot(c, vec3(0.3, 0.55, 0.15))));
   float straw = smoothstep(0.78, 1.06, a.r / max(0.004, a.g));
