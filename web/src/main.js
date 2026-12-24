@@ -2791,7 +2791,7 @@ function showOnboard() {
     onclick: () => {
       if (!navigator.geolocation) {
         locErr.hidden = false;
-        locErr.textContent = 'Location isn’t available in this browser — enter a postcode or town below.';
+        locErr.textContent = `Location isn’t available in this browser. Type a place below: ${words().lookupHint}`;
         return;
       }
       locBtn.disabled = true;
