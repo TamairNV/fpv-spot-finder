@@ -84,7 +84,7 @@ export class FlySim {
     this.state = 'menu';
     this.tab = Object.keys(this.set.radios).length ? 'flight' : 'controls';
     if (places.jumped || places.dare?.beat) this.tab = 'flight';
-    places.jumped = false; this.look = places.look; places.look = null;          // something famous near here to face
+    places.jumped = false; this.facing = places.look; places.look = null;          // something famous near here to face
     this.view = 'goggles';
     this.keys = new Set();
     this.ease = { climb: 0, yaw: 0, pitch: 0, roll: 0 };
@@ -198,7 +198,9 @@ export class FlySim {
     const t = this.p.takeoff || { x: 0, z: 0 };
     [this.padX, this.padZ] = clearPad(this.world, t.x, t.z);
     this.padHeading = Math.hypot(this.padX, this.padZ) > 6 ? (Math.atan2(-this.padX, this.padZ) * 180) / Math.PI : 0;
-    if (this.look && this.p.center) this.padHeading = (Math.atan2(this.look[0] - this.p.center[0] - this.padX, this.look[1] - this.p.center[1] + this.padZ) * 180) / Math.PI;
+    const at = this.p.spot?.preview?.bng;          // the middle, metres on the national grid
+    this.sight = this.facing && at ? { x: this.facing[0] - at[0], z: at[1] - this.facing[1] } : null;          // the famous thing that was picked, in the simulator's own metres
+    if (this.sight) this.padHeading = (Math.atan2(this.sight.x - this.padX, this.padZ - this.sight.z) * 180) / Math.PI;
   }
 
   // The loading screen: nothing behind it is drawn, so that all of the machine goes into getting ready
@@ -1715,11 +1717,12 @@ export class FlySim {
     const tour = this.state === 'menu' && (this.tab === 'flight' || this.tab === 'places'), a = still ? 0.6 : t * (tour ? 0.07 : 0.22), at = g.position;
     const eye = (this.eyeWant ||= new THREE.Vector3()), look = (this.lookWant ||= new THREE.Vector3()).copy(at);
     if (tour) {
-      const R = 120;
-      eye.set(at.x + Math.sin(a) * R, 0, at.z + Math.cos(a) * R);
-      eye.y = Math.max(at.y, this.world.groundAt(eye.x, eye.z)) + 62;
+      const R = this.sight ? 150 : 120, { sight } = this;
+      if (sight) look.set(sight.x, Math.max(0, this.world.groundAt(sight.x, sight.z)) + 14, sight.z);
+      eye.set(look.x + Math.sin(a) * R, 0, look.z + Math.cos(a) * R);
+      eye.y = Math.max(sight ? look.y - 14 : at.y, this.world.groundAt(eye.x, eye.z)) + (sight ? 38 : 62);
       for (let k = 0; k < 8 && this.world.touch(eye.x, eye.y, eye.z, 9); k++) eye.y += 12;         // over a tower, not through it
-      look.y += 6;
+      if (!sight) look.y += 6;
     } else {
       const r = this.spec.arm[0] * 6.4;
       eye.set(at.x + Math.sin(a) * r, at.y + r * 0.42, at.z + Math.cos(a) * r);

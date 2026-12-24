@@ -88,5 +88,15 @@ The Fens lie below sea level: only mapped sea and mapped rivers are touched, but
 
 `index.json` may carry `sea`: `{ x0, y0, w, h, v }`, h rows of w digits, south row first, `x0`/`y0` the first square's numbers. A digit is
 how much of the 480 m round a square's middle is open sea (0 none, 9 all). Estuaries and harbours narrower than ~500 m don't count.
-Made by `python -m spotfinder.shore <region> <published world dir>`, the very last step, after borders. The page puts surf there, and wet
+Made by `python -m spotfinder.shore <region> <published world dir>`, after borders. The page puts surf there, and wet
 sand below the spring-tide mark where the picture still shows the sea.
+
+## Landmarks
+
+`python -m spotfinder.landmarks <region> <published squares>`, and the same with the spots' scenes plus `--web <region's published folder>`:
+the very last step, after shore; safe to run again (it takes its own parts out first). Famous things the general rules can't draw
+(the Angel of the North is a tree to them, a lighthouse a block of flats) are built by hand in `spotfinder/landmarks.py`: placed, turned
+and sized from the laser points, finer detail (rivets, bands, lattice, statues) typical, not measured. What stood in their place is taken out.
+They are `br` parts of kind `green white red rust ashlar granite shell`; `green` counts as open steelwork to the radio, the rest as solid.
+`index.json` gets `famous`: `[{ n: name, e, y: metres on the national grid, at: [lon, lat] }]` for the simulator's Places tab, which leads to the
+nearest spot within 450 m; things the general rules do well enough can be listed too (`ALSO`).

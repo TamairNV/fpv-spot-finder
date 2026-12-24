@@ -66,6 +66,14 @@ class Landmarks(unittest.TestCase):
         L.put(s, [a], float(c[0]), float(c[1]), 0.0)
         self.assertEqual([p["v"][1] for p in s["b"]], [2000])
 
+    def test_a_tree_on_a_hill_counts_from_the_ground(self):
+        a = self.all["tyne"]
+        s = lambda: {"size": 32000, "trees": [0, 0, 600, 100, 100]}  # noqa: E731
+        low, high = s(), s()
+        L.put(low, [a], *map(float, L.TYNE), 0.0, np.zeros((160, 160)))
+        L.put(high, [a], *map(float, L.TYNE), 0.0, np.full((160, 160), 30.0))
+        self.assertEqual((len(low["trees"]), len(high["trees"])), (5, 0))
+
 
 def _area(v, f):
     return float(np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1).sum() / 2)

@@ -125,7 +125,8 @@ vec3 roofNear(vec3 photo, vec3 near, vec3 wide, vec3 far, vec3 p, vec3 n, float 
 
 // Bridges close to: worn tarmac on top, plates and rivets on steel, courses of stone. Same uniform as the roofs.
 const BRIDGE_NEAR = /* glsl */`
-vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float d, float fw, bool mapped) {
+// m: square to the face itself (n may be rounded off), any length
+vec3 bridgeNear(vec3 c, vec3 p, vec3 n, vec3 m, float d, float fw, bool mapped) {
   float k = 1.0 - smoothstep(50.0, 130.0, d);
   if (k <= 0.0) return c;
   float fine = 1.0 - smoothstep(0.008, 0.05, fw), big = rfNoise(p.xz * 0.23 + p.y * 0.4), mid = rfNoise(p.xz * 1.9 + p.y * 1.3);
@@ -157,7 +158,7 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float d, float fw, bool mapped) {
 #endif
 #if BRIDGE_KIND == 6
   {                                         // a shell of steel panels; where it stands upright, glass between bars
-    vec3 m = cross(dFdx(p), dFdy(p)); vec2 h = normalize(m.xz + vec2(1e-9, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x)), show = 1.0 - smoothstep(0.05, 0.4, fw), up = abs(m.y) / max(1e-9, length(m));
+    vec2 h = normalize(m.xz + vec2(1e-9, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x)), show = 1.0 - smoothstep(0.05, 0.4, fw), up = abs(m.y) / max(1e-9, length(m));
     vec2 g = abs(fract(vec2(p.x * 0.89 + p.z * 0.45, p.x * -0.45 + p.z * 0.89) / vec2(1.3, 2.9)) - 0.5) * vec2(1.3, 2.9);
     vec2 cell = floor(vec2(p.x * 0.89 + p.z * 0.45, p.x * -0.45 + p.z * 0.89) / vec2(1.3, 2.9));
     float seam = max(1.0 - smoothstep(0.02, 0.02 + fw * 1.5, 0.65 - g.x), 1.0 - smoothstep(0.02, 0.02 + fw * 1.5, 1.45 - g.y));
@@ -224,7 +225,7 @@ export function patchBridgeMaterial(mat, kind) {
             #else
               bool mapped = false;
             #endif
-            diffuseColor.rgb = bridgeNear(diffuseColor.rgb, vWPos, bn / bl, distance(vWPos, cameraPosition), max(length(bx), length(by)), mapped);
+            diffuseColor.rgb = bridgeNear(diffuseColor.rgb, vWPos, bn / bl, cross(bx, by), distance(vWPos, cameraPosition), max(length(bx), length(by)), mapped);
           } }`);
   };
   return mat;

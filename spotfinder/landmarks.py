@@ -6,7 +6,8 @@ them and cut to its square in the open world, and takes out what stood in for th
 
 They're `br` parts of kinds of their own (KINDS), so a page draws them, a quad hits them and the radio looks past them as it does with
 bridges. The very last step, on what gets published, and safe to run again:
-    python -m spotfinder.landmarks <region> <dir of scenes or squares>  [--only angel,tyne]  [--shots]"""
+    python -m spotfinder.landmarks <region> <dir of squares>
+    python -m spotfinder.landmarks <region> <dir of scenes> --web <the region's published folder>"""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ import numpy as np
 import shapely
 
 from .borders import faces_in
+from .scene_frame import Frame
 
 KINDS = ("green", "white", "red", "rust", "ashlar", "granite", "shell")
 DATA = Path(__file__).with_name("landmarks_data")
@@ -360,7 +362,9 @@ def glasshouse(m: Mesh):
     far = np.hypot(to[:, 0] - X.ravel()[rim], to[:, 1] - Y.ravel()[rim])
     X.ravel()[rim], Y.ravel()[rim] = np.where(far < 2.6, to.T, [X.ravel()[rim], Y.ravel()[rim]])
     v = np.column_stack([X.ravel(), Y.ravel(), h.ravel()])
-    m.add("shell", v, np.concatenate([np.column_stack([a, b, c]), np.column_stack([a, c, e])]), Z)
+    top = np.concatenate([np.column_stack([a, b, c]), np.column_stack([a, c, e])])
+    m.add("shell", v, top, Z)
+    m.add("shell", np.column_stack([v[:, :2], foot.ravel()]), top, -Z)          # closed below: what's inside is solid to the radio
     for (r0, c0, r1, c1), other, out in (((0, 0, 0, 1), (-1, 0), (0, -1, 0)), ((1, 0, 1, 1), (1, 0), (0, 1, 0)), ((0, 0, 1, 0), (0, -1), (-1, 0, 0)), ((0, 1, 1, 1), (0, 1), (1, 0, 0))):
         r, k = np.nonzero(q & ~full[1 + other[0]:full.shape[0] - 1 + other[0], 1 + other[1]:full.shape[1] - 1 + other[1]])
         if len(r):
@@ -394,8 +398,9 @@ REGIONS = {"newcastle": newcastle}
 ALSO = {"newcastle": [("St James' Park", 424316, 564622), ("Stadium of Light", 439318, 557915), ("Tynemouth Priory", 437268, 569377), ("Marsden Rock", 440037, 564999)]}
 
 
-def put(scene: dict, marks: list[Landmark], cx: float, cy: float, zero: float) -> bool:
-    """marks into one scene: centre in BNG, y = 0 at `zero` m above sea level. Whether anything changed"""
+def put(scene: dict, marks: list[Landmark], cx: float, cy: float, zero: float, ground=None) -> bool:
+    """marks into one scene: centre in BNG, y = 0 at `zero` m above sea level. ground: metres above that, row 0 north, where the scene
+    doesn't have it itself. Whether anything changed"""
     half = scene["size"] // 2
     box = shapely.box(cx - half / 100, cy - half / 100, cx + half / 100, cy + half / 100)
     before = json.dumps(scene.get("br") or [])
@@ -411,7 +416,7 @@ def put(scene: dict, marks: list[Landmark], cx: float, cy: float, zero: float) -
                 got.append(p)
         near = shapely.intersects(a.clear, box)
         if near:
-            _clear(scene, a, cx, cy, zero)
+            _clear(scene, a, cx, cy, zero, ground)
         scene["br"] += got
         any_ |= bool(got or near)
     if not scene["br"]:
@@ -419,7 +424,7 @@ def put(scene: dict, marks: list[Landmark], cx: float, cy: float, zero: float) -
     return any_ or json.dumps(scene.get("br") or []) != before
 
 
-def _clear(scene: dict, a: Landmark, cx: float, cy: float, zero: float) -> None:
+def _clear(scene: dict, a: Landmark, cx: float, cy: float, zero: float, ground=None) -> None:
     inside = lambda x, z: shapely.contains_xy(a.clear, cx + np.asarray(x, float) / 100, cy - np.asarray(z, float) / 100)  # noqa: E731
     over = (a.over - zero) * 100
     b = []
@@ -434,7 +439,7 @@ def _clear(scene: dict, a: Landmark, cx: float, cy: float, zero: float) -> None:
             b.append(p)
     if "b" in scene:
         scene["b"] = b
-    ground = _ground(scene)
+    ground = _ground(scene, ground)
     t = np.asarray(scene.get("trees") or [], float).reshape(-1, 5)
     if len(t):
         keep = ~(inside(t[:, 0], t[:, 1]) & (ground(t[:, 0], t[:, 1]) + t[:, 2] > over))
@@ -466,13 +471,16 @@ def _clear(scene: dict, a: Landmark, cx: float, cy: float, zero: float) -> None:
         scene["br"] = out
 
 
-def _ground(scene: dict):
-    """Height of the ground, cm, where the file has it (squares do; spots keep theirs in the preview picture)"""
-    g = scene.get("g")
+def _ground(scene: dict, known=None):
+    """Height of the ground, cm: squares have it themselves, spots keep theirs in the preview picture"""
+    g, half = scene.get("g"), scene["size"] / 2
     if not g:
-        return lambda x, z: np.zeros(np.shape(x))
+        if known is None:
+            return lambda x, z: np.zeros(np.shape(x))
+        m, res = len(known), scene["size"] / len(known)
+        return lambda x, z: known[np.clip(((np.asarray(z) + half) // res).astype(int), 0, m - 1), np.clip(((np.asarray(x) + half) // res).astype(int), 0, m - 1)] * 100
     n = int(round(len(g) ** 0.5))
-    a, step, half = np.asarray(g, float).reshape(n, n), scene["size"] / (n - 1), scene["size"] / 2
+    a, step = np.asarray(g, float).reshape(n, n), scene["size"] / (n - 1)
     return lambda x, z: a[np.clip(np.rint((np.asarray(z) + half) / step).astype(int), 0, n - 1), np.clip(np.rint((np.asarray(x) + half) / step).astype(int), 0, n - 1)]
 
 
@@ -489,6 +497,8 @@ def main(argv=None) -> None:
     ap.add_argument("--web", type=Path, help="the region's published folder: where spots are (their centres)")
     a = ap.parse_args(argv)
     marks = REGIONS[a.region]()
+    if not (a.dir / "index.json").exists() and not a.web:
+        ap.error("spots need --web: their centres and ground are there")
     done = 0
     if (a.dir / "index.json").exists():
         tiles = {tuple(int(v) for v in k.split("_")) for k in json.loads((a.dir / "index.json").read_text())["tiles"]}
@@ -520,13 +530,13 @@ def main(argv=None) -> None:
         for name, p in spots.items():
             f = a.dir / f"{name}.json"
             size = p["size"] * p["res"]
-            # as scene_frame.Frame.from_preview has it
             cx, cy = (int(round(c - size / 2)) + size / 2 for c in p["bng"])
             box = shapely.box(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2)
             if not f.exists() or not any(k.clear.intersects(box) for k in marks):
                 continue
             s = json.loads(f.read_text())
-            if put(s, marks, cx, cy, p["ground_min"]):
+            frame = Frame.from_preview(a.web / p["file"], p, *p["bng"])
+            if put(s, marks, frame.cx, frame.cy, frame.ground_min, frame.ground):
                 write(f, s)
                 done += 1
     print(f"{len(marks)} landmarks in {done} files")
