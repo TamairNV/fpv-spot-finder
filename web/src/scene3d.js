@@ -777,13 +777,14 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
   while (k < E) {
     let end = k + 1;
     while (end < E && colinear(edges[(start + end - 1) % E], edges[(start + end) % E])) end++;
-    let total = 0;
-    for (let q = k; q < end; q++) total += edges[(start + q) % E].len;
+    let total = 0, low = Infinity;
+    for (let q = k; q < end; q++) { const e = edges[(start + q) % E]; total += e.len; low = Math.min(low, e.y0, e.y1); }
     let acc = 0;
     for (let q = k; q < end; q++) {
       const e = edges[(start + q) % E];
       e.u0 = acc;
       e.spanWidth = total;
+      e.low = low;          // the lowest its top gets, all along this front
       acc += e.len;
     }
     k = end;
@@ -793,6 +794,12 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
 
 /** Is this stretch of outline a cut through a building (b.cut: lines in x and z), not a wall? */
 export const isCut = (cut, ax, az, bx, bz) => !!cut && (cut.x.some((c) => Math.abs(ax - c) < 1e-4 && Math.abs(bx - c) < 1e-4) || cut.z.some((c) => Math.abs(az - c) < 1e-4 && Math.abs(bz - c) < 1e-4));
+
+/** How high a floor is in a wall of h metres: as many as fit, evenly up to the gutter. Two-storey houses measure 4.6 m and up */
+export function storeyHeight(h) {
+  if (h < 4.6) return 2.8;
+  return h < 9 ? Math.min(3.2, (h - 0.1) / Math.floor((h + 0.2) / 2.4)) : Math.min(3.5, (h - 0.1) / Math.floor((h + 0.2) / 3.05));
+}
 
 export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
   const pos = [];
@@ -841,7 +848,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     // Slightly darker coping colour for flat roof parapet top
     const [cr, cg, cb] = srgbTripletToLinear(shiftSrgb(baseSrgb, -0.09));
 
-    const eaveH = Math.max(0, b.eave - b.base);
+    const lowest = Math.max(0, b.eave - b.base);
     let wMode = WIN_MODE.NORMAL;
     if (b.k === 'stadium') wMode = WIN_MODE.STADIUM;
     else if (b.k === 'rock') wMode = WIN_MODE.ROCK;
@@ -849,7 +856,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     else if (b.m === 'metal') wMode = WIN_MODE.METAL;
     else if (b.m === 'glass') wMode = WIN_MODE.GLASS;
     else if (b.m === 'ruin') wMode = WIN_MODE.RUIN;
-    else if (eaveH < 2.2) wMode = WIN_MODE.NONE;
+    else if (lowest < 2.2) wMode = WIN_MODE.NONE;
 
     const spacing = wMode === WIN_MODE.METAL ? 5.5 : wMode === WIN_MODE.GLASS ? 2.8 : 2.5 + h0 * 1.0;
     const seed = b.k === 'stadium' ? 7 : Math.floor(h1 * 97) + 1;
@@ -865,12 +872,20 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       if (z > maxZ) maxZ = z;
     };
 
+    const fronts = b.w.map((ring) => buildRingFacadeSpans(ring, wMode === WIN_MODE.STADIUM ? 0.9 : undefined));
+    // `eave` is the building's lowest, often a lean-to's: a front that is higher all along has windows up to its own top
+    const topOf = (e) => (wMode === WIN_MODE.NORMAL && e.low - b.base > lowest + 0.6 ? e.low - b.base : lowest);
+    // one height of floor for the whole building, or they'd jump at its corners; told to the shader in the mode's fraction (tenths)
+    let main = lowest;
+    if (lowest < 4.6) for (const edges of fronts) for (const e of edges) { const h = topOf(e); if (h >= 4.6 && (main < 4.6 || h < main)) main = h; }
+    const mode = wMode === WIN_MODE.NORMAL ? storeyHeight(main) / 10 : wMode;
+
     for (let ri = 0; ri < b.w.length; ri++) {
       const ring = b.w[ri];
-      const edges = buildRingFacadeSpans(ring, wMode === WIN_MODE.STADIUM ? 0.9 : undefined);
+      const edges = fronts[ri];
       if (!edges.length) continue;
 
-      const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && eaveH >= 2.2;
+      const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && lowest >= 2.2;
       const inset = wantParapet ? computeParapetInset(ring, PARAPET_W) : null;
       const topLift = inset ? PARAPET_H : 0;
 
@@ -883,6 +898,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 
         // Outward normal: right of travel (dx, dz) is (-dz, 0, dx)
         const nx = -e.dz, nz = e.dx;
+        const eaveH = topOf(e);
         // a pitched roof ends level along this wall: a gutter runs here (told to the shader in the seed's fraction: 0.25, and 0.3 for each metre it is above the eave)
         const top = e.y0 - b.base, gutter = wMode === WIN_MODE.NORMAL && b.t !== 'flat' && eaveH < 9.5 && Math.abs(e.y0 - e.y1) < 0.12 && Math.abs(top - eaveH) < 0.4;
         growBox(e.x0, yBot, e.z0); growBox(e.x0, yTop0, e.z0);
@@ -895,7 +911,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
           [e.x0, yTop0, e.z0],
           nx, 0, nz,
           lr, lg, lb,
-          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, wMode, spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi,
+          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, mode, spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi,
         );
 
         if (inset) {
@@ -925,6 +941,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       }
     }
 
+    const eaveH = lowest;
     const endVert = pos.length / 3;          // (what follows keeps its own colours: not part of wallMeta)
     if (b.tops?.length) {
       const brick = BRICKS[Math.min(4, Math.floor(hash2(Math.floor(cx / 110) + 0.37, Math.floor(cz / 110) - 0.61) * 5))], stack = srgbTripletToLinear(b.m === 'stone' ? baseSrgb : shiftSrgb(brick[Math.floor(h0 * brick.length)], -0.03));

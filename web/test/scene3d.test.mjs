@@ -8,6 +8,7 @@ import { lowerCrowns, outdoors,
   buildFootprintMask,
   buildRoofArrays,
   buildWallArrays,
+  storeyHeight,
   buildRingFacadeSpans,
   selectTrees,
   buildBarrierArrays,
@@ -375,4 +376,26 @@ test('no tree grows inside a house', () => {
   assert.equal(left(house, T(5, 5, 7)), 0); assert.equal(left(house, T(12, 5, 7)), 1, 'beside it');
   assert.equal(left(house, T(0.3, 5, 7)), 1, 'at the wall'); assert.equal(left(house, T(5, 5, 14)), 1, 'far over the roof');
   assert.equal(left({ ...house, m: 'ruin' }, T(5, 5, 7)), 1);
+});
+
+test('a front higher than the building’s lean-to has its floors up to its own top, a gable only up to its feet', () => {
+  // corners (x, z, top): a back wall at 2.5 m, a front 5 m high all along, and gable ends rising between them
+  const ring = [0, 0, 5, 10, 0, 5, 10, 8, 2.5, 0, 8, 2.5];
+  const w = buildWallArrays([{ m: 'brick', k: 'house', t: 'complex', base: 0, eave: 2.5, w: [ring], v: [0, 5, 0, 10, 5, 0, 10, 2.5, 8, 0, 2.5, 8], f: [0, 2, 1, 0, 3, 2] }], () => 0, { n: 160, res: 2, half: 160 });
+  const top = new Map();
+  for (let i = 0; i < w.position.length / 3; i++) { const n = `${Math.round(w.normal[i * 3])},${Math.round(w.normal[i * 3 + 2])}`; top.set(n, w.aWallUV[i * 4 + 3]); }
+  assert.deepEqual([...top.values()].sort(), [2.5, 2.5, 2.5, 5]);
+  const modes = new Set(Array.from({ length: w.aWallStyle.length / 4 }, (_, i) => w.aWallStyle[i * 4]));
+  assert.equal(modes.size, 1);          // one height of floor all round
+  assert.ok(Math.abs([...modes][0] - storeyHeight(5) / 10) < 1e-6);
+});
+
+test('floors fill a wall up to its gutter', () => {
+  for (let h = 4.6; h < 40; h += 0.05) {
+    const s = storeyHeight(h), n = Math.floor((h - 0.1) / s + 1e-6), window = h < 9 ? 2.3 * s / 2.8 : 2.93;
+    assert.ok(s >= 2.2 && s <= 3.5, `${h}: ${s}`);
+    assert.ok(h - n * s < 1.5, `${h}: ${h - n * s} m of blank wall on top`);
+    assert.ok(window <= s + 0.01, `${h}: windows higher than the floor`);
+    assert.ok(h >= 5.3 || n === 2, `${h}: ${n} floors`);
+  }
 });

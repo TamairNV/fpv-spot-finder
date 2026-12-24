@@ -520,8 +520,8 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             spotWinGlass = glazed * (1.0 - mull);
           }
           if (wMode < 0.5 && eaveH > 9.0 && wallW > 9.0) {          // floor lines, panel joints and a coping on big blocks
-            float far = 1.0 - smoothstep(0.10, 0.5, fwH), fl = fract((h - 0.15) / 3.3) * 3.3;
-            float lineH = 1.0 - smoothstep(0.05, 0.05 + fwH * 1.5, min(fl, 3.3 - fl)), jx = fract(u / 6.0) * 6.0, lineU = 1.0 - smoothstep(0.02, 0.02 + fwU * 1.5, min(jx, 6.0 - jx));
+            float far = 1.0 - smoothstep(0.10, 0.5, fwH), sh = max(2.2, wMode * 10.0), fl = fract((h - 0.15) / sh) * sh;
+            float lineH = 1.0 - smoothstep(0.05, 0.05 + fwH * 1.5, min(fl, sh - fl)), jx = fract(u / 6.0) * 6.0, lineU = 1.0 - smoothstep(0.02, 0.02 + fwU * 1.5, min(jx, 6.0 - jx));
             diffuseColor.rgb *= 1.0 - 0.22 * lineH * far - 0.16 * lineU * (1.0 - smoothstep(0.05, 0.25, fwU));
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.16 + 0.03, smoothstep(eaveH - 0.55, eaveH - 0.55 + fwH, h) * (1.0 - smoothstep(0.2, 0.8, fwH)));
           } else if (wMode < 0.5 && wallW > 4.0) {          // a drainpipe by the corner of a house
@@ -537,7 +537,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           }
           float winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0; vec3 winRoom = vec3(0.0);
           // Windows: none on walls < 1.7 m wide (a bay's front is about 2), none above the eave (gable triangles stay plain)
-          if (wMode < 3.5 && wallW >= (wMode < 0.5 ? 1.7 : 3.0) && eaveH >= 2.2 && h >= 0.65 && h <= eaveH - 0.3) {
+          if (wMode < 3.5 && wallW >= (wMode < 0.5 ? 1.7 : 3.0) && eaveH >= 2.2 && h >= 0.65 && h <= eaveH - (eaveH < 9.0 ? 0.3 : 0.1)) {
             float winMask = 0.0;
             float frameMask = 0.0;
             float wSeed = 0.5, litShare = 0.2, seen = 1.0; vec3 lampTint = vec3(0.86, 0.95, 1.0);
@@ -561,13 +561,13 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             } else {
               // Storey rows (~2.8 m) from base to eave
               // big blocks: taller floors, and one of four sorts of front for the whole building
-              float big = step(9.0, eaveH) * step(9.0, wallW) * step(wMode, 1.5), sort = fract(seed * 0.377) * 4.0;
-              float tallOne = step(9.0, eaveH) * step(wMode, 1.5), narrow = step(wallW, 3.0);          // floors are as high all round a building
-              float storeyH = mix(2.8, 3.3, tallOne);
+              float storeyH = wMode < 0.5 ? wMode * 10.0 : 2.8;          // the building's own (storeyHeight in scene3d.js)
+              float tallOne = step(9.0, eaveH) * step(wMode, 0.5) * step(2.94, storeyH), narrow = step(wallW, 3.0), fit = eaveH < 4.6 ? 1.0 : mix(storeyH / 2.8, 1.0, tallOne);          // a low wall has its one row whatever the rest of the building has
+              float big = tallOne * step(9.0, wallW), sort = fract(seed * 0.377) * 4.0;
               float rowF = (h - 0.15) / storeyH;
               float rowIdx = floor(rowF);
               float rowM = fract(rowF) * storeyH;
-              if (rowIdx >= 0.0 && (rowIdx * storeyH + 2.30) <= eaveH - 0.20) {
+              if (rowIdx >= 0.0 && rowIdx * storeyH + mix(2.30 * fit, 2.93, tallOne) <= eaveH - mix(0.20, 0.05, step(4.6, eaveH) * step(wMode, 0.5))) {          // 2.93: the highest sort of window, a bay
                 float isGlass = step(1.5, wMode) * (1.0 - isRuin);
                 float marginX = mix(0.65, 0.40, isGlass);
                 float nCols = max(1.0, floor((wallW - marginX * 2.0) / spacing));
@@ -579,8 +579,8 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                   wSeed = spotWinHash(vec2(colIdx + seed * 3.1, rowIdx + seed * 7.3));
 
                   float wW = mix(min(1.18, spacing * 0.42), spacing * 0.76, isGlass);
-                  float winCY = mix(1.52, 1.44, isGlass) + 0.2 * tallOne * (1.0 - isGlass);
-                  float winHH = mix(0.66, 0.88, isGlass);
+                  float winCY = mix(1.52, 1.44, isGlass) * fit + 0.2 * tallOne * (1.0 - isGlass);
+                  float winHH = mix(0.66, 0.88, isGlass) * min(1.0, fit);
                   wW = min(wW, wallW - 0.6);
                   float shop = big * step(rowIdx, 0.5) * step(1.0, sort);          // glazed ground floor
                   if (big > 0.5) {

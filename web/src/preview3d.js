@@ -8,6 +8,7 @@
 //   or, for a cine shot, a WebM clip
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { viewTime } from './viewtime.js';
 import SunCalc from 'suncalc';
 import { el, SANDBOXED, store, save } from './util.js';
 import { svgMarkup } from './icons.js';
@@ -3391,9 +3392,7 @@ export class Preview3D {
   // ---------- sun & physical sky dome
 
   defaultTime() {
-    const t = SunCalc.getTimes(this.date, this.center[1], this.center[0]);
-    const now = new Date();
-    return now > t.sunrise && now < t.sunset ? now : t.goldenHour;
+    return viewTime(new Date(), this.date, this.center[1], this.center[0]);
   }
 
   setTime(d) {
@@ -3418,7 +3417,7 @@ export class Preview3D {
       this.skyUniforms.uSunColor.value.copy(this.sun.color);
     }
     this.scene.fog.color.copy(horizon);
-    this.hemi.intensity = night ? 0.25 : 0.72 + 0.4 * (1 - warm);
+    this.hemi.intensity = night ? 0.25 : 0.72 + 0.4 * (1 - warm) + (this.sim ? 0 : 0.75 * warm * Math.min(1, p.altitude / 0.1));          // a low sun: a camera opens up. The simulator has its own light
     if (this.timeLabel) {
       this.timeLabel.textContent = `${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${Math.round((p.altitude * 180) / Math.PI)}°`;
       const t0 = this.dayStart.getTime();
