@@ -1546,7 +1546,7 @@ export class FlySim {
       this.crashSaid = q.crashed;
       const c = q.crashed;
       this.ready = false;
-      this.wreck = c.how === 'empty' ? 'The battery is empty' : c.how === 'stuck' ? 'Stuck in a tree' : `Hit ${HIT_NAME[c.kind]} at ${Math.round(c.speed * 3.6)} km/h`;
+      this.wreck = c.how === 'empty' ? 'The battery is empty' : c.how === 'stuck' ? (this.quad.p[1] - this.world.groundAt(this.quad.p[0], this.quad.p[2]) < 1.5 ? 'Stuck in the bushes' : 'Stuck in a tree') : `Hit ${HIT_NAME[c.kind]} at ${Math.round(c.speed * 3.6)} km/h`;
       this.down('');
     }
 
