@@ -1267,23 +1267,19 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
     syncFadeUniforms();
   }
 
+  // A sharper picture need not recolour every wall.
+  function setSatMap(map) {
+    fadeUniforms.uSatMode.value = map ? 1 : 0;
+    for (const m of [deckMat, roofMat, roofGhostMat]) if (m) {
+      if (!!m.map !== !!map) m.needsUpdate = true;
+      m.map = map;
+      if (m === deckMat) m.color.set(map ? 0xffffff : BRIDGE_LOOK.deck.color);
+      else m.vertexColors = !map;
+    }
+  }
+
   function setSatMode(sat, on) {
-    if (deckMat) {
-      deckMat.map = on && sat ? sat.texture : null;
-      deckMat.color.set(deckMat.map ? 0xffffff : BRIDGE_LOOK.deck.color);
-      deckMat.needsUpdate = true;
-    }
-    fadeUniforms.uSatMode.value = on && sat ? 1 : 0;
-    if (roofMat) {
-      roofMat.map = on && sat ? sat.texture : null;
-      roofMat.vertexColors = !(on && sat);
-      roofMat.needsUpdate = true;
-    }
-    if (roofGhostMat) {
-      roofGhostMat.map = on && sat ? sat.texture : null;
-      roofGhostMat.vertexColors = !(on && sat);
-      roofGhostMat.needsUpdate = true;
-    }
+    setSatMap(on && sat ? sat.texture : null);
     // Walls keep their material tinted subtly by the satellite roof colour
     if (wallGeo && wallMeta.length) {
       const colAttr = wallGeo.attributes.color;
@@ -1344,7 +1340,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
     wallMesh,
     wallGhostMesh,
     hasPower: sceneData.hasPower,
-    setSatMode,
+    setSatMode, setSatMap,
     setHazards,
     setResolution,
     updateBuildingFades,

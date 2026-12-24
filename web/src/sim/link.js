@@ -70,26 +70,35 @@ export function smallThings(grid) {
 
 // What the straight line from pilot to quad runs into: dB lost over (or round) the worst solid edge, and dB lost in
 // leaves. A crown is thin at its edges and thick in the middle, so flying behind one fades rather than switches.
-export function wayLoss(grid, from, at) {
+export function wayLoss(grid, from, at, far) {
   if (!grid?.g) return { solid: 0, trees: 0 };
-  const { g, h, cls, cb } = grid, things = smallThings(grid);
+  const half = grid.n * grid.res / 2;
   const dy = at.y - from.y, dist = Math.hypot(at.x - from.x, dy, at.z - from.z);
   let worst = -Infinity, leaves = 0;
-  walkPath(grid, from, at.x, at.z, (k, u, span = grid.res / Math.max(dist, grid.res)) => {
-    const y = from.y + dy * u, ground = g[k];
-    const top = ownTop(grid, k, y), hk = top - ground;       // under a bridge is open air
-    const leafy = hk > 0 && (cls[k] === TREE || things[k] < 0);
-    let v = fresnelV((leafy ? ground : top) - y, u * dist, (1 - u) * dist);
-    // round the side of a small thing, if that's the shorter way
-    if (things[k] > 0 && ground < y) v = Math.min(v, fresnelV(things[k], u * dist, (1 - u) * dist));
-    const bridge = spanTop(grid, k, y);
-    if (bridge > ground) v = Math.max(v, fresnelV(bridge - y, u * dist, (1 - u) * dist));       // solid, whatever else grows there
-    if (v > worst) worst = v;
-    if (leafy && top > y) {
-      const base = cls[k] === TREE && cb ? ground + cb[k] : -Infinity;
-      leaves += span * dist * clamp(Math.min(top - y, y - base) / 1.2, 0, 1);
-    }
-  }, true);
+  // Translate the full ray so distances along it still refer to the pilot.
+  function cross(part, start, x, z) {
+    const { g, cls, cb } = part, things = smallThings(part);
+    walkPath(part, start, x, z, (k, u, span = part.res / Math.max(dist, part.res)) => {
+      if (part !== grid && Math.max(Math.abs(from.x + (at.x - from.x) * u), Math.abs(from.z + (at.z - from.z) * u)) < half) return;
+      const y = start.y + dy * u, ground = g[k];
+      const top = ownTop(part, k, y), hk = top - ground;       // under a bridge is open air
+      const leafy = hk > 0 && (cls[k] === TREE || things[k] < 0);
+      let v = fresnelV((leafy ? ground : top) - y, u * dist, (1 - u) * dist);
+      // round the side of a small thing, if that's the shorter way
+      if (things[k] > 0 && ground < y) v = Math.min(v, fresnelV(things[k], u * dist, (1 - u) * dist));
+      const bridge = spanTop(part, k, y);
+      if (bridge > ground) v = Math.max(v, fresnelV(bridge - y, u * dist, (1 - u) * dist));       // solid, whatever else grows there
+      if (v > worst) worst = v;
+      if (leafy && top > y) {
+        const base = cls[k] === TREE && cb ? ground + cb[k] : -Infinity;
+        leaves += span * dist * clamp(Math.min(top - y, y - base) / 1.2, 0, 1);
+      }
+    }, true);
+  }
+  cross(grid, from, at.x, at.z);
+  if (far && Math.max(Math.abs(at.x), Math.abs(at.z), Math.abs(from.x), Math.abs(from.z)) >= half) {
+    for (const p of far) cross(p, { x: from.x - p.x, y: from.y - p.drop, z: from.z - p.z }, at.x - p.x, at.z - p.z);
+  }
   return { solid: knifeEdgeDb(worst), trees: foliageDb(leaves * CROWN_FILL) };
 }
 

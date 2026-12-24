@@ -1,4 +1,5 @@
 // Fetches and builds squares of the world, and stitches their satellite pictures, away from the page's own thread.
+import { within, json } from './stream.js';
 import { castOf } from './cast.js';
 import { buildTile, buffersOf } from './tilebuild.js';
 import { mapTiles } from './atlas.js';
@@ -9,10 +10,9 @@ const SAT = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/W
 const stop = new Map();
 
 async function tile({ url, uv, hole, box }, signal) {
-  const r = await fetch(url, { signal });
-  if (!r.ok) throw new Error(`${r.status} ${url}`);
   // the colour of the ground tells a parked car from a bush
-  const [raw, sat] = await Promise.all([r.json(), box ? stitch({ box, z: 17, px: 256, py: 256 }, signal).catch(() => null) : null]);
+  const [raw, sat] = await Promise.all([within(signal, 15000, (s) => json(url, s)), box ? stitch({ box, z: 17, px: 256, py: 256 }, signal).catch(() => null) : null]);
+  if (signal.aborted) throw new Error('stopped');
   let rgb = null;
   if (sat) { const d = sat.g.getImageData(0, 0, 256, 256).data; rgb = (u, v) => { const k = (Math.min(255, Math.max(0, Math.floor((1 - v) * 256))) * 256 + Math.min(255, Math.max(0, Math.floor(u * 256)))) * 4; return [d[k] / 255, d[k + 1] / 255, d[k + 2] / 255]; }; }
   const t = buildTile(raw, { uv, hole, rgb });
@@ -30,16 +30,18 @@ async function stitch({ box, z, px, py, under }, signal) {
   if (under) { g.drawImage(under, 0, 0, px, py); under.close(); }
   let got = 0;
   const list = mapTiles(box, z, px, py);
-  await Promise.all(list.map(async (t) => {
+  await within(signal, 8000, (signal) => Promise.all(list.map(async (t) => {
     try {
       const r = await fetch(SAT(z, t.x, t.y), { signal });
       if (!r.ok) return;
       const im = await createImageBitmap(await r.blob());
-      g.drawImage(im, t.dx, t.dy, t.w + 0.6, t.h + 0.6);
-      im.close();
-      got++;
+      try {
+        if (signal.aborted) return;
+        g.drawImage(im, t.dx, t.dy, t.w + 0.6, t.h + 0.6);
+        got++;
+      } finally { im.close(); }
     } catch { /* counted below */ }
-  }));
+  }))).catch(() => {});
   if (signal.aborted || !got) throw new Error('no picture');
   return { c, g, whole: got === list.length };
 }
@@ -86,7 +88,8 @@ self.onmessage = async ({ data }) => {
     const [out, move] = await JOBS[job](data, a.signal);
     self.postMessage({ id, out }, move);
   } catch (e) {
-    self.postMessage({ id, err: String(e?.message || e) });
+    a.abort();          // no need for the colours if the square failed
+    self.postMessage({ id, status: e?.status, err: String(e?.message || e) });
   }
   stop.delete(id);
 };

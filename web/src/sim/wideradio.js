@@ -30,7 +30,10 @@ export function radioCells({ roofs, trees, size, heightAt }) {
       h[k] = Math.max(h[k], t); cls[k] = TREE;
     }
   }
-  return { n, h, cls, cb };
+  // Keep the ground too for rays beyond the fixed grid.
+  const g = new Float32Array(n * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g[i * n + j] = heightAt((j + 0.5) * CELL - half, (i + 0.5) * CELL - half);
+  return { n, h, cls, cb, g };
 }
 
 export class WideRadio {
@@ -39,6 +42,7 @@ export class WideRadio {
     this.fine = fine; this.edge = edge; this.world = world;
     const n = 2 * Math.ceil(reach / CELL), m = n * n;
     this.grid = { n, res: CELL, g: new Float32Array(m).fill(-1e4), h: new Float32Array(m), cls: new Uint8Array(m), cb: new Float32Array(m), small: new Float32Array(m) };
+    this.far = new Map();
     this.home();
   }
 
@@ -66,20 +70,27 @@ export class WideRadio {
     }
   }
 
+  remove(x, z) { this.far.delete(`${x}_${z}`); }
+
   add(x, z, size, cells) {
     const { grid: w, world } = this, { n, h, cls, cb } = cells, from = (v) => Math.ceil((v - size / 2) / CELL - 0.5);
+    const end = w.n * CELL / 2, d = Math.max(Math.abs(x), Math.abs(z));
+    if (d + size / 2 > end) {
+      this.far.set(`${x}_${z}`, { ...cells, x, z, res: CELL, small: w.small, drop: world.drop || 0 });
+      if (d - size / 2 >= end) return;
+    }
     for (let i = from(z); (i + 0.5) * CELL < z + size / 2; i++) for (let j = from(x); (j + 0.5) * CELL < x + size / 2; j++) {
       const X = (j + 0.5) * CELL, Z = (i + 0.5) * CELL, a = i + w.n / 2, b = j + w.n / 2;
       if (a < 0 || b < 0 || a >= w.n || b >= w.n || Math.max(Math.abs(X), Math.abs(Z)) < this.edge) continue;
       const k = a * w.n + b, s = Math.min(n - 1, Math.floor((Z - z + size / 2) / CELL)) * n + Math.min(n - 1, Math.floor((X - x + size / 2) / CELL));
-      w.g[k] = world.groundAt(X, Z); w.h[k] = h[s]; w.cls[k] = cls[s]; w.cb[k] = cb[s];
+      w.g[k] = cells.g[s] + (world.drop || 0); w.h[k] = h[s]; w.cls[k] = cls[s]; w.cb[k] = cb[s];
     }
   }
 
   loss(from, at) {
     const out = Math.max(Math.abs(at.x), Math.abs(at.z)) - this.edge;
     if (out <= 0) return wayLoss(this.fine, from, at);
-    const b = wayLoss(this.grid, from, at);
+    const b = wayLoss(this.grid, from, at, this.far.values());
     if (out >= BLEND) return b;
     const a = wayLoss(this.fine, from, at), f = out / BLEND;         // no jump in the picture at the edge
     return { solid: a.solid + (b.solid - a.solid) * f, trees: a.trees + (b.trees - a.trees) * f };

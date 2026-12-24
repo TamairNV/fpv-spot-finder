@@ -25,15 +25,28 @@ export class Casts {
   /** shown: the uniforms of satmix.js */
   constructor(texture, [hx, hy], size, { uCast, uCastAt, uCastFar }) {
     this.far = uCastFar.value;
+    this.weight = this.dark = this.mid = 0;
     this.tex = texture; this.known = new Map(); this.mean = [0, 0]; this.home = [hx / size, hy / size]; this.size = size;
     uCast.value = texture; uCastAt.value.set((hx / size / N) % 1, (hy / size / N) % 1, 1 / (size * N));
   }
 
   add(tx, ty, cast) {
-    if (cast) this.known.set(`${tx}_${ty}`, [tx, ty, ...cast]);
-    let w = 0, d = 0, m = 0;
-    for (const [, , n, a, b] of this.known.values()) { const q = Math.min(n, 400); w += q; d += q * a; m += q * b; }
-    if (w) this.mean = [d / w, m / w];
+    this.remove(tx, ty);
+    if (!cast) return;
+    this.known.set(`${tx}_${ty}`, [tx, ty, ...cast]);
+    this.count(Math.min(400, cast[0]), cast[1], cast[2]);
+  }
+
+  remove(tx, ty) {
+    const key = `${tx}_${ty}`, v = this.known.get(key);
+    if (!v) return;
+    this.known.delete(key);
+    this.count(-Math.min(400, v[2]), v[3], v[4]);
+  }
+
+  count(w, d, m) {
+    this.weight += w; this.dark += w * d; this.mid += w * m;
+    this.mean = this.weight ? [this.dark / this.weight, this.mid / this.weight] : [0, 0];
     this.far.set(...this.mean);
   }
 

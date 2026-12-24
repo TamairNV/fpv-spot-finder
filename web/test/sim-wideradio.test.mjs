@@ -34,3 +34,18 @@ test('no jump at the spot edge, and the link takes it as a grid', () => {
   assert.equal(r.grid.small.length, r.grid.n ** 2);
   assert.equal(typeof meanLink, 'function');
 });
+
+test('the ray reaches a distant square in either direction and forgets it on eviction', () => {
+  const r = new WideRadio(flat, 159, { ...world, drop: -80 });
+  const pilot = { x: 0, y: 4, z: 0 };
+  for (const x of [-1920, 1920]) {
+    const at = { x, y: 5, z: 0 }, clear = r.loss(pilot, at).solid;
+    const tile = cells(slab(-100, 100, -40, 40, 25));
+    tile.g.fill(80);
+    r.add(x, 0, 320, tile);
+    assert.ok(r.loss(pilot, at).solid > clear + 10);
+    assert.ok(r.loss(pilot, { ...at, y: 100 }).solid < 1);
+    r.remove(x, 0);
+    assert.equal(r.loss(pilot, at).solid, clear);
+  }
+});

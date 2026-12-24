@@ -2,6 +2,7 @@
 // (docs/world-contract.md), hills to the horizon behind them, and sharper satellite pictures on everything, the spot
 // included. Building and picture-stitching happen in tile.worker.js; here they are put on the card a piece at a time.
 import * as THREE from 'three';
+import { Pool, within, json, failed, usable } from './stream.js';
 import { Worlds, hill } from './worlds.js';
 import { WideWorld, COLLAR } from './wideworld.js';
 import { WideRadio } from './wideradio.js';
@@ -80,9 +81,7 @@ export class Country {
     this.reach = small ? NEAR : REACH;
     this.edge = p.half - p.res / 2;
     this.tiles = new Map();
-    this.jobs = new Map();
     this.queue = [];
-    this.next = 0;
     this.group = new THREE.Group();
     this.group.name = 'country';
     this.eye = new THREE.Vector3();
@@ -94,7 +93,7 @@ export class Country {
   async open() {
     this.stopIndex = new AbortController();
     // always asked for: `rev` says whether the squares the browser kept from last time still count
-    const index = await fetch(`${this.url}index.json`, { signal: this.stopIndex.signal, cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const index = await this.readIndex(this.url + 'index.json');
     this.famous = index?.famous || [];
     if (!index?.tiles?.length || this.dead || !this.p.center || !Number.isFinite(this.p.preview?.ground_min)) return false;
     const { p } = this, a = (this.atlas = new Worlds(index, new URL(this.url, location.href).href));
@@ -103,12 +102,7 @@ export class Country {
     this.world = new WideWorld(this.base, { edge: this.edge, drop: this.drop, keyAt: (x, z) => a.keyAt(x, z) });
     this.radio = new WideRadio(this.p.getSignalGrid(), this.edge, this.world);
     const n = this.small ? 1 : 2;
-    this.workers = Array.from({ length: n }, () => {
-      const w = new Worker(new URL('./tile.worker.js', import.meta.url), { type: 'module' });
-      w.onmessage = ({ data }) => { const j = this.jobs.get(data.id); this.jobs.delete(data.id); if (j) { w.busy--; if (data.err) j.no(new Error(data.err)); else j.ok(data.out); } };
-      w.busy = 0;
-      return w;
-    });
+    this.pool = new Pool(n, () => new Worker(new URL('./tile.worker.js', import.meta.url), { type: 'module' }));
     this.sentTo = new WeakSet(); this.sent = 0; this.shadowDue = Infinity;
     this.materials();
     p.scene.add(this.group);
@@ -122,6 +116,11 @@ export class Country {
     this.baseMesh.forEach((o) => { o.visible = false; });
     this.dress();
     this.maps = []; this.hills(a.local).catch(() => {});
+    // Use the same shaders from take-off, even if neither picture has arrived.
+    this.landWas = [p.terrainMat.map, p.terrainMat.vertexColors];
+    p.terrainMat.map ||= this.plain;
+    p.terrainMat.vertexColors = false; p.terrainMat.needsUpdate = true;
+    p.sceneMeshes?.setSatMap(p.satMode && p.sat ? p.sat.texture : this.plain);
     this.homePicture().catch(() => {});
     this.look(0, 0);
     this.readIndex(new URL('worlds.json', a.root)).then((data) => {
@@ -135,9 +134,7 @@ export class Country {
   get settled() { return this.ready || (this.ready = this.allHere(this.eye.x, this.eye.z, 260)); }
 
   async readIndex(url) {
-    const stop = this.stopIndex.signal;
-    const signal = AbortSignal.any && AbortSignal.timeout ? AbortSignal.any([stop, AbortSignal.timeout(8000)]) : stop;
-    return fetch(url, { signal, cache: 'no-cache' }).then((r) => r.ok ? r.json() : null).catch(() => null);
+    return within(this.stopIndex.signal, 10000, (signal) => json(url, signal, 'no-cache')).catch(() => null);
   }
 
   async neighbour(r) {
@@ -158,14 +155,7 @@ export class Country {
     return n ? up / n : 0;
   }
 
-  ask(msg, move = []) {
-    const w = this.workers.reduce((a, b) => (b.busy < a.busy ? b : a)), id = ++this.next;
-    w.busy++;
-    const done = new Promise((ok, no) => this.jobs.set(id, { ok, no }));
-    w.postMessage({ id, ...msg }, move);
-    done.stop = () => w.postMessage({ id, job: 'stop' });
-    return done;
-  }
+  ask(msg) { return this.pool.ask(msg); }
 
   // ---------- what things are made of
 
@@ -213,19 +203,20 @@ export class Country {
   // One small thing of every material and make, kept out of sight, so that every shader is ready before take-off and none is
   // made in mid-air when the first bridge or river comes along
   swatch() {
-    const g = (this.sample = new THREE.Group()), { m } = this, px = new THREE.DataTexture(new Uint8Array([90, 100, 80, 255]), 1, 1); px.needsUpdate = true; px.colorSpace = THREE.SRGBColorSpace;
+    const g = (this.sample = new THREE.Group()), { m } = this, px = new THREE.DataTexture(new Uint8Array([90, 100, 80, 255]), 1, 1); this.plain = px; px.needsUpdate = true; px.colorSpace = THREE.SRGBColorSpace;
     const bits = [], bit = (names) => { const o = new THREE.BufferGeometry(); bits.push(o); const size = { uv: 2, aRoofKind: 1, aRibCoord: 1, aWallUV: 4, aWallStyle: 4 }; for (const k of ['position', 'normal', ...names]) o.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * (size[k] || 3)), size[k] || 3)); return o; };
     const put = (names, mat) => { const o = new THREE.Mesh(bit(names), mat); o.receiveShadow = true; g.add(o); }, many = (geo, mat, tint) => { const o = new THREE.InstancedMesh(geo, mat, 1); if (tint) o.setColorAt(0, new THREE.Color(1, 1, 1)); o.receiveShadow = true; g.add(o); };
-    const roof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, map: px }), deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide, map: px })), land = this.ground(), cut = this.ground();
-    const bareRoof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, vertexColors: true }), bareDeck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide }));
-    patchRoofMaterial(roof, this.fades, false); patchRoofMaterial(bareRoof, this.fades, false); cut.map = px;
-    put(['uv', 'color', 'aRoofKind', 'aRibCoord'], bareRoof); put(['uv'], bareDeck);
+    const roof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, map: px }), deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide, map: px })), land = this.ground(false), cut = this.ground();
+    const hills = this.hillMaterial(px, new THREE.Vector3());
+    land.side = THREE.DoubleSide;
+    patchRoofMaterial(roof, this.fades, false);
+    put(['uv'], hills);
     put(['uv'], land); put(['uv'], cut); put(['uv', 'aRoofKind', 'aRibCoord'], roof); put(['uv'], deck); put(['color', 'aWallUV', 'aWallStyle'], m.wall);
     for (const k of ['stone', 'fence', 'hedge', 'panel', 'water']) put(['color'], m[k]);
     for (const k of Object.keys(m)) if (k.startsWith('br_')) put([], m[k]);
     many(this.crowns[0][0], m.bough, true); many(this.bushGeo[0], m.bush, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeos[0], m.car, true); for (const o of this.nearCars.meshes) many(o.geometry, m.body, true); many(this.nearCars.under.geometry, m.shade); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
     g.add(new THREE.LineSegments(bit([]), m.wire));
-    g.visible = false; g.userData.own = [roof, deck, land, cut, px, bareRoof, bareDeck, ...bits];
+    g.visible = false; g.userData.own = [roof, deck, land, cut, px, hills, ...bits];
     this.p.scene.add(g);
     for (const o of g.children) this.upload(o);
     // every make of tree is there before the first one changes from one to another
@@ -233,7 +224,7 @@ export class Country {
   }
 
   ground(hole = true) {
-    const m = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0, color: 0x8a9478 });
+    const m = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0, map: this.plain });
     nearDetail(m, this.uDetail, hole ? { uHole: this.uHole } : null);
     return m;
   }
@@ -437,19 +428,21 @@ export class Country {
   // Sharp satellite picture for the spot's own ground and roofs, turned to fit the national grid, and the collar with it
   async homePicture() {
     const { p, edge } = this, { box, uv } = this.atlas.picture(0, 0, 2 * (edge + COLLAR + 1));
-    const { im } = await this.ask({ job: 'picture', box, z: 19, px: this.small ? 1024 : 2048, py: this.small ? 1024 : 2048 });
-    if (this.dead) { im.close(); return; }
+    const shot = await this.ask({ job: 'picture', box, z: 19, px: this.small ? 1024 : 2048, py: this.small ? 1024 : 2048 }).catch(() => null);
+    if (this.dead || !shot?.whole) {
+      shot?.im.close();
+      if (!this.dead) this.homeRetry = setTimeout(() => this.homePicture(), 12000);
+      return;
+    }
+    const { im } = shot;
     const t = (this.homeTex = this.texture(im));
     // the spot's ground counts u, v from the middle of its first cell to the middle of its last
     t.matrixAutoUpdate = false;
     t.matrix.set(2 * edge * uv[1], -2 * edge * uv[2], uv[0] - edge * uv[1] + edge * uv[2], 2 * edge * uv[4], -2 * edge * uv[5], uv[3] - edge * uv[4] + edge * uv[5], 0, 0, 1);
-    this.landWas ||= [p.terrainMat.map, p.terrainMat.vertexColors];
-    p.terrainMat.map = t; p.terrainMat.vertexColors = false; p.terrainMat.needsUpdate = true;
-    p.sceneMeshes?.setSatMode({ texture: t, sampleRGB: p.sat?.sampleRGB || (() => [0.45, 0.45, 0.42]) }, true);
-    if (this.collar) { this.collar.material.map = this.collarTex(); this.collar.material.color.set(0xffffff); this.collar.material.needsUpdate = true; }
+    p.terrainMat.map = t;
+    p.sceneMeshes?.setSatMap(t);
+    if (this.collar) this.collar.material.map = t;
   }
-
-  collarTex() { return this.homeTex || null; }
 
   // The collar needs every square it touches: there, or known not to be coming
   joinUp() {
@@ -473,7 +466,7 @@ export class Country {
     for (let q = 0; q + 1 < R.length; q++) for (let i = 0; i < n; i++) { const j = (i + 1) % n, a = q * n + i, b = q * n + j; ix.push(a, b, a + n, b, b + n, a + n); }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(tex, 2)); geo.setIndex(ix); geo.computeVertexNormals();
-    const mat = this.ground(false); mat.side = THREE.DoubleSide; mat.map = this.collarTex(); if (mat.map) mat.color.set(0xffffff);
+    const mat = this.ground(false); mat.side = THREE.DoubleSide; mat.map = this.homeTex || this.plain;
     this.collar = new THREE.Mesh(geo, mat); this.collar.receiveShadow = true;
     this.group.add(this.collar);
   }
@@ -482,13 +475,24 @@ export class Country {
     const f = source.atlas.far;
     if (!f || f.step <= 0 || f.w < 2 || f.h < 2) return;
     const res = await fetch(source.url + f.file + source.rev, { signal: this.stopIndex.signal });
-    if (!res.ok) return;
-    const im = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-    if (this.dead) { im.close(); return; }
-    const c = new OffscreenCanvas(f.w, f.h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
-    im.close();
+    if (this.dead || !res.ok) return;
+    const blob = await res.blob();
+    if (this.dead) return;
+    const im = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    let g;
+    try {
+      if (this.dead) return;
+      g = new OffscreenCanvas(f.w, f.h).getContext('2d', { willReadFrequently: true });
+      g.drawImage(im, 0, 0);
+    } finally { im.close(); }
     this.maps.push({ f, px: g.getImageData(0, 0, f.w, f.h).data });
     await this.drawHills(...(this.hillAt || this.at));
+  }
+
+  hillMaterial(mask, at) {
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, map: this.plain });
+    nearDetail(mat, { value: 0 }, { uHole: this.uHole, uMask: { value: mask }, uMaskAt: { value: at } });
+    return mat;
   }
 
   async drawHills(cx, cz) {
@@ -520,8 +524,7 @@ export class Country {
     // a square that's standing hides the hills under it
     this.mask = new THREE.DataTexture(new Uint8Array(MASK * MASK), MASK, MASK, THREE.RedFormat); this.mask.needsUpdate = true;
     const [mx, my] = [Math.floor((hx + cx) / a.size) - MASK / 2, Math.floor((hy - cz) / a.size) - MASK / 2]; this.maskAt = [mx, my];
-    const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, color: 0x8a9478 });
-    nearDetail(mat, { value: 0 }, { uHole: this.uHole, uMask: { value: this.mask }, uMaskAt: { value: new THREE.Vector3(hx / a.size - mx, hy / a.size - my, a.size) } });
+    const mat = this.hillMaterial(this.mask, new THREE.Vector3(hx / a.size - mx, hy / a.size - my, a.size));
     this.far = new THREE.Mesh(geo, mat); this.far.position.y = this.drop; this.far.frustumCulled = false;
     this.group.add(this.far);
     if (sea.length) {
@@ -537,15 +540,23 @@ export class Country {
       const [l, b, r, t] = this.farBox;
       this.farTex.offset.set((box[0] - l) / (r - l), (t - box[3]) / (t - b));
       this.farTex.repeat.set((box[2] - box[0]) / (r - l), (box[3] - box[1]) / (t - b));
-      mat.map = this.farTex; mat.color.set(0xffffff);
+      mat.map = this.farTex;
     }
     if (same) return;
-    const at = this.hillAt;
-    const got = await this.ask({ job: 'picture', box, z: this.small ? 13 : 14, px: 2048, py: 2048 });
-    if (this.dead || this.hillAt !== at) { got.im.close(); return; }
+    clearTimeout(this.farRetry);
+    await this.farPicture(box, this.hillAt);
+  }
+
+  async farPicture(box, at) {
+    const got = await this.ask({ job: 'picture', box, z: this.small ? 13 : 14, px: 2048, py: 2048 }).catch(() => null);
+    if (this.dead || this.hillAt !== at || !got?.whole) {
+      got?.im.close();
+      if (!this.dead && this.hillAt === at) this.farRetry = setTimeout(() => this.farPicture(box, at), 12000);
+      return;
+    }
     this.farTex?.dispose(); this.farBox = box;
     const current = this.far.material;
-    current.map = this.farTex = this.texture(got.im); current.color.set(0xffffff); current.needsUpdate = true;
+    current.map = this.farTex = this.texture(got.im);
   }
 
   cover(t, on) { if (!this.mask) return; const x = t.tx - this.maskAt[0], y = t.ty - this.maskAt[1]; if (x < 0 || y < 0 || x >= MASK || y >= MASK) return; this.mask.image.data[y * MASK + x] = on ? 255 : 0; this.mask.needsUpdate = true; }
@@ -569,55 +580,71 @@ export class Country {
   }
 
   feed() {
+    const now = performance.now();
     let build = 0, pics = 0, bare = 0;
-    for (const t of this.order) { if (t.state === 'build') build++; if (t.fetching) pics++; if (!t.shown && !t.bad) bare++; }
+    for (const t of this.order) {
+      if ((t.state === 'wait' || t.state === 'build') && now >= t.until) {
+        failed(t, null, now); t.job?.stop(); t.pic?.stop(); this.queue.push(() => this.joinUp());
+      }
+      if (t.state === 'build') build++;
+      if (t.fetching) pics++;
+      if (!t.shown && !t.bad) bare++;
+    }
     // a sharp picture is a hundred small files: nobody gets one before everybody has something
     const sharp = !this.rush || !bare;
     for (const t of this.order) {
-      if (build < this.workers.length * 2 && t.state === 'wait') { this.build(t); build++; }
+      if (build < this.pool.size * 2 && t.state === 'wait' && now >= (t.retry || 0)) { this.build(t); build++; }
       if (pics < 4 && !t.fetching && t.state !== 'bad') { const w = this.wantPic(t); if (w && (sharp || w.z <= 17)) { this.fetchPic(t, w); pics++; } }
-      if (build >= this.workers.length * 2 && pics >= 4) break;
+      if (build >= this.pool.size * 2 && pics >= 4) break;
     }
   }
 
   async build(t) {
-    t.state = 'build';
+    t.state = 'build'; t.until ??= performance.now() + 45000;
     const E = this.edge + 1, s = this.atlas.size / 2, out = Math.abs(t.x) > s + E + COLLAR || Math.abs(t.z) > s + E + COLLAR;
     try {
       t.uv ||= t.source.atlas.picture(t.x, t.z, this.atlas.size);
       t.job = this.ask({ job: 'tile', url: t.source.url + t.key + '.json' + t.source.rev, box: t.uv.box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
-      if (this.tiles.get(t.key) !== t || this.dead) return;
+      if (this.tiles.get(t.key) !== t || this.dead || t.bad) return;
       t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.decks = data.decks; t.over = data.over; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
       this.casts.add(t.tx, t.ty, data.cast); if (this.casts.paint(this.tiles.values(), this.atlas.keyAt(...(this.at || [0, 0])).split('_').map(Number))) this.p.sim?.grass?.again();          // the grass is coloured again with them
       if (this.homeDrives && this.atHome(t.x, t.z, this.atlas.size / 2 + 25)) this.layDrives(this.homeStay);          // it came late: they may reach a road now
-      this.world.add(t.key, { x: t.x, z: t.z, ...data });
-      this.radio.add(t.x, t.z, this.atlas.size, data.radio);
       this.queue.push(() => this.stand(t));
       // walls and trees shade the ground too, roads or not; what's further off gets its turn as you move
       if (t.d < 200) this.roadsNew = true;
       if (t.d < 360 && (data.roads.length || data.over.length)) this.lanesNew = true;
-    } catch { t.state = 'bad'; t.bad = true; if (this.tiles.get(t.key) === t && !this.dead) this.joinUp(); }
+    } catch (e) {
+      if (!this.dead && !t.bad && this.tiles.get(t.key) === t) {
+        failed(t, e.status, performance.now());
+        if (t.bad) { t.pic?.stop(); this.joinUp(); }
+      }
+    }
     t.job = null;             // it would hold on to everything it brought
   }
 
   wantPic(t) {
     const [, z, px] = PICS.find(([d]) => t.d < d), has = Math.max(t.due || 0, ...Object.keys(t.pics));         // due: come in, not on the card yet
-    const pick = z > 17 && !has && !t.failed?.[17] ? { z: 17, px: 512 }       // something to look at first
+    const pick = z > 17 && !has ? { z: 17, px: 512 }       // something to look at first
       : this.small && z === 19 ? { z: 18, px: 1024 } : { z, px };
-    return pick.z > has && (t.failed?.[pick.z] || 0) < 2 && performance.now() > (t.again || 0) ? pick : null;
+    if (performance.now() < (t.again || 0)) return null;
+    if (t.partial && !t.due) return { z: 17, px: 512 };
+    return pick.z > has ? pick : null;
   }
 
   async fetchPic(t, { z, px }) {
     t.fetching = true;
     try {
-      const { im } = await (t.pic = this.ask({ job: 'picture', box: (t.uv ||= t.source.atlas.picture(t.x, t.z, this.atlas.size)).box, z, px, py: px }));
-      if (this.tiles.get(t.key) !== t || this.dead) { im.close(); return; }
+      const { im, whole } = await (t.pic = this.ask({ job: 'picture', box: (t.uv ||= t.source.atlas.picture(t.x, t.z, this.atlas.size)).box, z, px, py: px }));
+      if (this.tiles.get(t.key) !== t || this.dead || t.bad) { im.close(); return; }
+      if (!whole) t.again = performance.now() + Math.min(120000, 8000 * 2 ** (t.gappy = (t.gappy || 0) + 1));          // some places have no sharper one
+      if (!usable(whole, z, !t.due && !Object.keys(t.pics).length)) { im.close(); return; }
+      t.partial = !whole;
       const tex = this.texture(im);
       t.due = z;
-      this.queue.push(() => { t.due = 0; if (this.tiles.get(t.key) !== t) { tex.dispose(); return; } this.p.renderer.initTexture(tex); t.pics[z]?.dispose(); t.pics[z] = tex; this.wear(t); });
-    } catch { (t.failed ||= {})[z] = (t.failed[z] || 0) + 1; t.again = performance.now() + 4000; if (z === 17) t.plain = true; }
-    t.fetching = false; t.pic = null;
+      this.queue.push(() => { t.due = 0; if (this.tiles.get(t.key) !== t || t.bad) { tex.dispose(); return; } this.p.renderer.initTexture(tex); t.pics[z]?.dispose(); t.pics[z] = tex; this.wear(t); });
+    } catch { t.again = performance.now() + Math.min(120000, 4000 * 2 ** (t.gappy = (t.gappy || 0) + 1)); }
+    finally { t.fetching = false; t.pic = null; }
   }
 
   // The sharpest picture it has; ones much sharper than its distance needs are let go
@@ -626,7 +653,7 @@ export class Country {
     for (const z of Object.keys(t.pics).map(Number)) if (z > want && z > 17) { t.pics[z].dispose(); delete t.pics[z]; }
     const best = t.pics[Math.max(...Object.keys(t.pics))];
     if (!t.skin || !best || t.skin.ground.map === best) return;
-    for (const m of [t.skin.ground, t.skin.roof, t.skin.deck]) if (m) { const fresh = !m.map; m.map = best; m.color.set(0xffffff); m.vertexColors = false; if (fresh) m.needsUpdate = true; }
+    for (const m of Object.values(t.skin)) m.map = best;
   }
 
   // To the graphics card before it's shown, one thing at a time: three.js would send a whole square at once in the first
@@ -649,6 +676,7 @@ export class Country {
 
   // In small steps, one a frame's spare time: a whole square at once is a stutter
   stand(t) {
+    if (this.tiles.get(t.key) !== t) return;
     const todo = [], step = (f) => todo.push(f);
     const d = t.data, g = (t.group = new THREE.Group()), { m } = this;
     g.position.set(t.x, this.drop, t.z);
@@ -665,14 +693,14 @@ export class Country {
       g.add(o);
       return o;
     };
-    t.skin = { ground: this.ground(), roof: new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, vertexColors: true }) };
+    t.skin = { ground: this.ground(), roof: new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, map: this.plain }) };
     patchRoofMaterial(t.skin.roof, this.fades, false);
     step(() => mesh(d.ground, t.skin.ground, { uv: true }, false));
     step(() => mesh(d.roofs, t.skin.roof, { uv: true, color: true, more: { aRoofKind: 1, aRibCoord: 1 } }));
     step(() => mesh(d.walls, m.wall, { color: true, more: { aWallUV: 4, aWallStyle: 4 } }));
     t.leafy = d.bars.leafy?.length ? d.bars.leafy : null;
     for (const k of ['stone', 'fence', 'hedge', 'panel']) step(() => mesh(d.bars[k], m[k], { color: true }, k !== 'panel'));
-    for (const [k, a] of Object.entries(d.bridges)) { if (k === 'deck') t.skin.deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide })); step(() => mesh(a, k === 'deck' ? t.skin.deck : m[`br_${k}`], { uv: k === 'deck' })); }
+    for (const [k, a] of Object.entries(d.bridges)) { if (k === 'deck') t.skin.deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, color: 0xffffff, side: THREE.DoubleSide, map: this.plain })); step(() => mesh(a, k === 'deck' ? t.skin.deck : m[`br_${k}`], { uv: k === 'deck' })); }
     step(() => { const w = mesh(d.water, m.water, { color: true, more: { aShore: 1 } }, false); if (w) w.renderOrder = 1; });
     if (d.power.towers.length || d.power.cables.length) step(() => {
       const s = (t.power = buildSceneMeshes({ hasPower: true, power: { towers: d.power.towers, cables: [] }, b: [], bar: [], br: [], poles: [] }, { n: 160, res: 2, half: 160, groundAt: () => 0, groundMinAlongWall: () => 0, resolution: { x: 1000, y: 750 } }));
@@ -694,9 +722,12 @@ export class Country {
       t.data = null;
       this.wear(t);
     });
-    // it shows once it has a picture (or there's none to be had): no flash of bare ground
-    step(() => this.lamps(t));
-    step(() => this.show(t));
+    // Keep the collision world in step with what the pilot can see.
+    step(() => {
+      this.world.add(t.key, { x: t.x, z: t.z, ...d });
+      this.show(t);
+    });
+    step(() => this.radio.add(t.x, t.z, this.atlas.size, d.radio));
     const run = () => { if (this.tiles.get(t.key) !== t) return; todo.shift()(); if (todo.length) this.queue.unshift(run); };
     this.queue.unshift(run);
   }
@@ -734,7 +765,7 @@ export class Country {
 
   show(t) {
     if (this.tiles.get(t.key) !== t) return;
-    if (!t.skin.ground.map && !t.plain) { if ((t.waited = (t.waited || 0) + 1) < 400) { this.later.push(() => this.show(t)); return; } }
+    this.lamps(t);
     this.group.add(t.group);
     t.shown = true; t.state = 'shown';
     this.cover(t, 1);
@@ -813,6 +844,8 @@ export class Country {
     t.job?.stop?.();
     t.pic?.stop?.();
     this.world.remove(t.key);
+    this.casts.remove(t.tx, t.ty);
+    this.radio.remove(t.x, t.z);
     if (t.shown) this.cover(t, 0);
     for (const x of Object.values(t.pics)) x.dispose();
     if (!t.group) return;
@@ -976,12 +1009,10 @@ export class Country {
     this.eye.copy(eye);
     if (Math.hypot(eye.x - this.at[0], eye.z - this.at[1]) > 25) this.look(eye.x, eye.z);
     this.feed();
-    this.later = [];
     const t0 = performance.now(), most = this.rush ? 1e8 : 1.2e6;          // bytes: the card takes them in its own time, which no clock here sees
     this.sent = 0;
     while (this.queue.length && this.sent < most && performance.now() - t0 < (this.rush ? 45 : 3)) this.queue.shift()();
     if (performance.now() > this.shadowDue) this.p.markShadowsDirty(), this.shadowDue = Infinity;
-    this.queue.push(...this.later);
     this.cars(eye);
     if (this.hedges.due(eye.x, eye.z, this.light)) {
       const rows = this.p.sceneMeshes?.leafy?.length ? [[this.p.sceneMeshes.leafy, 0, 0, 0]] : [];
@@ -1030,7 +1061,8 @@ export class Country {
     this.dead = this.gone = true;
     this.stopIndex?.abort();
     const { p } = this;
-    this.workers?.forEach((w) => w.terminate());
+    this.pool?.dispose();
+    clearTimeout(this.homeRetry); clearTimeout(this.farRetry);
     this.tiles.forEach((t) => this.drop_(t));
     this.tiles.clear();
     this.night?.dispose();
@@ -1039,7 +1071,10 @@ export class Country {
     this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
-    for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }
+    for (const [o, g, m] of this.wore || []) {
+      if (o === p.waterMesh && o.geometry !== g) o.geometry.dispose();
+      o.geometry = g; o.material = m;
+    }
     if (!this.atlas) return;
     this.sample?.removeFromParent(); this.sample?.userData.own.forEach((x) => x.dispose()); this.sample?.children.forEach((o) => { if (o.isInstancedMesh) o.dispose(); });
     this.farSea?.geometry.dispose(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
@@ -1051,9 +1086,10 @@ export class Country {
     this.baseMesh?.forEach((o) => { o.visible = true; });
     p.sun.target.position.set(0, 0, 0); p.sun.target.updateMatrixWorld();
     if (this.sunWas) { this.shadowSize(this.sunWas.size); p.sun.shadow.normalBias = this.sunWas.bias; p.hemi.groundColor.copy(this.sunWas.under); }
-    if (!this.homeTex) return;
+    if (!this.landWas) return;
+    this.homeTex = null;
     if (p.sat) { p.setSatMode(p.satMode); return; }
     p.sceneMeshes?.setSatMode(null, false);           // the 3D view never got a picture of its own
-    [p.terrainMat.map, p.terrainMat.vertexColors] = this.landWas; p.terrainMat.needsUpdate = true;
+    [p.terrainMat.map, p.terrainMat.vertexColors] = p.groundTex ? [p.groundTex, false] : this.landWas; p.terrainMat.needsUpdate = true;
   }
 }

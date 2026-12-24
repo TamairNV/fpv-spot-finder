@@ -569,6 +569,7 @@ export class Preview3D {
   }
 
   paintGround() {
+    if (this.sim?.country?.homeTex) return;
     const map = this.satMode ? this.sat.texture : this.groundTex || null;
     this.terrainMat.map = map;
     this.terrainMat.vertexColors = !map;
@@ -600,6 +601,14 @@ export class Preview3D {
   setSatMode(on) {
     if (!this.sat || !this.terrainMat) return;
     this.satMode = on;
+    const country = this.sim?.country;
+    if (country && !country.dead) {
+      if (!country.homeTex && on) {
+        this.terrainMat.map = this.sat.texture;
+        this.sceneMeshes?.setSatMap(this.sat.texture);
+      }
+      return;          // leave the trees and walls for the preview
+    }
     this.sceneMeshes?.setSatMode(this.sat, on);
     if (this.crownInsts?.length && this.treeData?.length) {
       const c = new THREE.Color(), satC = new THREE.Color();
@@ -1008,7 +1017,7 @@ export class Preview3D {
     const beyond = shoreBeyond((i, j) => (i >= 0 && j >= 0 && i < n && j < n ? this.wet[i * n + j] === 1 : wet((j + 0.5) * res - half, (i + 0.5) * res - half)), n, Math.ceil(SURF_M / res));
     if (!beyond.length) return;
     const geo = waterGeometry(this.wet, this.waterLevel, n, res, half, { beyond });
-    if (geo) { this.waterMesh.geometry.dispose(); this.waterMesh.geometry = geo; }
+    if (geo) this.waterMesh.geometry = geo;          // the simulator restores the original on close
   }
 
   buildObjects() {

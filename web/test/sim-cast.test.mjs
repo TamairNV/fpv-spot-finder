@@ -27,3 +27,16 @@ test('squares blend into each other and wrap round the picture', () => {
   for (let x = -600; x < 700; x += 10) assert.ok(Math.abs(red(x + 10) - red(x)) < 0.006);          // no line
   assert.ok(r > 0.17 && g === 0.2); assert.equal(c.mend(null, 0, 0), null);
 });
+
+test('the colour mean follows replacements and evictions', () => {
+  const c = new Casts({}, [0, 0], 320, { uCast, uCastAt, uCastFar });
+  for (let i = 0; i < 500; i++) {
+    c.add(i, 0, [600, 0.1, 0.1]);
+    c.remove(i - 1, 0);
+  }
+  assert.equal(c.known.size, 1);
+  c.add(499, 0, [100, 0, 0]);
+  assert.deepEqual(c.mean, [0, 0]);
+  c.remove(499, 0);
+  assert.equal(c.weight, 0);
+});
