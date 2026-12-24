@@ -24,11 +24,11 @@ export function nearDetail(mat, uDetail, cut = null) {
     sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt;
     satUniforms(sh, mat); Object.assign(sh.uniforms, cut);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvGPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGPos; varying vec3 vGN;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvGPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vGN = mat3(modelMatrix) * normal;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vGPos;
+        varying vec3 vGPos; varying vec3 vGN;
         uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; float gBump = 0.0;${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
         ${SAT_GROUND}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -53,7 +53,16 @@ export function nearDetail(mat, uDetail, cut = null) {
         if (uDetail > 0.0) {
           float gd = length(vGPos - cameraPosition);
           vec2 gp = vGPos.xz, ru = (gp - uRoadAt.xy) / uRoadAt.z;
-          float rk = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru)));
+          // too steep for a lawn or a road: a quay, a cutting, a sea cliff. Seen from the side, or it would be drawn out into streaks
+          vec3 gn = normalize(vGN);
+          float steep = gn.y < 0.84 ? 1.0 : 0.0, crag = 0.0, bed = 0.0;
+          if (steep > 0.0) {
+            vec2 side = abs(gn.xz) / max(0.001, abs(gn.x) + abs(gn.z));
+            crag = side.y * gNoise(vGPos.xy * vec2(0.5, 0.9)) + side.x * gNoise(vGPos.zy * vec2(0.5, 0.9) + 5.0);
+            bed = gNoise(vec2(dot(gp, vec2(0.11, 0.09)), vGPos.y * 2.6 + crag * 1.6)) * 0.6 + (side.y * gNoise(vGPos.xy * vec2(2.1, 4.3)) + side.x * gNoise(vGPos.zy * vec2(2.1, 4.3))) * 0.4;
+            steep = 1.0 - smoothstep(0.6, 0.76, gn.y + (crag - 0.5) * 0.14);
+          }
+          float rk = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru))) * smoothstep(0.88, 0.935, gn.y);
           if (rk > 0.0) {
             vec3 rd = textureGrad(uRoad, ru + 0.5, gdx / uRoadAt.z, gdy / uRoadAt.z).rgb;
             rd = mix(rd, smoothstep(0.22, 0.78, rd), 1.0 - smoothstep(12.0, 40.0, gd));       // a firm edge where one dot of it fills many on screen
@@ -70,6 +79,12 @@ export function nearDetail(mat, uDetail, cut = null) {
               top = mix(top, mix(vec3(0.62, 0.62, 0.59), vec3(0.27, 0.255, 0.24), smoothstep(0.3, 0.6, both)), clamp(rd.b / hard, 0.0, 1.0) * (0.62 + 0.3 * worn));
               diffuseColor.rgb = mix(diffuseColor.rgb, top, hard * rk);
             }
+          }
+          if (steep > 0.0) {
+            float lum = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15)), green = smoothstep(0.02, 0.12, (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) / (lum + 0.02));
+            vec3 rock = mix(vec3(0.120, 0.098, 0.072), vec3(0.400, 0.345, 0.262), smoothstep(0.22, 0.72, bed)) * clamp(0.55 + lum * 2.6, 0.75, 1.35);
+            float hold = green * smoothstep(0.42, 0.62, crag) * smoothstep(0.35, 0.6, gn.y);          // grass and ivy hold on here and there
+            diffuseColor.rgb = mix(diffuseColor.rgb, rock, steep * (1.0 - 0.8 * hold));
           }
           // green is grass; of the rest, grey is tarmac or concrete and brown is earth
           float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
@@ -93,7 +108,8 @@ export function nearDetail(mat, uDetail, cut = null) {
           float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * (0.8 + 0.75 * grassy * smoothstep(6.0, 22.0, gd)) * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * (0.45 + 0.5 * grassy) * (1.0 - smoothstep(150.0, 320.0, gd));
           diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
           gBump = (a1 + 0.6 * a2) * dot(kind, vec3(0.05, 0.008, 0.035)) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd)) * smoothstep(0.2, 0.9, length(gdx) * 215.0);      // not where one dot of the picture fills many on screen
-          gBump += tuft * 0.16 * (1.0 - smoothstep(45.0, 130.0, gd));
+          gBump += tuft * 0.16 * (1.0 - steep) * (1.0 - smoothstep(45.0, 130.0, gd));
+          gBump += steep * bed * 0.55 * (1.0 - smoothstep(40.0, 140.0, gd));
         }`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         if (uShutAt.w > 0.0) {          // light from the sky only: the sun casts its own shadows

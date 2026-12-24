@@ -118,11 +118,11 @@ export class Grass {
       if (cell[k * 2] === gx && cell[k * 2 + 1] === gz) continue;
       cell[k * 2] = gx; cell[k * 2 + 1] = gz;
       const h1 = (Math.imul(gx, 73856093) ^ Math.imul(gz, 19349663)) >>> 0, a = (h1 % 997) / 997, b = ((h1 >>> 10) % 991) / 991, c = ((h1 >>> 20) % 983) / 983;
-      const x = (gx + a) * GAP, z = (gz + b) * GAP, col = this.trodden(x, z) ? null : this.tint(x, z);
+      const x = (gx + a) * GAP, z = (gz + b) * GAP, h = ground(x, z), steep = Math.hypot(ground(x + 0.5, z) - h, ground(x, z + 0.5) - h) > 0.42, col = steep || this.trodden(x, z) ? null : this.tint(x, z);
       if (col === undefined) { waiting++; cell[k * 2] = 1 << 30; }       // ask again when the ground is there
       if (col) {
         const s = 0.8 + c * 0.9, hgt = 0.09 + c * c * 0.17;
-        m.makeRotationY(a * 6.283).scale(V.set(s, hgt, s)).setPosition(x, ground(x, z) - 0.01, z);
+        m.makeRotationY(a * 6.283).scale(V.set(s, hgt, s)).setPosition(x, h - 0.01, z);
         mesh.setColorAt(k, col.offsetHSL(0, 0, (b - 0.5) * 0.07));
       } else m.makeScale(0, 0, 0);
       mesh.setMatrixAt(k, m);
