@@ -28,7 +28,7 @@ BY_M = 12.0
 POST_M = 12.0          # a lump is one 2 m cell: this high on steep ground it's rock, however high the cliff is in the model
 # What's left by the open sea and nobody mapped: a crag or a stack. It keeps its measured shape and is drawn as rock (kind "rock").
 # Looked at on satellite pictures, 32 of the 33 groups this finds in the spots were cliffs or stacks, one the ramp of a railway bridge.
-CRAG_SHARE, CRAG_PIECES, CRAG_FEW = 0.2, 4, 0.5     # share of it on steep ground, in this many pieces or more; fewer pieces need the last
+CRAG_SHARE, CRAG_PIECES, CRAG_FEW = 0.2, 4, 0.5     # share of it on steep ground, in this many pieces or more; fewer pieces need the last, and a shape no shed has
 LUMP_M = 6.0           # a lump this high that ends where the cliff does is rock wherever it stands
 PIECE_M2 = 25.0        # rubble comes in small pieces, a roof nobody mapped in a few big ones
 SMALL_M2 = 60.0        # one or two pieces no bigger than this don't have to prove it
@@ -88,7 +88,8 @@ def clear(scene: dict, ground: Ground, to_bng, known=None, shore=None) -> dict:
             out &= ~real
         gone = {loose[q] for q in np.flatnonzero(out[group])}
         if shore is not None and known is not None:
-            crag = ~out & ~real & (steep >= np.where(parts >= CRAG_PIECES, CRAG_SHARE, CRAG_FEW))
+            odd = np.bincount(group, w * np.array([b[q].get("t") == "complex" for q in loose]), n) / area
+            crag = ~out & ~real & np.where(parts >= CRAG_PIECES, steep >= CRAG_SHARE, (steep >= CRAG_FEW) & (odd >= 0.5))
             crag &= np.bincount(group, ~shore(*at(shapely.get_x(c), shapely.get_y(c))), n) == 0
             for q in np.flatnonzero(crag[group]):
                 b[loose[q]].update(k="rock", m="stone")

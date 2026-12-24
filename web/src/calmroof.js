@@ -1,6 +1,6 @@
 // A few measured roofs (about 1 in 700) come out as spikes: laser hits on cranes, trees or glass read as surfaces.
 // Where a roof is mostly near-upright faces, its heights are pulled in to those of its flatter parts. Pure.
-const KEEP = /church|cathedral|chapel|tower|spire|castle|monument|ruin/;
+const KEEP = /church|cathedral|chapel|tower|spire|castle|monument|ruin|rock/;
 
 /** v: Float32Array or number[] x, y, z in metres; f: corners; w: wall rings (x, y, z along the top). Changes v and w in place; true if it did. */
 export function calmRoof({ v, f, w, k = '', base = -Infinity }) {

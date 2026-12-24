@@ -61,5 +61,6 @@ def test_crags_nobody_mapped_become_rock_by_the_open_sea_only():
     known = C.Known(np.array([shapely.box(200, 0, 210, 9)], dtype=object)); by = lambda e, n: np.ones(len(e), bool)
     s = {"b": crag()}; got = C.clear(s, cliff(), to_bng, known, by)
     assert got["rock"] == 6 and all(p["k"] == "rock" and "o" not in p for p in s["b"])
+    s = {"b": [dict(part(88, 40, 10, 6), t="flat")]}; assert C.clear(s, cliff(), to_bng, known, by)["rock"] == 0          # a boathouse
     s = {"b": crag()}; assert C.clear(s, cliff(), to_bng, known, lambda e, n: ~by(e, n))["rock"] == 0
     s = {"b": crag()}; assert C.clear(s, cliff(), to_bng, C.Known(np.array([shapely.box(70, 0, 80, 300)], dtype=object)), by)["rock"] == 0
