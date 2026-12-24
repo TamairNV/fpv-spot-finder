@@ -333,12 +333,17 @@ export class FlySim {
 
   scenery() {
     const { p } = this;
-    if (p.skyUniforms) p.skyUniforms.uClouds.value = 1;
+    if (p.skyUniforms) { p.skyUniforms.uClouds.value = 1; const [a = 0, b = 0] = p.center || []; this.skyAt = [(a * 977) % 60, (b * 1361) % 60]; this.clouds(0); }
     this.bushes = leafyBushes(p);
     if (this.bushes) { p.bushInst.visible = false; p.scene.add(this.bushes); }
     uGrain.value = grain();
     this.grass = new Grass(p, [this.padX, this.padZ], this);
     p.scene.add(this.grass.mesh);
+  }
+
+  // Another sky over every place; it drifts slowly
+  clouds(t) {
+    if (this.skyAt) this.p.skyUniforms.uDrift.value.set(this.skyAt[0] + (t % 36000) * 0.0022, this.skyAt[1] + (t % 36000) * 0.0011);
   }
 
   async getWind() {
@@ -1161,6 +1166,7 @@ export class FlySim {
   surroundings(t, dt, eye) {
     if (this.p.waterU) this.p.waterU.uTime.value = t;
     windNow(this.wind, t);
+    this.clouds(t);
     if (!this.country) return;
     if (this.set.traffic) this.country.drive(dt, eye);
     if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = t;
@@ -1390,6 +1396,7 @@ export class FlySim {
     if (this.filming) return;          // replayvideo.js draws, by its own clock
     if (this.p.waterU) this.p.waterU.uTime.value = now / 1000;
     windNow(this.wind, now / 1000);
+    this.clouds(now / 1000);
     if (this.country) {
       const at = this.state !== 'menu' ? this.quad.p : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
       this.country.update(eye);

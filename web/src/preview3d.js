@@ -225,7 +225,7 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           vec3 N = normalize(vec3(-s.x, 1.0, -s.y)), r = reflect(V, N); r.y = abs(r.y);
           float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(-V, N), 0.0, 1.0), 5.0);
           vec3 low = pow(uHorizon, vec3(2.2)) * 1.6, high = pow(uZenith, vec3(2.2)) * 1.6;
-          vec3 mirror = mix(low, high, pow(clamp(r.y, 0.0, 1.0), 0.55)) * mix(0.55, 1.0, smoothstep(0.02, 0.16, r.y));      // banks and trees along the edge of the sky
+          vec3 mirror = mix(low, high, pow(clamp(r.y, 0.0, 1.0), 0.55)) * mix(0.55, 1.0, max(smoothstep(0.02, 0.16, r.y), ${sea ? 'vSurf.y' : '0.0'}));      // banks and trees along the edge of the sky, not out at sea
           float glint = pow(max(dot(r, uSunDir), 0.0), mix(900.0, 160.0, smoothstep(20.0, 400.0, away)));
           outgoingLight = mix(outgoingLight * 0.62, mirror, f) + vec3(1.0, 0.9, 0.72) * glint * mix(9.0, 2.2, smoothstep(20.0, 400.0, away)) * step(0.0, uSunDir.y);
           float rim = 0.0;
@@ -693,7 +693,7 @@ export class Preview3D {
       uHorizon: { value: new THREE.Color(0xaed3ee) },
       uSunColor: { value: new THREE.Color(0xfff1c9) },
       uLinear: { value: 0 },        // 1 while the simulator draws into its own linear-light picture
-      uClouds: { value: 0 },
+      uClouds: { value: 0 }, uDrift: { value: new THREE.Vector2() },      // uDrift: which part of the sky, moved by the wind
       // the simulator's own light (sim/skies.js): glow round a low sun, what lights the clouds, how much of the sky they fill
       uGlow: { value: new THREE.Color(0, 0, 0) }, uCloudLit: { value: new THREE.Color().setRGB(0.97, 0.97, 0.97) }, uCover: { value: 0 }, uThick: { value: 0 }, uLift: { value: 0 },
     };
@@ -716,10 +716,12 @@ export class Preview3D {
         uniform vec3 uSunColor;
         uniform float uLinear, uClouds, uCover, uThick, uLift;
         uniform vec3 uGlow, uCloudLit;
+        uniform vec2 uDrift;
         varying vec3 vDir;
         float cHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float cNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(cHash(i), cHash(i + vec2(1.0, 0.0)), f.x), mix(cHash(i + vec2(0.0, 1.0)), cHash(i + 1.0), f.x), f.y); }
+        float cSum(vec2 q, int k) { float n = 0.0, a = 0.5; for (int i = 0; i < 6; i++) { if (i >= k) break; n += a * cNoise(q); q = mat2(1.6, 1.2, -1.2, 1.6) * q * 1.06 + 17.3; a *= 0.5; } return n; }
         void main() {
           vec3 d = normalize(vDir);
           float h = clamp(d.y, 0.0, 1.0);
@@ -730,11 +732,18 @@ export class Preview3D {
           sky += uSunColor * pow(sdot, 12.0) * 0.42;
           sky += uSunColor * smoothstep(0.9991, 0.9997, sdot) * 1.45;
           if (uClouds > 0.0 && d.y > 0.0) {      // fair-weather clouds, simulator only: something to judge the horizon by
-            vec2 q = d.xz / (d.y + 0.16) * 1.15; float n = 0.0, a = 0.5;
-            for (int i = 0; i < 5; i++) { n += a * cNoise(q); q = q * 2.13 + 17.3; a *= 0.5; }
-            float c = smoothstep(0.5 - 0.6 * uCover, 0.74 - 0.5 * uCover, n) * uClouds * smoothstep(0.0, 0.14, d.y);
+            vec2 q = d.xz / (d.y + 0.16) * 1.15 + uDrift;
+            // high thin streaks, stretched along the wind
+            float ci = smoothstep(0.42, 0.85, cSum(vec2(q.x * 0.35 + q.y * 0.2, q.y * 1.5 - q.x * 0.55) + 40.0, 4)) * (1.0 - uCover);
+            sky = mix(sky, uCloudLit, ci * 0.3 * smoothstep(0.02, 0.25, d.y));
+            q += (vec2(cNoise(q * 1.7 + 5.0), cNoise(q * 1.7 + 31.0)) - 0.5) * 0.35;
+            float where = (cNoise(q * 0.42 + 9.0) - 0.5) * 0.24 * (1.0 - uCover);          // they come in groups, with clear sky between
+            float n = cSum(q, 6) + where;
+            float c = smoothstep(0.5 - 0.6 * uCover, 0.66 - 0.42 * uCover, n) * uClouds * smoothstep(0.0, 0.14, d.y);
             vec3 lit = uCloudLit + uGlow * pow(sdot, 3.0) * 0.8;
-            sky = mix(sky, mix(lit, mix(uHorizon, uZenith, uCover * 0.6) * 0.86, smoothstep(0.6 - 0.35 * uCover, 0.95 - 0.25 * uCover, n) * 0.8) * mix(0.55 + 0.45 * smoothstep(0.0, 0.3, uSunDir.y), 1.0, step(0.001, uGlow.r)), c * 0.88);
+            // thick towards the sun = in its own shade
+            float sh = clamp((cSum(q + normalize(uSunDir.xz + 1e-4) * 0.16, 4) + where - n) * 2.6 + smoothstep(0.55, 0.85, n) * 0.55, 0.0, 1.0) * (1.0 - uCover);
+            sky = mix(sky, mix(lit, mix(uHorizon, uZenith, uCover * 0.6) * 0.86, max(sh * 0.75, smoothstep(0.6 - 0.35 * uCover, 0.95 - 0.25 * uCover, n) * 0.8)) * mix(0.55 + 0.45 * smoothstep(0.0, 0.3, uSunDir.y), 1.0, step(0.001, uGlow.r)), c * 0.88);
           }
           sky = mix(sky, uHorizon, uThick * (1.0 - smoothstep(0.0, 0.2, h)));      // thick air: far hills end in the colour behind them
           if (uLift > 0.5) sky = pow(max(sky, 0.0), vec3(0.72));

@@ -18,6 +18,7 @@ import { NearCars, bodyMaterial, leaveOut, REACH as CARS } from './carbody.js';
 import { skyReflections } from './dronemodel.js';
 import { shimmer } from '../preview3d.js';
 
+const FAR_SEA = -0.3;      // what far.png holds for the open sea: a metre under its level (LEVEL_M in spotfinder/tide.py)
 const TIDE = 2.9;          // metres above sea level that a spring tide reaches
 const REACH = 1150, NEAR = 650, KEEP = 350;   // metres to a square's nearest edge: fetched (all of it, a slow machine), and let go of this much further out
 const FAR_SPAN = 14080, FAR_DROP = 2;         // the hills
@@ -361,14 +362,19 @@ export class Country {
     const im = await createImageBitmap(await (await fetch(this.url + f.file + this.rev)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const c = new OffscreenCanvas(f.w, f.h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
     const px = g.getImageData(0, 0, f.w, f.h).data;
-    const span = (n - 1) * f.step, { box, uv } = a.picture(0, 0, span), pos = new Float32Array(n * n * 3), tex = new Float32Array(n * n * 2), ix = [];
+    const span = (n - 1) * f.step, { box, uv } = a.picture(0, 0, span), pos = new Float32Array(n * n * 3), tex = new Float32Array(n * n * 2), ix = [], sea = [], level = Math.round((FAR_SEA - f.min) * 10);
+    const wet = new Uint8Array(n * n);          // the open sea, all at one height (spotfinder/tide.py): water, not a photo of it on a hill
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       const x = j * f.step - span / 2, z = i * f.step - span / 2, cx = Math.min(f.w - 1.001, Math.max(0, (hx + x - f.x0) / f.step)), cy = Math.min(f.h - 1.001, Math.max(0, (f.y1 - hy + z) / f.step));
       const q = (r, s) => { const k = (r * f.w + s) * 4; return px[k] * 256 + px[k + 1]; }, r = Math.floor(cy), s = Math.floor(cx), u = cx - s, v = cy - r, k = i * n + j;
+      wet[k] = q(r, s) === level && q(r, s + 1) === level && q(r + 1, s) === level && q(r + 1, s + 1) === level;
       pos[k * 3] = x; pos[k * 3 + 2] = z;
       pos[k * 3 + 1] = (q(r, s) * (1 - u) * (1 - v) + q(r, s + 1) * u * (1 - v) + q(r + 1, s) * (1 - u) * v + q(r + 1, s + 1) * u * v) / 10 + f.min - FAR_DROP;
       tex[k * 2] = uv[0] + uv[1] * x + uv[2] * z; tex[k * 2 + 1] = uv[3] + uv[4] * x + uv[5] * z;
-      if (i < n - 1 && j < n - 1) ix.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+    }
+    for (let i = 0; i < n - 1; i++) for (let j = 0; j < n - 1; j++) {
+      const k = i * n + j, to = this.atlas.sea && wet[k] && wet[k + 1] && wet[k + n] && wet[k + n + 1] ? sea : ix;
+      to.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
     }
     if (this.dead) return;
     const geo = new THREE.BufferGeometry();
@@ -380,6 +386,13 @@ export class Country {
     nearDetail(mat, { value: 0 }, { uHole: this.uHole, uMask: { value: this.mask }, uMaskAt: { value: new THREE.Vector3(hx / a.size - mx, hy / a.size - my, a.size) } });
     this.far = new THREE.Mesh(geo, mat); this.far.position.y = this.drop; this.far.frustumCulled = false;
     this.group.add(this.far);
+    if (sea.length) {
+      const w = new THREE.BufferGeometry(), up = new Float32Array(n * n * 3); for (let k = 1; k < up.length; k += 3) up[k] = 1;
+      attr(attr(attr(w, 'position', pos, 3), 'normal', up, 3), 'color', new Float32Array(n * n * 3), 3).setIndex(sea);
+      attr(w, 'aShore', new Float32Array(n * n).fill(24), 1);
+      this.farSea = new THREE.Mesh(w, this.m.water); this.farSea.position.y = this.drop + FAR_DROP; this.farSea.frustumCulled = false;
+      this.group.add(this.farSea);
+    }
     this.tiles.forEach((t) => { if (t.shown) this.cover(t, 1); });
     const got = await this.ask({ job: 'picture', box, z: this.small ? 13 : 14, px: 2048, py: 2048 });
     if (this.dead) { got.im.close(); return; }
@@ -783,7 +796,7 @@ export class Country {
     for (const [o, g, m] of this.wore || []) { o.geometry = g; o.material = m; }
     if (!this.atlas) return;
     this.sample?.removeFromParent(); this.sample?.userData.own.forEach((x) => x.dispose()); this.sample?.children.forEach((o) => { if (o.isInstancedMesh) o.dispose(); });
-    this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
+    this.farSea?.geometry.dispose(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
     this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose(); this.seaPic?.dispose();
     for (const m of Object.values(this.m || {})) m.dispose();
     for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo, this.carGeo]) g?.dispose();

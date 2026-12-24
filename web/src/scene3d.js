@@ -334,7 +334,7 @@ const WALL_PALETTE = {
   concrete: [0xadaaa2, 0x8e6450, 0xb39f7e, 0x9f9d96, 0x9b5f49, 0xc9c1b2, 0x7d5748, 0xbda988].map(hexToSrgb),
   metal: [0xb2bac1, 0xc0c8ce, 0xa5aeb6].map(hexToSrgb),
   glass: [0x587185, 0x627c90, 0x4e6679].map(hexToSrgb),
-  ruin: [0x7d7568, 0x8b8173, 0x70695e].map(hexToSrgb),
+  ruin: [0x9f9583, 0x93634f, 0xaba08c, 0x968d80, 0x875a49].map(hexToSrgb),
 };
 
 // Brick as it comes in the North East: mostly red, whole streets of dark or brown, buff on newer estates
