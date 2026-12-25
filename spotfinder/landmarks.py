@@ -98,6 +98,7 @@ class Landmark:
     gone: tuple = ()                        # kinds of bridge parts that go from there too: they're drawn here
     pier: shapely.Geometry | None = None    # low buildings mostly in here are really a pier in the river, and nothing grows on it
     old: tuple = ()                         # (area, material): buildings with their middle in there are of that, and a ruin has no windows or chimneys
+    legs: shapely.Geometry | None = None    # a deck on legs: its footpath isn't painted on the sand under it (roads.py)
     parts: dict = field(default_factory=dict)
 
     def mesh(self):
@@ -802,11 +803,66 @@ def infinity(m: Mesh):
                 m.beam("white", p(q, t + s * w * 0.8, up - 0.3), p(q, -2.8 + s * 2.9, deck(q)), 0.08, 0.08)
 
 
+def on_legs(m: Mesh, outline, way: _Along, tops, sand: float, every: float = 6.1, legs: str = "timber"):
+    """A seaside pier: a timber deck of the map's outline on trestles, with a rail. The laser can't tell one from a solid quay, seen from above,
+    so somebody has to say which is which. tops: (distance along `way`, height of the deck); sand: height the legs stand in"""
+    top = lambda x: float(np.interp(x, *zip(*tops)))  # noqa: E731
+    along = lambda q: (np.asarray(q)[..., :2] - way.c) @ way.u  # noqa: E731
+    side = lambda q: (np.asarray(q)[..., :2] - way.c) @ way.v  # noqa: E731
+    xs = along(shapely.get_coordinates(outline))
+    x0, x1 = xs.min(), xs.max()
+    cuts = np.linspace(x0, x1, int((x1 - x0) / 3.0) + 2)
+    for a, b in zip(cuts, cuts[1:]):
+        for q in shapely.get_parts(outline.intersection(way.strip(a, b, 60))):
+            if q.geom_type != "Polygon" or q.area < 0.05:
+                continue
+            ring = shapely.get_coordinates(q.convex_hull.exterior)[:-1]
+            z = [top(x) for x in along(ring)]
+            m.loft("timber", [np.c_[ring, np.array(z) - 0.42], np.c_[ring, z]])
+    for x in np.arange(x0 + 1.5, x1 - 0.5, every):
+        cut = outline.intersection(shapely.LineString([way(x, -60, 0)[:2], way(x, 60, 0)[:2]]))
+        if cut.is_empty:
+            continue
+        t = side(shapely.get_coordinates(cut))
+        a, b, z = t.min() + 0.5, t.max() - 0.5, top(x) - 0.4
+        feet = (a - 0.5, b + 0.5)
+        for up, down in zip((a, b), feet):
+            m.beam(legs, way(x, up, z), way(x, down, sand - 2.5), 0.32, 0.32)
+        m.beam(legs, way(x, a - 0.2, z - 0.15), way(x, b + 0.2, z - 0.15), 0.3, 0.35)
+        mid = (z + sand) / 2
+        m.beam(legs, way(x, (a + feet[0]) / 2, mid), way(x, (b + feet[1]) / 2, mid), 0.14, 0.14)
+        for s, e in ((a, b), (b, a)):
+            m.beam(legs, way(x, s, z - 0.3), way(x, (e + (feet[1] if e == b else feet[0])) / 2, mid), 0.09, 0.09)
+    edge = outline.buffer(-0.12).exterior
+    n = max(8, int(edge.length / 2.4))
+    p = shapely.get_coordinates(shapely.line_interpolate_point(edge, np.arange(n) / n, normalized=True))
+    p = np.c_[p, [top(x) for x in along(p)]]
+    for i in range(n):
+        a, b = p[i], p[(i + 1) % n]
+        if min(along(a), along(b)) < x0 + 0.6:          # the way in
+            continue
+        m.beam("white", a, a + [0, 0, 0.95], 0.07, 0.07)
+        for h in (0.5, 0.95):
+            m.beam("white", a + [0, 0, h], b + [0, 0, h], 0.05, 0.05)
+
+
+SALT = _Along((466648.18, 521800.66), (0.30130, 0.95353))
+SALT_DECK = shapely.Polygon([(466630.9, 521743.1), (466660.5, 521826.7), (466662.2, 521827.6), (466663.1, 521830.1), (466662.4, 521831.9), (466675.4, 521870.9), (466677.3, 521871.5), (466678.3, 521874.4), (466677.4, 521876.2), (466691.4, 521917.0), (466694.3, 521916.0),
+                             (466696.4, 521922.6), (466694.8, 521926.2), (466689.8, 521927.9), (466686.3, 521926.1), (466684.0, 521919.8), (466686.6, 521918.8), (466672.4, 521877.9), (466670.6, 521877.0), (466669.6, 521874.4), (466670.6, 521872.6), (466657.4, 521833.6), (466655.5, 521833.0),
+                             (466654.6, 521830.1), (466655.4, 521828.4), (466625.5, 521745.1), (466625.0, 521737.8), (466630.3, 521736.8)])
+
+
+def saltburn(m: Mesh):
+    """Saltburn Pier, 1869"""
+    on_legs(m, SALT_DECK, SALT, ((-66, 6.0), (-60, 6.2), (-50, 6.5), (-40, 6.8), (-30, 7.1), (-22, 7.22), (130, 7.22)), 2.0)
+
+
 def teesside() -> list[Landmark]:
     return [
         Landmark("transporter", transporter, shapely.union_all([TRANS.strip(s * 91 - 9, s * 91 + 9, 17) for s in (-1, 1)] + [TRANS.strip(-134, 134, 6.5)]), 12.5, "Transporter Bridge", ("steel",)),
         Landmark("newport", newport, NEWPORT.strip(-66, 66, 12.5), 14.0, "Newport Bridge", ("steel",)),
         Landmark("infinity", infinity, INF.strip(-93, 91, 5.5), 13.0, "Infinity Bridge", ("steel",)),
+        Landmark("saltburn", saltburn, SALT_DECK.buffer(4).intersection(SALT.strip(-65, 160, 40)), 3.0, "Saltburn Pier", ("pier", "jetty", "side", "deck"), legs=SALT_DECK.buffer(2)),
         Landmark("infinity pier", None, INF.strip(-41, -21, 9), gone=("pier",)),
     ]
 
@@ -816,6 +872,27 @@ REGIONS = {"newcastle": newcastle, "teesside": teesside}
 ALSO = {"newcastle": [("St James' Park", 424316, 564622), ("Stadium of Light", 439318, 557915), ("Tynemouth Priory", 437268, 569377), ("Marsden Rock", 440037, 564999)],
         "teesside": [("Yarm Viaduct", 441737, 512950), ("Riverside Stadium", 450716, 520626), ("The Heugh Lighthouse", 453196, 533808), ("Gisborough Priory", 461683, 516033), ("Roseberry Topping", 457904, 512598),
                      ("Wilton Castle", 458140, 519651), ("Tees Viaduct", 447369, 519661), ("Victoria Park", 450853, 532952)]}
+
+
+RUINED = {"ruins", "ruin", "collapsed"}
+KEPT = {"church", "chapel", "castle", "monastery", "abbey", "temple", "tower", "ruins"}          # kinds of building a ruin can still be mapped as
+
+
+def ruins(region) -> list[Landmark]:
+    """The buildings the map calls ruins, or that stand in a place it calls one: bare broken stone, no windows, no chimneys. An abbey's
+    outlying walls are often drawn without a word; a house with a kind of its own inside such a place stays a house."""
+    from .sources import osm, overture
+    a, b = osm.extract(region)["areas"], overture.load_layer(region, "buildings")
+    own = a["tags"].map(lambda t: str(t.get("building")) in RUINED).to_numpy(bool)
+    place = a["tags"].map(lambda t: t.get("historic") == "ruins" or t.get("ruins", "no") != "no").to_numpy(bool)
+    named = np.array([str(c) in KEPT or c is None or c != c for c in b["class"]]) if "class" in b else np.ones(len(b), bool)
+    out = []
+    geom, there = b.geometry.values, a.geometry.values
+    for i in np.flatnonzero((own | place) & (shapely.area(there) < 50000)):
+        for j in b.sindex.query(there[i]):
+            if (own[i] or named[j]) and shapely.area(shapely.intersection(shapely.make_valid(there[i]), shapely.make_valid(geom[j]))) > 0.6 * shapely.area(geom[j]):
+                out.append((geom[j].buffer(0.5), "ruin"))
+    return [Landmark("ruins", None, shapely.Point(), old=tuple(out))] if out else []
 
 
 def put(scene: dict, marks: list[Landmark], cx: float, cy: float, zero: float, ground=None) -> bool:
@@ -967,7 +1044,11 @@ def main(argv=None) -> None:
     ap.add_argument("dir", type=Path, help="scenes of spots, or squares of the open world")
     ap.add_argument("--web", type=Path, help="the region's published folder: where spots are (their centres)")
     a = ap.parse_args(argv)
-    marks = REGIONS[a.region]()
+    from .config import load_region
+    from .lighthouses import landmarks as lighthouses
+    marks = REGIONS.get(a.region, list)()
+    region = load_region(a.region)
+    marks += lighthouses(region, marks) + ruins(region)
     if not (a.dir / "index.json").exists() and not a.web:
         ap.error("spots need --web: their centres and ground are there")
     done = 0
@@ -994,8 +1075,9 @@ def main(argv=None) -> None:
         f = a.dir / "index.json"
         index = json.loads(f.read_text())
         named = [(k.title, *np.concatenate([v[:, :2] for v, _ in k.mesh().values()]).mean(0)) for k in marks if k.title] + ALSO.get(a.region, [])
-        index["famous"] = [{"n": n, "e": round(x), "y": round(y), "at": [round(v, 6) for v in there.transform(x, y)]} for n, x, y in named]
-        write(f, index)
+        if a.region in REGIONS:                  # elsewhere famous.py makes the list, from the map
+            index["famous"] = [{"n": n, "e": round(x), "y": round(y), "at": [round(v, 6) for v in there.transform(x, y)]} for n, x, y in named]
+            write(f, index)
     else:
         spots = {}
         for g in a.web.glob("spots_*.geojson"):

@@ -135,6 +135,16 @@ nearest spot within 450 m; things the general rules do well enough can be listed
 Teesside has a list of its own: the Transporter Bridge (kind `blue`), the Newport Bridge and the Infinity Bridge, all read off the laser
 points. A page older than the kind `blue` doesn't draw it, so the page goes first.
 
+Lighthouses: `lighthouses.py` measures every one the map names from the laser points (axis, height, width) and builds it with a typical
+gallery and lantern; white unless the map says otherwise. Ones that are too low, too stout or hardly seen stay as they were.
+
+Ruins: buildings the map calls ruins, or unnamed ones in a place it calls one, are bare stone without windows (`ruins()`).
+
+Both run in the landmarks step, for every region.
+
+Seaside piers: from above the laser can't tell a pier on legs from a stone quay, so every pier comes out solid. `on_legs()` in
+`landmarks.py` builds one from the map's outline and the measured height of its deck (Saltburn).
+
 Hills of water: high girders over a river can pull the whole laser surface up to them (52 m under the Transporter Bridge). `lifted()` in
 `underdecks.py` puts the water back level with the river around it. It needs `--older` and the map's `water_1m.tif`.
 

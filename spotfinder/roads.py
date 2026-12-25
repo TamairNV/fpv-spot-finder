@@ -110,7 +110,12 @@ def load(region) -> gpd.GeoDataFrame:
     p = list(p)
     out.append(gpd.GeoDataFrame({"kind": [PARK] * len(p), "width": 0.0, "pave": False, "deck": False}, geometry=p, crs=out[0].crs))
     full = [o for o in (o[~o.geometry.is_empty] for o in out) if len(o)]
-    return pd.concat(full, ignore_index=True) if full else out[0].iloc[:0]
+    net = pd.concat(full, ignore_index=True) if full else out[0].iloc[:0]
+    from .landmarks import REGIONS
+    if legs := [k.legs for k in REGIONS.get(region.key, list)() if k.legs is not None]:          # a pier's boards aren't a path on the sand below
+        net = net.set_geometry(net.geometry.difference(shapely.union_all(legs)), crs=net.crs)
+        net = net[~net.geometry.is_empty].reset_index(drop=True)
+    return net
 
 
 def solid(g) -> list:

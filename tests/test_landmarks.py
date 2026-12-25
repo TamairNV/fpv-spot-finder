@@ -19,6 +19,14 @@ class Landmarks(unittest.TestCase):
             top = max(v[:, 2].max() for v, _ in a.mesh().values())
             self.assertLess(top, 160, a.name)
 
+    def test_a_pier_stands_on_legs(self):
+        pier = next(k for k in L.teesside() if k.name == "saltburn")
+        parts = {k: np.array(v) for k, (v, f) in pier.mesh().items()}
+        self.assertEqual(set(parts), {"timber", "white"})
+        self.assertAlmostEqual(parts["white"][:, 2].max(), 8.17, delta=0.1)
+        self.assertLess(parts["timber"][:, 2].min(), 0)
+        self.assertTrue(pier.legs.covers(L.SALT_DECK) and pier.clear.area < 2.9 * L.SALT_DECK.area)
+
     def test_heights_are_the_laser_points(self):
         for name, top in (("angel", 109.15), ("penshaw", 154.65), ("stmarys", 43.75), ("souter", 52.0), ("monument", 82.8), ("tyne", 62.0), ("wearmouth", 51.5), ("millennium", 50.7)):
             self.assertAlmostEqual(max(v[:, 2].max() for v, _ in self.all[name].mesh().values()), top, delta=0.8, msg=name)
