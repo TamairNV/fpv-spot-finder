@@ -1491,6 +1491,8 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
   .wx-sep, .wx-sun { display: none; }
 }
 
+@media (max-width: 999px) and (min-width: 821px) { .brand-name, .ms-actions #btn-about { display: none; } }
+
 /* ---------------------------------------------------------------- Phone */
 #tabbar { display: none; }
 @media (max-width: 820px) {
