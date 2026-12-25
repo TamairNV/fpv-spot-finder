@@ -1417,6 +1417,7 @@ export class FlySim {
     this.clouds(t);
     if (!this.country) return;
     if (this.set.traffic) this.country.drive(dt, eye);
+    this.country.wildlife(dt, eye);
     if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = t;
     this.p.skyMesh.position.copy(eye);
     this.haze();
@@ -1654,6 +1655,7 @@ export class FlySim {
       const at = this.state !== 'menu' ? this.quad.p : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
       this.country.update(eye);
       if (this.set.traffic && !this.loading && this.state !== 'paused') this.country.drive(this.replay ? this.replay.pace * dt : dt, eye);
+      if (!this.loading && this.state !== 'paused') this.country.wildlife(this.replay ? this.replay.pace * dt : dt, eye);
       if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = now / 1000;
       this.p.skyMesh.position.copy(eye);
       this.haze();

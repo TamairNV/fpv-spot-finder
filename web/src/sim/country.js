@@ -25,6 +25,8 @@ import { Trains } from './trains.js';
 import { TrainMeshes } from './trainbody.js';
 import { Crossings, findCrossings } from './crossings.js';
 import { CrossingMeshes } from './crossingmesh.js';
+import { Birds } from './birds.js';
+import { BirdMeshes } from './birdmesh.js';
 import { noCast, uCast, uCastAt, uCastFar } from '../satmix.js';
 import { Casts, N as CASTS } from './cast.js';
 import { joinDecks } from './deckroads.js';
@@ -926,6 +928,18 @@ export class Country {
     this.runTrains(dt, eye);
   }
 
+  /** Birds round about; none at night */
+  wildlife(dt, eye) {
+    if (!this.settled) return;
+    if (!this.birds) {
+      const W = this.world;
+      this.birds = new Birds({ flocks: this.small ? 1 : 3, world: { ground: (x, z) => (W.known(x, z) ? W.groundAt(x, z) : NaN), wet: (x, z) => !Number.isNaN(W.water(x, z)), free: (x, y, z, r) => !W.touch(x, y, z, r) && !(W.foliage(x, y, z) > 0) } });
+      this.flock = new BirdMeshes(this.m.body, this.birds.max); this.group.add(this.flock.group);
+    }
+    this.flock.group.visible = !this.dark; if (this.dark) return;
+    this.birds.step(dt, [eye.x, eye.y, eye.z]); this.flock.put(this.birds.flocks);
+  }
+
   // Trains on the railways there are, out to where you'd still see one. They run on through a replay
   runTrains(dt, eye) {
     if (!this.trains) {
@@ -1110,7 +1124,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.flock?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) {

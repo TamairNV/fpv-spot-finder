@@ -213,7 +213,7 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           #ifdef USE_COLOR
             edge = smoothstep(0.02, 0.3, vColor.g);
           #endif
-          diffuseColor.rgb = mix(vec3(0.024, 0.032, 0.026), vec3(0.075, 0.075, 0.042), edge);
+          diffuseColor.rgb = mix(vec3(0.042, 0.055, 0.038), vec3(0.082, 0.082, 0.047), edge);
           ${sea ? `{          // the North Sea: grey-green, lighter over sand, with wide paler and darker patches
             vec2 q = vWPos.xz; float sand = 1.0 - smoothstep(2.0, 23.0, vSurf.x + (wn(q * 0.06) - 0.5) * 9.0), tone = 0.82 + 0.36 * wn(q * 0.011 + 5.0);
             diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.036, 0.082, 0.088), vec3(0.150, 0.160, 0.104), sand * sand) * tone, vSurf.y);
@@ -228,6 +228,7 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           if (away < 160.0) s += wv(mat2(0.6, -0.8, 0.8, 0.6) * p, 2.3, vec2(0.8, 0.3)) * 0.5 * (1.0 - smoothstep(40.0, 160.0, away));
           if (away < 50.0) s += wv(p, 6.1, vec2(-1.1, 1.4)) * 0.35 * (1.0 - smoothstep(10.0, 50.0, away));
           s *= 0.04 + 0.13 * ruffled(p);
+          ${sea ? '// sheltered by the bank: ponds and the edges of rivers lie nearly flat, only wide water is ruffled\n          s *= mix(mix(0.22, 0.72, smoothstep(3.0, 23.0, vSurf.x + (wn(p * 0.05) - 0.5) * 8.0)), 1.0, vSurf.y);' : ''}
           vec3 N = normalize(vec3(-s.x, 1.0, -s.y)), r = reflect(V, N); r.y = abs(r.y);
           float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(-V, N), 0.0, 1.0), 5.0);
           vec3 low = pow(uHorizon, vec3(2.2)) * 1.6, high = pow(uZenith, vec3(2.2)) * 1.6;
