@@ -102,6 +102,12 @@ def cut(z: np.ndarray, at, bridges: list, older: np.ndarray | None = None) -> np
     return np.where(z > new + 0.4, new, z).astype(z.dtype)
 
 
+def higher(ndsm: np.ndarray, by: np.ndarray) -> np.ndarray:
+    """Heights above the ground after the ground went down `by` metres. The file holds quarter metres in a byte, 255 = unknown"""
+    up = np.where(by > 0.4, np.round(by * 4), 0)
+    return np.where(ndsm == 255, 255, np.minimum(254, ndsm.astype("float32") + up)).astype(ndsm.dtype)
+
+
 def main(argv=None) -> None:
     import rasterio
 
@@ -133,7 +139,7 @@ def main(argv=None) -> None:
         else:          # heights above the ground: what stands there is that much higher above it now
             d, u = lower
             r, c = (np.floor((u.f - (t.f + t.e * (np.arange(z.shape[0]) + 0.5))) / -u.e).astype(int), np.floor((t.c + t.a * (np.arange(z.shape[1]) + 0.5) - u.c) / u.a).astype(int))
-            new = z + d[np.ix_(np.clip(r, 0, d.shape[0] - 1), np.clip(c, 0, d.shape[1] - 1))].astype(z.dtype)
+            new = higher(z, d[np.ix_(np.clip(r, 0, d.shape[0] - 1), np.clip(c, 0, d.shape[1] - 1))])
         tmp = b.with_name(f".{b.name}.tmp")
         with rasterio.open(tmp, "w", **meta) as dst:
             dst.write(new.astype(meta["dtype"]), 1)

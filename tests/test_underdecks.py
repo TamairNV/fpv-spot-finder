@@ -1,7 +1,7 @@
 import numpy as np
 import shapely
 
-from spotfinder.underdecks import cut
+from spotfinder.underdecks import cut, higher
 
 
 def at(x, y):
@@ -51,3 +51,8 @@ def test_an_older_survey_is_believed_where_there_is_one():
     under = (abs(x - 100) < 25) & (abs(y - 100) < 6)
     assert abs(new[under & (x < 100)] - 2.5).max() < 1e-3 and abs(new[under & (x > 100)] - 2).max() < 0.3
     assert (cut(z, at, line, z) == z).all()          # it says that's a bank
+
+
+def test_heights_above_the_ground_are_quarter_metres_in_a_byte():
+    h = np.array([[0, 8, 255, 250]], "uint8")
+    assert higher(h, np.array([[5.0, 0.1, 5.0, 5.0]])).tolist() == [[20, 8, 255, 254]]
