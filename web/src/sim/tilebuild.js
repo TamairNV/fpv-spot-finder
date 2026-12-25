@@ -8,6 +8,7 @@ import { radioCells } from './wideradio.js';
 import { PYLON_LEVELS, powerArms, parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
 import { bridgeSpans } from '../spans.js';
 import { quayFloor, quayTops } from '../quayfloor.js';
+import { stationBoxes, stationThings } from './stations.js';
 import { waterLevels, waterArrays } from '../waterarrays.js';
 import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
@@ -25,7 +26,7 @@ const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
  * null: what stands in there is drawn from the spot's scene.
  */
 // parts that aren't cut into small faces: cut along the spot's edge instead of face by face
-const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber']);
+const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge']);
 
 export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const got = parseScene(raw);
@@ -161,26 +162,27 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   }
   const poles = s.poles.filter(out3).map((p) => ({ ...p, y: groundAt(p.x, p.z) }));
 
+  const sta = stationThings(raw.sta);
   const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
   const yards = drives(found.cars, shut.walls, (x, z) => { const k = cell(x, z); return k >= 0 ? hard[k] : 0; });
   markDrives(hard, yards, size);
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
     bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,
-    radio, roads: [...roads, ...yards], decks, over, hard, shut,
-    hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes: boxes.concat(parked), half }), level: level ? { n, wl: level } : null };
+    radio, roads: [...roads, ...yards], decks, over, sta, hard, shut,
+    hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes: boxes.concat(parked), more: stationBoxes(sta.filter(out3)), half }), level: level ? { n, wl: level } : null };
 }
 
 const strip = ({ bBoxes, triRanges, wallMeta, ...a }) => a;
 
 // What the quad can touch, indexed here so that the page only has to take delivery
-function solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, half }) {
+function solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, more, half }) {
   const tris = [];
   let far = half;
   for (const m of [roofs, walls, ...Object.values(bars), ...Object.values(bridges)]) for (let k = 0; k + 8 < (m.vertexCount || 0) * 3; k += 9) {
     for (let q = 0; q < 9; q++) tris.push(m.position[k + q]);
     if (flat(tris, tris.length - 9)) tris.length -= 9; else for (let q = 0; q < 9; q += 3) far = Math.max(far, Math.abs(m.position[k + q]), Math.abs(m.position[k + q + 2]));
   }
-  const bx = [], leaf = [], wires = [];
+  const bx = [...more], leaf = [], wires = [];
   for (let q = 0; q < boxes.length; q += 4) bx.push(boxes[q] - LUMP_W / 2, boxes[q + 1], boxes[q + 2] - LUMP_W / 2, boxes[q] + LUMP_W / 2, boxes[q + 1] + boxes[q + 3], boxes[q + 2] + LUMP_W / 2);
   for (const t of power.towers) { if (t.k !== 'tower') { bx.push(t.x - 0.15, t.y, t.z - 0.15, t.x + 0.15, t.y + t.h, t.z + 0.15); continue; } for (let q = 0; q < PYLON_LEVELS.length; q++) { const a = PYLON_LEVELS[q], b = PYLON_LEVELS[q + 1] || { y: 1, w: 0.004 }, w = ((a.w + b.w) / 2) * t.h; bx.push(t.x - w, t.y + a.y * t.h, t.z - w, t.x + w, t.y + b.y * t.h, t.z + w); } }
   for (const p of poles) bx.push(p.x - 0.12, p.y, p.z - 0.12, p.x + 0.12, p.y + p.h, p.z + 0.12);

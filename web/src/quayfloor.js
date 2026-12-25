@@ -1,11 +1,11 @@
-// What you stand on at a quay: its paving, exactly where it is drawn. The ground model under it slopes into the river.
+// What you stand on at a quay or a railway platform: its paving, exactly where it is drawn. The ground model under it slopes into the river.
 const CELL = 8;
 
 /** br: parts as the page has them (metres). The paving as triangles, nine numbers each; null without any */
 export function quayTops(br) {
   const out = [];
   for (const { k, v, f } of br || []) {
-    if (k !== 'quay') continue;
+    if (k !== 'quay' && k !== 'platform' && k !== 'edge') continue;
     for (let t = 0; t < f.length; t += 3) {
       const [a, b, c] = [f[t] * 3, f[t + 1] * 3, f[t + 2] * 3];
       const ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];

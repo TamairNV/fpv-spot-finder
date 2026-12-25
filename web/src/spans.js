@@ -34,7 +34,7 @@ function cross(parts, n, res, half) {
 
 /** Map: cell -> [[from, to, beam?], ...]; beams (arches, hangers) stop a quad, not a radio. Null without a bridge. */
 export function bridgeSpans(scene, n, res, half) {
-  const br = scene?.br?.filter((r) => r.k !== 'quay');          // a quay is ground with an edge: nothing is under it
+  const br = scene?.br?.filter((r) => !['quay', 'platform', 'edge'].includes(r.k));          // a quay is ground with an edge: nothing is under it
   if (!br?.length) return null;
   const out = new Map();
   for (const beam of [false, true]) {

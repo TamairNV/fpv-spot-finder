@@ -200,3 +200,16 @@ A free-standing building nobody measured (`est`) that is taller than 1.25 times 
 outline, as the road over it and as its approach; each is fitted on its own. This leaves one deck, takes out parapets that stand across
 the roadway, cuts piers off below the deck they carry and closes compact holes in a deck. Bridges over bridges, and two side by side,
 stay as they are. Running it again changes next to nothing.
+
+## Stations
+
+`spotfinder/stations.py` (after `roads` and `railclear`, safe to run again; squares and spots). Where a platform is and what the station is
+called are the map's; it is cut 1.5 m clear of the middle of its track and stands 1.03 m above the ground beside it. Two kinds of `br` part:
+`platform` (surface, walls down into the ground) and `edge` (the white line along the track). Both are real ground, like a quay (`quayfloor.js`).
+
+`sta`: `[what, x, z, y, bearing, extra]`, cm from the middle, y = the platform's surface, bearing in 1/1000 rad from x towards z (the way it
+faces: the track). what: 0 shelter (extra 1 = a hut the laser saw there), 1 name board (extra = the name), 2 lamp, 3 bench, 4 where trains
+stop (the middle of the platform, on the track; extra = its length in m). Lamps, boards, benches and most shelters are typical ones.
+
+Small huts, trees, columns and bushes on a platform are taken away; whole buildings stay, and nothing is put into them. Platforms with no
+track on the ground beside them (tunnels, bridges) are left out. `railclear` also takes bushes off the tracks: lumps there were trains.

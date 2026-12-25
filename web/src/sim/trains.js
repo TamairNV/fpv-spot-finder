@@ -5,6 +5,7 @@ const STEP = 4, CELL = 24, MEET = 2.6, ALONG = 0.9;          // metres: between 
 const GAP = 170, SIDE = 6;                                   // a tunnel or a bridge we don't have: carried on across, if the line goes on this far ahead and this little to the side
 const CRUISE = 21, BRAKE = 0.8, PULL = 0.5, SWAY = 1.1;      // m/s, m/s2: the last is what a bend may ask for
 const LOOK = 600, SAME = 2.4;                                // how far a driver looks ahead: two trains at full speed need 450 m between them to stop; a train closer to the side than this is on the same track
+const STAY = 16, NEXT = 110;                                 // seconds at a platform, at least; metres to go before the next stop counts: a track can have a platform on both sides
 const FAR = 980, WAIT = 14;                                  // gone from there on; seconds at the end of a line before it goes back
 const GRID = 2.6, FILL = 5, EVEN = 3, AROUND = FILL * 2 + EVEN;          // a line's heights: metres between them; how many either side a dip is filled from, and it's evened out over
 const key = (i, j) => i * 100003 + j, cell = (v) => Math.floor(v / CELL);
@@ -188,6 +189,7 @@ export class Trains {
   constructor({ ground, most = 2, seed = 5, coaches = 4 }) {
     this.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     this.ground = ground; this.most = most; this.max = most * coaches; this.coaches = coaches; this.list = []; this.rails = new Rails([]); this.time = 0; this.next = 0; this.n = 0; this.first = true;
+    this.stops = [];                                           // where trains call: [{ x, z }], the middle of a platform, on its track
     this.pos = new Float32Array(this.max * 3); this.dir = new Float32Array(this.max * 4); this.cab = new Uint8Array(this.max); this.tint = new Uint8Array(this.max); this.speed = new Float32Array(this.max * 3);
   }
 
@@ -234,16 +236,20 @@ export class Trains {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const t = this.list[i], { route } = t, long = t.n * (COACH.l + COACH.gap);
       route.to(t.s + LOOK);
-      if (!((t.look = (t.look || 0) - dt) > 0)) { t.look = 0.25; t.room = this.clear(t); }
+      if (!((t.look = (t.look || 0) - dt) > 0)) { t.look = 0.25; t.room = this.clear(t); if (t.call === undefined) t.call = this.nextStop(t, long); }
       let want = CRUISE * t.pace;
       for (let s = t.s - long; s < t.s + 80; s += 14) { const k = route.bend(s); if (k > 1e-4) want = Math.min(want, Math.sqrt(SWAY / k + 2 * BRAKE * Math.max(0, s - t.s))); }
       if (route.end) want = Math.min(want, Math.sqrt(2 * BRAKE * Math.max(0, route.length - 6 - t.s)));
       if (t.room < Infinity) { t.room -= t.v * dt; want = Math.min(want, Math.sqrt(2 * BRAKE * Math.max(0, t.room - 12))); }
+      if (t.call !== undefined) {
+        const left = t.call - t.s; want = Math.min(want, Math.sqrt(2 * BRAKE * Math.max(0, left)));
+        if (left < 1.2 && t.v < 0.5) { t.stay = (t.stay ?? STAY + this.random() * 10) - dt; want = 0; if (t.stay <= 0) { t.served = t.call; t.call = t.stay = undefined; } }
+      }
       t.v += Math.max(-1.6 * BRAKE * dt, Math.min(PULL * dt, want - t.v)); t.v = Math.max(0, t.v);
       t.s = Math.min(route.length - 2, t.s + t.v * dt);
       const p = route.at(t.s - long / 2, this.p ||= []), d = Math.hypot(p[0] - x, p[2] - z);
       if (d > FAR || !Number.isFinite(d)) { this.list.splice(i, 1); continue; }
-      t.still = t.v < 0.3 ? t.still + dt : 0;
+      t.still = t.v < 0.3 && t.stay === undefined ? t.still + dt : 0;
       if (t.still > WAIT) this.back(t);
     }
     if (this.list.length < this.most && this.time >= this.next) {
@@ -256,7 +262,24 @@ export class Trains {
   // The driver walks to the other end: the coaches stay on the rails they are on
   back(t) {
     const long = t.n * (COACH.l + COACH.gap); [t.route, t.s] = t.route.turned(t.s, long);
-    t.still = t.v = 0; t.look = 0;
+    t.still = t.v = 0; t.look = 0; t.call = t.stay = undefined; t.served = t.s;
+  }
+
+  // Where its front stands when it stops at the next platform, or nothing: none ahead, or it couldn't stop in time any more
+  nextStop(t, long) {
+    if (!this.stops.length) return undefined;
+    const p = this.p ||= [], from = Math.max(t.served === undefined ? 0 : t.served - long / 2 + NEXT, t.s - long / 2 + (t.v * t.v) / (1.9 * BRAKE) + 1);
+    for (let s = Math.ceil(from / STEP) * STEP; s < Math.min(t.route.length, t.s + LOOK - 60) - long / 2; s += STEP) {
+      t.route.at(s, p);
+      for (const o of this.stops) if (Math.abs(o.x - p[0]) < 3 && Math.abs(o.z - p[2]) < 3 && Math.hypot(o.x - p[0], o.z - p[2]) < 2.7 && this.beside(t.route, s, o)) return s + long / 2;
+    }
+    return undefined;
+  }
+
+  // On this very track, not on the one next to it
+  beside(route, s, o) {
+    const a = route.at(s - 2, []), b = route.at(s + 2, []), l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+    return Math.abs(((o.x - a[0]) * (b[2] - a[2]) - (o.z - a[2]) * (b[0] - a[0])) / l) < 1.2;
   }
 
   /** For the level crossings: where each train is on its way, and how long */

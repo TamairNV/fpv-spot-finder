@@ -1,4 +1,4 @@
-"""No tree or pole stands on a railway line: the laser finds a tree's top, and by a line that leans out over the track.
+"""No tree, bush or pole stands on a railway line: the laser finds a tree's top, and by a line that leans out over the track.
 
 `python -m spotfinder.railclear <region> <dir> [--web <web data dir>, for the spots' files] [--write]`; without --write it only counts."""
 
@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 
-CLEAR_M, REACH_M = 2.7, 9.0          # from the middle of the track; a tree is moved no further than this
+CLEAR_M, REACH_M, BUSH_M = 2.7, 9.0, 2.3          # from the middle of the track; a tree is moved no further than this
 ANGLES = np.linspace(0, 2 * np.pi, 24, endpoint=False)
 
 
@@ -46,6 +46,14 @@ def clear(scene: dict, frame, tracks) -> int:
             a, b = frame.to_local(x, y)
             t[:, 0], t[:, 1] = np.round(a * 100), np.round(b * 100)
             scene["trees"] = t.astype(int).ravel().tolist()
+    b = np.asarray(scene.get("bush") or [], int).reshape(-1, 3)          # cells of 2 m, counted from the north-west corner; lumps on a track are trains and boxes
+    if len(b) and len(tracks.geometries):
+        half = scene["size"] / 200
+        on = np.zeros(len(b), bool)
+        on[tracks.query(shapely.points(*frame.to_bng(b[:, 0] * 2 + 1 - half, b[:, 1] * 2 + 1 - half)), predicate="dwithin", distance=BUSH_M)[0]] = True
+        if on.any():
+            scene["bush"] = b[~on].ravel().tolist()
+            n += int(on.sum())
     p = scene.get("poles") or []
     if p:
         x, y, m = places(*frame.to_bng(np.array([q["x"] for q in p]) / 100, np.array([q["z"] for q in p]) / 100), tracks, (x0 + 0.05, y0 + 0.05, x1 - 0.05, y1 - 0.05))

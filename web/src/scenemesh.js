@@ -49,6 +49,8 @@ export const BRIDGE_LOOK = {
   ashlar: { color: 0x6b6457, roughness: 0.95, metalness: 0 },
   timber: { color: 0x6b6156, roughness: 0.95, metalness: 0 },
   quay: { color: 0xa19b90, roughness: 0.92, metalness: 0 },
+  platform: { color: 0x8b8984, roughness: 0.93, metalness: 0 },          // railway stations (spotfinder/stations.py)
+  edge: { color: 0xdedcd2, roughness: 0.8, metalness: 0 },
   granite: { color: 0xa39d90, roughness: 0.9, metalness: 0 },
   shell: { color: 0xc2ced6, roughness: 0.25, metalness: 0.35 },
 };
@@ -205,6 +207,21 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, vec3 m, float d, float fw, bool mapped) 
     return mix(c * (0.88 + 0.2 * big), o, k);
   }
 #endif
+#if BRIDGE_KIND == 9
+  {                                         // a railway platform: tarmac with flags along the edge would need to know where that is; so slabs, and brick down to the track
+    float show = 1.0 - smoothstep(0.04, 0.2, fw);
+    if (abs(n.y) > 0.6) {
+      vec2 q = p.xz / 0.6, f = (0.5 - abs(fract(q) - 0.5)) * 0.6; float joint = 1.0 - smoothstep(0.005, 0.005 + fw * 1.5, min(f.x, f.y));
+      o = c * (0.9 + 0.16 * big) * mix(1.0, (0.93 + 0.14 * rfHash(floor(q))) * (1.0 - 0.35 * joint), show) * (0.93 + 0.14 * mid);
+    } else {
+      vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); vec2 b = vec2(0.225, 0.075), q = vec2(dot(p.xz, vec2(-h.y, h.x)), p.y) / b; q.x += 0.5 * mod(floor(q.y), 2.0);
+      vec2 f = (0.5 - abs(fract(q) - 0.5)) * b; float joint = 1.0 - smoothstep(0.005, 0.005 + fw * 1.5, min(f.x, f.y));
+      o = c * vec3(0.62, 0.52, 0.46) * mix(1.0, (0.8 + 0.4 * rfHash(floor(q))) * (1.0 - 0.3 * joint), show) * (0.85 + 0.3 * mid);
+      return o;
+    }
+    return mix(c * (0.9 + 0.16 * big), o, k);
+  }
+#endif
 #if BRIDGE_KIND == 7
   {                                         // weathering steel: brown and orange, darker where the rain runs
     vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x));
@@ -313,7 +330,7 @@ export function patchBarrierMaterial(mat, hedge) {
 
 export function patchBridgeMaterial(mat, kind) {
   const over = kind === 'deck' || kind === 'plain', painted = over || kind === 'quay';          // roads run over it
-  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5, green: 1, white: 5, red: 5, shell: 6, rust: 7, quay: 8, timber: 4 }[kind] || 0, ...(painted ? { PAINTED: 1 } : {}) };
+  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5, green: 1, white: 5, red: 5, shell: 6, rust: 7, quay: 8, timber: 4, platform: 9 }[kind] || 0, ...(painted ? { PAINTED: 1 } : {}) };
   mat.customProgramCacheKey = () => 'spotter-bridge';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uSat = uSat; sh.uniforms.uSatNear = uSatNear; sh.uniforms.uRoofNear = uRoofNear;
