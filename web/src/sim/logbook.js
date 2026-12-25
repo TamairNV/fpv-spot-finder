@@ -22,6 +22,7 @@ export const GOALS = [
   { id: 'fast', name: 'Hundred club', how: 'Reach 100 km/h in level flight', of: 100, at: (l) => l.level * 3.6 },
   { id: 'sights', name: 'Sightseer', how: 'Fly up to 5 famous places', of: 5, at: (l) => l.seen.length },
   { id: 'combo', name: 'Flow', how: 'Join 5 moves into one combo', of: 5, at: (l) => l.combo },
+  { id: 'train', name: 'Trainspotter', how: 'Stay within 12 m of a moving train for 10 seconds', of: 10, at: (l) => l.train },
   { id: 'score', name: 'Showtime', how: 'Score 3,000 in a freestyle run', of: 3000, at: (l) => l.score },
   { id: 'far', name: 'Marathon', how: 'Fly 42.2 km in all', of: 42195, at: (l) => l.m },
   { id: 'all', name: 'Local legend', how: 'Fly up to 12 famous places', of: 12, at: (l) => l.seen.length },
@@ -30,7 +31,7 @@ export const GOALS = [
 /** Whatever was saved, made good */
 export function cleanLog(raw) {
   const r = raw && typeof raw === 'object' ? raw : {}, l = {};
-  for (const k of ['secs', 'm', 'top', 'level', 'clean', 'night', 'combo', 'score', 'crashes', 'lesson', 'back', 'tours', 'lines']) l[k] = num(r[k]);
+  for (const k of ['secs', 'm', 'top', 'level', 'clean', 'night', 'combo', 'score', 'train', 'crashes', 'lesson', 'back', 'tours', 'lines']) l[k] = num(r[k]);
   l.moves = Object.fromEntries(TRICKS.concat('gap', 'near', 'low').map((k) => [k, num(r.moves?.[k])]).filter(([, n]) => n));
   l.spots = words(r.spots); l.seen = words(r.seen); l.quads = words(r.quads, 20);
   l.done = Object.fromEntries(GOALS.map((g) => [g.id, r.done?.[g.id]]).filter(([, d]) => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d)));
@@ -41,7 +42,7 @@ export function cleanLog(raw) {
 export function mergeLog(saved, from, l) {
   const s = cleanLog(saved), out = cleanLog(l);
   for (const k of ['secs', 'm', 'night', 'crashes', 'lesson', 'back', 'tours', 'lines']) out[k] = s[k] + Math.max(0, l[k] - from[k]);
-  for (const k of ['top', 'level', 'clean', 'combo', 'score']) out[k] = Math.max(s[k], l[k]);
+  for (const k of ['top', 'level', 'clean', 'combo', 'score', 'train']) out[k] = Math.max(s[k], l[k]);
   for (const k of new Set([...Object.keys(s.moves), ...Object.keys(l.moves)])) out.moves[k] = (s.moves[k] || 0) + Math.max(0, (l.moves[k] || 0) - (from.moves[k] || 0));
   for (const k of ['spots', 'seen', 'quads']) out[k] = words([...s[k], ...l[k]]);
   out.done = { ...l.done, ...s.done };
@@ -70,11 +71,11 @@ export class Logbook {
       if (n.kind === 'move') l.moves[n.key] = (l.moves[n.key] || 0) + 1;
       if (n.kind === 'bank') l.combo = Math.max(l.combo, n.moves);
     }
-    if (q.crashed) { if (!this.crashed) { l.crashes++; this.run = 0; this.away = false; this.dirty = true; } this.crashed = true; this.fast = 0; return; }
+    if (q.crashed) { if (!this.crashed) { l.crashes++; this.run = 0; this.away = false; this.dirty = true; } this.crashed = true; this.fast = this.by = 0; return; }
     this.crashed = false;
     const out = Math.hypot(x - at.home[0], z - at.home[2]);
     if (!off) {
-      this.fast = 0;
+      this.fast = this.by = 0;
       if (this.flew) { this.flew = false; this.check(); }
       if (this.away && at.down && out < HOME_M && speed < 0.5) { l.back++; this.away = false; this.dirty = true; this.check(); }
       return;
@@ -87,6 +88,7 @@ export class Logbook {
     if (out > BACK_M) this.away = true;
     this.fast = Math.abs(q.v[1]) < speed * 0.15 ? this.fast + dt : 0;          // held for half a second, not at the end of a dive
     if (this.fast > 0.5) l.level = Math.max(l.level, speed);
+    this.by = at.train && at.train[0] < 12 && at.train[1] > 5 ? (this.by || 0) + dt : 0; l.train = Math.max(l.train, this.by);
     if ((this.wait -= dt) > 0) return;
     this.wait = 0.5;
     if (this.run > 5) { if (!l.spots.includes(at.spot) && at.spot) l.spots = [...l.spots, at.spot].slice(-LIMIT); if (!l.quads.includes(at.quad)) l.quads.push(at.quad); }

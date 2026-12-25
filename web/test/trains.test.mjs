@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Rails, Route, Trains, COACH } from '../src/sim/trains.js';
+import { coachGeometry } from '../src/sim/trainbody.js';
+
+const line = (x0, z0, x1, z1, y) => ({ kind: 5, p: Float32Array.from([x0, z0, x1, z1]), ...(y ? { y: Float32Array.from(y) } : {}) });
+const flat = () => 10;
+
+test('a route goes from line to line, whichever way each was drawn', () => {
+  const r = new Rails([line(-900, 0, -100, 0), line(300, 0.4, -100, 0.2), line(300, 0.4, 900, 0)]), w = new Route(r, { k: 0, at: 700, sign: 1 }, flat);
+  assert.ok(w.to(900));
+  const p = w.at(900, []);
+  assert.ok(Math.abs(p[0] - 700) < 3 && Math.abs(p[2]) < 0.6 && Math.abs(p[1] - 10) < 1e-6);
+});
+
+test('the straightest way on is taken at a fork', () => {
+  const r = new Rails([line(-400, 0, 0, 0), line(0, 0, 300, 90), line(0, 0, 400, 4)]), w = new Route(r, { k: 0, at: 0, sign: 1 }, flat);
+  w.to(700); assert.ok(Math.abs(w.at(700, [])[2]) < 5);
+});
+
+test('a tunnel is gone through evenly, a street under a missing bridge is not followed down', () => {
+  const g = (x) => (x > 100 && x < 220 ? 60 : x > 300 && x < 312 ? 4 : 10), r = new Rails([line(-300, 0, 100, 0), line(220, 1, 700, 1)]), w = new Route(r, { k: 0, at: 0, sign: 1 }, g);
+  assert.ok(w.to(900));
+  for (let s = 0; s < 900; s += 3) { const y = w.at(s, [])[1]; assert.ok(y > 9 && y < 11, `${s}: ${y}`); }
+});
+
+test('over a bridge it runs at the height of the deck', () => {
+  const r = new Rails([line(-300, 0, 0, 0), line(0, 0, 200, 0, [10, 10]), line(200, 0, 500, 0)]), w = new Route(r, { k: 0, at: 0, sign: 1 }, (x) => (x > 5 && x < 195 ? -15 : 10));
+  w.to(760); for (let s = 0; s < 760; s += 5) assert.ok(Math.abs(w.at(s, [])[1] - 10) < 0.3, `${s}`);
+});
+
+const run = (list, secs = 60, ground = flat, seed = 5) => {
+  const t = new Trains({ ground, seed }); t.setRails(list);
+  const seen = []; for (let i = 0; i < secs * 60; i++) { t.step(1 / 60, 0, 60); if (i % 30 === 0) seen.push(t.list.map((q) => ({ s: q.s, v: q.v, p: [...t.pos.slice(0, 3)] }))); }
+  return [t, seen];
+};
+
+test('trains come, keep left and stay coupled', () => {
+  const tracks = [line(-1500, 0, 1500, 0), line(1500, 3.4, -1500, 3.4)];          // z grows southwards: eastbound on the left is the northern one
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const [t] = run(tracks, 20, flat, seed);
+    assert.ok(t.list.length >= 1);
+    for (const q of t.list) { const a = q.route.at(q.s, []), b = q.route.at(q.s - 10, []), east = a[0] > b[0]; assert.ok(Math.abs(a[2] - (east ? 0 : 3.4)) < 0.3, `${east} ${a[2]}`); }
+    for (let i = 1; i < t.list[0].n; i++) { const d = Math.hypot(t.pos[i * 3] - t.pos[i * 3 - 3], t.pos[i * 3 + 2] - t.pos[i * 3 - 1]); assert.ok(Math.abs(d - COACH.l - COACH.gap) < 0.1); }
+  }
+});
+
+test('it stops before the end of the line and comes back', () => {
+  const [t, seen] = run([line(-700, 0, 300, 0)], 150);
+  assert.ok(seen.flat().every((q) => q.p[0] < 300));
+  assert.ok(seen.flat().some((q) => q.v < 0.1));
+  assert.ok(t.time > 100);
+});
+
+test('new squares do not make a train jump', () => {
+  const t = new Trains({ ground: flat }); t.setRails([line(-1500, 0, 1500, 0)]);
+  while (!t.n) t.step(1 / 60, 0, 60);
+  let was = t.pos.slice(0, 3);
+  for (let i = 0; i < 900; i++) {
+    if (i % 90 === 0) t.setRails([line(i % 180 ? -1500 : -1400, 0, 200, 0), line(1500, 0.1, 200, 0.1)]);
+    t.step(1 / 60, 0, 60); const now = t.pos.slice(0, 3); assert.ok(Math.hypot(now[0] - was[0], now[2] - was[2]) < 0.6); was = now;
+  }
+});
+
+test('no line, no train', () => { const [t] = run([], 5); assert.equal(t.n, 0); assert.equal(t.near(0, 0, 0), null); assert.equal(t.hit(0, 1, 0, 0.2), -1); });
+
+test('you can hit a coach, not the air beside it', () => {
+  const [t] = run([line(-1500, 0, 1500, 0)], 20), [x, y, z] = t.pos;
+  assert.equal(t.hit(x, y + 2, z, 0.1), 0); assert.equal(t.hit(x, y + 2, z + 1.8, 0.1), -1); assert.equal(t.hit(x + 5, y + 4.1, z, 0.1), -1); assert.equal(t.hit(x + 9.5, y + 2, z + 1.4, 0.1), 0);
+});
+
+test('the coaches look outwards and are no bigger than they are to hit', () => {
+  for (const cab of [0, 1]) {
+    const g = coachGeometry(Boolean(cab)), p = g.getAttribute('position'), i = g.index.array; let vol = 0;
+    for (let t = 0; t < i.length; t += 3) { const [a, b, c] = [i[t], i[t + 1], i[t + 2]].map((k) => [p.getX(k), p.getY(k), p.getZ(k)]); vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6; }
+    assert.ok(vol > 100 && vol < 220, `${vol}`);
+    for (let k = 0; k < p.count; k++) assert.ok(Math.abs(p.getZ(k)) < 1.42 && p.getY(k) > -0.01 && p.getY(k) < 3.9 && Math.abs(p.getX(k)) < 10.5);
+    assert.ok(i.length / 3 < 1600, `${i.length / 3} triangles`);
+  }
+});

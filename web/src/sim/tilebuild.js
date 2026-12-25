@@ -16,7 +16,7 @@ import { outside, facesOutside, cablesOutside } from './cutout.js';
 import { balance, carLumps, fillBays, layBays } from './bays.js';
 import { drives, markDrives } from './drives.js';
 import { deckTops, overDecks, liftRoads } from './deckroads.js';
-import { strokes, hardCells, greenPark, carRoom, DRIVE, PARK, RAILS } from './roads.js';
+import { strokes, hardCells, greenPark, carRoom, DRIVE, PARK, RAIL, RAILS } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
 
@@ -138,7 +138,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   found.cars = [...found.cars, ...stood].filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
   const cell = (x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1; };
   const inWater = (x, z) => { const k = level ? cell(x, z) : -1; return k >= 0 && level[k] === level[k]; }, wet = byWater(inWater);
-  const decks = [...strokes(raw.bd), ...lift.over], over = decks.length ? overDecks(decks.filter((r) => r.kind < 3), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z))) : [];
+  const decks = [...strokes(raw.bd), ...lift.over], over = decks.length ? overDecks(decks.filter((r) => r.kind < 3 || r.kind === RAIL), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z))) : [];
   const seen = rgb && ((x, z) => rgb(U(x, z), V(x, z)));
   if (found.cars.length) {
     const spans = bridgeSpans(s, n, RES, half), at = { wet: inWater, under: (x, z) => Boolean(spans?.has(cell(x, z))), low: decks.length ? (x, z) => top(x, z) - groundAt(x, z) < 3.5 : null, room: carRoom(roads, size), ground: groundAt };

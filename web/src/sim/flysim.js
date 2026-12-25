@@ -57,7 +57,7 @@ const EYE = 1.7;
 const FIELD_MS = 10.5;
 const VIEWS = ['goggles', 'chase', 'pilot'], V3 = new THREE.Vector3();
 const VIEW_LABEL = { goggles: 'Goggles', chase: 'Chase', pilot: 'From the ground' };
-const HIT_NAME = { car: 'a car', ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
+const HIT_NAME = { car: 'a car', train: 'a train', ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
 const TEACH = {
   rest: ['Hands off', 'Throttle all the way down, let the other stick sit in the middle.'],
   throttle: ['Throttle up', 'Push the throttle all the way up, hold it a moment, then pull it right down.'],
@@ -651,7 +651,7 @@ export class FlySim {
   stepBook(dt) {
     const q = this.quad, home = this.country?.atlas?.home, h = q.p[1] - this.world.groundAt(q.p[0], q.p[2]);
     this.famous ||= home ? this.country.famous.map((f) => ({ n: f.n, x: f.e - home[0], z: home[1] - f.y })) : null;
-    this.bookAt = Object.assign(this.bookAt || {}, { spot: this.p.spot?.id || '', quad: this.key, light: this.set.light, home: this.home, famous: this.famous || [], down: h < this.rest + 0.12, room: this.styling ? this.room3 : null });
+    this.bookAt = Object.assign(this.bookAt || {}, { spot: this.p.spot?.id || '', quad: this.key, light: this.set.light, home: this.home, famous: this.famous || [], down: h < this.rest + 0.12, room: this.styling ? this.room3 : null, train: (this.set.traffic && this.country?.trains?.near(...q.p)) || null });
     this.book.step(q, q.armed && h > this.rest + 0.25, this.bookAt, dt);
     if ((this.bookFor = (this.bookFor || 0) + dt) > 30) this.keepBook();
   }
@@ -1227,7 +1227,7 @@ export class FlySim {
       this.slider('Satellite picture', Math.round(uSat.value * 100), { min: 0, max: 100, step: 5, unit: '%' }, (v) => setSatMix(v / 100)),
       el('p', { class: 'sim-note' }, 'All of it is the photo, none of it is a painted version. The [ and ] keys change it while you fly.'),
       this.toggle('Paint the ground close to you', 'nearPaint', () => simPicture(true, s.nearPaint)),
-      ...(this.country ? [this.toggle('Moving cars', 'traffic', () => this.country?.noCars(!s.traffic))] : []),
+      ...(this.country ? [this.toggle('Moving cars and trains', 'traffic', () => this.country?.noCars(!s.traffic))] : []),
       this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; this.pace.giveBack('grass'); }),
       this.toggle('Numbers on screen (OSD)', 'osd'),
       this.toggle('Full screen when flying', 'fullscreen'),
@@ -1384,6 +1384,17 @@ export class FlySim {
       if (q.armed && !q.crashed && hard > this.spec.crash) q.crash('car', hard);
     }
     this.carHit = i;
+  }
+
+  // Trains: the same, but nothing gives
+  meetTrain(trains) {
+    const q = this.quad, i = trains.hit(q.p[0], q.p[1], q.p[2], this.spec.arm[0] * 1.3);
+    if (i >= 0 && i !== this.trainHit) {
+      const v = trains.speed, along = [v[i * 3], 0, v[i * 3 + 2]], hard = Math.hypot(q.v[0] - along[0], q.v[1], q.v[2] - along[2]);
+      for (let k = 0; k < 3; k++) q.v[k] = along[k] * 0.8 - (q.v[k] - along[k]) * 0.3 + (k === 1 ? 1.5 : 0);
+      if (q.armed && !q.crashed && hard > this.spec.crash) q.crash('train', hard);
+    }
+    this.trainHit = i;
   }
 
   eyeOf(p) { return (this.eyeAt ||= new THREE.Vector3()).set(...p); }
@@ -1662,7 +1673,7 @@ export class FlySim {
     const live = this.radio && !this.map.sprung;
     if (live) { this.trace.push(performance.now(), this.sticks); q.smooth = this.trace.smooth; } else q.smooth = 0.012;
     const race = this.racing, tour = this.touring && this.tourRun, style = this.styling, learn = this.learning;
-    const cars = this.set.traffic && (q.armed || q.crashed) ? this.country?.traffic : null;          // not one that's waiting on its pad
+    const cars = this.set.traffic && (q.armed || q.crashed) ? this.country?.traffic : null, trains = cars && this.country.trains;          // not one that's waiting on its pad
     this.carN ||= 0;
     while (this.acc >= STEP) {
       if (live) this.trace.at(now - this.acc * 1000, q.cmd);
@@ -1671,6 +1682,7 @@ export class FlySim {
       this.reel.add(q, STEP);
       if ((this.bookN = (this.bookN + 1 || 0) % 8) === 0) this.stepBook(STEP * 8);
       if (cars && ++this.carN % 4 === 0) this.meetCar(cars);
+      if (trains?.n && this.carN % 4 === 2) this.meetTrain(trains);
       if (race) this.stepRun(STEP); else if (tour) this.stepTour(STEP); else if (style && (this.styleN = (this.styleN + 1 || 0) % 8) === 0) this.stepStyle(STEP * 8);
       else if (learn && (this.lessonN = (this.lessonN + 1 || 0) % 8) === 0) this.stepLesson(STEP * 8);
       this.acc -= STEP;
@@ -1699,6 +1711,7 @@ export class FlySim {
     const near = this.view === 'goggles' ? 1 : Math.min(1, 6 / Math.max(3, this.cam.position.distanceTo(this.model.group.position)));
     this.sound?.update(q.n, q.speed, near, this.view === 'pilot' ? doppler(q.p, q.v, this.cam.position) : 1);
     if (this.sound) {
+      const e = this.cam.position, tr = this.set.traffic && this.state === 'fly' && this.country?.trains?.near(e.x, e.y, e.z); this.sound.train(tr ? tr[0] : 999, tr ? tr[1] : 0);
       // one look a frame, in turn round the quad: a single wide one misses what's in the next cell
       const w = this.world, i = (this.ear = ((this.ear || 0) + 1) % 5), ox = [0, 2.2, -2.2, 0, 0][i], oz = [0, 0, 0, 2.2, -2.2][i];
       let gap = 9;

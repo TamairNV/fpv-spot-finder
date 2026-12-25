@@ -176,6 +176,11 @@ allotment sheds, greenhouses, caravans, cars or nothing.
 
 An extension up to 1 m off its house is pulled up to it (`lean`), unless that folds it, parts walls from roof or pushes it into something.
 
+### Trees beside the railway (`railclear.py`, after the last nottrees)
+
+The laser finds the top of a tree, and by a railway that often hangs over the track while the trunk stands beside it. Trees and poles whose foot is
+within 2.7 m of a mapped track on the ground are moved to the nearest place that isn't (9 m at most). Trains run there (`web/src/sim/trains.js`).
+
 ### Arches (`arches.py`, called by bridges.py)
 
 A railway viaduct the map calls a viaduct, at least 6.5 m high, gets masonry arches (`br` parts of kind `stone`), unless a measured arch or

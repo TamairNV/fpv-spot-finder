@@ -125,6 +125,23 @@ export class Nightfall {
 
   drop_(g) { g.removeFromParent(); g.children.forEach((o) => { if (o.isInstancedMesh) o.dispose(); else o.geometry.dispose(); }); }
 
+  /** White lights at the front of every train, red ones at the back */
+  trains(t, group) {
+    if (!this.trainLights) { this.trainLights = this.points(t.max * 2); group.add(this.trainLights); }
+    const { position: P, aLight: L, aWay: W } = this.trainLights.geometry.attributes, q = (this.tq ||= new THREE.Quaternion()), f = (this.tf ||= new THREE.Vector3());
+    let n = 0;
+    for (let i = 0; i < t.n; i++) if (t.cab[i]) {
+      q.fromArray(t.dir, i * 4); f.set(1, 0, 0).applyQuaternion(q);
+      const first = f.x * t.speed[i * 3] + f.z * t.speed[i * 3 + 2] >= 0;          // the last coach looks backwards
+      for (const s of [0.8, -0.8]) {
+        P.setXYZ(n, t.pos[i * 3] + f.x * 10.1 - f.z * s, t.pos[i * 3 + 1] + f.y * 10.1 + 1.6, t.pos[i * 3 + 2] + f.z * 10.1 + f.x * s);
+        if (first) L.setXYZW(n, 6, 5.8, 5.2, 0.6); else L.setXYZW(n, 1.6, 0.05, 0.03, 0.34);
+        W.setXYZ(n++, f.x, f.y, f.z);
+      }
+    }
+    this.trainLights.geometry.setDrawRange(0, n); P.needsUpdate = L.needsUpdate = W.needsUpdate = true;
+  }
+
   /** Two white lights ahead, two red ones behind and the road lit in front of every car of a Traffic */
   cars({ n, pos, dir }, group, most) {
     if (!this.lights) {

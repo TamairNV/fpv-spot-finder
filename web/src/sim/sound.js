@@ -45,6 +45,10 @@ export class MotorSound {
     this.rush = ac.createBufferSource(); this.rush.buffer = buf; this.rush.loop = true; this.rush.playbackRate.value = 0.83;
     this.rushF = ac.createBiquadFilter(); this.rushF.type = 'bandpass'; this.rushF.Q.value = 0.8; this.rushG = ac.createGain(); this.rushG.gain.value = 0;
     this.rush.connect(this.rushF).connect(this.rushG).connect(this.out); this.rush.start();
+    // a train: a deep rumble, and the wheels' hiss when it's close
+    this.rail = ac.createBufferSource(); this.rail.buffer = buf; this.rail.loop = true; this.rail.playbackRate.value = 0.5;
+    this.railF = ac.createBiquadFilter(); this.railF.type = 'lowpass'; this.railF.frequency.value = 200; this.railG = ac.createGain(); this.railG.gain.value = 0;
+    this.rail.connect(this.railF).connect(this.railG).connect(this.out); this.rail.start();
     this.setVolume(volume);
   }
 
@@ -61,6 +65,14 @@ export class MotorSound {
     this.echoG.gain.setTargetAtTime(0.75 * close ** 1.5, t, 0.03);
     this.rushF.frequency.setTargetAtTime(420 + 900 * v + 2600 * leaves, t, 0.03);
     this.rushG.gain.setTargetAtTime(0.7 * v * v * close ** 1.3 + 0.4 * leaves * (0.15 + v), t, 0.02);
+  }
+
+  /** d: metres to the closest coach; v: how fast it runs, m/s */
+  train(d, v) {
+    if (!this.ac) return;
+    const t = this.ac.currentTime, near = 1 / (1 + (d / 16) ** 1.6), go = Math.min(1, v / 18);
+    this.railF.frequency.setTargetAtTime(130 + 1500 * near * go, t, 0.08);
+    this.railG.gain.setTargetAtTime(d > 400 ? 0 : 0.9 * near * go, t, 0.08);
   }
 
   // near: 0..1, how close the listener is (1 = on board)
