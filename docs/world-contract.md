@@ -268,6 +268,6 @@ about 15 s and can be run again; run it again on both regions when one next door
 ## Plant
 `python -m spotfinder.plant <region> <squares> --scenes <spots> --web <web data> --write` (after wholelines; safe to run again). Maps
 draw chemical works and grain stores without a kind, so they had flats' windows. Blocks on industrial land that nobody named, at least
-18 m high and 1.4 times as high as they are wide (parts that touch count as one, over the squares' borders), get kind `silo` and
-material `metal`: sheet metal, no windows. Where and how high is measured; that they're clad in sheet metal is a guess. 24 were looked
-at on satellite pictures: silos, process towers, or gone since.
+18 m high (parts that touch count as one, over the squares' borders), get material `metal` and kind `silo`, or `industrial` when they
+are over 30 m across: sheet metal, no rows of windows. Where and how high is measured; that they're clad in sheet metal is a guess. 56
+were looked at on satellite pictures: silos, process towers, metal sheds, two clumps of trees, or gone since; none had floors.

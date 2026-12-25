@@ -3,8 +3,8 @@
     python -m spotfinder.plant <region> <squares dir> [--scenes <scene dir> --web <web data dir>] [--write]
 
 Maps draw chemical works and grain stores without saying what they are, so the page gave them flats' windows. A block on industrial land
-that nobody named, over TALL_M high and at least SLIM times as high as it is wide, is a silo: clad in sheet metal, no windows, no doors.
-Of 24 looked at on satellite pictures none was a building with floors. Where they stand is worked out from the squares, over their
+that nobody named and that is over TALL_M high is a silo, or a works building when it is more than WIDE_M across: clad in sheet metal,
+no rows of windows. Of 56 looked at on satellite pictures none was a building with floors. Where they stand is worked out from the squares, over their
 borders, and holds for the spots too. Safe to run again.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 
-TALL_M, SLIM, PART_M, GAP_M = 18.0, 1.4, 14.0, 0.4
+TALL_M, WIDE_M, PART_M, GAP_M = 18.0, 30.0, 14.0, 0.4
 LAND = {"industrial", "port", "quarry", "depot"}
 WALLS = {"concrete", "render", "brick"}
 
@@ -29,8 +29,8 @@ def shape(p: dict, to_bng):
     return shapely.convex_hull(shapely.multipoints(np.c_[e, n])), v[:, 1].max() - p["base"] / 100
 
 
-def silos(parts, land) -> list:
-    """parts: [(outline, height, unnamed)] of a region; land: industrial ground. -> outlines of the silos among them"""
+def silos(parts, land) -> list[tuple]:
+    """parts: [(outline, height, unnamed)] of a region; land: industrial ground. -> [(outline, its kind)]"""
     parts = [(shapely.buffer(g, GAP_M), h, free) for g, h, free in parts if h >= PART_M]
     if not parts:
         return []
@@ -51,23 +51,24 @@ def silos(parts, land) -> list:
     out = []
     for q in groups.values():
         u, h = shapely.union_all(geom[q]), max(parts[i][1] for i in q)
-        if h >= TALL_M and h >= SLIM * np.sqrt(u.area) and all(parts[i][2] for i in q) and land.contains(u.centroid):
-            out.append(u)
+        if h >= TALL_M and all(parts[i][2] for i in q) and land.contains(u.centroid):
+            out.append((u, "silo" if np.sqrt(u.area) <= WIDE_M else "industrial"))
     return out
 
 
 def unnamed(p: dict) -> bool:
-    return (not p.get("k") and p["m"] in WALLS) or p.get("k") == "silo"
+    return (not p.get("k") and p["m"] in WALLS) or (p.get("k") in ("silo", "industrial", "warehouse") and p["m"] == "metal")
 
 
-def clad(scene: dict, to_bng, tree) -> int:
-    """The scene's parts that stand in one of the outlines become silos. How many"""
+def clad(scene: dict, to_bng, tree, kinds) -> int:
+    """The scene's parts that stand in one of the outlines get its kind. How many"""
     n = 0
     for p in scene.get("b") or []:
         if p.get("k") or p["m"] not in WALLS:
             continue
-        if len(tree.query(shape(p, to_bng)[0].centroid, predicate="within")):
-            p["k"], p["m"] = "silo", "metal"
+        hit = tree.query(shape(p, to_bng)[0].centroid, predicate="within")
+        if len(hit):
+            p["k"], p["m"] = kinds[hit[0]], "metal"
             p.pop("o", None)          # no chimney pots
             n += 1
     return n
@@ -97,21 +98,21 @@ def main(argv=None) -> None:
             if h >= PART_M:
                 parts.append((g, h, unnamed(p)))
     found = silos(parts, land)
-    tree, n = shapely.STRtree(found), {}
+    tree, kinds, n = shapely.STRtree([g for g, _ in found]), [k for _, k in found], {}
     if a.scenes:
         todo += [(a.scenes / f"{k}.json", Frame.from_preview(s.png, s.preview, s.cx, s.cy)) for k, s in discover_previews(a.web).items()]
     for f, frame in todo if found else ():
         if not f.exists():
             continue
         s = json.loads(f.read_text())
-        got = clad(s, frame.to_bng, tree)
+        got = clad(s, frame.to_bng, tree, kinds)
         if got:
             n[f.parent.name] = n.get(f.parent.name, 0) + 1
             if a.write:
                 t = f.with_name("." + f.name)
                 t.write_text(json.dumps(s, separators=(",", ":")))
                 os.replace(t, f)
-    print(a.region, "silos", len(found), "files changed", n)
+    print(a.region, "silos", kinds.count("silo"), "works", kinds.count("industrial"), "files changed", n)
 
 
 if __name__ == "__main__":
