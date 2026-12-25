@@ -55,3 +55,13 @@ test('waits where the map is still coming, stops where it ends', () => {
   here = 'here'; run(m, none, 4, world, where); near(m.p[2], -300, 0.5);          // and goes on by itself
   here = 'none'; const e = new RoamMove([100, 60, 0]); e.along([0, 0, -1], 300); run(e, none, 4, world, where); assert.equal(e.to, null); assert.ok(e.p[2] > -101);
 });
+
+test('a gamepad moves and looks; a radio and resting sticks do nothing', async () => {
+  const { padWant } = await import('../src/sim/roammove.js'), b = (o = {}) => Array.from({ length: 17 }, (_, i) => ({ value: o[i] || 0 }));
+  const pad = (axes, buttons = b(), mapping = 'standard') => ({ axes, buttons, mapping });
+  assert.equal(padWant(null), null);
+  assert.equal(padWant(pad([0.05, -0.08, 0.1, 0])), null);
+  assert.equal(padWant(pad([0, 0, -1, 0], b(), '')), null);
+  const w = padWant(pad([0, -1, 1, 0], b({ 7: 1, 10: 1 })));
+  assert.ok(Math.abs(w.ahead - 1) < 1e-9 && Math.abs(w.right) < 1e-9 && Math.abs(w.up - 1) < 1e-9 && w.fast && w.turn < -2 && Math.abs(w.tilt) < 1e-9);
+});
