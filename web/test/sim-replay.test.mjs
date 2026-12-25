@@ -93,3 +93,10 @@ test('a camera flying along keeps out of a post on the way', () => {
     for (let t = 0; t < reel.length; t += 1 / 30) { d.frame(t, e, l); assert.ok(!solid(e.x, e.y, e.z, 0), `in the post at ${t.toFixed(2)}`); }
   }
 });
+
+test('the way flown, for the map: evenly spaced, with the last point', () => {
+  const r = new Reel(10), q = { armed: true, crashed: null, p: [0, 5, 0], q: [0, 0, 0, 1], v: [10, 0, 0], w: [0, 0, 0], n: [0, 0, 0, 0], used: 0, cell: 4, amps: 0, cmd: { throttle: 0.5 }, flightT: 0, mode: 'acro' };
+  assert.deepEqual(r.way(), []);
+  for (let i = 0; i < 1000; i++) { q.p = [i * 0.04, 5, -i * 0.02]; r.add(q, 0.004); }
+  const w = r.way(0.5); assert.ok(w.length >= 8 && w.length <= 10); assert.ok(Math.abs(w[1][0] - w[0][0] - 5) < 0.3); assert.ok(w[w.length - 1][0] > 39);
+});

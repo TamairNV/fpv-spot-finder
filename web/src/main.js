@@ -2148,6 +2148,7 @@ simHost.go = async (id, drone = null) => {
 
 // find: an address or postcode typed in the simulator: [{ name, where, at: [lon, lat], bng, built }]
 simHost.maps = () => (simHost.worlds ||= fetch(`${DATA}/worlds.json`).then((r) => (r.ok ? r.json() : null)).catch(() => { simHost.worlds = null; return null; }));
+simHost.style = { url: basemapUrl(), fix: lightBasemap };
 simHost.find = async (q) => {
   const worlds = await simHost.maps();
   return (await lookUpUK(q, 5)).map((r) => { const bng = lonlatToBng(...r.at); return { ...r, bng, built: worldsAt(worlds, bng).length > 0 }; });

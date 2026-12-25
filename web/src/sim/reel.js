@@ -29,6 +29,14 @@ export class Reel {
     this.n++;
   }
 
+  /** The way flown, seen from above: [[x, z], ...], a point every `gap` seconds and the last one */
+  way(gap = 0.5) {
+    const out = [], step = Math.max(1, Math.round(gap / GAP)), put = (k) => { const i = ((this.from + k) % this.max) * N; out.push([this.d[i], this.d[i + 2]]); };
+    for (let k = 0; k < this.n - 1; k += step) put(k);
+    if (this.n) put(this.n - 1);
+    return out;
+  }
+
   /** seconds of film */
   get length() { return Math.max(0, this.n - 1) * GAP; }
 

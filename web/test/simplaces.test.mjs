@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cards, famousCards, KINDS, satTiles } from '../src/simplaces.js';
+import { cards, famousCards, KINDS, satTiles, notBuilt } from '../src/simplaces.js';
 const f = (id, score, title, o = {}) => ({ properties: { id, score, title, locality: 'Brasside', preview: { file: `previews/${id}.png` }, components: {}, stats: {}, ...o } });
 const all = [f('1', 50, 'Old Mill', { stats: { bando_m: 10 } }), f('2', 80, 'Finchale Bridge', { components: { bridge: 1 }, stats: { bridge_m: 0 } }), f('3', 90, 'No model', { preview: null }), { properties: { id: '4', score: 10, preview: { file: 'x' } } }];
 test('best first, only spots with a model, by kind and by words', () => {
@@ -55,4 +55,12 @@ test('an address in the middle of a house: take-off outside, with room, looking 
   const w = new SimWorld({ half: 100, groundAt: () => 0, tris: Float32Array.from([...box(-6, -5, 6, 5, 7), ...box(-6, 9, 6, 19, 7)]) }); w.known = () => true;
   const [x, z] = clearPad(w, 0, 0, true); assert.ok(Math.abs(x) > 6 || Math.abs(z) > 5, `${x} ${z}`); for (let q = 0; q < 8; q++) assert.ok(ahead(w, x, z, q * 0.7854, 5) >= 5);
   const h = (outlook(w, x, z, [0, 0]) * Math.PI) / 180; assert.ok(ahead(w, x, z, h, 30) >= 8 || ahead(w, x, z, h, 30) === 30);
+});
+
+test('the map greys out everything but the regions you can fly', () => {
+  const regions = [{ bbox: [100, 100, 200, 200] }, { bbox: [150, 50, 250, 150] }], rings = notBuilt(regions, (e, n) => [e, n], 100);
+  const inside = (x, y) => rings.filter((r) => x > r[0][0] && x < r[2][0] && y > r[0][1] && y < r[2][1]).length;
+  for (const [x, y] of [[110, 110], [190, 190], [160, 140], [240, 60]]) assert.equal(inside(x, y), 0);
+  for (const [x, y] of [[110, 60], [240, 190], [10, 10], [300, 120]]) assert.equal(inside(x, y), 1);
+  assert.deepEqual(notBuilt([], (e, n) => [e, n]), []); assert.deepEqual(notBuilt(undefined, null), []);
 });

@@ -78,6 +78,7 @@ const pace = new Pace();             // kept from place to place: it's the same 
 
 const TIPS = [
   'B plays your last two minutes back, filmed from outside. You can save it as a video.',
+  'M opens the map. Tap anywhere on it to take off there.',
   'V changes the view: goggles, chase or from the ground.',
   'The [ and ] keys fade the satellite picture into painted ground while you fly.',
   'The static is worked out from where the pilot stands. Climb to get the picture back.',
@@ -398,6 +399,7 @@ export class FlySim {
     if (!this.on) return;
     this.keepBook();
     this.replay?.end();
+    this.mapOpen?.map?.close();
     this.p.vid?.end?.();
     const { p } = this;
     this.on = false;
@@ -944,6 +946,7 @@ export class FlySim {
     this.hud = el('div', { class: 'sim-hud', hidden: true },
       el('button', { class: 'p3d-pill', html: `${svgMarkup('pause')}<span>Menu</span>`, title: 'Pause (Esc)', onclick: () => this.pause() }),
       this.viewBtn = el('button', { class: 'p3d-pill', title: 'Change view (V)', onclick: () => this.nextView() }),
+      el('button', { class: 'p3d-pill', html: `${svgMarkup('pin')}<span>Map</span>`, title: 'Map (M)', onclick: () => { this.pause(); this.openMap(); } }),
       el('button', { class: 'p3d-pill', html: `${svgMarkup('rotl')}<span>Reset</span>`, title: 'Back to take-off (R)', onclick: () => this.respawn() }));
     this.root = el('div', { class: `sim${this.loading ? ' sim-loading' : ''}` }, this.card, this.hud, this.credit, this.styleBox, this.lessonBox, this.goalBox, this.streetBox, this.msg, this.loadScreen());
     this.p.wrap.append(this.root);
@@ -1124,6 +1127,20 @@ export class FlySim {
     return box;
   }
 
+  /** The map over everything: where you are, where you've just been, and a tap to take off somewhere else */
+  async openMap() {
+    if (this.mapOpen || !this.country) return;
+    const { atlas } = this.country, [e, n] = atlas.home, q = this.quad.p, mark = (this.mapOpen = {});
+    const here = (x, z) => atlas.toLonLat(e + x, n - z), [a, b, c, w] = this.quad.q, f = [-2 * (a * c + b * w), 2 * (a * a + b * b) - 1];
+    try {
+      const [{ flyMap }, worlds] = await Promise.all([import('./flymap.js'), places.maps?.()]);
+      if (this.mapOpen !== mark || this.dead || this.state === 'fly') return;
+      mark.map = await flyMap({ holder: this.root, at: here(q[0], q[2]), turned: (Math.atan2(f[0], -f[1]) * 180) / Math.PI, trail: this.reel.way().map(([x, z]) => here(x, z)), worlds: worlds || { regions: [] },
+        toLonLat: (x, y) => atlas.toLonLat(x, y), toBng: (a, b) => atlas.toBng(a, b), style: places.style,
+        go: (x) => { places.jumped = true; this.close(); places.land(x); }, closed: () => { this.mapOpen = null; } });
+    } catch (err) { console.warn('map:', err); this.mapOpen = null; }
+  }
+
   placesTab() {
     const { features, now, others } = places.list(), q = (this.looking ||= { kind: 'all', find: '', most: 24 });
     const grid = el('div', { class: 'sim-places' }), note = el('p', { class: 'sim-note', 'aria-live': 'polite' });
@@ -1157,6 +1174,7 @@ export class FlySim {
     return [
       el('div', { class: 'sim-find' },
         el('input', { type: 'search', placeholder: 'Place, address or postcode', 'aria-label': 'Place, address or postcode', value: q.find, onkeydown: (e) => { if (e.key === 'Enter') lookUp(); }, oninput: (e) => { q.find = e.target.value; q.most = 24; ask(); draw(); } }),
+        ...(this.country && places.style ? [el('button', { onclick: () => this.openMap() }, 'Map')] : []),
         el('button', { onclick: () => { const got = found().slice(0, 80); if (got.length) go(got[Math.floor(Math.random() * got.length)]); } }, 'Surprise me')),
       there, chips, note, grid,
     ];
@@ -1370,6 +1388,7 @@ export class FlySim {
     if (down && this.state === 'fly' && !e.metaKey && (e.key === '[' || e.key === ']')) { e.preventDefault(); e.stopPropagation(); this.mixBy(e.key === '[' ? -0.1 : 0.1); return; }
     if (!down) this.keys.delete(e.code);          // also with Ctrl held, or it stays down
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (this.mapOpen) { if (down && (e.key === 'Escape' || e.code === 'KeyM')) { e.preventDefault(); e.stopPropagation(); if (this.mapOpen.map) this.mapOpen.map.close(); else this.mapOpen = null; } return; }
     if (this.replay) { if (this.replay.key(e, down)) { e.preventDefault(); e.stopPropagation(); } return; }
     if (this.state !== 'fly') {
       if (down && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (this.finder || this.teacher) { this.finder = this.teacher = null; this.drawCard(); } else this.close(); }
@@ -1383,6 +1402,7 @@ export class FlySim {
     else if (e.code === 'KeyR') this.respawn();
     else if (e.code === 'KeyV') this.nextView();
     else if (e.code === 'KeyB') this.watch();
+    else if (e.code === 'KeyM' && this.country) { this.pause(); this.openMap(); }
     else return;
     e.preventDefault();
   }

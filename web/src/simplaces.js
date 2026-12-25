@@ -32,6 +32,19 @@ export function nearestTo(features, [e, n]) {
 /** The regions the simulator has that a point lies in: [key], from worlds.json */
 export const worldsAt = (data, [e, n]) => (data?.regions || []).filter(({ bbox: b }) => b && e >= b[0] && e < b[2] && n >= b[1] && n < b[3]).map((r) => r.key);
 
+/** Everywhere else, as rings of [lon, lat]: what the map greys out. toLonLat(e, n) */
+export function notBuilt(regions, toLonLat, margin = 250000) {
+  const at = (regions || []).map((r) => r.bbox).filter(Boolean); if (!at.length) return [];
+  const cuts = (a, b) => { const v = [...new Set(at.flatMap((q) => [q[a], q[b]]))].sort((p, q) => p - q); return [v[0] - margin, ...v, v[v.length - 1] + margin]; };
+  const xs = cuts(0, 2), ys = cuts(1, 3), out = [];
+  for (let i = 0; i + 1 < xs.length; i++) for (let j = 0; j + 1 < ys.length; j++) {
+    const [x0, x1, y0, y1] = [xs[i], xs[i + 1], ys[j], ys[j + 1]];
+    if (at.some((b) => x0 >= b[0] && x1 <= b[2] && y0 >= b[1] && y1 <= b[3])) continue;
+    out.push([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]].map((q) => toLonLat(...q)));
+  }
+  return out;
+}
+
 /** A place to take off in a link, at=<easting>,<northing>: [e, n], or null */
 export function readAt(s) {
   const m = /^(\d{5,6}),(\d{5,6})$/.exec(s || '');
