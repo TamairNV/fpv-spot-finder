@@ -64,3 +64,12 @@ def test_crags_nobody_mapped_become_rock_by_the_open_sea_only():
     s = {"b": [dict(part(88, 40, 10, 6), t="flat")]}; assert C.clear(s, cliff(), to_bng, known, by)["rock"] == 0          # a boathouse
     s = {"b": crag()}; assert C.clear(s, cliff(), to_bng, known, lambda e, n: ~by(e, n))["rock"] == 0
     s = {"b": crag()}; assert C.clear(s, cliff(), to_bng, C.Known(np.array([shapely.box(70, 0, 80, 300)], dtype=object)), by)["rock"] == 0
+
+
+def test_a_stack_the_newer_survey_has_no_ground_for_is_rock_all_the_same():
+    known, by = C.Known(np.array([shapely.box(200, 0, 210, 10)], dtype=object)), lambda e, n: np.ones(len(e), bool)
+    flat = C.Ground(np.zeros((60, 60), "float32"), (0, 0, 300, 300))
+    stack = lambda: {"b": [part(90 + 4 * q, 40, 4, 14) for q in range(6)]}
+    s = stack(); assert C.clear(s, flat, to_bng, known, by)["rock"] == 0
+    s = stack(); got = C.clear(s, flat, to_bng, known, by, C.Either(flat, cliff()))
+    assert got["rock"] == 6 and got["b"] == 0 and len(s["b"]) == 6          # kept: the ground has nothing there

@@ -57,12 +57,24 @@ class Ground:
         return (ndimage.map_coordinates(self.top, [r, c], order=0, mode="nearest") - ndimage.map_coordinates(self.low, [r, c], order=1, mode="nearest"))
 
 
+class Either:
+    """Two ground models, the steeper answer. The newer laser surveys leave sea stacks out of the ground (Marsden Rock: 1 m, 28 m in the older
+    one), so on them alone a stack stands on a flat beach like a house. Only for what lies by the open sea."""
+
+    def __init__(self, *models):
+        self.models = models
+
+    def rise(self, x, y) -> np.ndarray:
+        return np.maximum.reduce([m.rise(x, y) for m in self.models])
+
+
 def rock(h, rise) -> np.ndarray:
     return (np.asarray(rise) >= RISE_M) & (np.asarray(h) <= np.asarray(rise) * (1 + OVER) + OVER_M)
 
 
-def clear(scene: dict, ground: Ground, to_bng, known=None, shore=None) -> dict:
-    """Takes them out. known(polygons in BNG) -> which touch a building the maps know. shore(e, n) -> which lie by the open sea. to_bng(x, z) -> easting, northing."""
+def clear(scene: dict, ground: Ground, to_bng, known=None, shore=None, coast_ground=None) -> dict:
+    """Takes them out. known(polygons in BNG) -> which touch a building the maps know. shore(e, n) -> which lie by the open sea. to_bng(x, z) -> easting, northing.
+    coast_ground: what a crag or stack is judged by, if not the ground (Either). What it finds is kept as rock, never taken out: the ground may not have it."""
     got = dict.fromkeys(KEYS, 0)
 
     def at(x, z):
@@ -89,6 +101,8 @@ def clear(scene: dict, ground: Ground, to_bng, known=None, shore=None) -> dict:
         gone = {loose[q] for q in np.flatnonzero(out[group])}
         if shore is not None and known is not None:
             odd = np.bincount(group, w * np.array([b[q].get("t") == "complex" for q in loose]), n) / area
+            if coast_ground is not None:
+                steep = np.bincount(group, w * (coast_ground.rise(*at(shapely.get_x(c), shapely.get_y(c))) >= RISE_M), n) / area
             crag = ~out & ~real & np.where(parts >= CRAG_PIECES, steep >= CRAG_SHARE, (steep >= CRAG_FEW) & (odd >= 0.5))
             crag &= np.bincount(group, ~shore(*at(shapely.get_x(c), shapely.get_y(c))), n) == 0
             for q in np.flatnonzero(crag[group]):
@@ -190,7 +204,7 @@ def squares(d: Path) -> list[tuple[str, tuple[int, int]]]:
 
 def main(argv=None) -> None:
     from .config import load_region
-    from .context import load_dtm
+    from .context import load_dtm, load_tile_dtm
     from .scene_frame import Frame
     from .rooftops import square_frame
     from .scene3d import discover_previews
@@ -203,6 +217,7 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     region = load_region(a.region)
     ground = Ground(load_dtm(region)[0], region.bbox)
+    wide = Either(ground, Ground(load_tile_dtm(region)[0], region.bbox))
     known = Known(overture.load_layer(region, "buildings").geometry.values)
     water, land = overture.load_layer(region, "water"), overture.load_layer(region, "land")
     flat = ["Polygon", "MultiPolygon"]
@@ -218,11 +233,11 @@ def main(argv=None) -> None:
         if not f.exists():
             continue
         s = json.loads(f.read_text())
-        got = clear(s, ground, frame.to_bng, known, coast.beside)
+        got = clear(s, ground, frame.to_bng, known, coast.beside, wide)
         half = s["size"] / 200
         e, n = frame.to_bng(np.array([-half, half]), np.array([-half, half]))
         if coast.near((min(e), min(n), max(e), max(n))):
-            for key, more in by_the_sea(s, ground, frame.to_bng, coast).items():
+            for key, more in by_the_sea(s, wide, frame.to_bng, coast).items():
                 got[key] += more
         if not sum(got.values()):
             continue
