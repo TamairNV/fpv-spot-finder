@@ -76,3 +76,15 @@ test('a parapet does not open up the slab, a beam does not hide a post, a tree d
   const t = world(4); t.cb = new Float32Array(N * N).fill(2);
   assert.equal(gridLink(t, { powerMw: 25, antenna: 'omni', system: 'analog' }, { x: 0.5, y: 4, z: -20, heading: 180 }, { x: 0.5, y: 4, z: 20 }).blocked, true);
 });
+
+test('deck cells of the preview that hang on to a measured bridge are not drawn a second time', () => {
+  const n = 40, s = parseScene(raw([deck])).scene, at = (x, z) => Math.floor((z + 40) / 2) * n + Math.floor((x + 40) / 2), cls = new Uint8Array(n * n), spans = bridgeSpans(s, n, 2, 40);
+  const on = [...spans.keys()][0], i = Math.floor(on / n), rim = [];
+  for (let a = 0; a < n; a++) cls[a * n + (on % n)] = 6;                    // a rim reaching from the real deck to both ends of the square
+  cls[0 * n + ((on % n) + 20) % n] = 6;                                         // a deck on its own: nothing measured there, stays
+  const keep = previewObjectFilter(s, n, 2, 40, cls);
+  for (let a = 0; a < n; a++) if (Math.abs(a - i) > 12) rim.push(a * n + (on % n));
+  assert.ok(rim.length > 3 && rim.every((k) => !keep(k, 6, 9)));
+  assert.ok(rim.some((k) => keep.noDeck(k)) && !keep.noDeck(on));
+  assert.ok(keep(((on % n) + 20) % n, 6, 9));
+});

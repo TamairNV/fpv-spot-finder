@@ -1033,7 +1033,7 @@ export class Preview3D {
     });
     const budgetedTrees = Number.isFinite(triangleBudget);
     const useSceneTrees = Boolean(scData?.hasTrees);
-    const keepObject = previewObjectFilter(scData, n, res, half);
+    const keepObject = previewObjectFilter(scData, n, res, half, this.cls);
     const lumpH = sceneLumpCells(scData, n, res, half, this.cls);
 
     const rawBoxCells = [];

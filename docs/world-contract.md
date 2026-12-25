@@ -176,6 +176,15 @@ allotment sheds, greenhouses, caravans, cars or nothing.
 
 An extension up to 1 m off its house is pulled up to it (`lean`), unless that folds it, parts walls from roof or pushes it into something.
 
+### Arches (`arches.py`, called by bridges.py)
+
+A railway viaduct the map calls a viaduct, at least 6.5 m high, gets masonry arches (`br` parts of kind `stone`), unless a measured arch or
+truss is there already. The laser sees the deck, seldom an arch. Where the piers stand comes from, in this order: piers the laser hit
+(three or more, for wide arches); the ground nobody hit beside a pier's foot, when a regular row of piers explains it better than 95% of
+shuffled measurements do; else a typical spacing for the height, moved so that no pier stands in a road. Over more than 70 m of water nothing is
+made up. The arches' shape (round where there's room) and the piers' width are typical, never measured. Each slice has a lid inside the deck, so
+`spans.js` knows the masonry is solid above an arch and open under it.
+
 ### Extensions and huts (`nothouses.py`, before borders)
 What the laser saw against a house and no map has is an extension: it takes the house's `m`, and both carry `s` (the house's colour name), also uncut (no `x`).
 A free-standing building nobody measured (`est`) that is taller than 1.25 times the side of its mapped footprint is lowered to 3 m, homes from 25 m2 and tanks, towers and churches excepted.

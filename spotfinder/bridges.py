@@ -557,12 +557,12 @@ def build(region: Region | None, frame: Frame, points: dict | None) -> list[Brid
                 for p in extra:
                     if p.length > piece.length:
                         _add(out, site, [p.intersection(square)], near, near, frame, min_span=piece.length * 0.5)
-            _add(out, site, [shapely.intersection(p, square) for p in polys], near, hard, frame)
+            _add(out, site, [shapely.intersection(p, square) for p in polys], near, hard, frame, region=region)
     return out
 
 
-def _add(out: list[Bridge], site: Site, polys, near, hard, frame: Frame, min_span=0) -> None:
-    from . import superstructure
+def _add(out: list[Bridge], site: Site, polys, near, hard, frame: Frame, min_span=0, region=None) -> None:
+    from . import arches, superstructure
 
     for poly in polys:
         there = []                                                  # already drawn, from an outline or the next track
@@ -593,7 +593,12 @@ def _add(out: list[Bridge], site: Site, polys, near, hard, frame: Frame, min_spa
             ribs = superstructure.fit(poly, lev, near, mats["steel"], [r for b in out for r in b.ribs])
             if min_span and not any(r.length >= min_span for r in ribs):
                 continue
-            _, second = _under(poly, lev, frame, near, thick, mats, others)
+            stone = Mesh()
+            how = arches.add(region, poly, lev.at, lambda x, y: _ground(frame, x, y), near, hard, thick, stone) if site.stone and region is not None and not ribs else ""
+            _, second = _under(poly, lev, frame, near, thick, {**mats, "pier": Mesh()} if how else mats, others)
+            if how:                                                      # its piers are the arches' own
+                for v, f in zip(stone.v, stone.f):
+                    mats["pier"].add(v, f - f.min())
             if second is not None:
                 low = Surface(second[1], second[0], reach=30.0)          # the deck above hides most of it from the laser
                 if low.ok:

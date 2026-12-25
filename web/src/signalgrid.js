@@ -20,7 +20,7 @@ export function buildSignalGrid(pngGrid, scene, { res = 1 } = {}) {
   const cls = new Uint8Array(N);
   const cb = new Float32Array(N);
 
-  const keepObject = scene && previewObjectFilter(scene, pngN, pngRes, half);
+  const keepObject = scene && previewObjectFilter(scene, pngN, pngRes, half, pngGrid.cls);
 
   for (let i = 0; i < w; i++) {
     const z = (i + 0.5) * res - half;
@@ -39,6 +39,7 @@ export function buildSignalGrid(pngGrid, scene, { res = 1 } = {}) {
         if (c === BUILDING || c === TREE || c === HARD) c = GROUND;
         hk = 0;
       }
+      if (c === DECK && keepObject?.noDeck(pk)) { c = GROUND; hk = 0; }
       cls[k] = c;
       h[k] = hk;
     }
