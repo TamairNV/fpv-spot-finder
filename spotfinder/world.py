@@ -60,6 +60,20 @@ def tiles_near(xy: np.ndarray, reach: float, bbox) -> list[tuple[int, int]]:
     return sorted(out)
 
 
+def ground_grid(g, n, size):
+    """Match the two triangles per cell in atlas.heightOn."""
+    def at(x, z):
+        c, r = np.clip((np.array([x, z]) / size + .5) * (n - 1), 0, n - 1.0001)
+        j, i = int(c), int(r)
+        u, v, k = c - j, r - i, i * n + j
+        if u + v > 1:
+            k, u, v, step = k + n + 1, 1 - u, 1 - v, -1
+        else:
+            step = 1
+        return (g[k] * (1 - u - v) + g[k + step] * u + g[k + n * step] * v) / 100
+    return at
+
+
 class Heights:
     """Bilinear ground heights from the 5 m model, smoothed as the spots' own ground is."""
 
@@ -152,6 +166,15 @@ class Builder:
         ys = y1 - np.arange(GN) * STEP
         out = {**scene, "v": 1, "t": [tx, ty],
                "g": np.round(self.heights.at(*np.meshgrid(xs, ys)) * 100).astype("int64").ravel().tolist()}
+        # The published triangles replace the preview grid under the feet.
+        ground = ground_grid(out["g"], GN, TILE)
+        for t in (out.get("power") or {}).get("towers", []):
+            y = round(100 * ground(t["x"] / 100, t["z"] / 100))
+            shift = t["y"] - y
+            t["y"] = y
+            t["h"] += shift
+            for arm in t.get("arms", []):
+                arm[0] += shift
         out["rd"] = roads.square(self.roads, self.road_tree, tx, ty, float(TILE))
         if up := roads.square(self.roads, self.road_tree, tx, ty, float(TILE), deck=True):
             out["bd"] = up

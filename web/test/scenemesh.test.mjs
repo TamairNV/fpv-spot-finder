@@ -43,3 +43,16 @@ test('estimated cables stay dashed when hazard styling is switched off and on', 
     assert.equal(estCore.material.dashed, true);
   }
 });
+
+test('fitted insulators reach the wire and share a mesh across pylons', () => {
+  const t = { k: 'tower', x: 0, z: 0, y: 100, h: 3000, a: Math.PI / 2, arms: [[1800, 800]] };
+  const { scene } = parseScene({ v: 1, size: 8000, power: { towers: [t, { ...t, z: 2000 }] } });
+  assert.deepEqual(scene.power.towers[0].arms, [[18, 8]]);
+  const { group, losMeshes } = buildSceneMeshes(scene, options);
+  group.updateMatrixWorld(true);
+  assert.equal(losMeshes.length, 2);
+  for (const z of [0, 20]) {
+    const ray = new Raycaster(new Vector3(8, 19.1, z - 1), new Vector3(0, 0, 1), 0, 2);
+    assert.ok(ray.intersectObjects(losMeshes, false).length);
+  }
+});

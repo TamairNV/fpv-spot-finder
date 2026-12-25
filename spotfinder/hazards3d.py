@@ -390,10 +390,10 @@ def _uncovered_power_line(line, overture, directions, widths):
     ])))
 
 
-def _load_region_cache(region: Region) -> _RegionCache:
+def _load_region_cache(region: Region, *, power_only=False) -> _RegionCache:
     key = (str(region.cache_dir.resolve()), region.bbox)
     cached = _CACHE.get(key)
-    if cached is not None:
+    if cached is not None and not power_only:
         return cached
 
     rc = _RegionCache(region=region)
@@ -520,6 +520,9 @@ def _load_region_cache(region: Region) -> _RegionCache:
         tags=pl_tags,
         tree=shapely.STRtree(pl_arr) if len(pl_arr) else None,
     )
+
+    if power_only:
+        return rc
 
     # ---- Barriers (Overture + OSM, kept separate for fast per-square dedup)
     ov_bg: list[shapely.LineString] = []
@@ -779,7 +782,7 @@ def _clip_polyline_3d(pts: np.ndarray, half: float) -> list[np.ndarray]:
         arr = np.asarray(ch, dtype=np.float64)
         # Drop zero-length clipped corners
         seg_len = float(np.sum(np.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 2]))))
-        if seg_len >= 0.1:
+        if seg_len > 1e-6:
             res.append(arr)
     return res
 
@@ -1185,14 +1188,15 @@ def _grid_crossings(start: float, delta: float, origin: float, step: float, lo: 
 
 
 def _clear_estimated_wire(
-    rc: _RegionCache, frame: Frame, a: np.ndarray, b: np.ndarray, us: np.ndarray,
+    rc: _RegionCache, frame: Frame | None, a: np.ndarray, b: np.ndarray, us: np.ndarray,
     chord: np.ndarray, sag: float, clearance: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Limit sag against every terrain cell the visible wire crosses."""
     sag_shape = 4 * us * (1 - us)
     dx, dy = b - a
     lo, hi = 0.0, 1.0
-    for start, delta, low, high in zip(a, (dx, dy), frame.bounds[:2], frame.bounds[2:]):
+    bounds = frame.bounds if frame else (-np.inf, -np.inf, np.inf, np.inf)
+    for start, delta, low, high in zip(a, (dx, dy), bounds[:2], bounds[2:]):
         if delta == 0:
             if start < low or start > high:
                 return us, chord - sag * sag_shape
@@ -1204,7 +1208,7 @@ def _clear_estimated_wire(
 
     # The wire is rendered as straight segments. Split those at terrain grid edges
     # to compare the lowest point in each segment-cell intersection with that cell.
-    grids = [(frame.bounds[0], frame.bounds[3], frame.res, frame.res)]
+    grids = [(frame.bounds[0], frame.bounds[3], frame.res, frame.res)] if frame else []
     grids.extend((ds.bounds.left, ds.bounds.top, *ds.res)
                  for key in ("dtm", "dtm5") if (ds := rc.rasters.get(key)) is not None)
     cuts = [[lo, hi], us[(us > lo) & (us < hi)]]
@@ -1214,10 +1218,13 @@ def _clear_estimated_wire(
     edges = np.unique(np.concatenate(cuts))
     mids = (edges[:-1] + edges[1:]) * 0.5
     bx, by = a[0] + mids * dx, a[1] + mids * dy
-    lx, lz = frame.to_local(bx, by)
-    row, col = frame.cell_indices(lx, lz)
-    terrain = np.fmax(frame.ground[row, col], _sample_dtm_asl(rc, bx, by) - frame.ground_min)
-    road_extra = 0.6 * (frame.cls[row, col] == 2) if clearance == 5.2 else 0.0
+    terrain = _sample_dtm_asl(rc, bx, by)
+    road_extra = 0
+    if frame:
+        row, col = frame.cell_indices(*frame.to_local(bx, by))
+        terrain = np.fmax(frame.ground[row, col] + frame.ground_min, terrain)
+        if clearance == 5.2:
+            road_extra = 0.6 * (frame.cls[row, col] == 2)
     required = terrain + clearance + road_extra + 0.01  # allow for centimetre rounding
     required = np.where(np.isfinite(required), required, -np.inf)
     floor = np.maximum(np.r_[-np.inf, required], np.r_[required, -np.inf])
@@ -1236,19 +1243,20 @@ def _clear_estimated_wire(
     return us, chord - sag * sag_shape
 
 
-def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | None:
-    pl = rc.power_lines
-    sup = rc.supports
-    if (pl is None or pl.tree is None) and (sup is None or len(sup.coords) == 0):
-        return None
+@dataclass
+class _PowerNetwork:
+    supports: dict
+    directions: dict
+    voltages: dict
+    spans: list
 
-    x0, y0, x1, y1 = frame.bounds
-    half = frame.half
-    sq_box = shapely.box(x0, y0, x1, y1)
-    # Pad query by 15 m so cross-arm wires of a line just outside the square are included
-    pad_box = shapely.box(x0 - 15.0, y0 - 15.0, x1 + 15.0, y1 + 15.0)
 
-    # Support state keyed by ("sup", sup_idx) or ("virt", rounded_x, rounded_y)
+def _power_network(rc, bounds) -> _PowerNetwork:
+    """Keep both ends of every span that could reach the requested files."""
+    pl, sup = rc.power_lines, rc.supports
+    area = shapely.STRtree([shapely.box(x - 20, y - 20, u + 20, v + 20) for x, y, u, v in bounds])
+    virtual = {}
+    seen = set()
     support_info: dict[tuple, dict] = {}
     support_dirs: dict[tuple, list[tuple[float, float]]] = {}
     support_volts: dict[tuple, list[int]] = {}
@@ -1257,7 +1265,7 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
     def _register_vertex(pt: np.ndarray, line_kind: str, line_tags: dict) -> tuple[tuple, np.ndarray]:
         if sup is not None and sup.kdtree is not None:
             d, idx = sup.kdtree.query(pt)
-            if d <= SUPPORT_SNAP_M:
+            if d <= 4:
                 idx = int(idx)
                 skey = ("sup", idx)
                 sxy = sup.coords[idx]
@@ -1269,8 +1277,16 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
                         "real": True,
                     }
                 return skey, sxy
-        # Unmatched vertex -> virtual support (for cable calculation; not emitted as tower unless real)
-        skey = ("virt", int(round(pt[0] * 10)), int(round(pt[1] * 10)))
+        # OSM tails and Overture ends can miss each other by a few metres.
+        i, j = np.floor(pt / 4).astype(int)
+        for x in range(i - 1, i + 2):
+            for y in range(j - 1, j + 2):
+                for key in virtual.get((x, y), ()):
+                    xy = support_info[key]["xy"]
+                    if math.dist(pt, xy) <= 4:
+                        return key, xy
+        skey = ("virt", *pt)
+        virtual.setdefault((i, j), []).append(skey)
         if skey not in support_info:
             volt = _parse_voltage_v(line_tags)
             vkind = "tower" if (line_kind == "line" and (volt is None or volt >= 66_000)) else "pole"
@@ -1283,8 +1299,7 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
         return skey, pt
 
     if pl is not None and pl.tree is not None:
-        hit_idx = pl.tree.query(pad_box, predicate="intersects")
-        for li in hit_idx:
+        for li in np.unique(pl.tree.query(area.geometries, predicate="intersects")[1]):
             ls = pl.geoms[li]
             lkind = pl.kinds[li]
             ltags = pl.tags[li]
@@ -1294,22 +1309,15 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
                 continue
             for i in range(len(coords) - 1):
                 p0_raw, p1_raw = coords[i], coords[i + 1]
-                # Fast bbox check before snapping
-                if (
-                    max(p0_raw[0], p1_raw[0]) < x0 - 15.0
-                    or min(p0_raw[0], p1_raw[0]) > x1 + 15.0
-                    or max(p0_raw[1], p1_raw[1]) < y0 - 15.0
-                    or min(p0_raw[1], p1_raw[1]) > y1 + 15.0
-                ):
+                if not len(area.query(shapely.LineString([p0_raw, p1_raw]), predicate="intersects")):
                     continue
                 k0, p0 = _register_vertex(p0_raw, lkind, ltags)
                 k1, p1 = _register_vertex(p1_raw, lkind, ltags)
                 L = float(math.hypot(p1[0] - p0[0], p1[1] - p0[1]))
-                if L < 1.0:
+                edge = tuple(sorted((k0, k1)))
+                if edge in seen or L < 1 or (L < 8 and "virt" in (k0[0], k1[0])):
                     continue
-                seg_box = shapely.LineString([p0, p1]).buffer(12.0, cap_style="flat")
-                if not seg_box.intersects(sq_box):
-                    continue
+                seen.add(edge)
                 # Direction in local axes: dx = +dE, dz = -dN
                 dx_loc = (p1[0] - p0[0]) / L
                 dz_loc = -(p1[1] - p0[1]) / L
@@ -1322,13 +1330,8 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
 
     # Also include any real support inside the square even if its line was outside/unmapped
     if sup is not None and len(sup.coords):
-        in_sq = (
-            (sup.coords[:, 0] >= x0)
-            & (sup.coords[:, 0] <= x1)
-            & (sup.coords[:, 1] >= y0)
-            & (sup.coords[:, 1] <= y1)
-        )
-        for idx in np.flatnonzero(in_sq):
+        hits = area.query(shapely.points(sup.coords), predicate="intersects")[0]
+        for idx in np.unique(hits):
             skey = ("sup", int(idx))
             if skey not in support_info:
                 support_info[skey] = {
@@ -1338,9 +1341,13 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
                     "real": True,
                 }
 
-    if not support_info and not spans_to_build:
-        return None
+    supports = {k: v for k, v in support_info.items() if v["real"] or k in support_dirs}
+    return _PowerNetwork(supports, support_dirs, support_volts, spans_to_build)
 
+
+def _fit_power(rc, network, points_at, frame=None):
+    """Fit in BNG metres and absolute heights. Only local builds use preview terrain."""
+    support_info, spans_to_build = network.supports, network.spans
     # Resolve ground & height for every referenced support (inside OR outside the square)
     skeys = list(support_info.keys())
     s_xs = np.array([support_info[k]["xy"][0] for k in skeys], dtype=np.float64)
@@ -1350,36 +1357,45 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
     for skey, g_asl in zip(skeys, g_asls):
         info = support_info[skey]
         sx, sy = float(info["xy"][0]), float(info["xy"][1])
-        lx, lz = float(frame.to_local(sx, sy)[0]), float(frame.to_local(sx, sy)[1])
-        in_square = (-half <= lx <= half) and (-half <= lz <= half)
-        y_ground = float(frame.ground_at(lx, lz)) if in_square else float(g_asl - frame.ground_min)
-        if not math.isfinite(y_ground):
-            y_ground = float(g_asl - frame.ground_min)
-        volts = support_volts.get(skey, [])
+        if not math.isfinite(g_asl):
+            log.warning("Skipping power support with non-finite ground at %s", info["xy"])
+            del support_info[skey]
+            continue
+        volts = network.voltages.get(skey, [])
         tag_v = _parse_voltage_v(info["tags"])
         if tag_v is not None:
             volts = volts + [tag_v]
         volt_max = max(volts) if volts else None
         h_m, is_est = _measure_support_height(
-            rc, sx, sy, float(g_asl), info["kind"], volt_max, points, _parse_height_m(info["tags"]),
+            rc, sx, sy, float(g_asl), info["kind"], volt_max, points_at(info["xy"], info["xy"]), _parse_height_m(info["tags"]),
         )
-        encoded = _hazard_cm([lx, lz, y_ground, h_m], "power support")
-        if encoded is None:
-            del support_info[skey]
-            continue
-        top = (encoded[2] + encoded[3]) / 100.0
-        info["in_square"] = in_square
-        info["survey_offset"] = (float(g_asl) + h_m) - (frame.ground_min + top)
-        info["top"] = top
-        info["encoded"] = encoded
+        info["ground"] = float(g_asl)
         info["h"] = h_m
         info["est"] = is_est
         info["voltage"] = volt_max
 
-    # Compute tower orientation angle & cross-arm perpendicular vector for every support
-    towers_out: list[dict] = []
+    # Compare like supports along the route, never the nearest parallel line.
+    neighbours = {k: set() for k in support_info}
+    for a, b, *_ in spans_to_build:
+        if a in neighbours and b in neighbours:
+            neighbours[a].add(b)
+            neighbours[b].add(a)
+    heights = {k: v["h"] for k, v in support_info.items()}
     for skey, info in support_info.items():
-        dirs = support_dirs.get(skey, [])
+        near = neighbours[skey]
+        peers = near.union(*(neighbours[k] for k in near)) - {skey}
+        same = [heights[k] for k in peers if support_info[k]["kind"] == info["kind"]]
+        if len(same) >= 2:
+            typical = float(np.median(same))
+            # Two disagreeing neighbours cannot tell us which one is wrong.
+            agree = sum(abs(h - typical) < .2 * typical for h in same)
+            if agree >= 2 and abs(info["h"] - typical) > max(3, .35 * typical):
+                mapped = _parse_height_m(info["tags"]) or 0
+                info.update(h=max(mapped, typical), est=True)
+        info["top"] = info["ground"] + info["h"]
+        info["tiers"] = {}
+        info["layout"] = []
+        dirs = network.directions.get(skey, [])
         if dirs:
             # Align vectors to same hemisphere before averaging so opposing tangents don't cancel
             ref_dx, ref_dz = dirs[0]
@@ -1401,32 +1417,28 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
         else:
             angle = 0.0
             info["perp_bng"] = None
-        if not info["real"] or not info["in_square"]:
-            continue
-        x_cm, z_cm, ground_cm, height_cm = info["encoded"]
-        rec = {
-            "k": info["kind"],
-            "x": x_cm,
-            "z": z_cm,
-            "y": ground_cm,
-            "h": height_cm,
-            "a": round(float(angle), 4),
-        }
-        if info["est"]:
-            rec["est"] = 1
-        towers_out.append(rec)
+        info["angle"] = angle
 
-    # Build sagging cables for every crossing span
-    cables_out: list[dict] = []
-    seen_spans: set[tuple] = set()
+    # Keep the same side when the next source way runs backwards.
+    visited = set()
+    for root in neighbours:
+        if root in visited:
+            continue
+        stack = [root]
+        visited.add(root)
+        while stack:
+            parent = stack.pop()
+            for key in sorted(neighbours[parent] - visited):
+                t = support_info[key]
+                if np.dot(t["perp_bng"], support_info[parent]["perp_bng"]) < 0:
+                    t["perp_bng"] = tuple(-v for v in t["perp_bng"])
+                visited.add(key)
+                stack.append(key)
+
+    spans = []
     for k0, k1, lkind, ltags, p0, p1, L in spans_to_build:
         if k0 not in support_info or k1 not in support_info:
             continue
-        span_key = (min(k0, k1), max(k0, k1), lkind)
-        if span_key in seen_spans:
-            continue
-        seen_spans.add(span_key)
-
         s0, s1 = support_info[k0], support_info[k1]
         is_tower_span = (s0["kind"] == "tower" or s1["kind"] == "tower")
         volt = _parse_voltage_v(ltags) or max(s0["voltage"] or 0, s1["voltage"] or 0) or None
@@ -1445,15 +1457,12 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
         # Fit sag from LiDAR points when provided
         fitted_phase = None
         fitted_earth = None
-        if points is not None and len(points["x"]) > 0 and L >= 15.0:
+        points = points_at(p0, p1) if L >= 15 else None
+        if points is not None:
             min_hag = 6.0 if is_tower_span else 4.0
             u_w, t_w, z_w = _extract_span_wire_points(rc, points, p0, p1, L, max_dx + 3.5, min_hag)
             if len(u_w) >= 8:
-                # Fit offsets in the survey datum and draw them from the same
-                # scene top as the support, including where the two grounds differ.
-                y_chord = (1.0 - u_w) * y_top0 + u_w * y_top1
-                correction = (1.0 - u_w) * s0["survey_offset"] + u_w * s1["survey_offset"]
-                w_all = z_w - frame.ground_min - correction - y_chord
+                w_all = z_w - ((1 - u_w) * y_top0 + u_w * y_top1)
                 # Separate phase points from earth-wire candidates on double-circuit pylons
                 if has_earth and max_dx >= 3.0:
                     ph_m = np.abs(t_w) >= 2.2
@@ -1481,60 +1490,107 @@ def _build_power(rc: _RegionCache, frame: Frame, points: dict | None) -> dict | 
             slope_m = 0.0
             phase_est = True
 
-        # Span unit & perpendicular vectors in BNG (east, north); use each tower's bisector
-        # cross-arm vector when well-aligned (< 60 deg bend) so wires meet seamlessly at corner pylons
-        ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
-        px_v, py_v = -uy, ux
-
-        def _end_perp(sinfo: dict) -> tuple[float, float]:
-            pb = sinfo.get("perp_bng")
-            if pb is None:
-                return px_v, py_v
-            dot = pb[0] * px_v + pb[1] * py_v
-            if abs(dot) < 0.5:  # sharp T-junction (> 60 deg): keep span perp
-                return px_v, py_v
-            return (pb[0], pb[1]) if dot >= 0.0 else (-pb[0], -pb[1])
-
-        p0_px, p0_py = _end_perp(s0)
-        p1_px, p1_py = _end_perp(s1)
-
-        n_seg = max(4, int(math.ceil(L / WIRE_STEP_M)))
-        us = np.linspace(0.0, 1.0, n_seg + 1)
-        u4 = 4.0 * us * (1.0 - us)
-
-        def _emit_wire(lat_off: float, delta_drop: float, sag_use: float, slope_use: float, is_est: bool):
-            a = p0 + lat_off * np.array([p0_px, p0_py])
-            b = p1 + lat_off * np.array([p1_px, p1_py])
-            chord = (1.0 - us) * y_top0 + us * y_top1 - delta_drop + slope_use * (us - 0.5)
-            if is_est:
-                u, ly = _clear_estimated_wire(rc, frame, a, b, us, chord, sag_use, clearance)
-            else:
-                u, ly = us, chord - sag_use * u4
-            xy = a + u[:, None] * (b - a)
-            lx, lz = frame.to_local(xy[:, 0], xy[:, 1])
-            pts_3d = np.column_stack([lx, ly, lz])
-            for chain in _clip_polyline_3d(pts_3d, half):
-                flat = _hazard_cm(chain.ravel(), "wire")
-                if flat is not None and len(flat) >= 6:
-                    rec = {"k": lkind, "p": flat}
-                    if is_est:
-                        rec["est"] = 1
-                    cables_out.append(rec)
-
-        for lat_off, tier in phase_specs:
-            _emit_wire(lat_off, deltas[tier], sag_m, slope_m, phase_est)
-
+        # Agree the dimensions before drawing either span. Measured drops
+        # take precedence over estimates from the other side of a joint.
+        wires = [(dx, tier, sag_m, phase_est) for dx, tier in phase_specs]
+        for support, sign in ((s0, 1), (s1, -1)):
+            if len(phase_specs) > len(support["layout"]):
+                support["layout"] = phase_specs
+            for tier, drop in enumerate(deltas):
+                width = max(abs(dx) for dx, t in phase_specs if t == tier)
+                support["tiers"].setdefault(tier, []).append((phase_est, drop + sign * slope_m / 2, width))
         if has_earth:
-            if fitted_earth is not None:
-                ew_sag, ew_ds, ew_slope, _ = fitted_earth
-                _emit_wire(0.0, ew_ds[0], ew_sag, ew_slope, False)
-            else:
-                ew_sag = 0.85 * sag_m if not phase_est else 0.025 * L
-                _emit_wire(0.0, 0.0, ew_sag, 0.0, True)
+            sag = fitted_earth[0] if fitted_earth else (0.025 * L if phase_est else .85 * sag_m)
+            wires.append((0, -1, sag, not fitted_earth))
+        spans.append((s0, s1, L, lkind, wires, clearance))
 
+    for info in support_info.values():
+        arms = {}
+        for tier in sorted({tier for _, tier in info["layout"]}):
+            samples = info["tiers"][tier]
+            measured = [d for est, d, w in samples if not est]
+            drop = float(np.median(measured or [d for _, d, _ in samples]))
+            drop = min(.6 * info["h"], max(.2, drop))
+            arms[tier] = (info["top"] - drop, max(w for _, _, w in samples))
+        info["arms"] = arms
+
+    def attachments(s, wires):
+        # Match common slots first. At a change from horizontal to stacked
+        # phases, give the remaining wires distinct free slots.
+        slots = [(np.sign(dx), tier) for dx, tier in s["layout"]]
+        wanted = [(np.sign(dx), tier) for dx, tier, _, _ in wires]
+        spare = [slot for slot in slots if slot not in wanted]
+        for side, tier in wanted:
+            if tier == -1:
+                yield s["xy"], s["top"]
+                continue
+            if (side, tier) not in slots:
+                side, tier = spare.pop(0)
+            y, width = s["arms"][tier]
+            yield s["xy"] + side * width * np.asarray(s["perp_bng"]), y
+
+    cables = []
+    for s0, s1, length, kind, wires, clearance in spans:
+        us = np.linspace(0, 1, max(4, math.ceil(length / WIRE_STEP_M)) + 1)
+        for (_, _, sag, est), (a, ya), (b, yb) in zip(wires, attachments(s0, wires), attachments(s1, wires)):
+            chord = (1 - us) * ya + us * yb
+            if est:
+                u, y = _clear_estimated_wire(rc, frame, a, b, us, chord, sag, clearance)
+                # A high terrain cell must not lift one side of a joint.
+                if u[0] == 0:
+                    y[0] = ya
+                if u[-1] == 1:
+                    y[-1] = yb
+            else:
+                u, y = us, chord - sag * 4 * us * (1 - us)
+            xy = a + u[:, None] * (b - a)
+            cables.append((kind, np.column_stack([xy, y]), est))
+
+    towers = list(support_info.values())
+    return (towers, shapely.STRtree([shapely.Point(t["xy"]) for t in towers]),
+            cables, shapely.STRtree([shapely.LineString(p[:, :2]) for _, p, _ in cables]))
+
+
+def _cut_power(fitted, frame, ground_at=None):
+    towers, sites, cables, lines = fitted
+    box = shapely.box(*frame.bounds)
+    towers_out, cables_out = [], []
+    for i in sorted(sites.query(box)):
+        t = towers[i]
+        x, z = cm(frame.to_local(*t["xy"]))
+        ground = (ground_at or frame.ground_at)(x / 100, z / 100)
+        if not np.isfinite(ground):
+            continue
+        y = cm(ground)
+        h = cm(t["top"] - frame.ground_min) - y
+        if h <= 0:
+            continue
+        rec = dict(k=t["kind"], x=x, z=z, y=y, h=h, a=round(t["angle"], 6))
+        if t["est"] or not t["real"]:
+            rec["est"] = 1
+        if t["arms"]:
+            rec["arms"] = [[cm(level - frame.ground_min) - y, cm(w)] for level, w in t["arms"].values()]
+        towers_out.append(rec)
+    for i in sorted(lines.query(box)):
+        kind, pts, est = cables[i]
+        x, z = frame.to_local(pts[:, 0], pts[:, 1])
+        local = np.column_stack([x, pts[:, 2] - frame.ground_min, z])
+        for chain in _clip_polyline_3d(local, frame.half):
+            flat = cm(chain.ravel())
+            if flat[:3] == flat[-3:]:
+                continue
+            rec = dict(k=kind, p=flat)
+            if est:
+                rec["est"] = 1
+            cables_out.append(rec)
     if not towers_out and not cables_out:
         return None
     return {"towers": towers_out, "cables": cables_out}
+
+
+def _build_power(rc, frame, points):
+    network = _power_network(rc, [frame.bounds])
+    return _cut_power(_fit_power(rc, network, lambda a, b: points, frame), frame)
 
 
 # ---------------------------------------------------------------- barriers

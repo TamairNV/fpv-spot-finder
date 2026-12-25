@@ -15,7 +15,7 @@ import {
   buildWallArrays,
   buildBarrierArrays,
   buildBridgeArrays,
-  buildCableSegments,
+  buildCableSegments, powerArms, PYLON_LEVELS,
   buildBuildingCollider,
   rayHitsBuildings,
   srgbToLinear,
@@ -859,17 +859,8 @@ function addStrut(pos, norm, a, b, r) {
 }
 
 // Unit-height lattice transmission pylon (y = -0.05..1.0): wire travel along +X, cross-arms along +-Z.
-function makePylonGeometry() {
+function makePylonGeometry(legacy) {
   const pos = [], norm = [];
-  const levels = [
-    { y: -0.05, w: 0.165 },
-    { y: 0.08, w: 0.145 },
-    { y: 0.28, w: 0.105 },
-    { y: 0.48, w: 0.078 },
-    { y: 0.64, w: 0.058 },
-    { y: 0.78, w: 0.045 },
-    { y: 0.91, w: 0.032 },
-  ];
   const ringPts = (lv) => [
     [-lv.w, lv.y, -lv.w],
     [lv.w, lv.y, -lv.w],
@@ -877,7 +868,7 @@ function makePylonGeometry() {
     [-lv.w, lv.y, lv.w],
   ];
 
-  const rings = levels.map(ringPts);
+  const rings = PYLON_LEVELS.map(ringPts);
   const peak = [0, 1.0, 0];
 
   // 4 corner legs + bay rings + X-bracing
@@ -908,7 +899,7 @@ function makePylonGeometry() {
     { y: 0.78, w: 0.045, span: 0.28, tieY: 0.85 },
     { y: 0.91, w: 0.032, span: 0.20, tieY: 0.96 },
   ];
-  for (const arm of arms) {
+  for (const arm of legacy ? arms : []) {
     for (const s of [-1, 1]) {
       const tip = [0, arm.y, s * arm.span];
       addStrut(pos, norm, [-arm.w, arm.y, s * arm.w], tip, 0.011);
@@ -927,18 +918,20 @@ function makePylonGeometry() {
 }
 
 // Unit-height wood power pole (scaled X/Z by ~max(0.8, h*0.1), Y by h): cross-arm along +-Z.
-function makeWoodPoleGeometry() {
+function makeWoodPoleGeometry(legacy) {
   const pos = [], norm = [];
   // Main upright timber pole
   addStrut(pos, norm, [0, -0.06, 0], [0, 1.0, 0], 0.14);
-  // Horizontal cross-arm along +-Z
-  addStrut(pos, norm, [0, 0.93, -1.6], [0, 0.93, 1.6], 0.09);
-  // Two diagonal braces
-  addStrut(pos, norm, [0, 0.83, 0], [0, 0.93, 0.85], 0.05);
-  addStrut(pos, norm, [0, 0.83, 0], [0, 0.93, -0.85], 0.05);
-  // Three insulator pins
-  for (const z of [-1.4, 0, 1.4]) {
-    addStrut(pos, norm, [0, 0.93, z], [0, 0.985, z], 0.06);
+  if (legacy) {
+    // Horizontal cross-arm along +-Z
+    addStrut(pos, norm, [0, 0.93, -1.6], [0, 0.93, 1.6], 0.09);
+    // Two diagonal braces
+    addStrut(pos, norm, [0, 0.83, 0], [0, 0.93, 0.85], 0.05);
+    addStrut(pos, norm, [0, 0.83, 0], [0, 0.93, -0.85], 0.05);
+    // Three insulator pins
+    for (const z of [-1.4, 0, 1.4]) {
+      addStrut(pos, norm, [0, 0.93, z], [0, 0.985, z], 0.06);
+    }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -1040,52 +1033,52 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), eul = new THREE.Euler();
     const pos = new THREE.Vector3(), sc = new THREE.Vector3();
 
-    if (towers.length) {
-      const geo = makePylonGeometry();
-      pylonMat = new THREE.MeshStandardMaterial({
-        color: HAZARD_HEX,
-        emissive: HAZARD_HEX,
-        emissiveIntensity: 0.45,
-        roughness: 0.55,
-        metalness: 0.35,
-      });
-      const inst = new THREE.InstancedMesh(geo, pylonMat, towers.length);
-      towers.forEach((t, idx) => {
-        pos.set(t.x, t.y, t.z);
-        eul.set(0, -t.a, 0);
-        q.setFromEuler(eul);
-        sc.set(t.h, t.h, t.h);
-        m.compose(pos, q, sc);
-        inst.setMatrixAt(idx, m);
-      });
-      inst.castShadow = true;
-      inst.computeBoundingSphere();
-      group.add(inst);
-      losMeshes.push(inst);
+    // One batch of uprights per shape and one mesh for all fitted arms.
+    function supports(items, material, lattice) {
+      for (const legacy of [true, false]) {
+        const batch = items.filter((t) => Boolean(t.arms) !== legacy);
+        if (!batch.length) continue;
+        const geo = lattice ? makePylonGeometry(legacy) : makeWoodPoleGeometry(legacy);
+        const inst = new THREE.InstancedMesh(geo, material, batch.length);
+        batch.forEach((t, idx) => {
+          pos.set(t.x, t.y, t.z);
+          eul.set(0, -t.a, 0);
+          q.setFromEuler(eul);
+          const xz = lattice ? t.h : Math.max(0.8, t.h * 0.1);
+          sc.set(xz, t.h, xz);
+          inst.setMatrixAt(idx, m.compose(pos, q, sc));
+        });
+        inst.castShadow = true;
+        inst.computeBoundingSphere();
+        group.add(inst);
+        if (lattice) losMeshes.push(inst);
+      }
+      const vertices = [], normals = [];
+      for (const t of items) for (const [a, b] of powerArms(t)) {
+        addStrut(vertices, normals, a, b, lattice ? 0.12 : 0.06);
+      }
+      if (vertices.length) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+        geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+        const mesh = new THREE.Mesh(geo, material);
+        mesh.castShadow = true;
+        group.add(mesh);
+        if (lattice) losMeshes.push(mesh);
+      }
     }
 
+    if (towers.length) {
+      pylonMat = new THREE.MeshStandardMaterial({
+        color: HAZARD_HEX, emissive: HAZARD_HEX, emissiveIntensity: 0.45, roughness: 0.55, metalness: 0.35,
+      });
+      supports(towers, pylonMat, true);
+    }
     if (woodPoles.length) {
-      const geo = makeWoodPoleGeometry();
       woodPoleMat = new THREE.MeshStandardMaterial({
-        color: HAZARD_HEX,
-        emissive: HAZARD_HEX,
-        emissiveIntensity: 0.38,
-        roughness: 0.85,
-        metalness: 0.05,
+        color: HAZARD_HEX, emissive: HAZARD_HEX, emissiveIntensity: 0.38, roughness: 0.85, metalness: 0.05,
       });
-      const inst = new THREE.InstancedMesh(geo, woodPoleMat, woodPoles.length);
-      woodPoles.forEach((t, idx) => {
-        pos.set(t.x, t.y, t.z);
-        eul.set(0, -t.a, 0);
-        q.setFromEuler(eul);
-        const xz = Math.max(0.8, t.h * 0.1);
-        sc.set(xz, t.h, xz);
-        m.compose(pos, q, sc);
-        inst.setMatrixAt(idx, m);
-      });
-      inst.castShadow = true;
-      inst.computeBoundingSphere();
-      group.add(inst);
+      supports(woodPoles, woodPoleMat, false);
     }
 
     const segs = buildCableSegments(sceneData.power.cables);

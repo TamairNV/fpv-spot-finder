@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { outside, facesOutside } from '../src/sim/cutout.js';
+import { outside, facesOutside, cablesOutside } from '../src/sim/cutout.js';
 import { buildTile } from '../src/sim/tilebuild.js';
 import { buildWallArrays, buildingAnchors, isCut, parseScene } from '../src/scene3d.js';
 
@@ -49,4 +49,9 @@ test('in a square: a stadium roof is cut at the spot, a shed that ends at the bo
   assert.equal(whole2.walls.vertexCount, whole.walls.vertexCount, 'a seed alone is no cut');
   const rows = [box(0, -20, 10, -10), box(-10, -20, 0, 0), box(-10, 0, 0, 10)].map(cm), t = buildTile({ v: 1, size: 32000, g, b: rows }, { uv, hole: [-320, -320, 0, 0] });
   assert.equal(new Set(t.tint.map((w) => w.c.join())).size, 1, 'one colour');
+});
+
+test('a wire meets the spot edge even when both vertices are outside', () => {
+  const parts = cablesOutside([{ p: new Float32Array([-100, 10, 0, 100, 30, 0]) }], HOLE);
+  assert.deepEqual(parts.map((c) => c.p), [[-100, 10, 0, -50, 15, 0], [50, 25, 0, 100, 30, 0]]);
 });

@@ -208,6 +208,9 @@ export function parseScene(raw) {
         y: t.y * CM,
         h: t.h * CM,
         a: t.a,
+        ...(Array.isArray(t.arms) && t.arms.length && t.arms.every((r) =>
+          checkNumArray(r, 2, 2) && r.length === 2 && r[0] > 0 && r[0] <= t.h && r[1] >= 0)
+          ? { arms: t.arms.map(([h, w]) => [h * CM, w * CM]) } : {}),
       });
     }
     for (let i = 0; i < rc.length; i++) {
@@ -1366,6 +1369,39 @@ export function buildBarrierArrays(barriers, groundAt) {
     color: new Float32Array(o.col),
   });
   return { stone: pack(stone), fence: pack(fence), panel: pack(panel), hedge: pack(hedge), leafy: new Float32Array(leafy) };
+}
+
+export const PYLON_LEVELS = [
+  { y: -0.05, w: 0.165 },
+  { y: 0.08, w: 0.145 },
+  { y: 0.28, w: 0.105 },
+  { y: 0.48, w: 0.078 },
+  { y: 0.64, w: 0.058 },
+  { y: 0.78, w: 0.045 },
+  { y: 0.91, w: 0.032 },
+];
+
+// Both the mesh and the flight model use the ends of these struts.
+export function powerArms(t) {
+  const c = Math.cos(t.a), s = Math.sin(t.a);
+  const point = (w, h, along = 0) => [t.x - s * w + c * along, t.y + h, t.z + c * w + s * along];
+  const parts = [];
+  for (const [h, w] of t.arms || []) {
+    const lattice = t.k === 'tower';
+    const y = Math.min(t.h, h + (lattice ? 1.2 : 0.25));
+    if (w) parts.push([point(-w, y), point(w, y)]);
+    for (const d of w ? [-w, w] : [0]) {
+      const tip = point(d, y);
+      parts.push([tip, point(d, h)]);
+      if (lattice) {
+        // Brace the tip to the nearest ring on the tapered frame.
+        const ring = PYLON_LEVELS.reduce((a, b) => Math.abs(a.y * t.h - y) < Math.abs(b.y * t.h - y) ? a : b);
+        const r = ring.w * t.h;
+        for (const x of [-r, r]) parts.push([point(d < 0 ? -r : r, ring.y * t.h, x), tip]);
+      } else if (w) parts.push([point(0, y - w * 0.3), tip]);
+    }
+  }
+  return parts;
 }
 
 // ---------- power cables preparation (measured vs est, segment endpoints + cumulative polyline distances)
