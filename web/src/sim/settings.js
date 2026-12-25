@@ -61,6 +61,7 @@ export function cleanSettings(raw = {}, kit = {}) {
     ghost: s.ghost !== false,
     grass: s.grass !== false,
     traffic: s.traffic !== false,
+    streets: s.streets !== false,
     nearPaint: s.nearPaint !== false,
     guides: Boolean(s.guides),
     fullscreen: s.fullscreen !== false,

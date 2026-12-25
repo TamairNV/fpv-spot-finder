@@ -227,3 +227,9 @@ stop (the middle of the platform, on the track; extra = its length in m). Lamps,
 
 Small huts, trees, columns and bushes on a platform are taken away; whole buildings stay, and nothing is put into them. Platforms with no
 track on the ground beside them (tunnels, bridges) are left out. `railclear` also takes bushes off the tracks: lumps there were trains.
+
+## Street names
+
+`spotfinder/streetnames.py` (last, safe to run again; squares only). `nm`: `in` = the town, suburb or hamlet you'd say you were in (from the
+map's own labels, `places.json`), `st` = `[[name, [x, z, x, z, ...], ...], ...]`: every named street in the square and 30 m round it, whole
+metres from the middle, z south, thinned to 3 m. Only for the caption in the simulator (`web/src/sim/streetnames.js`). No tunnels.

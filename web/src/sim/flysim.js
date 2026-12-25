@@ -44,6 +44,7 @@ import { Reel } from './reel.js';
 import { Replay, worthWatching } from './replay.js';
 import { KeyTrick, ROOM_M } from './keytrick.js';
 import { Logbook, GOALS, LOG_KEY, progress, flownFor } from './logbook.js';
+import { Caption } from './streetnames.js';
 import { Freestyle, RUN_S, cleanScores, roomRound, styleKey } from './freestyle.js';
 import {
   STICKS, SWITCHES, pickPad, radioKey, radioName, guessMap, readSticks, widen, switchOn, SwitchFinder, Teacher, PAD_MAP,
@@ -138,6 +139,7 @@ export class FlySim {
     this.msg = el('div', { class: 'sim-msg', role: 'status', hidden: true });
     this.book = new Logbook(store(LOG_KEY, null));
     this.goalBox = el('div', { class: 'sim-goal', role: 'status' });
+    this.streetBox = el('div', { class: 'sim-street' }, el('b'), el('span')); this.caption = new Caption();
     this.trace = new StickTrace();
     this.reel = new Reel();
     this.replay = null;
@@ -713,6 +715,18 @@ export class FlySim {
     if (n.startsWith('Goal')) { this.sound?.ping(3); this.keepBook(); }
   }
 
+  /** The name of the street you've come to, for a few seconds; not while you're racing or being taught */
+  nameStreet(dt) {
+    const p = this.quad.p, on = this.set.streets && this.state === 'fly' && !this.replay && !this.racing && this.lessonBox.hidden && this.country;
+    if (!on) { if (this.streetBox.classList.contains('on')) this.streetBox.classList.remove('on'); this.caption.reset(); return; }
+    if ((this.nameIn = (this.nameIn || 0) + dt) < 0.2) return;
+    const n = this.caption.step(this.nameIn, { ...this.country.called(p[0], p[2]), up: p[1] - this.world.groundAt(p[0], p[2]) });
+    this.nameIn = 0;
+    if (n === null) return;
+    if (n) { const [b, s] = this.streetBox.children; b.textContent = n.street || n.area; s.textContent = n.street ? n.area : ''; }
+    this.streetBox.classList.toggle('on', Boolean(n));
+  }
+
   logTab() {
     const l = this.book.log, n = (v) => Math.floor(v).toLocaleString('en-GB'), done = GOALS.filter((g) => l.done[g.id]).length, tricks = Object.values(l.moves).reduce((a, b) => a + b, 0);
     const day = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -931,7 +945,7 @@ export class FlySim {
       el('button', { class: 'p3d-pill', html: `${svgMarkup('pause')}<span>Menu</span>`, title: 'Pause (Esc)', onclick: () => this.pause() }),
       this.viewBtn = el('button', { class: 'p3d-pill', title: 'Change view (V)', onclick: () => this.nextView() }),
       el('button', { class: 'p3d-pill', html: `${svgMarkup('rotl')}<span>Reset</span>`, title: 'Back to take-off (R)', onclick: () => this.respawn() }));
-    this.root = el('div', { class: `sim${this.loading ? ' sim-loading' : ''}` }, this.card, this.hud, this.credit, this.styleBox, this.lessonBox, this.goalBox, this.msg, this.loadScreen());
+    this.root = el('div', { class: `sim${this.loading ? ' sim-loading' : ''}` }, this.card, this.hud, this.credit, this.styleBox, this.lessonBox, this.goalBox, this.streetBox, this.msg, this.loadScreen());
     this.p.wrap.append(this.root);
     this.drawCard();
   }
@@ -1284,6 +1298,7 @@ export class FlySim {
       this.slider('Satellite picture', Math.round(uSat.value * 100), { min: 0, max: 100, step: 5, unit: '%' }, (v) => setSatMix(v / 100)),
       el('p', { class: 'sim-note' }, 'All of it is the photo, none of it is a painted version. The [ and ] keys change it while you fly.'),
       this.toggle('Paint the ground close to you', 'nearPaint', () => simPicture(true, s.nearPaint)),
+      ...(this.country ? [this.toggle('Street names', 'streets')] : []),
       ...(this.country ? [this.toggle('Moving cars and trains', 'traffic', () => this.country?.noCars(!s.traffic))] : []),
       this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; this.pace.giveBack('grass'); }),
       this.toggle('Numbers on screen (OSD)', 'osd'),
@@ -1724,6 +1739,7 @@ export class FlySim {
     this.showStyle(dt);
     this.showLesson(dt);
     this.showGoal(dt);
+    this.nameStreet(dt);
     if (this.replay) {
       const p = this.quad.p, ready = this.country?.footing(p[0], p[2]) !== 'coming';
       if (!ready !== Boolean(this.frozen)) { this.frozen = !ready; this.say(ready ? '' : 'Loading the map there'); }

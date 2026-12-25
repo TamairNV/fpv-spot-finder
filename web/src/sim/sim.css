@@ -116,6 +116,10 @@
 .sim-pop.bad { color: #ff8a70; }
 .sim-goal { position: absolute; right: 16px; top: 64px; max-width: min(320px, 70vw); padding: 10px 16px; border-radius: 12px; border-left: 4px solid #c6f432; background: rgba(20, 17, 15, .88); font-weight: 700; font-size: 16px; opacity: 0; transform: translateX(12px); transition: opacity .2s, transform .2s; pointer-events: none; }
 .sim-goal.on { opacity: 1; transform: none; }
+.sim-street { position: absolute; left: 3.4%; bottom: 22%; max-width: 70vw; display: grid; gap: 1px; text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 14px rgba(0, 0, 0, .5); opacity: 0; transition: opacity .5s; pointer-events: none; }
+.sim-street.on { opacity: 1; }
+.sim-street b { font: 800 clamp(20px, 2.3vw, 32px)/1.1 var(--font-display, inherit); }
+.sim-street span { font-weight: 600; font-size: clamp(14px, 1.2vw, 17px); }
 .sim-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 10px; margin: 2px 0 18px; }
 .sim-facts div { display: flex; flex-direction: column-reverse; }
 .sim-facts dt { font-size: 13px; color: #b9ad9d; }

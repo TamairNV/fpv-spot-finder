@@ -15,6 +15,7 @@ import { bark } from './bark.js';
 import { carGeometry, carPlace, cleared, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall, lampPost } from './nightfall.js';
 import { inTheWay } from './lamps.js';
+import { streetAt } from './streetnames.js';
 import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uYard, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
 import { floorAt } from './castshadow.js';
 import { balance, carLumps, fillBays } from './bays.js';
@@ -625,7 +626,7 @@ export class Country {
       t.job = this.ask({ job: 'tile', url: t.source.url + t.key + '.json' + t.source.rev, box: t.uv.box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead || t.bad) return;
-      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.lampAt = data.lamps; t.decks = data.decks; t.over = data.over; t.sta = data.sta; if (data.sta?.length) this.staNew = true; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
+      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.lampAt = data.lamps; t.names = data.names; t.decks = data.decks; t.over = data.over; t.sta = data.sta; if (data.sta?.length) this.staNew = true; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
       this.casts.add(t.tx, t.ty, data.cast); if (this.casts.paint(this.tiles.values(), this.atlas.keyAt(...(this.at || [0, 0])).split('_').map(Number))) this.p.sim?.grass?.again();          // the grass is coloured again with them
       if (this.homeDrives && this.atHome(t.x, t.z, this.atlas.size / 2 + 25)) this.layDrives(this.homeStay);          // it came late: they may reach a road now
       this.queue.push(() => this.stand(t));
@@ -767,6 +768,12 @@ export class Country {
     if (this.night.lights) this.night.lights.visible = this.night.beams.visible = Boolean(this.moving?.visible);
     if (this.night.trainLights) this.night.trainLights.visible = Boolean(this.moving?.visible);
     this.tiles.forEach((t) => { if (t.lamps) t.lamps.visible = true; else if (t.group) this.queue.push(() => { if (this.tiles.get(t.key) === t) this.lamps(t); }); });
+  }
+
+  /** { street, area } at a place, as far as the map says */
+  called(x, z) {
+    const t = this.tiles.get(this.atlas.keyAt(x, z));
+    return t?.names ? { street: streetAt(t.names, x - t.x, z - t.z), area: t.names.in } : { street: '', area: '' };
   }
 
   lampMatrix(M, l, y) { const k = l.h / 8; return M.set(l.dx * k, 0, -l.dz * k, l.x, 0, k, 0, y, l.dz * k, 0, l.dx * k, l.z, 0, 0, 0, 1); }
