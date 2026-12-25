@@ -23,7 +23,7 @@ test('painted in order: pavements under roads, markings on top', () => {
   const i = (c, w) => log.findIndex(([a, b]) => a === c && (w === undefined || b === w));
   assert.ok(i('#0f0', 11.1) < i('fill') && i('fill') < i('#00ff60') && i('#00ff60') < i('#f00', 7.3) && i('#f00', 7.3) < i('#f0f'));
   assert.equal(log.filter(([c]) => c === '#0f0').length, 1, 'no pavement out in the country');
-  assert.ok(i('#ffffb0') < log.length - 1 && log.at(-1)[1] === 1.34);
+  assert.ok(i('#0f0', 11.1) < i('#ffffb0') && i('#ffffb0') < i('#f00', 5.6) && i('#f00', 5.6) >= 0, 'a level crossing: tarmac over the rails, rails over the pavement');
 });
 
 test('a railway is told from a road, a field from a car park', () => {

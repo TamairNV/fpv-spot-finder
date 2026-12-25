@@ -345,7 +345,7 @@ export function patchBridgeMaterial(mat, kind) {
                 float rgd = distance(vWPos, cameraPosition);
                 vec3 rd = roadHere(uRoad, uRoadAt, vWPos.xz, bx.xz, by.xz, rgd, uNearAt.w == ${over ? '2.0' : '1.0'} ? 1.0 : 0.0);
                 float hard = min(1.0, rd.r + rd.g), grit = (textureGrad(uGrain, vWPos.xz * 0.42, bx.xz * 0.42, by.xz * 0.42).g - 0.5) * (1.0 - smoothstep(20.0, 60.0, rgd));
-                if (hard > 0.002) diffuseColor.rgb = mix(diffuseColor.rgb, roadTop(rd, hard, 1.0, rfNoise(vWPos.xz * 0.31) * 0.6 + rfNoise(vWPos.xz * 1.7) * 0.4) * (1.0 + 0.55 * grit), hard * rk);
+                if (hard > 0.002) diffuseColor.rgb = mix(diffuseColor.rgb, roadTop(rd, hard, 1.0, rfNoise(vWPos.xz * 0.31) * 0.6 + rfNoise(vWPos.xz * 1.7) * 0.4, vWPos.xz, rgd) * (1.0 + 0.55 * grit), hard * rk);
               }
             #endif
           } }`);

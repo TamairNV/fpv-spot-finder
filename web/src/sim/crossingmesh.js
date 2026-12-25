@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ARM_Y, MOST } from './crossings.js';
 
 // aKind as in carbody.js: 0 plastic, 1 = the colour given to the instance
-function boxes(list) {
+export function boxes(list) {
   const pos = [], nor = [], col = [], kind = [], index = [];
   for (const [x, y, z, w, h, d, c, k = 0] of list) {
     const b = new THREE.BoxGeometry(w, h, d), n = pos.length / 3; pos.push(...b.translate(x, y, z).attributes.position.array); nor.push(...b.attributes.normal.array);

@@ -23,9 +23,23 @@ export const ROAD_TOP = `
     if (k > 0.0) { vec3 nr = textureGrad(uNear, nu + 0.5, gx / uNearAt.z, gy / uNearAt.z).rgb; rd = mix(rd, mix(nr, smoothstep(0.22, 0.78, nr), 1.0 - smoothstep(5.0, 18.0, d)), k); }
     return rd;
   }
-  vec3 roadTop(vec3 rd, float hard, float age, float worn) {
-    vec3 tar = vec3(0.128, 0.130, 0.136) * age * (0.86 + 0.28 * worn), slab = vec3(0.285, 0.275, 0.255) * age * (0.9 + 0.2 * worn), stone = vec3(0.135, 0.115, 0.098) * (0.7 + 0.6 * worn);
+  float rtHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+  // g: the place, d: metres from the camera
+  vec3 roadTop(vec3 rd, float hard, float age, float worn, vec2 g, float d) {
+    vec3 tar = vec3(0.128, 0.130, 0.136) * age * (0.86 + 0.28 * worn), slab = vec3(0.285, 0.275, 0.255) * age * (0.9 + 0.2 * worn), stone = vec3(0.158, 0.143, 0.126) * (0.75 + 0.5 * worn);
     float both = min(rd.r, rd.g);
+    if (both > 0.05 && d < 45.0) {          // ballast: broken stone, each one its own shade
+      float shade = 0.0, near = 1.0 - smoothstep(10.0, 24.0, d);
+      if (near > 0.0) {
+        vec2 q = g / 0.07, c = floor(q); float one = 9.0, two = 9.0;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 k = c + vec2(float(i), float(j)), o = k + 0.15 + 0.7 * vec2(rtHash(k), rtHash(k.yx + 7.0)) - q; float e = dot(o, o);
+          if (e < one) { two = one; one = e; shade = rtHash(k + 3.0); } else two = min(two, e);
+        }
+        stone *= mix(1.0, (0.5 + 1.0 * shade) * (0.35 + 0.65 * smoothstep(0.02, 0.22, sqrt(two) - sqrt(one))) * 1.12, near);
+      }
+      stone *= mix(1.0, 0.82 + 0.36 * rtHash(floor(g / 0.13)), (1.0 - near) * (1.0 - smoothstep(20.0, 45.0, d)));
+    }
     vec3 top = (tar * (rd.r - both) + slab * (rd.g - both) + stone * both * 2.0) / max(0.001, rd.r + rd.g);
     return mix(top, mix(vec3(0.62, 0.62, 0.59), vec3(0.27, 0.255, 0.24), smoothstep(0.3, 0.6, both)), clamp(rd.b / hard, 0.0, 1.0) * (0.62 + 0.3 * worn));
   }`;
@@ -133,7 +147,7 @@ export function nearDetail(mat, uDetail, cut = null) {
                 tone = dot(textureGrad(map, vMapUv, mdx, mdy).rgb, vec3(0.3, 0.55, 0.15));
               #endif
               float worn = gNoise(gp * 0.31) * 0.6 + gNoise(gp * 1.7) * 0.4, age = mix(1.0, clamp(tone / 0.17, 0.55, 1.6), 0.45);
-              vec3 top = roadTop(rd, hard, age, worn);
+              vec3 top = roadTop(rd, hard, age, worn, gp, gd);
               if (gd < 90.0) {          // where tarmac meets a pavement: a dirty gutter, then the pale kerbstone
                 vec2 wide = vec2(0.55 / uRoadAt.z, 0.0); vec3 round = textureGrad(uRoad, ru + 0.5, wide, wide.yx).rgb;
                 float show = 1.0 - smoothstep(35.0, 90.0, gd), tarmac = smoothstep(0.55, 0.9, rd.r) * (1.0 - smoothstep(0.1, 0.4, rd.g)), paved = smoothstep(0.55, 0.9, rd.g) * (1.0 - smoothstep(0.1, 0.4, rd.r));

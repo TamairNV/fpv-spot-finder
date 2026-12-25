@@ -150,7 +150,7 @@ export class Trains {
   }
 
   setRails(list) {
-    this.rails = new Rails(list);
+    this.rails = list instanceof Rails ? list : new Rails(list);
     for (const t of this.list) t.route.renew(this.rails);
   }
 
