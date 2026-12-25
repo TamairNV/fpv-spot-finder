@@ -388,7 +388,7 @@ export class Country {
       for (const k of ['position', 'normal', 'color']) geo.setAttribute(k, new THREE.BufferAttribute(stone[k], 3));
       this.group.add(this.homeStone = new THREE.Mesh(geo, this.m.stone)); this.homeStone.castShadow = this.homeStone.receiveShadow = true;
     }
-    for (const { p: [a, b, c, d], h } of found.walls) { const n = Math.ceil(Math.hypot(c - a, d - b) / 0.5); for (let q = 0; q <= n; q++) { const x = a + ((c - a) * q) / n, z = b + ((d - b) * q) / n, y = g(x, z) - this.drop; hit.push(x - 0.25, y, z - 0.25, x + 0.25, y + h, z + 0.25); } }
+    for (const { p: w, h } of found.walls) for (let k = 0; k + 3 < w.length; k += 2) { const [a, b, c, d] = w.slice(k, k + 4), n = Math.ceil(Math.hypot(c - a, d - b) / 0.5); for (let q = 0; q <= n; q++) { const x = a + ((c - a) * q) / n, z = b + ((d - b) * q) / n, y = g(x, z) - this.drop; hit.push(x - 0.25, y, z - 0.25, x + 0.25, y + h, z + 0.25); } }
     this.world.extra('walls at home', hit);
     this.homeCars = [this.park(new Float32Array(cars.flatMap(([x, z, yaw, l, w, h]) => { const c = Math.cos(yaw) * 1.4, d = Math.sin(yaw) * 1.4; return [x, g(x, z), z, yaw, l, w, h, Math.atan2(g(x + c, z + d) - g(x - c, z - d), 2.8)]; })), this.group), cars];
   }

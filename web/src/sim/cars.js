@@ -34,9 +34,12 @@ export function findCars(cells, res, rgb, where = null) {
       const yard = W > 3.9 && L > 9 && grey > all * 0.8 && where.reach(mx, mz) && !where.house(mx, mz) && green(got.map((k) => cells[k])) < 0.02, drive = L < 6.6 && W < 3.7 && n > 1 && grey > all * 0.75 && top > 1.25 && where.drive(mx, mz);
       if (roomy ? top < 1.2 : !yard && !drive) {
         const mean = got.reduce((t, k) => t + cells[k][2], 0) / n, even = Math.sqrt(got.reduce((t, k) => t + (cells[k][2] - mean) ** 2, 0) / n);
-        if (roomy || W > 3.3 || L < 8 || even > 0.3 || where.house(mx, mz)) { rest.push(...got); continue; }
-        const v = (v0 + v1) / 2, a = [mx + u0 * c - v * d, mz + u0 * d + v * c, mx + u1 * c - v * d, mz + u1 * d + v * c];
-        if (!where.known(mx, mz)) walls.push({ p: a, h: Math.round(Math.min(1.8, mean) * 100) / 100 });          // else the map's own wall, fence or hedge stands there
+        if (roomy || (n * res * res) / L > 3.9 || L < 8 || even > 0.35 || where.house(mx, mz) || green(got.map((k) => cells[k])) > 0.03) { rest.push(...got); continue; }
+        if (where.known(mx, mz)) continue;          // the map's own wall, fence or hedge stands there
+        const bins = Math.max(1, Math.round(L / 6)), at6 = Array.from({ length: bins }, () => [0, 0, 0]);          // it follows them where they bend
+        for (const [u, v] of uv) { const e = at6[Math.min(bins - 1, Math.floor(((u - u0) / (u1 - u0)) * bins))]; e[0] += u; e[1] += v; e[2]++; }
+        const mid = at6.filter((e) => e[2]).map((e) => [e[0] / e[2], e[1] / e[2]]), end = (u) => uv.reduce((m, e) => (Math.abs(e[0] - u) < Math.abs(m[0] - u) ? e : m));
+        walls.push({ p: [end(u0), ...(mid.length > 2 ? mid.slice(1, -1) : []), end(u1)].flatMap(([u, v]) => [mx + u * c - v * d, mz + u * d + v * c]), h: Math.round(Math.min(1.8, mean) * 100) / 100 });
         continue;
       }
     }
