@@ -780,7 +780,7 @@ export class Country {
 
   /** The lamp posts inside the spot: on its own ground, and none where its line goes */
   homeLamps() {
-    const path = this.p.flightPath?.positions || [], hit = [], M = new THREE.Matrix4();
+    const path = [this.p.takeoff || { x: 0, z: 0 }, ...(this.p.flightPath?.positions || [])], hit = [], M = new THREE.Matrix4();
     for (const t of this.tiles.values()) if (t.posts && t.lampAt.some((l) => l.home)) {
       t.lampAt.forEach((l, i) => {
         if (!l.home) return;

@@ -1146,10 +1146,12 @@ export class FlySim {
     const here = (x, z) => atlas.toLonLat(e + x, n - z), [a, b, c, w] = this.quad.q, f = [-2 * (a * c + b * w), 2 * (a * a + b * b) - 1];
     try {
       const [{ flyMap }, worlds] = await Promise.all([import('./flymap.js'), places.maps?.()]);
-      if (this.mapOpen !== mark || this.dead || this.state === 'fly') return;
+      if (this.mapOpen !== mark || !this.on) return;          // Escape meanwhile, or gone
+      if (this.state === 'fly') { this.mapOpen = null; return; }          // carried on without it
       mark.map = await flyMap({ holder: this.root, at: here(q[0], q[2]), turned: (Math.atan2(f[0], -f[1]) * 180) / Math.PI, trail: this.reel.way().map(([x, z]) => here(x, z)), worlds: worlds || { regions: [] },
         toLonLat: (x, y) => atlas.toLonLat(x, y), toBng: (a, b) => atlas.toBng(a, b), style: places.style,
         go: (x) => { places.jumped = true; this.close(); places.land(x); }, closed: () => { this.mapOpen = null; } });
+      if (!this.on || this.state === 'fly') mark.map.close();
     } catch (err) { console.warn('map:', err); this.mapOpen = null; }
   }
 
