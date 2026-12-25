@@ -48,3 +48,20 @@ test('not for a platform on the track beside it', () => {
 });
 
 test('stops in the data are the middle of the track', () => assert.equal(STOP, 4));
+
+test('not for a station under the bridge it is on', () => {
+  assert.equal(run([{ x: 40, z: 0.1, y: -12 }], 60).length, 0);
+  assert(run([{ x: 40, z: 0.1, y: 0.4 }], 150).length > 0);
+});
+
+test('you can hit all of a lamp and a board', () => {
+  const at = (b, x, y, z) => { for (let q = 0; q < b.length; q += 6) if (x > b[q] && y > b[q + 1] && z > b[q + 2] && x < b[q + 3] && y < b[q + 4] && z < b[q + 5]) return true; return false; };
+  const lamp = stationBoxes([{ what: 2, x: 0, y: 0, z: 0, a: 0 }]), board = stationBoxes([{ what: 1, x: 0, y: 0, z: 0, a: 0 }]), bench = stationBoxes([{ what: 3, x: 0, y: 0, z: 0, a: 0 }]);
+  assert(at(lamp, 0, 2, 0) && at(lamp, 0.9, 4.54, 0) && !at(lamp, 0.9, 3, 0)); assert(at(board, 0, 1, 1.05) && !at(board, 0, 1, 0)); assert(at(bench, -0.25, 0.8, 0) && !at(bench, 0.1, 0.8, 0));
+});
+
+test('the ground under an open roof is paved', async () => {
+  const { hardCells, FLOOR } = await import('../src/sim/roads.js');
+  const got = hardCells([{ kind: FLOOR, w: 0, pave: false, p: Float32Array.from([-10, -10, 10, -10, 10, 10, -10, 10]) }], 40, 80);
+  assert.equal(got.reduce((n, v) => n + v, 0), 100);
+});

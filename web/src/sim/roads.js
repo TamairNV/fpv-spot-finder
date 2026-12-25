@@ -1,7 +1,7 @@
 // Roads on the ground close to you: tarmac, kerbs, pavements, paint, car parks and railways, drawn from the map's own lines
 // (docs/world-contract.md, `rd`) into one picture that follows you. The satellite picture is a smear at that distance, parked
 // cars and all. Lists and painting here are pure and run in tile.worker.js; the shader is in terraindetail.js.
-export const MAJOR = 0, MINOR = 1, SERVICE = 2, WALK = 3, PARK = 4, RAIL = 5, DRIVE = 6;          // the last from the cars, not the map (drives.js)
+export const MAJOR = 0, MINOR = 1, SERVICE = 2, WALK = 3, PARK = 4, RAIL = 5, DRIVE = 6, FLOOR = 7;          // the last from the cars, not the map (drives.js), and what's under an open roof (`fl` in the square's file)
 export const RAILS = 2;                     // hardCells: a railway
 export const SPAN = 256;                    // metres the picture covers
 export const NEAR = 60;                     // the sharper one right under you
@@ -23,7 +23,7 @@ export function strokes(rd, x0 = 0, z0 = 0) {
 export function hardCells(list, n, size) {
   const out = new Uint8Array(n * n), res = size / n, half = size / 2;
   for (const { kind, w, pave, p } of list) {
-    if (kind === PARK) {
+    if (kind === PARK || kind === FLOOR) {
       let z0 = Infinity, z1 = -Infinity; for (let q = 1; q < p.length; q += 2) { z0 = Math.min(z0, p[q]); z1 = Math.max(z1, p[q]); }
       for (let i = Math.max(0, Math.floor((z0 + half) / res)); i < Math.min(n, (z1 + half) / res); i++) {
         const z = (i + 0.5) * res - half, cut = [];
@@ -177,6 +177,7 @@ export function paint(g, list, x, z, px, span = SPAN, onDeck = false) {
   const ROAD = [MAJOR, MINOR], TAR = '#f00', SLAB = '#0f0', EDGE = '#00ff60';
   // the lowest first; every road over every pavement, so that junctions join up
   if (onDeck) { run([WALK], SLAB, (s) => s.w + 5, { cap: 'butt' }); run(ROAD, SLAB, (s) => s.pave && s.w + 7, { cap: 'butt' }); }
+  g.fillStyle = SLAB; for (const s of list) if (s.kind === FLOOR) { g.beginPath(); for (let q = 0; q < s.p.length; q += 2) g.lineTo(s.p[q], s.p[q + 1]); g.closePath(); g.fill(); }
   run([DRIVE], SLAB, (s) => s.w, { cap: 'butt' });
   run([WALK], SLAB, (s) => s.w);
   run(ROAD, SLAB, (s) => s.pave && s.w + PAVE * 2);

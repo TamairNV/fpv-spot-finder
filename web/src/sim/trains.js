@@ -189,7 +189,7 @@ export class Trains {
   constructor({ ground, most = 2, seed = 5, coaches = 4 }) {
     this.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     this.ground = ground; this.most = most; this.max = most * coaches; this.coaches = coaches; this.list = []; this.rails = new Rails([]); this.time = 0; this.next = 0; this.n = 0; this.first = true;
-    this.stops = [];                                           // where trains call: [{ x, z }], the middle of a platform, on its track
+    this.stops = [];                                           // where trains call: [{ x, z, y: the ground's }], the middle of a platform, on its track
     this.pos = new Float32Array(this.max * 3); this.dir = new Float32Array(this.max * 4); this.cab = new Uint8Array(this.max); this.tint = new Uint8Array(this.max); this.speed = new Float32Array(this.max * 3);
   }
 
@@ -262,7 +262,7 @@ export class Trains {
   // The driver walks to the other end: the coaches stay on the rails they are on
   back(t) {
     const long = t.n * (COACH.l + COACH.gap); [t.route, t.s] = t.route.turned(t.s, long);
-    t.still = t.v = 0; t.look = 0; t.call = t.stay = undefined; t.served = t.s;
+    t.still = t.v = 0; t.look = 0; t.call = t.stay = t.served = undefined;
   }
 
   // Where its front stands when it stops at the next platform, or nothing: none ahead, or it couldn't stop in time any more
@@ -271,7 +271,7 @@ export class Trains {
     const p = this.p ||= [], from = Math.max(t.served === undefined ? 0 : t.served - long / 2 + NEXT, t.s - long / 2 + (t.v * t.v) / (1.9 * BRAKE) + 1);
     for (let s = Math.ceil(from / STEP) * STEP; s < Math.min(t.route.length, t.s + LOOK - 60) - long / 2; s += STEP) {
       t.route.at(s, p);
-      for (const o of this.stops) if (Math.abs(o.x - p[0]) < 3 && Math.abs(o.z - p[2]) < 3 && Math.hypot(o.x - p[0], o.z - p[2]) < 2.7 && this.beside(t.route, s, o)) return s + long / 2;
+      for (const o of this.stops) if (Math.abs(o.x - p[0]) < 3 && Math.abs(o.z - p[2]) < 3 && Math.hypot(o.x - p[0], o.z - p[2]) < 2.7 && !(Math.abs(o.y - p[1]) > 4) && this.beside(t.route, s, o)) return s + long / 2;
     }
     return undefined;
   }

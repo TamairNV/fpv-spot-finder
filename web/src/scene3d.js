@@ -58,7 +58,7 @@ export function worldToTerrainUv(x, z, n, res, half) {
 
 // ---------- validation & decoding
 
-export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier', 'canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge'];      // canopy, seats: stadiums (stands.py); the last three: afloat.py
+export const BRIDGE_PARTS = ['deck', 'side', 'stone', 'steel', 'pier', 'canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge', 'cover'];      // canopy, seats: stadiums (stands.py); the last three: afloat.py
 
 function isFin(x) {
   return typeof x === 'number' && Number.isFinite(x);

@@ -26,9 +26,14 @@ export function stationBoxes(things) {
       row(w, -d / 2 + 0.08, 0.12, t.y, t.y + h);                                   // the back wall; open to the track
       for (const e of [-1, 1]) for (let k = 0; k < 4; k++) { const q = -d / 2 + 0.1 + k * 0.24; box(t.x + s[0] * e * (w / 2 - 0.08) + f[0] * q, t.z + s[1] * e * (w / 2 - 0.08) + f[1] * q, 0.13, t.y, t.y + h); }
       for (const back of [-0.45, 0, 0.45]) row(w + 0.3, back, 0.28, t.y + h - 0.12, t.y + h + 0.03);
-    } else if (t.what === LAMP) box(t.x, t.z, 0.09, t.y, t.y + SIZE.lamp);
-    else if (t.what === BOARD) row(SIZE.board[0], 0, 0.08, t.y + SIZE.board[2], t.y + SIZE.board[2] + SIZE.board[1]);
-    else if (t.what === BENCH) row(1.6, 0, 0.24, t.y, t.y + 0.48);
+      row(w - 0.7, -d / 2 + 0.36, 0.18, t.y, t.y + 0.5);                            // its seat
+    } else if (t.what === LAMP) {
+      const h = t.y + SIZE.lamp; box(t.x, t.z, 0.09, t.y, h);
+      for (const q of [0.35, 0.72, 0.98]) box(t.x + f[0] * q, t.z + f[1] * q, 0.12, h - 0.13, h);
+    } else if (t.what === BOARD) {
+      const [w, h, y] = SIZE.board; row(w, 0, 0.08, t.y + y, t.y + y + h);
+      for (const e of [-1, 1]) box(t.x + s[0] * e * (w / 2 - 0.2), t.z + s[1] * e * (w / 2 - 0.2), 0.06, t.y, t.y + y);
+    } else if (t.what === BENCH) { row(1.6, 0, 0.24, t.y, t.y + 0.48); row(1.6, -0.25, 0.05, t.y + 0.48, t.y + 0.9); }
   }
   return out;
 }

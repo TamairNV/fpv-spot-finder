@@ -4,7 +4,7 @@ Where a platform is and what the station is called come from the map; it's cut 1
 British height above the rails. A small unmapped hut the laser saw on a platform is taken for its shelter; where there's none, one is put
 in the middle. Lamps, boards and benches are typical ones at typical distances. Platforms by a track in a tunnel or on a bridge are left out.
 
-`br` parts of kind `platform` and `edge` (its white line), and key `sta` (docs/world-contract.md). After roads, safe to run again:
+`br` parts of kind `platform` and `edge` (its white line), and in squares key `sta` (docs/world-contract.md). After roads, safe to run again:
 
     python -m spotfinder.stations <region> <dir of squares> --write
     python -m spotfinder.stations <region> <dir of scenes> --web <the region's published folder> --write"""
@@ -116,15 +116,15 @@ def mesh(shape, line, top):
         v = np.array(v)
         v = np.column_stack([v, top(v)])
         if kind == "platform":
-            for ring in (shape.exterior, *shape.interiors):
+            for k, ring in enumerate((shape.exterior, *shape.interiors)):
                 c = shapely.get_coordinates(ring)[:-1]
-                if shapely.is_ccw(ring) != (ring is shape.exterior):
+                if shapely.is_ccw(ring) != (k == 0):
                     c = c[::-1]
                 z, n = top(c), len(c)
                 for i in range(n):          # corners of its own to each: sharp edges
                     j, m = (i + 1) % n, len(v)
                     v = np.concatenate([v, [[*c[i], z[i]], [*c[j], z[j]], [*c[i], z[i] - DOWN_M], [*c[j], z[j] - DOWN_M]]])
-                    f += [m, m + 1, m + 2, m + 1, m + 3, m + 2]
+                    f += [m, m + 2, m + 1, m + 1, m + 2, m + 3]
         out.append((kind, v, np.array(f).reshape(-1, 3)))
     return out
 
@@ -136,6 +136,7 @@ def furniture(shape, track, side, top, name: str, huts=(), built=shapely.Polygon
     p, d = _at(track, s)
     n = _left(d) * side
     cut = shapely.intersection(shapely.linestrings(np.stack([p + n, p + n * WIDE_M], 1)), shape)
+    cut = [min(shapely.get_parts(c), key=o.distance) if not c.is_empty else c for o, c in zip(shapely.points(p), cut)]          # up to the first hole in it
     deep = np.array([[shapely.Point(o).distance(c), shapely.Point(o).hausdorff_distance(c)] if not c.is_empty else [np.nan, np.nan] for o, c in zip(p, cut)])
     ok = np.isfinite(deep[:, 0]) & (deep[:, 1] - deep[:, 0] > 1.7)
 
@@ -144,7 +145,7 @@ def furniture(shape, track, side, top, name: str, huts=(), built=shapely.Polygon
     def put(what, i, back, extra=0):
         room = {SHELTER: 2.3, BOARD: 1.0, BENCH: 1.0}.get(what, 0.3)          # not in a building: a little further along, or nowhere
         for j in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5):
-            if 0 <= i + j < len(s) and ok[i + j] and deep[i + j, 0] + 0.5 < back < deep[i + j, 1] - 0.25 and all(abs(s[i + j] - t) > 1.7 for t in posts):
+            if 0 <= i + j < len(s) and ok[i + j] and deep[i + j, 0] + 0.5 < back < deep[i + j, 1] - 0.25 and all(abs(s[i + j] - t) > 1.7 for t in posts) and (what != LAMP or all(abs(s[i + j] - t) > 3.2 for t in taken)):
                 q = p[i + j] + n[i + j] * back
                 if not built.distance(shapely.Point(q)) <= room:          # nan: there are none
                     i += j
@@ -252,35 +253,62 @@ def _footprint(b: dict):
     return shapely.union_all(shapely.buffer(t[shapely.area(t) > 1], 1))
 
 
-def put(scene: dict, stations, cx: float, cy: float, zero: float, coarse) -> tuple[bool, int]:
-    """Into one scene: centre in BNG, y = 0 at `zero` m above sea level. (whether anything changed, things taken away)"""
-    half, was, gone = scene["size"] // 2, json.dumps([scene.get("br"), scene.get("sta")]), 0
-    br, sta = [p for p in scene.get("br") or [] if p["k"] not in KINDS], []
-    old = [(o, (o[1] / 100 + cx, cy - o[2] / 100)) for o in scene.get("sta") or [] if o[0] == SHELTER and o[5]]          # run again: the huts are gone, their places aren't
-    for shape, track, side, name in stations:
-        top = level(track, coarse)
-        if top is None:
-            continue
+def survey(scene: dict, stations, cx: float, cy: float) -> tuple[list, int]:
+    """Clears the platforms in one scene; ([(huts, buildings that stay, shelters from an earlier run) for each], how many things went)"""
+    got, gone = [], 0
+    old = [(o, (o[1] / 100 + cx, cy - o[2] / 100)) for o in scene.get("sta") or [] if o[0] == SHELTER and o[5]]          # their huts are gone, their places aren't
+    for shape, *_ in stations:
         huts, n, built = tidy(scene, shape, cx, cy)
         gone += n
-        for kind, v, f in mesh(shape, track.buffer(CLEAR_M + LINE_M), top):
+        got.append((huts, built, [(SHELTER, *h, o[3] / 100, -o[4] / 1000, 1) for o, h in old if shape.distance(shapely.Point(h)) < 0.1]))
+    return got, gone
+
+
+def plan(stations, found: dict, coarse) -> list[list[tuple]]:
+    """What stands at every platform, worked out once for the whole region, so that squares agree. found: {station: [from survey(), ...]}"""
+    out, have = [], []
+    far = lambda h: all(np.hypot(h[0] - q[0], h[1] - q[1]) > 4 for q in have)  # noqa: E731
+    for i, (shape, track, side, name) in enumerate(stations):
+        top, got = level(track, coarse), found.get(i, [])
+        if top is None:
+            out.append([])
+            continue
+        kept, huts = [], []
+        for o in sorted(o for g in got for o in g[2]):
+            if far(o[1:3]):
+                kept.append(o)
+                have.append(o[1:3])
+        for h in sorted(h for g in got for h in g[0]):
+            if far(h):
+                huts.append(h)
+                have.append(h)
+        built = shapely.union_all([g[1] for g in got]) if got else shapely.Polygon()
+        out.append(kept + furniture(shape, track, side, top, name, huts, built, [o[1:3] for o in kept]))
+    return out
+
+
+def put(scene: dict, stations, things, cx: float, cy: float, zero: float, coarse) -> bool:
+    """Into one scene: centre in BNG, y = 0 at `zero` m above sea level; things: of these stations, None for a spot. Whether anything changed"""
+    half, was = scene["size"] // 2, json.dumps([scene.get("br"), scene.get("sta")])
+    br, sta = [p for p in scene.get("br") or [] if p["k"] not in KINDS], []
+    for shape, track, *_ in stations:
+        top = level(track, coarse)
+        for kind, v, f in mesh(shape, track.buffer(CLEAR_M + LINE_M), top) if top else ():
             q = np.round(np.column_stack([v[:, 0] - cx, v[:, 2] - zero, cy - v[:, 1]]) * 100).astype("int64")
             p = faces_in({"k": kind, "v": q.ravel().tolist(), "f": f.ravel().tolist()}, (-half, -half, half, half))
             if p:
                 br.append(p)
-        kept = [(o, h) for o, h in old if shape.distance(shapely.Point(h)) < 0.1]
-        sta += [o for o, _ in kept]
-        for what, x, y, z, yaw, extra in furniture(shape, track, side, top, name, huts, built, [h for _, h in kept]):
-            u, w = round((x - cx) * 100), round((cy - y) * 100)
-            if -half <= u < half and -half <= w < half:
-                sta.append([what, u, w, round((z - zero) * 100), round(-yaw * 1000), extra])
+    for what, x, y, z, yaw, extra in (o for t in things or () for o in t):
+        u, w = round((x - cx) * 100), round((cy - y) * 100)
+        if -half <= u < half and -half <= w < half:
+            sta.append([what, u, w, round((z - zero) * 100), round(-yaw * 1000), extra])
     sta.sort(key=lambda o: [*map(int, o[:4]), str(o[5])])
     for key, v in (("br", br), ("sta", sta)):
         if v:
             scene[key] = v
         else:
             scene.pop(key, None)
-    return json.dumps([scene.get("br"), scene.get("sta")]) != was or gone > 0, gone
+    return json.dumps([scene.get("br"), scene.get("sta")]) != was
 
 
 def main(argv=None) -> None:
@@ -304,16 +332,24 @@ def main(argv=None) -> None:
     else:
         places = [(k, *(int(t) * 320 + 160.0 for t in k.split("_")), 0.0, 160.0) for k in json.loads((a.dir / "index.json").read_text())["tiles"]]
     done = gone = 0
+    todo, found = [], {}
     for k, cx, cy, zero, half in sorted(places):
-        f, near = a.dir / f"{k}.json", tree.query(shapely.box(cx - half, cy - half, cx + half, cy + half))
+        f, near = a.dir / f"{k}.json", sorted(tree.query(shapely.box(cx - half, cy - half, cx + half, cy + half)).tolist())
         if not f.exists():
             continue
         text = f.read_text()
-        if not len(near) and '"platform"' not in text and '"sta"' not in text:
+        if not near and '"platform"' not in text and '"sta"' not in text:
             continue
         s = json.loads(text)
-        new, n = put(s, [stations[i] for i in sorted(near)], cx, cy, zero, coarse)
-        done, gone = done + new, gone + n
+        got, n = survey(s, [stations[i] for i in near], cx, cy)
+        for i, g in zip(near, got):
+            found.setdefault(i, []).append(g)
+        todo.append((f, s, near, n, cx, cy, zero))
+        gone += n
+    things = None if a.web else plan(stations, found, coarse)          # the simulator takes them from the squares, inside a spot too
+    for f, s, near, n, cx, cy, zero in todo:
+        new = put(s, [stations[i] for i in near], things and [things[i] for i in near], cx, cy, zero, coarse) or n > 0
+        done += new
         if new and a.write:
             write(f, s)
     print(f"{len(stations)} platforms at {len({s[3] for s in stations if s[3]})} stations, in {done} files; {gone} things taken off them{'' if a.write else ' (nothing written)'}")

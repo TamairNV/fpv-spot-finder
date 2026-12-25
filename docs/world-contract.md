@@ -201,13 +201,27 @@ outline, as the road over it and as its approach; each is fitted on its own. Thi
 the roadway, cuts piers off below the deck they carry and closes compact holes in a deck. Bridges over bridges, and two side by side,
 stay as they are. Running it again changes next to nothing.
 
+## Open roofs
+
+`python -m spotfinder.openroofs <region> <dir of squares> --write`, then the spots with `--web <the region's published folder>
+--sheds <dir of squares>-sheds.json`; after `borders` and `railclear`, before `stations`. Safe to run again. Buildings the map calls a
+roof or a carport (petrol stations, canopies), and the part of a building that has a railway on the ground running through it, stop being
+solid: they become `br` parts of kind `cover` (roof, underside, posts), and what's left of the building keeps its walls. The roof's shape
+is measured; the posts are typical, the laser doesn't see them.
+
+A train shed (over 900 m2 above tracks and platforms) lies in many pieces across squares. Its roof is made once, as one smooth sheet from
+all the pieces, and kept in `<dir of squares>-sheds.json` so that the spots get the same one. Delete that file before building a region
+again. A footbridge inside a shed that is as high as the shed's roof got its height from it, and goes.
+
+`fl` in a square: outlines of the ground under those roofs, decimetres, `[x, z, x, z, ...]`; the page paves it.
+
 ## Stations
 
 `spotfinder/stations.py` (after `roads` and `railclear`, safe to run again; squares and spots). Where a platform is and what the station is
 called are the map's; it is cut 1.5 m clear of the middle of its track and stands 1.03 m above the ground beside it. Two kinds of `br` part:
 `platform` (surface, walls down into the ground) and `edge` (the white line along the track). Both are real ground, like a quay (`quayfloor.js`).
 
-`sta`: `[what, x, z, y, bearing, extra]`, cm from the middle, y = the platform's surface, bearing in 1/1000 rad from x towards z (the way it
+`sta` (squares only, also inside spots): `[what, x, z, y, bearing, extra]`, cm from the middle, y = the platform's surface, bearing in 1/1000 rad from x towards z (the way it
 faces: the track). what: 0 shelter (extra 1 = a hut the laser saw there), 1 name board (extra = the name), 2 lamp, 3 bench, 4 where trains
 stop (the middle of the platform, on the track; extra = its length in m). Lamps, boards, benches and most shelters are typical ones.
 

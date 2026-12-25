@@ -17,7 +17,7 @@ import { outside, facesOutside, cablesOutside } from './cutout.js';
 import { balance, carLumps, fillBays, layBays } from './bays.js';
 import { drives, markDrives } from './drives.js';
 import { deckTops, overDecks, liftRoads } from './deckroads.js';
-import { strokes, hardCells, greenPark, carRoom, DRIVE, PARK, RAIL, RAILS } from './roads.js';
+import { strokes, hardCells, greenPark, carRoom, DRIVE, FLOOR, PARK, RAIL, RAILS } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
 
@@ -26,7 +26,7 @@ const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
  * null: what stands in there is drawn from the spot's scene.
  */
 // parts that aren't cut into small faces: cut along the spot's edge instead of face by face
-const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge']);
+const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge', 'cover']);
 
 export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const got = parseScene(raw);
@@ -165,6 +165,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const sta = stationThings(raw.sta);
   const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
   const yards = drives(found.cars, shut.walls, (x, z) => { const k = cell(x, z); return k >= 0 ? hard[k] : 0; });
+  for (const r of Array.isArray(raw.fl) ? raw.fl : []) if (Array.isArray(r) && r.length > 5 && r.every(Number.isFinite)) yards.push({ kind: FLOOR, w: 0, pave: false, p: Float32Array.from(r, (v) => v / 10) });
   markDrives(hard, yards, size);
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
     bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,
