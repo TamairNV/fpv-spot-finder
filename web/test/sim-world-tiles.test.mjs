@@ -48,7 +48,7 @@ test('a square: things in the spot\'s own square are left to the spot', () => {
   const all = buildTile(raw(), { uv: UV }), cut = buildTile(raw(), { uv: UV, hole: [-120, -120, -60, -60] });
   assert.equal(all.trees.length, 14); assert.equal(cut.trees.length, 7);
   assert.ok(cut.walls.vertexCount > 0 && cut.walls.vertexCount * 2 === all.walls.vertexCount);
-  assert.equal(all.ground.index.length - cut.ground.index.length, 12 * 12 * 6);
+  assert.equal(all.ground.steps[0][1] - cut.ground.index.length, 12 * 12 * 6);          // close to; further off there are fewer
   assert.ok(Math.abs(all.g[0] - 10) < 1e-6);
   // roofs take their picture from where they stand
   assert.ok(all.roofs.uv.every((v) => v > 0 && v < 1));

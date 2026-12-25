@@ -48,7 +48,8 @@ test('in a square: a stadium roof is cut at the spot, a shed that ends at the bo
   assert.ok(piece.walls.vertexCount < whole.walls.vertexCount);
   assert.equal(whole2.walls.vertexCount, whole.walls.vertexCount, 'a seed alone is no cut');
   const rows = [box(0, -20, 10, -10), box(-10, -20, 0, 0), box(-10, 0, 0, 10)].map(cm), t = buildTile({ v: 1, size: 32000, g, b: rows }, { uv, hole: [-320, -320, 0, 0] });
-  assert.equal(new Set(t.tint.map((w) => w.c.join())).size, 1, 'one colour');
+  const colours = ({ walls: { color: c } }) => new Set(Array.from({ length: c.length / 3 }, (_, k) => c.slice(k * 3, k * 3 + 3).join())).size;
+  assert.equal(colours(t), colours(buildTile({ v: 1, size: 32000, g, b: [rows[0]] }, { uv, hole: [-320, -320, 0, 0] })), 'one colour');
 });
 
 test('a wire meets the spot edge even when both vertices are outside', () => {

@@ -9,7 +9,7 @@ import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, crownColour, BARK, PALE, PINE } from '../trees3d.js';
 import { buildBarrierArrays } from '../scene3d.js';
 import { patchBridgeMaterial, patchBarrierMaterial, panelMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
-import { boughGeometry, boughMaterial, sprayTexture, tufted } from './boughs.js';
+import { boughGeometry, boughMaterial, sprayTexture, thinned, tufted } from './boughs.js';
 import { bushColour, Thicket } from './bushes.js';
 import { seasoned } from './season.js';
 import { bark } from './bark.js';
@@ -38,6 +38,8 @@ import { Casts, N as CASTS } from './cast.js';
 import { joinDecks } from './deckroads.js';
 import { drives, markDrives } from './drives.js';
 import { NearCars, bodyMaterial, leaveOut, REACH as CARS } from './carbody.js';
+import { levelAt } from './meshlod.js';
+import { NearTrees, TRUNK } from './neartrees.js';
 import { NearHedges, REACH as HEDGES } from './hedgerow.js';
 import { skyReflections } from './dronemodel.js';
 import { shimmer } from '../preview3d.js';
@@ -59,7 +61,9 @@ function oneForAll(mat, sorts) {
   mat.customProgramCacheKey = () => `${key}|sorts`;
   return mat;
 }
-const LEAFY = 90, LIGHT = 420;                // trees: every leaf, a lighter crown, then flat pictures of one
+const LEAFY = 95, LEAFY_SLOW = 32, LIGHT = 420;          // trees: every leaf (neartrees.js; on a slow machine), a lighter crown, then flat pictures of one
+const THIN = 450;                             // poles and fences
+const THICK = 90;                             // bushes likewise, a square at a time
 const CAR_PLAIN = 140, CAR_BOX = 320;         // parked cars: no wheels past the first, a body and a cabin past the second
 const BUSH_FAR = 330, BUSH_MOST = 900;
 const PICS = [[60, 19, 2048], [430, 18, 1024], [Infinity, 17, 512]];       // within, web map zoom, pixels across
@@ -196,9 +200,11 @@ export class Country {
     patchWallMaterial(this.m.wall, none, false);
     shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }), { sky: this.p.skyUniforms, sea: this.seaMap() });
     this.crowns = SHAPES.map((_, s) => [boughGeometry(s), this.small ? lightCrownGeometry(s) : crownGeometry(s, { cards: 26, rings: 4, segs: 6, cardScale: 1.02, coreScale: 0.94 })]);
+    if (!this.small) { this.crowns[CONIFER][1].dispose(); this.crowns[CONIFER][1] = thinned(this.crowns[CONIFER][0], 1 / 3); }          // a solid middle makes a fir a dark cone
     this.spray = sprayTexture(this.small ? 512 : 1024);
     this.m.bough = seasoned(tufted(boughMaterial(this.spray), 1, true)); this.m.bush = seasoned(boughMaterial(this.spray, { bush: true }), 0.45);
     this.trunks = [trunkGeometry({ round: 10 }), trunkGeometry({ cheap: true })];
+    this.nearTrees = new NearTrees(this.crowns.map((c) => c[0]), this.m.bough, this.trunks[0], this.m.trunk, this.small ? 1 : 420); this.group.add(this.nearTrees.group);
     this.thicket = new Thicket(this.m.bush); this.group.add(this.thicket.group);
     this.bushGeo = [this.thicket.geos[0], crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
     this.carGeos = [0, 1, 2].map(carGeometry);
@@ -276,13 +282,16 @@ export class Country {
       this.wore.push([o, o.geometry, o.material]);
       (this.own ||= []).push([o, shape]);
     }
-    for (const o of this.p.trunkInsts || []) if (!this.small) { this.wore.push([o, o.geometry, o.material]); o.geometry = this.trunks[0]; o.material = this.m.trunk; }
+    for (const o of this.p.trunkInsts || []) if (!this.small) { this.wore.push([o, o.geometry, o.material]); o.geometry = this.trunks[1]; o.material = this.m.trunk; }
     this.leaves();
   }
 
   leaves() {
-    for (const [o, shape] of this.own || []) { const k = this.light ? 1 : 0; o.geometry = this.crowns[shape][k]; o.material = k ? this.m.leaf : this.m.bough; }
+    for (const [o, shape] of this.own || []) { o.geometry = this.crowns[shape][1]; o.material = this.light1(shape); }
+    this.nearTrees.again();
   }
+
+  light1(shape) { return shape === CONIFER && !this.small ? this.m.bough : this.m.leaf; }
 
   /** On a slow machine: trees 1 = lighter ones, near 1 = less of the country at a time */
   ease({ trees, near, pixels = 0 }) {
@@ -711,6 +720,7 @@ export class Country {
       for (const a of Object.values(geo.attributes)) a.onUpload(freed);
       const o = new THREE.Mesh(geo, mat);
       o.castShadow = cast; o.receiveShadow = true;
+      if (arrays.steps) (t.steps ||= []).push([geo, arrays.steps]);
       g.add(o);
       return o;
     };
@@ -720,7 +730,8 @@ export class Country {
     step(() => mesh(d.roofs, t.skin.roof, { uv: true, color: true, more: { aRoofKind: 1, aRibCoord: 1 } }));
     step(() => mesh(d.walls, m.wall, { color: true, more: { aWallUV: 4, aWallStyle: 4 } }));
     t.leafy = d.bars.leafy?.length ? d.bars.leafy : null;
-    for (const k of ['stone', 'fence', 'hedge', 'panel']) step(() => mesh(d.bars[k], m[k], { color: true }, k !== 'panel'));
+    t.thin = [];          // nothing wider than a pixel from THIN metres on
+    for (const k of ['stone', 'fence', 'hedge', 'panel']) step(() => { const o = mesh(d.bars[k], m[k], { color: true }, k !== 'panel'); if (o && (k === 'fence' || k === 'panel')) t.thin.push(o); });
     for (const [k, a] of Object.entries(d.bridges)) { if (k === 'deck') t.skin.deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, color: 0xffffff, side: THREE.DoubleSide, map: this.plain })); step(() => mesh(a, k === 'deck' ? t.skin.deck : m[`br_${k}`], { uv: k === 'deck' })); }
     step(() => { const w = mesh(d.water, m.water, { color: true, more: { aShore: 1 } }, false); if (w) w.renderOrder = 1; });
     if (d.power.towers.length || d.power.cables.length) step(() => {
@@ -732,7 +743,7 @@ export class Country {
     const M = new THREE.Matrix4();
     const many = (geo, mat, n, set) => { if (!n) return; const o = new THREE.InstancedMesh(geo, mat, n); for (let i = 0; i < n; i++) { set(i); o.setMatrixAt(i, M); } o.castShadow = o.receiveShadow = true; o.computeBoundingSphere(); g.add(o); return o; };
     step(() => many(this.blockGeo, m.block, d.boxes.length / 4, (i) => { const [x, y, z, h] = d.boxes.subarray(i * 4, i * 4 + 4); M.makeScale(1, h, 1).setPosition(x, y, z); }));
-    step(() => many(this.poleGeo, m.pole, d.poles.length, (i) => { const q = d.poles[i]; M.makeScale(1, q.h, 1).setPosition(q.x, q.y, q.z); }));
+    step(() => { const o = many(this.poleGeo, m.pole, d.poles.length, (i) => { const q = d.poles[i]; M.makeScale(1, q.h, 1).setPosition(q.x, q.y, q.z); }); if (o) t.thin.push(o); });
     step(() => {
       t.posts = many(this.lampGeo, m.pole, d.lamps.length, (i) => this.lampMatrix(M, d.lamps[i], d.lamps[i].y));
       if (d.lamps.some((l) => l.home)) this.homeLamps();
@@ -824,6 +835,7 @@ export class Country {
     this.cover(t, 1);
     this.detail(t);
     if (t.cars && t.d < CARS + 30) this.nearCars.again();
+    if (t.crowns.length && t.d < LEAFY) this.nearTrees.again();
     if (t.leafy && t.d < HEDGES + 10) this.hedges.again();
     if (t.d < SUN_REACH) this.shadowDue = Math.min(this.shadowDue, performance.now() + 150);          // squares come in bunches: one new set of shadows for all
     this.joinUp();
@@ -842,7 +854,7 @@ export class Country {
     // a wood in quarters: what's behind you isn't drawn, and only the quarter you're in needs every leaf
     const cut = (list) => (list.length < 90 ? [list] : [0, 1, 2, 3].map((c) => list.filter((a) => (a.x > 0) + 2 * (a.z > 0) === c)).filter((l) => l.length));
     by.forEach((all, shape) => cut(all).forEach((list) => list.length && step(() => {
-      const o = new THREE.InstancedMesh(this.crowns[shape][1], this.m.leaf, list.length);
+      const o = new THREE.InstancedMesh(this.crowns[shape][1], this.light1(shape), list.length);
       list.forEach((a, i) => {
         const { R } = a, yaw = R() * 6.283, squash = 0.93 + R() * 0.07;
         o.setMatrixAt(i, M.compose(p.set(a.x, a.y + a.c, a.z), q.setFromEuler(e.set(0, yaw, 0)), s.set(a.r, a.h - a.c, a.r * squash)));
@@ -881,20 +893,24 @@ export class Country {
 
   // How closely a square's trees are drawn, by how far off it is
   detail(t) {
-    const at = (d) => (d < LEAFY && !this.light ? 0 : d < LIGHT ? 1 : 2), lod = at(t.d), near = t.d < SUN_REACH + 40, [x, z] = this.at;
+    const at = (d) => (d < LIGHT ? 1 : 2), lod = at(t.d), thick = t.d < THICK && !this.light, near = t.d < SUN_REACH + 40, [x, z] = this.at;
     for (const o of t.crowns) {
       const b = o.userData.box, lod = at(Math.hypot(Math.max(0, b[0] - x, x - b[1]), Math.max(0, b[2] - z, z - b[3])));
       o.castShadow = near;
-      if (o.userData.lod !== lod) { o.userData.lod = lod; o.geometry = this.crowns[o.userData.shape][lod]; o.material = [this.m.bough, this.m.leaf, this.m.flat][lod]; }
+      if (o.userData.lod !== lod) { o.userData.lod = lod; o.geometry = this.crowns[o.userData.shape][lod]; o.material = lod === 1 ? this.light1(o.userData.shape) : this.m.flat; }
     }
+    for (const o of t.thin || []) o.visible = t.d < (this.light ? THIN / 2 : THIN);
+    const far = levelAt(t.d, this.light ? 1 : 0);
+    if (t.steps && t.far !== far) { t.far = far; for (const [geo, steps] of t.steps) geo.setDrawRange(...steps[far]); }
     if (t.woods) { const all = t.crowns.every((o) => o.userData.lod === 2); t.woods.visible = all; for (const o of t.crowns) o.visible = !all; }          // all of it far off: drawn in one go
     if (t.cars) t.cars.geometry = this.carGeos[t.d < CAR_PLAIN ? 0 : t.d < CAR_BOX ? 1 : 2];
     if (t.posts) { t.posts.visible = t.d < (this.light ? 240 : 480); t.posts.castShadow = near; }
-    if (t.trunks) { t.trunks.visible = lod < 2; t.trunks.castShadow = near; t.trunks.geometry = this.trunks[lod ? 1 : 0]; }
-    if (t.bushes) { const was = t.thick; t.thick = lod === 0; t.bushes.visible = !t.thick && t.d < BUSH_FAR; t.bushes.castShadow = false; if (was !== t.thick && (was || t.thick)) this.thicket.again(); }
+    if (t.trunks) { t.trunks.visible = lod < 2; t.trunks.castShadow = near; }
+    if (t.bushes) { const was = t.thick; t.thick = thick; t.bushes.visible = !t.thick && t.d < BUSH_FAR; t.bushes.castShadow = false; if (was !== t.thick && (was || t.thick)) this.thicket.again(); }
   }
 
   drop_(t) {
+    for (const o of [...(t.crowns || []), t.trunks]) if (o) this.nearTrees.whole(o, true);
     t.job?.stop?.();
     t.pic?.stop?.();
     this.world.remove(t.key);
@@ -1142,7 +1158,7 @@ export class Country {
     this.sent = 0;
     while (this.queue.length && this.sent < most && performance.now() - t0 < (this.rush ? 45 : 3)) this.queue.shift()();
     if (performance.now() > this.shadowDue) this.p.markShadowsDirty(), this.shadowDue = Infinity;
-    this.cars(eye);
+    this.cars(eye); this.trees(eye);
     if (this.hedges.due(eye.x, eye.z, this.light)) {
       const rows = this.p.sceneMeshes?.leafy?.length ? [[this.p.sceneMeshes.leafy, 0, 0, 0]] : [];
       for (const t of this.tiles.values()) if (t.shown && t.leafy && t.d < HEDGES + 10) rows.push([t.leafy, t.x, this.drop, t.z]);
@@ -1169,6 +1185,15 @@ export class Country {
     const lots = this.homeCars?.[0] ? [[this.homeCars[0], 0, 0, 0]] : [], k = 0.4 / Math.max(0.4, dir.y);          // what the shadow map leaves out so low down
     for (const t of this.tiles.values()) if (t.shown && t.cars && t.d < CARS + 30) lots.push([t.cars, t.x, this.drop, t.z]);
     this.nearCars.gather(lots, eye.x, eye.z, this.light, [-dir.x * k, -dir.z * k]);
+  }
+
+  // The trees round you likewise
+  trees(eye) {
+    const reach = this.small ? 0 : this.light ? LEAFY_SLOW : LEAFY;
+    if (!this.nearTrees.due(eye.x, eye.z, reach)) return;
+    const lots = this.small ? [] : [...(this.own || []).map(([o, shape]) => [o, shape, 0, 0, 0]), ...(this.p.trunkInsts || []).map((o) => [o, TRUNK, 0, 0, 0])];
+    for (const t of this.tiles.values()) if (t.shown && t.d < reach && !this.small) { for (const o of t.crowns) lots.push([o, o.userData.shape, t.x, this.drop, t.z]); if (t.trunks) lots.push([t.trunks, TRUNK, t.x, this.drop, t.z]); }
+    this.nearTrees.gather(lots, eye.x, eye.z, reach);
   }
 
   shadowSize(px) { const s = this.p.sun.shadow; if (s.mapSize.x === px && s.map) return; s.mapSize.set(px, px); s.map?.dispose(); s.map = null; this.p.markShadowsDirty(); }
@@ -1200,6 +1225,7 @@ export class Country {
     this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.platforms?.dispose(); this.m?.sign.map.dispose(); this.flock?.dispose(); this.tracks?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
+    this.nearTrees?.dispose();
     for (const [o, g, m] of this.wore || []) {
       if (o === p.waterMesh && o.geometry !== g) o.geometry.dispose();
       o.geometry = g; o.material = m;

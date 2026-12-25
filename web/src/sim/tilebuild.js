@@ -10,6 +10,7 @@ import { bridgeSpans } from '../spans.js';
 import { quayFloor, quayTops } from '../quayfloor.js';
 import { stationBoxes, stationThings } from './stations.js';
 import { waterLevels, waterArrays } from '../waterarrays.js';
+import { LEVELS, coarser, sorted } from './meshlod.js';
 import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
 import { flat } from './flat.js';
@@ -84,7 +85,15 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     put(t, x, g[k], z, 0, 1, 0); put(t + 1, x, g[k] - 25, z, 0, 1, 0);
     index.push(t, u, t + 1, u, u + 1, t + 1);
   });
-  const ground = { position, normal, uv: tuv, index: new Uint32Array(index) };
+  // the same land in bigger triangles for further off. Not where a shore must stay where it is, nor round the spot
+  const ground = { position, normal, uv: tuv, index: new Uint32Array(index), steps: null }, less = !hole && !level && gn > 5 && coarser(g, gn, LEVELS.slice(1).map((l) => l[2]));
+  if (less) {
+    const lists = [index], skirt = [];
+    for (let q = 0; q < rim; q += 4) { const t = N + q * 2, u = N + ((q + 4) % rim) * 2; skirt.push(t, u, t + 1, u, u + 1, t + 1); }
+    LEVELS.slice(1).forEach((l, k) => lists.push(l[2] ? [...less[k], ...skirt] : null));
+    let at = 0; ground.steps = []; const all = []; for (const l of lists) { if (l) { all.push(l); ground.steps.push([at, l.length]); at += l.length; } else ground.steps.push(ground.steps[0]); }
+    ground.index = new Uint32Array(at); at = 0; for (const l of all) { ground.index.set(l, at); at += l.length; }
+  }
 
   // buildings: the spot draws what stands in its square, this one the rest
   const reaches = (b) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let q = 0; q < b.v.length; q += 3) { x0 = Math.min(x0, b.v[q]); x1 = Math.max(x1, b.v[q]); z0 = Math.min(z0, b.v[q + 2]); z1 = Math.max(z1, b.v[q + 2]); } return x1 > hole[0] && x0 < hole[2] && z1 > hole[1] && z0 < hole[3]; };
@@ -180,13 +189,11 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   for (const r of Array.isArray(raw.fl) ? raw.fl : []) if (Array.isArray(r) && r.length > 5 && r.every(Number.isFinite)) yards.push({ kind: FLOOR, w: 0, pave: false, p: Float32Array.from(r, (v) => v / 10) });
   markDrives(hard, yards, size);
   const lamps = withRoom(lampsAlong(roads, size), { walls: shut.walls, trees: s.trees, bad: (x, z) => { const k = cell(x, z); return k < 0 || hard[k] === RAILS || inWater(x, z); } }).map((l) => ({ ...l, y: groundAt(l.x, l.z), home: inHole(l.x, l.z) ? 1 : 0 }));
-  return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
-    bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles, lamps, names: readNames(raw.nm),
+  return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: sorted(roofs, { position: 3, normal: 3, color: 3, uv: 2, aRoofKind: 1, aRibCoord: 1 }), walls: sorted(walls, { position: 3, normal: 3, color: 3, aWallUV: 4, aWallStyle: 4 }),
+    bars: { ...bars, ...Object.fromEntries(['stone', 'fence', 'panel'].filter((k) => bars[k]?.vertexCount).map((k) => [k, sorted(bars[k], { position: 3, normal: 3, color: 3 })])) }, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles, lamps, names: readNames(raw.nm),
     radio, roads: [...roads, ...yards], decks, over, sta, hard, shut,
     hit: solids({ roofs, walls, bars, bridges, power, poles: poles.concat(lamps.filter((l) => !l.home)), hits, bushes, boxes: boxes.concat(parked), more: stationBoxes(sta.filter(out3)), half }), level: level ? { n, wl: level } : null };
 }
-
-const strip = ({ bBoxes, triRanges, wallMeta, ...a }) => a;
 
 // What the quad can touch, indexed here so that the page only has to take delivery
 function solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, more, half }) {

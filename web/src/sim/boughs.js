@@ -47,6 +47,15 @@ export function boughGeometry(shape, { sprays = 150, seed = 3 } = {}) {
   return g;
 }
 
+/** The same crown from fewer sprays, each as much larger: for further off, with the outline it has close to */
+export function thinned(g, share) {
+  const every = Math.max(1, Math.round(1 / share)), k = Math.sqrt(every), n = g.attributes.position.count / 4, keep = Array.from({ length: n }, (_, i) => i).filter((i) => i % every === 0), out = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(g.attributes)) { const w = a.itemSize * 4, to = new Float32Array(keep.length * w); keep.forEach((i, j) => to.set(a.array.subarray(i * w, i * w + w), j * w)); out.setAttribute(name, new THREE.BufferAttribute(to, a.itemSize)); }
+  const p = out.attributes.position.array, l = out.attributes.aLean.array; for (let q = 0; q < p.length; q++) { p[q] += l[q] * (k - 1); l[q] *= k; }
+  out.setIndex(keep.flatMap((_, j) => Array.from(g.index.array.slice(0, 6), (v) => v + j * 4))); out.computeBoundingSphere();
+  return out;
+}
+
 // Two sprays of broad leaves on their twigs, a fir bough and a bush's sprig. Near-white: the tree's own colour multiplies it.
 export function sprayTexture(size = 1024) {
   const cv = document.createElement('canvas'); cv.width = cv.height = size;
