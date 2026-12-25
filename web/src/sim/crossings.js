@@ -3,7 +3,8 @@
 const SOON = 17, LAMPS = 2.2, FALL = 5, RISE = 4;          // seconds: shut this long before a train; lamps before the arm moves; down; up
 const CLEAR = 3.6, CLUSTER = 17;                            // metres from the middle of a track to the arm; tracks this close make one crossing
 const UP = 1.42;                                            // the arm's angle when it's open, radians
-export const ARM_Y = 1.02;
+export const ARM_Y = 1.02, MOST = 12;                     // crossings at once
+const POST = 0.55;                                          // the post, off the edge of the road
 
 /** roads: strokes the cars use, on the ground; rails: a Rails (trains.js) -> [{ x, z, dx, dz, w, reach }], (dx, dz) along the road */
 export function findCrossings(roads, rails) {
@@ -15,7 +16,7 @@ export function findCrossings(roads, rails) {
       const { p } = rails.lines[k], c = p[i * 2], d = p[i * 2 + 1], gx = p[i * 2 + 2] - c, gz = p[i * 2 + 3] - d, m = Math.hypot(gx, gz), x = ex * gz - ez * gx;
       if (!m || Math.abs(x) < 0.4 * l * m) continue;          // side by side, not across: a tram in the street
       const t = ((c - a) * gz - (d - b) * gx) / x, s = ((c - a) * ez - (d - b) * ex) / x;
-      if (t >= 0 && t <= 1 && s >= 0 && s <= 1) hits.push({ x: a + ex * t, z: b + ez * t, dx: ex / l, dz: ez / l, w: r.w, sin: Math.abs(x) / (l * m) });
+      if (t >= 0 && t <= 1 && s >= 0 && s <= 1) hits.push({ x: a + ex * t, z: b + ez * t, dx: ex / l, dz: ez / l, w: r.w, sin: Math.abs(x) / (l * m), cos: Math.abs(ex * gx + ez * gz) / (l * m) });
     }
   }
   const out = [];
@@ -25,16 +26,19 @@ export function findCrossings(roads, rails) {
   }
   return out.map(({ x, z, dx, dz, w, at }) => {
     const s = at.map((g) => (g.x - x) * dx + (g.z - z) * dz), lo = Math.min(...s), hi = Math.max(...s), m = (lo + hi) / 2;
-    return { x: x + dx * m, z: z + dz * m, dx, dz, w: Math.max(w, ...at.map((g) => g.w)), reach: (hi - lo) / 2 + CLEAR / Math.min(...at.map((g) => g.sin)) };
+    const wide = Math.max(w, ...at.map((g) => g.w));          // where the road crosses at an angle, a post beside it would stand nearer to the track
+    return { x: x + dx * m, z: z + dz * m, dx, dz, w: wide, reach: (hi - lo) / 2 + Math.max(...at.map((g) => (CLEAR + (wide / 2 + POST) * g.cos) / g.sin)) };
   });
 }
 
 export class Crossings {
   constructor() { this.list = []; this.wait = 0; }
 
-  /** Squares came or went: those that stay keep what they were doing */
-  set(found) {
-    this.list = found.map((c) => { const o = this.list.find((q) => Math.hypot(q.x - c.x, q.z - c.z) < 6); return Object.assign(o || { shut: false, on: 0, arm: 1 }, c); });
+  /** Squares came or went: those that stay keep what they were doing. The closest ones to (x, z); ground(x, z) -> height */
+  set(found, x = 0, z = 0, ground = () => NaN) {
+    const far = (c) => Math.hypot(c.x - x, c.z - z);
+    for (const c of found) c.y = ground(c.x, c.z);
+    this.list = [...found].sort((a, b) => far(a) - far(b)).slice(0, MOST).map((c) => { const o = this.list.find((q) => Math.hypot(q.x - c.x, q.z - c.z) < 6); return Object.assign(o || { shut: false, on: 0, arm: 1 }, c); });
     return this.list;
   }
 
@@ -52,7 +56,7 @@ export class Crossings {
   /** The two arms: f(x, z, fx, fz, length, angle, crossing); (x, z) the post, (fx, fz) the way the cars it stops are going */
   each(f) {
     for (const c of this.list) for (const s of [1, -1]) {
-      const fx = c.dx * s, fz = c.dz * s, side = c.w / 2 + 0.55;
+      const fx = c.dx * s, fz = c.dz * s, side = c.w / 2 + POST;
       f(c.x - fx * c.reach + fz * side, c.z - fz * c.reach - fx * side, fx, fz, c.w / 2 + 0.35, c.arm * UP, c);
     }
   }
@@ -78,6 +82,6 @@ const P = [];
 function coming(t, c) {
   const long = t.s - t.back, to = t.s + t.v * SOON + 25;
   t.route.at(t.s, P); if (Math.hypot(P[0] - c.x, P[2] - c.z) > to - t.s + t.back + 40) return false;
-  for (let s = long - 6; s <= to; s += 6) { t.route.at(s, P); if (Math.hypot(P[0] - c.x, P[2] - c.z) < c.reach + 1.5) return true; }
+  for (let s = long - 6; s <= to; s += 6) { t.route.at(s, P); if (Math.hypot(P[0] - c.x, P[2] - c.z) < c.reach + 1.5 && !(Math.abs(P[1] - c.y) > 3.5)) return true; }          // not one on a bridge overhead
   return false;
 }

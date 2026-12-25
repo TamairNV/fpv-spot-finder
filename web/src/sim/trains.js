@@ -4,7 +4,7 @@ export const COACH = { l: 20, w: 2.72, h: 3.78, top: 3.84, up: 0.12, gap: 0.8, b
 const STEP = 4, CELL = 24, MEET = 2.6, ALONG = 0.9;          // metres: between a route's points; of the look-up grid; how far apart the ends of two lines may lie, and how much alike they run
 const GAP = 170, SIDE = 6;                                   // a tunnel or a bridge we don't have: carried on across, if the line goes on this far ahead and this little to the side
 const CRUISE = 21, BRAKE = 0.8, PULL = 0.5, SWAY = 1.1;      // m/s, m/s2: the last is what a bend may ask for
-const LOOK = 420, SAME = 2.4;                                // how far a driver looks ahead; a train closer to the side than this is on the same track
+const LOOK = 600, SAME = 2.4;                                // how far a driver looks ahead: two trains at full speed need 450 m between them to stop; a train closer to the side than this is on the same track
 const FAR = 980, WAIT = 14;                                  // gone from there on; seconds at the end of a line before it goes back
 const key = (i, j) => i * 100003 + j, cell = (v) => Math.floor(v / CELL);
 
@@ -225,10 +225,10 @@ export class Trains {
     let best = Infinity; const p = this.p ||= [];
     for (const o of this.list) if (o !== t) {
       const q = o.route.at(o.s, []); if (Math.hypot(q[0] - t.route.at(t.s, p)[0], q[2] - p[2]) > LOOK + 100) continue;
-      const cars = []; for (let i = 0; i < o.n; i++) { const m = o.s - (i + 0.5) * (COACH.l + COACH.gap), a = o.route.at(m + 10, []), b = o.route.at(m - 10, []), l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1; cars.push([(a[0] + b[0]) / 2, (a[2] + b[2]) / 2, (a[0] - b[0]) / l, (a[2] - b[2]) / l]); }
+      const cars = []; for (let i = 0; i < o.n; i++) { const m = o.s - (i + 0.5) * (COACH.l + COACH.gap), a = o.route.at(m + 10, []), b = o.route.at(m - 10, []), l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1; cars.push([(a[0] + b[0]) / 2, (a[2] + b[2]) / 2, (a[0] - b[0]) / l, (a[2] - b[2]) / l, a[1]]); }
       for (let s = t.s + 2; s < Math.min(t.route.length, t.s + LOOK) && s < best; s += 5) {
         t.route.at(s, p);
-        const c = cars.find(([x, z, dx, dz]) => Math.abs((p[0] - x) * dx + (p[2] - z) * dz) < COACH.l / 2 + 3 && Math.abs((p[0] - x) * dz - (p[2] - z) * dx) < SAME); if (!c) continue;
+        const c = cars.find(([x, z, dx, dz, y]) => Math.abs(p[1] - y) < 4 && Math.abs((p[0] - x) * dx + (p[2] - z) * dz) < COACH.l / 2 + 3 && Math.abs((p[0] - x) * dz - (p[2] - z) * dx) < SAME); if (!c) continue;
         const f = t.route.at(s + 4, []); best = Math.min(best, o.v > 0.3 && (f[0] - p[0]) * c[2] + (f[2] - p[2]) * c[3] < 0 ? (s - t.s) / 2 : s - t.s); break;
       }
     }

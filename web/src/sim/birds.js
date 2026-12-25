@@ -39,7 +39,10 @@ export class Birds {
     return f;
   }
 
-  stand(at) { const a = this.random() * TAU, d = Math.sqrt(this.random()) * 5.5, x = at[0] + Math.cos(a) * d, z = at[2] + Math.sin(a) * d, y = this.world.ground(x, z); return [x, Number.isFinite(y) ? y : at[1], z]; }
+  stand(at) {
+    for (let i = 0; i < 5; i++) { const a = this.random() * TAU, d = Math.sqrt(this.random()) * 5.5, x = at[0] + Math.cos(a) * d, z = at[2] + Math.sin(a) * d, y = this.world.ground(x, z); if (Number.isFinite(y) && !this.world.wet(x, z) && this.world.free(x, y + 0.7, z, 0.5)) return [x, y, z]; }
+    return [...at];
+  }
 
   step(dt, eye) {
     dt = Math.min(dt, 0.05); this.time += dt; if (!dt) return;
@@ -77,7 +80,7 @@ export class Birds {
     v[0] += ax * dt; v[1] += ay * dt; v[2] += az * dt;
     const s = Math.hypot(...v), top = scared ? 17 : 13; if (s > top) for (let i = 0; i < 3; i++) v[i] *= top / s;
     for (let i = 0; i < 3; i++) p[i] += v[i] * dt;
-    if (!down && b.low !== undefined && p[1] < b.low + 1.5) { v[1] = Math.max(2, v[1]); p[1] = Math.max(p[1], Math.min(b.low, p[1] + 4 * dt)); }
+    if (b.low !== undefined && p[1] < b.low + (down ? Math.min(1.5, home * 0.12) : 1.5)) { v[1] = Math.max(2, v[1]); p[1] = Math.max(p[1], Math.min(b.low, p[1] + 4 * dt)); }
     if (down && home < 0.5 && p[1] < b.spot[1] + 0.6) { b.sit = true; p[0] = b.spot[0]; p[1] = b.spot[1]; p[2] = b.spot[2]; v[0] = v[1] = v[2] = 0; return; }
     if (down) p[1] = Math.max(p[1], b.spot[1] - 0.5 + Math.min(2, home * 0.1));
     const flat = Math.hypot(v[0], v[2]);

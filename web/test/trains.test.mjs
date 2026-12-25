@@ -107,3 +107,13 @@ test('points stay 4 metres apart across a gap', () => {
 });
 
 test('the lamps know front from back when it stands still', () => { const [t] = run([line(-1500, 0, 1500, 0)], 20); assert.equal(t.cab[0], 1); assert.equal(t.cab[t.list[0].n - 1], 2); });
+
+test('two at full speed head-on stop in time, one on a bridge above is no obstacle', () => {
+  for (const up of [0, 9]) {
+    const t = new Trains({ ground: flat }); t.setRails([line(-1500, 0, 1500, 0), line(1500, 0.5, -1500, 0.5, [10 + up, 10 + up])]); t.next = Infinity;
+    const make = (k, at) => { const route = new Route(t.rails, { k, at, sign: 1 }, flat); route.to(700); return { route, s: 90, v: 24.1, n: 4, tint: 0, pace: 1.15, still: 0, t: 0 }; };
+    t.list = [make(0, 700), make(1, 700)]; let least = Infinity, slow = Infinity;
+    for (let i = 0; i < 60 * (up ? 28 : 50); i++) { t.step(1 / 60, 0, 60); if (t.list.length < 2) break; const [a, b] = t.list.map((q) => q.route.at(q.s, [])[0]); least = Math.min(least, b - a); slow = Math.min(slow, t.list[0].v); }
+    if (up) assert.ok(slow > 15, `${slow}`); else assert.ok(least > 10 && slow < 0.5, `${least} ${slow}`);
+  }
+});

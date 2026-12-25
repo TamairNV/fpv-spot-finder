@@ -57,7 +57,7 @@ export class MotorSound {
   setVolume(v) { this.volume = v; if (this.ac) this.out.gain.setTargetAtTime(v * 0.5, this.ac.currentTime, 0.05); }
 
   resume() { this.ac?.resume?.().catch(() => {}); this.setVolume(this.volume); }
-  hush() { if (this.ac) this.out.gain.setTargetAtTime(0, this.ac.currentTime, 0.04); }
+  hush() { if (!this.ac) return; const t = this.ac.currentTime; this.out.gain.setTargetAtTime(0, t, 0.04); for (const g of [this.railG, this.bellG]) g.gain.setTargetAtTime(0, t, 0.04); }          // nobody updates those two in a replay
 
   /** close: 0 (nothing within reach) .. 1 (touching); gap: metres to it; leaves: 0..1 */
   passing(close, gap, leaves, speed) {

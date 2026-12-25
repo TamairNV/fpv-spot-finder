@@ -46,3 +46,18 @@ test('the arms come down across the lane they stop, and go up again', () => {
   assert.equal(g.list[0].arm, 1); assert.ok(!g.hit(-1.5, 1.02, 5.2, 0.1, flat));
   assert.equal(g.set([{ x: 1, z: 0, dx: 0, dz: -1, w: 6, reach: 5 }])[0].arm, 1);
 });
+
+test('no car queues on one crossing for the next', () => {
+  const list = [{ kind: 0, w: 6, p: Float32Array.from([0, -200, 0, 200]) }], cars = new Traffic({ groundAt: flat, seed: 4 }), gates = new Crossings();
+  cars.setRoads(list); const [a, b] = gates.set([{ x: 0, z: 0, dx: 0, dz: 1, w: 6, reach: 3.6 }, { x: 0, z: 20, dx: 0, dz: 1, w: 6, reach: 3.6 }]).sort((p, q) => p.z - q.z); cars.setGates(gates.list);
+  let on = 0;
+  for (let i = 0; i < 60 * 120; i++) { b.shut = i % 3600 < 2400; a.shut = false; cars.step(1 / 60, 30, 0); for (let k = 0; k < cars.n; k++) if (Math.abs(cars.pos[k * 3 + 2]) < 4 && cars.speed[k] < 0.05) on++; }
+  assert.ok(on < 30, `${on}`);
+});
+
+test('an angled crossing keeps its posts off the track; a train on a bridge above does not shut it', () => {
+  const [c] = findCrossings([{ kind: 0, w: 10, p: Float32Array.from([-173.2, -100, 173.2, 100]) }], new Rails([rail(0)])), g = new Crossings(); g.set([c], 0, 0, flat);
+  g.each((x, z, fx, fz, long) => { assert.ok(Math.abs(z) > 3.5, `${z}`); assert.ok(Math.abs(z + fx * long) > 3.5); });
+  const train = (y) => [{ route: { at: (s, p) => { p[0] = s; p[1] = y; p[2] = 0; } }, s: 0, v: 20, back: 40 }];
+  g.step(1, train(8)); assert.ok(!g.list[0].shut); g.step(1, train(0.4)); assert.ok(g.list[0].shut);
+});

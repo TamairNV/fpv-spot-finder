@@ -958,7 +958,7 @@ export class Country {
     if (!this.crossings) { this.crossings = new Crossings(); this.barriers = new CrossingMeshes(this.m.body); this.group.add(this.barriers.group); }
     if (this.crossT !== this.railsT || this.crossL !== this.laneAt) {          // new rails or new roads
       this.crossT = this.railsT; this.crossL = this.laneAt;
-      this.traffic.setGates(this.crossings.set(findCrossings(this.roadsNear(eye.x, eye.z, 420, 'roads', (r) => r.kind < 2 && r.w >= 4.5), this.trains.rails)));
+      this.traffic.setGates(this.crossings.set(findCrossings(this.roadsNear(eye.x, eye.z, 420, 'roads', (r) => r.kind < 2 && r.w >= 4.5), this.trains.rails), eye.x, eye.z, g));
     }
     this.crossings.step(dt, this.trains.under()); this.barriers.put(this.crossings, g);
     if (this.dark) this.night.trains(this.trains, this.group);

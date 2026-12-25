@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARM_Y } from './crossings.js';
+import { ARM_Y, MOST } from './crossings.js';
 
 // aKind as in carbody.js: 0 plastic, 1 = the colour given to the instance
 function boxes(list) {
@@ -19,7 +19,7 @@ const LIT = new THREE.Color(9, 0.35, 0.2), OFF = new THREE.Color(0.06, 0.008, 0.
 
 /** Posts, arms and lamps of the level crossings round you, in three draws */
 export class CrossingMeshes {
-  constructor(mat, max = 12) {
+  constructor(mat, max = MOST) {
     this.group = new THREE.Group(); this.group.name = 'crossings'; this.max = max * 2;
     [this.posts, this.arms, this.lamps] = [[POST, 1], [ARM, 1], [[[0, 0, 0, 0.2, 0.2, 0.05, WHITE, 1]], 2]].map(([b, n]) => {
       const o = new THREE.InstancedMesh(boxes(b), mat, this.max * n); o.frustumCulled = false; o.count = 0; o.receiveShadow = true; o.setColorAt(0, OFF); this.group.add(o); return o;

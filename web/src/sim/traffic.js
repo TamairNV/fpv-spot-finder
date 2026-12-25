@@ -276,7 +276,7 @@ export class Traffic {
       l.gates = null; if (l.up) continue;
       for (const g of list) {
         const x = g.x - l.a.x, z = g.z - l.a.z, s = x * l.dx + z * l.dz;
-        if (s > 0 && s <= l.len && Math.abs(x * l.dz - z * l.dx) < 3 && Math.abs(l.dx * g.dx + l.dz * g.dz) > 0.7) (l.gates ||= []).push({ g, s: s - g.reach + 3.4 });
+        if (s > 0 && s <= l.len && Math.abs(x * l.dz - z * l.dx) < 3 && Math.abs(l.dx * g.dx + l.dz * g.dz) > 0.7) (l.gates ||= []).push({ g, s: s - g.reach + 3.4, over: s + g.reach + 9 });          // where a car has to stop for it, and the room it needs to be off it again
       }
     }
   }
@@ -308,6 +308,7 @@ export class Traffic {
       c.pitch = c.y = 0;
       pose(c, 0, this.ground);
       const d = (c.x - x) ** 2 + (c.z - z) ** 2;
+      if (this.gates?.some((g) => (g.x - c.x) ** 2 + (g.z - c.z) ** 2 < (g.reach + 16) ** 2)) continue;          // none appears on a level crossing
       if (d > 260 ** 2 || d < (this.first ? 30 : 200) ** 2 || !(l.up || Number.isFinite(this.ground(c.x, c.z)))) continue;
       let free = true;
       for (let j = 0; j < this.n; j++) {
@@ -360,15 +361,15 @@ export class Traffic {
     }
     for (let i = 0; i < this.n; i++) {
       const c = this.cars[i], l = c.l, n = c.next, end = c.junction;
-      let gap = Infinity, target = c.pace * (l.major ? 13 : 8.5);
+      let gap = Infinity, free = Infinity, held = null, target = c.pace * (l.major ? 13 : 8.5);
       if (c.s < trim(c.prev, l)) target = Math.min(target, corner(c.prev, l));
       let p = l, next = n, d = -c.s;
       while (d < 40) {
         for (let b = p.lead; b; b = b.behind) {
-          if (b !== c && b.s + d > 0) gap = Math.min(gap, b.s + d);
+          if (b !== c && b.s + d > 0) { gap = Math.min(gap, b.s + d); free = Math.min(free, b.s + d + b.v * 1.5); }
         }
         // one that can't stop any more drives on, and so does one that's already past the arm
-        if (p.gates) for (const { g, s } of p.gates) if (g.shut && s + d - 6.5 > (c.v * c.v) / 7.5 - 0.4) gap = Math.min(gap, s + d);
+        if (p.gates) for (const { g, s, over } of p.gates) if (s + d - 6.5 > (c.v * c.v) / 7.5 - 0.4) { if (g.shut) { gap = Math.min(gap, s + d); free = Math.min(free, s + d); } if (!held) held = [s + d, over + d]; }
         d += p.len;
         if (!next) break;
         const limit = Math.min(corner(p, next), c.pace * (next.major ? 13 : 8.5));
@@ -395,8 +396,9 @@ export class Traffic {
           }
           if (first) { end.owner = c; end.until = this.time + 10; }
         }
-        if (end.owner !== c) gap = Math.min(gap, c.stop - c.wait);
+        if (end.owner !== c) { gap = Math.min(gap, c.stop - c.wait); free = Math.min(free, c.stop - c.wait); }
       }
+      if (held && free > held[0] && free < held[1]) gap = Math.min(gap, held[0]);          // no room beyond the level crossing yet: wait in front of it
       const room = Math.max(0, gap - 6.5);
       target = Math.min(target, Math.sqrt(6 * room), room * 1.5);
       c.v += Math.max(-4 * dt, Math.min(2.3 * dt, target - c.v));
