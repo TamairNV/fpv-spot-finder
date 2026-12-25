@@ -32,6 +32,7 @@ SUNK_M = 0.5
 RAKE, FRONT_M, HEAD_M = 0.58, 1.3, 3.5      # seats: rise per metre, wall at the pitch, room under the roof
 CELL_M = 4.0
 SLIVER_M2 = 8.0
+CORNER_M, FIELD_M2 = 9.0, 16000.0          # gather(): stands less than twice this apart are one ground; a field with a track round it is bigger than a pitch
 
 
 def bowls_in(geom) -> tuple[list, object | None]:
@@ -40,6 +41,33 @@ def bowls_in(geom) -> tuple[list, object | None]:
     bowl = [p for p in parts if any(shapely.Polygon(r).area >= PITCH_M2 for r in p.interiors)]
     rest = [p for p in parts if not any(p is q for q in bowl)]
     return bowl, shapely.MultiPolygon(rest) if rest else None
+
+
+def gather(b):
+    """A region's buildings with every ground that is mapped stand by stand (most big English ones) as one outline of class stadium: the stands
+    and the corners between them, if together they close round a pitch. b: a GeoDataFrame with `class`; the same one if there are none."""
+    import pandas as pd
+    if "class" not in b or not (some := b["class"].isin(("grandstand", "stadium")).to_numpy()).any():
+        return b
+    at = np.flatnonzero(some)
+    geom = shapely.make_valid(b.geometry.values[at])
+    drop, rows = [], []
+    for one in shapely.get_parts(shapely.union_all(geom).buffer(CORNER_M, join_style="mitre").buffer(-CORNER_M, join_style="mitre")):
+        if one.geom_type != "Polygon" or not any(PITCH_M2 <= shapely.Polygon(r).area <= FIELD_M2 for r in one.interiors):
+            continue
+        mine = at[shapely.intersects(geom, one.buffer(0.1))]
+        if len(mine) < 2:                       # drawn as one ring already
+            continue
+        row = b.iloc[[mine[np.argmax(b.geometry.values[mine].area)]]].copy()
+        row["class"] = "stadium"
+        row[b.geometry.name] = [shapely.Polygon(one.exterior, [r for r in one.interiors if shapely.Polygon(r).area >= PITCH_M2])]
+        drop += mine.tolist()
+        rows.append(row)
+    if not rows:
+        return b
+    keep = np.ones(len(b), bool)
+    keep[drop] = False
+    return pd.concat([b[keep], *rows], ignore_index=True)
 
 
 def is_stadium(geom, cls) -> bool:
@@ -422,7 +450,7 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     if a.refit:
         return refit(a.region, a.dir, a.web, a.write)
-    b = overture.load_layer(load_region(a.region), "buildings")
+    b = gather(overture.load_layer(load_region(a.region), "buildings"))
     ours = np.array([c == "stadium" and is_stadium(g, "stadium") for g, c in zip(b.geometry, b["class"])])
     bowls, others = list(b.geometry[ours]), b.geometry[~ours]
     if a.web:

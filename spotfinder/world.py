@@ -121,7 +121,7 @@ class Builder:
         dtm, _ = load_dtm(self.region)
         self.heights = Heights(dtm, self.region.bbox)
         self.decks = Decks(self.region)
-        b = overture.load_layer(self.region, "buildings")
+        b = stands.gather(overture.load_layer(self.region, "buildings"))
         self.prints = b[b.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].reset_index(drop=True)
         _ = self.prints.sindex
         c = shapely.centroid(self.prints.geometry.values)

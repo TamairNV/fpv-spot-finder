@@ -335,7 +335,7 @@ def run_region(
     t_start = time.perf_counter()
     # Load Overture footprints once and prime spatial index
     log.info("Loading Overture buildings for %s...", region.key)
-    b_gdf = overture.load_layer(region, "buildings")
+    b_gdf = stands.gather(overture.load_layer(region, "buildings"))
     b_gdf = b_gdf[b_gdf.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].reset_index(drop=True)
     _ = b_gdf.sindex
     bando_pts = load_bando_points(wdir)

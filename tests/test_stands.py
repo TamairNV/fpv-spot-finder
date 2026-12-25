@@ -97,3 +97,16 @@ def test_loose_edges_of_a_stand_get_the_stadiums_walls():
     assert stands.dress(scene, [ground], lambda x, z: (x, -z)) == 0
     scene, hut = {"b": [part(104, 50, 5, 25), part(215, 50, 5, 25)]}, shapely.box(200, 50, 210, 60)
     assert stands.dress(scene, [shapely.MultiPolygon([ground, hut])], lambda x, z: (x, -z), [shapely.box(103, 49, 110, 56)]) == 0          # mapped; by a hut that belongs to the ground
+
+
+def test_a_ground_mapped_stand_by_stand_is_one_stadium():
+    import geopandas as gpd
+    four = [shapely.box(0, 0, 100, 20), shapely.box(0, 100, 100, 120), shapely.box(-32, 10, -12, 110), shapely.box(112, 10, 132, 110)]
+    lone, house = shapely.box(500, 0, 580, 15), shapely.box(140, 0, 150, 10)
+    b = gpd.GeoDataFrame({"id": list("abcdef"), "class": ["grandstand"] * 5 + ["house"]}, geometry=[*four, lone, house], crs=27700)
+    got = S.gather(b)
+    assert len(got) == 3 and sorted(got["class"]) == ["grandstand", "house", "stadium"] and got.crs == b.crs
+    ground = got.geometry[got["class"] == "stadium"].iloc[0]
+    assert S.is_stadium(ground, "stadium") and all(ground.buffer(0.1).covers(s) for s in four)
+    assert S.gather(b[b["class"] == "house"]).equals(b[b["class"] == "house"])
+    assert S.gather(b.iloc[[0, 1, 5]]) is not None and len(S.gather(b.iloc[[0, 1, 5]])) == 3          # two stands don't close round anything
