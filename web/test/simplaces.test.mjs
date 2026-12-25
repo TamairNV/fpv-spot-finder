@@ -38,3 +38,21 @@ test('a famous thing with no spot of this drone near it borrows another drone\'s
   assert.deepEqual(famousCards(angel, [at('a', 1300, 1000)], { others: [['cine5', [at('b', 1100, 1000)]]] }).map((x) => [x.id, x.drone]), [['a', undefined]]);
   assert.equal(famousCards(angel, [], { not: 'b', others: [['cine5', [at('b', 1100, 1000)]]] })[0].here, false);      // the same id with another drone is another place
 });
+
+test('taking off at an address: nearest spot, which regions, the link', async () => {
+  const { nearestTo, worldsAt, readAt } = await import('../src/simplaces.js');
+  const f = (id, bng, file = 'a.png') => ({ properties: { id, preview: { file, bng } } });
+  assert.equal(nearestTo([f('a', [0, 0]), f('b', [90, 0]), f('c', [101, 0], null)], [100, 0]).p.id, 'b');
+  assert.equal(nearestTo([], [0, 0]), null);
+  const data = { regions: [{ key: 'n', bbox: [0, 10, 20, 30] }, { key: 'd', bbox: [0, 0, 20, 12] }] };
+  assert.deepEqual(worldsAt(data, [5, 11]), ['n', 'd']); assert.deepEqual(worldsAt(data, [5, 31]), []); assert.deepEqual(worldsAt(null, [5, 5]), []);
+  assert.deepEqual(readAt('425000,564000'), [425000, 564000]); assert.equal(readAt('1,2'), null); assert.equal(readAt(null), null);
+});
+
+test('an address in the middle of a house: take-off outside, with room, looking at it', async () => {
+  const { SimWorld } = await import('../src/sim/world.js'); const { clearPad, outlook, ahead } = await import('../src/sim/simworld.js');
+  const box = (l, n, r, s, h) => { const q = [[l, n], [r, n], [r, s], [l, s]], t = []; for (let i = 0; i < 4; i++) { const [a, b] = q[i], [c, d] = q[(i + 1) % 4]; t.push(a, 0, b, c, 0, d, c, h, d, a, 0, b, c, h, d, a, h, b); } t.push(l, h, n, r, h, n, r, h, s, l, h, n, r, h, s, l, h, s); return t; };
+  const w = new SimWorld({ half: 100, groundAt: () => 0, tris: Float32Array.from([...box(-6, -5, 6, 5, 7), ...box(-6, 9, 6, 19, 7)]) }); w.known = () => true;
+  const [x, z] = clearPad(w, 0, 0, true); assert.ok(Math.abs(x) > 6 || Math.abs(z) > 5, `${x} ${z}`); for (let q = 0; q < 8; q++) assert.ok(ahead(w, x, z, q * 0.7854, 5) >= 5);
+  const h = (outlook(w, x, z, [0, 0]) * Math.PI) / 180; assert.ok(ahead(w, x, z, h, 30) >= 8 || ahead(w, x, z, h, 30) === 30);
+});

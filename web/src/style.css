@@ -2056,3 +2056,4 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 .sim-going { position: fixed; inset: 0; z-index: 9999; display: grid; place-content: center; justify-items: center; gap: 6px; background: #201d1a; color: #fbf3e4; text-align: center; padding: 24px; }
 .sim-going b { font: 800 clamp(26px, 5vw, 44px)/1.1 var(--font-display, sans-serif); }
 .sim-going span { color: #b9ad9d; }
+.note .link { font: inherit; font-weight: 700; color: inherit; background: none; border: 0; padding: 4px 0; text-decoration: underline; cursor: pointer; }

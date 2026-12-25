@@ -157,6 +157,7 @@
 .sim-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .sim-kinds button { border: 1px solid rgba(251, 243, 228, .25); background: none; border-radius: var(--radius-pill, 999px); padding: 5px 12px; font-weight: 600; font-size: 13px; }
 .sim-kinds button[aria-pressed="true"] { background: var(--signal); color: #201d1a; border-color: var(--signal); }
+.sim-there:not(:empty) { margin-bottom: 12px; }
 .sim-places { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 10px; }
 .sim-place { display: block; text-align: left; border: 0; background: none; padding: 0; min-width: 0; }
 .sim-sat { display: block; aspect-ratio: 4 / 3; border-radius: 10px; background: #14110f no-repeat; margin-bottom: 6px; }

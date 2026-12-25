@@ -1,5 +1,5 @@
 import { nudge } from './nudge.js';
-import { host as simHost, readDare } from './simplaces.js';
+import { host as simHost, nearestTo, readAt, readDare, worldsAt } from './simplaces.js';
 import { mapSettled, markMapSettled, pfetch, slowNet, whenForegroundIdle } from './settle.js';
 // MapLibre (~215 KB gzipped) loads alongside, not ahead of, the first screen: on a slow phone link the
 // spot list renders from the head-prefetched data seconds before the map engine has arrived.
@@ -47,7 +47,7 @@ import { holdThumbs, watchThumbs } from './thumbs.js';
 import { guardRenderQueue } from './mapguard.js';
 import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal, hasFeature, toast } from './server.js';
 import { toggleTheme, themePref, setTheme } from './theme.js';
-import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
+import { National, asGeojson, bandosGeojson, FULL_ZOOM, lonlatToBng } from './national.js';
 import { svgIcon, svgMarkup } from './icons.js';
 import { legalStatusOf, legalShapeSvg, LEGAL_LABEL } from './shapes.js';
 import { registerHeatProtocol, setHeatContext, heatBounds } from './heat.js';
@@ -2145,6 +2145,32 @@ simHost.go = async (id, drone = null) => {
   return false;
 };
 
+// find: an address or postcode typed in the simulator: [{ name, where, at: [lon, lat], bng, built }]
+simHost.maps = () => (simHost.worlds ||= fetch(`${DATA}/worlds.json`).then((r) => (r.ok ? r.json() : null)).catch(() => { simHost.worlds = null; return null; }));
+simHost.find = async (q) => {
+  const worlds = await simHost.maps();
+  return (await lookUpUK(q, 5)).map((r) => { const bng = lonlatToBng(...r.at); return { ...r, bng, built: worldsAt(worlds, bng).length > 0 }; });
+};
+// Take off there. The flight is still a spot's own, the nearest one's: its model is the ground it starts from
+simHost.land = async (place) => {
+  const keys = worldsAt(await simHost.maps(), place.bng);
+  if (!keys.length) return false;
+  if (!keys.includes(REGION)) { await switchRegion(keys[0]); if (REGION !== keys[0]) return false; }
+  const { p } = nearestTo(state.spots?.[state.profile]?.features || [], place.bng) || {};
+  if (!p) return false;
+  simHost.from = place;
+  const ok = await simHost.go(p.id);
+  if (!ok) simHost.from = null;
+  return ok;
+};
+
+// After a search on the page: straight into the simulator there, where it has the place and there's something to steer with
+async function offerFlight(note, place) {
+  const said = note.textContent;
+  if (matchMedia('(pointer: coarse)').matches || !worldsAt(await simHost.maps(), place.bng).length || note.textContent !== said) return;
+  note.append(' ', el('button', { class: 'link', type: 'button', onclick: () => simHost.land(place) }, 'Fly over it in the simulator'));
+}
+
 function flyToSpot(f, zoom) {
   const H = sheetHeights();
   map.flyTo({
@@ -2322,7 +2348,8 @@ async function openFromHash() {
   const code = params.get('line');
   const from = code ? decodeLine(code) : null;
   const f = feature(id) || (isBuiltId(id) ? await loadBuiltById(profile, id) : null)
-    || (from && nearestSpot(state.spots[profile].features, from.centre, SAVED_MOVED_M));
+    || (from && nearestSpot(state.spots[profile].features, from.centre, SAVED_MOVED_M))
+    || (readAt(params.get('at')) && feature(nearestTo(state.spots[profile].features, readAt(params.get('at')))?.p.id));
   if (f) {
     const line = from && fitLine(code, f.geometry.coordinates);
     params.delete('line');             // once: coming back to this spot shows your own line
@@ -2332,16 +2359,19 @@ async function openFromHash() {
       params.delete('fly');
       simHost.dare = { id: f.properties.id, ...readDare(params.get('beat')) };
       params.delete('beat');
+      const bng = readAt(params.get('at')); params.delete('at');
+      if (bng) simHost.from = { bng, at: null, name: '' };
       const u = new URL(location.href);
       u.searchParams.delete('fly');
       u.searchParams.delete('beat');
+      u.searchParams.delete('at');
       history.replaceState(history.state, '', u);
       simHost.go?.(f.properties.id);
     }          // once, not on every step back
   } else {
     // an old link: the spot isn't in this ranking any more (or a built spot that's no longer shared)
-    for (const k of ['fly', 'beat']) params.delete(k);
-    { const u = new URL(location.href); u.searchParams.delete('fly'); u.searchParams.delete('beat'); history.replaceState(history.state, '', u); }      // or the next spot would be taken for the challenge
+    for (const k of ['fly', 'beat', 'at']) params.delete(k);
+    { const u = new URL(location.href); u.searchParams.delete('fly'); u.searchParams.delete('beat'); u.searchParams.delete('at'); history.replaceState(history.state, '', u); }      // or the next spot would be taken for the challenge
     setHash('', false);
     if (/^s/.test(id) && isBuiltId(id)) return sharedGone();
     const note = $('#taste-note');
@@ -2722,6 +2752,7 @@ async function jumpToCoords(lon, lat, label, sortNear = true) {
       const note = $('#taste-note');
       note.hidden = false;
       note.textContent = `Showing spots nearest ${label} (${hit.region.name}).`;
+      offerFlight(note, { name: label, at: [lon, lat], bng: lonlatToBng(lon, lat) });
     }
     return true;
   }
@@ -2741,6 +2772,16 @@ async function geocodeUK(raw) {
     await jumpToRegion(exactReg);
     return true;
   }
+  const [hit] = await lookUpUK(q);
+  if (hit) { await jumpToCoords(...hit.at, hit.name); return true; }
+  const note = $('#taste-note');
+  note.hidden = false;
+  note.textContent = `Couldn’t find a UK postcode or place matching “${q}”.`;
+  return false;
+}
+
+/** A postcode or a place's name -> [{ name, where, at: [lon, lat] }], best first. Asked once per search, never while typing */
+async function lookUpUK(q, most = 1) {
   const compact = q.replace(/\s+/g, '').toUpperCase();
   const isFullPc = /^[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}$/.test(compact);
   const isOutPc = /^[A-Z]{1,2}\d[A-Z\d]?$/.test(compact);
@@ -2748,23 +2789,16 @@ async function geocodeUK(raw) {
     if (isFullPc || isOutPc) {
       const ep = isFullPc ? `postcodes/${encodeURIComponent(compact)}` : `outcodes/${encodeURIComponent(compact)}`;
       const res = await fetch(`https://api.postcodes.io/${ep}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      if (res?.result) {
-        await jumpToCoords(res.result.longitude, res.result.latitude, compact);
-        return true;
-      }
+      if (Number.isFinite(res?.result?.longitude)) return [{ name: res.result.postcode || compact, where: [res.result.admin_ward, res.result.admin_district].flat().filter(Boolean).slice(0, 2).join(', '), at: [res.result.longitude, res.result.latitude] }];
     }
-    const nom = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=gb&limit=1&q=${encodeURIComponent(q)}`)
+    const nom = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=gb&limit=${most}&q=${encodeURIComponent(q)}`)
       .then((r) => (r.ok ? r.json() : [])).catch(() => []);
-    if (nom?.[0]) {
-      const lon = parseFloat(nom[0].lon), lat = parseFloat(nom[0].lat);
-      await jumpToCoords(lon, lat, nom[0].display_name.split(',')[0]);
-      return true;
-    }
+    return (nom || []).map((r) => {
+      const all = r.display_name.split(',').map((s) => s.trim()), n = /^\d+[a-z]?$/i.test(all[0]) ? 2 : 1;          // a house number goes with its street
+      return { name: all.slice(0, n).join(' '), where: all.slice(n, n + 3).join(', '), at: [parseFloat(r.lon), parseFloat(r.lat)] };
+    });
   } catch { /* offline or blocked */ }
-  const note = $('#taste-note');
-  note.hidden = false;
-  note.textContent = `Couldn’t find a UK postcode or place matching “${q}”.`;
-  return false;
+  return [];
 }
 
 function showOnboard() {

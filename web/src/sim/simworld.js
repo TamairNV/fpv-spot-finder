@@ -48,15 +48,33 @@ export function worldFrom(p) {
   });
 }
 
-// The take-off pad, or the nearest spot to it with room to lift off
-export function clearPad(world, x, z) {
+/** Metres of open air at eye height from (x, z) along a heading (radians, 0 = north, clockwise), at most `most` */
+export function ahead(world, x, z, heading, most = 30) {
+  const y = world.groundAt(x, z) + 1.5, dx = Math.sin(heading), dz = -Math.cos(heading);
+  for (let d = 0; d < most; d += 1) if (world.sweep(x + dx * d, y, z + dz * d, x + dx * (d + 1), y, z + dz * (d + 1)) || world.foliage(x + dx * d, y, z + dz * d)) return d;
+  return most;
+}
+
+/** Which way to look from an address's take-off (degrees): at the address if there's air between, else where it's most open */
+export function outlook(world, x, z, to) {
+  const at = Math.atan2(to[0] - x, z - to[1]);
+  if (Math.hypot(to[0] - x, to[1] - z) > 6 && ahead(world, x, z, at) >= 8) return (at * 180) / Math.PI;
+  let best = 0, most = -1;
+  for (let i = 0; i < 16; i++) { const d = ahead(world, x, z, (i * Math.PI) / 8); if (d > most) { most = d; best = i * 22.5; } }
+  return best;
+}
+
+// The take-off pad, or the nearest spot to it with room to lift off. far: an address, out in the country, with room all round if there is any
+export function clearPad(world, x, z, far = false, room = far ? 5 : 0) {
   const ok = (a, b) => {
-    if (Math.abs(a) > world.half - 12 || Math.abs(b) > world.half - 12) return false;
+    if (far ? !world.known(a, b) : Math.abs(a) > world.half - 12 || Math.abs(b) > world.half - 12) return false;
     const g = world.groundAt(a, b);
     if (world.waterAt(a, b) > g) return false;
+    if (far) for (let h = 1; h < 60; h += 1.5) if (world.sweep(a, g + h, b, a, g + h + 1.5, b)) return false;          // under a roof: an address is the middle of a house
     for (const h of [0.45, 1.2, 2.2, 3.5]) if (world.touch(a, g + h, b, 0.4)) return false;
     for (let h = 0.45; h < 30; h += 1.2) if (world.foliage(a, g + h, b)) return false;     // straight up is how most people start
     for (let q = 0; q < 8; q++) for (const h of [0.3, 1.1]) if (world.foliage(a + 1.3 * Math.cos(q * 0.7854), g + h, b + 1.3 * Math.sin(q * 0.7854))) return false;      // leaves reach further than the bush they're on
+    for (let q = 0; q < 8 && room; q++) if (ahead(world, a, b, (q * Math.PI) / 4, room) < room) return false;
     return Math.abs(world.groundAt(a + 0.5, b) - world.groundAt(a - 0.5, b)) < 0.35 && Math.abs(world.groundAt(a, b + 0.5) - world.groundAt(a, b - 0.5)) < 0.35;
   };
   for (let r = 0; r < 70; r += 1.5) {
@@ -66,5 +84,6 @@ export function clearPad(world, x, z) {
       if (ok(px, pz)) return [px, pz];
     }
   }
+  if (room) return clearPad(world, x, z, far, 0);
   return [x, z];
 }

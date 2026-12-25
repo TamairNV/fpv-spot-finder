@@ -10,7 +10,7 @@ import { savedSignalSettings } from '../signal3d.js';
 import { QUADS, QUAD_KEYS, quadForProfile } from './quads.js';
 import { RATE_TYPES, RATE_LABEL, stickRate, parseBetaflight } from './rates.js';
 import { Quad, STEP } from './physics.js';
-import { worldFrom, clearPad } from './simworld.js';
+import { worldFrom, clearPad, outlook } from './simworld.js';
 import { Country } from './country.js';
 import { host as places, cards, famousCards, KINDS, satTiles } from '../simplaces.js';
 import { Pace } from './pace.js';
@@ -95,6 +95,8 @@ export class FlySim {
     this.tab = Object.keys(this.set.radios).length ? 'flight' : 'controls';
     if (places.jumped || places.dare?.beat) this.tab = 'flight';
     places.jumped = false; this.facing = places.look; places.look = null;          // something famous near here to face
+    this.from = places.from; places.from = null;          // an address: { bng, at, name }; taken off from once the country there stands (comeDown)
+    if (this.from) { this.tab = 'flight'; this.facing = null; this.set.fly = 'free'; }
     this.view = 'goggles';
     this.keys = new Set();
     this.ease = { climb: 0, yaw: 0, pitch: 0, roll: 0 };
@@ -196,6 +198,7 @@ export class FlySim {
     this.setWind();
     this.applyLight();
     c.parkHome(this.bushes);
+    if (this.from) { const { bng: [e, n] } = this.from, [he, hn] = c.atlas.home; this.wish = [Math.round(e) - he, hn - Math.round(n)]; }          // whole metres, as in the link
     c.rush = true;
     // all you can see from here, or on a slow line what's close by
     const t0 = performance.now(), full = () => c.progress() === 1, near = () => c.settled;
@@ -206,12 +209,27 @@ export class FlySim {
       await new Promise((ok) => setTimeout(ok, 60));
     }
     c.rush = false;
-    if (this.on) this.easeOff();
+    if (this.on) { this.easeOff(); if (this.wish) this.comeDown(); }
     this.drawCard();
+  }
+
+  // Take-off at an address instead of at the spot, facing it
+  comeDown() {
+    const [x, z] = this.wish; this.wish = null;
+    if (!this.world.known(x, z)) { this.from = null; this.lost = true; return; }
+    this.landed = [x, z];
+    this.dropCourse(); this.rings = null; this.makeCourse();
+    this.movePad();
+    this.respawn();
   }
 
   findPad() {
     const t = this.p.takeoff || { x: 0, z: 0 };
+    if (this.landed) {
+      const [x, z] = this.landed; [this.padX, this.padZ] = clearPad(this.world, x, z, true); this.sight = null;
+      this.padHeading = outlook(this.world, this.padX, this.padZ, [x, z]);
+      return;
+    }
     [this.padX, this.padZ] = clearPad(this.world, t.x, t.z);
     this.padHeading = Math.hypot(this.padX, this.padZ) > 6 ? (Math.atan2(-this.padX, this.padZ) * 180) / Math.PI : 0;
     const at = this.p.spot?.preview?.bng;          // the middle, metres on the national grid
@@ -231,10 +249,10 @@ export class FlySim {
 
   loadScreen() {
     const l = this.loading; if (!l) return null;
-    const name = this.p.spotName || document.querySelector('#view-spot h2')?.textContent || 'this spot';
+    const name = this.from?.name || this.p.spotName || document.querySelector('#view-spot h2')?.textContent || 'this spot';
     l.bar = el('i', {}); l.what = el('span', {}, 'Fetching the map');
     // the place from above, streamed: half the size it's shown at, it lies dim behind the words
-    const pic = el('div', { class: 'sim-load-pic', 'aria-hidden': 'true' }), at = this.p.spot?.preview?.center;
+    const pic = el('div', { class: 'sim-load-pic', 'aria-hidden': 'true' }), at = this.from?.at || this.p.spot?.preview?.center;
     if (at) {
       const t = satTiles(at, 960, 600);
       pic.append(el('i', { style: `background-image: ${t.map((q) => `url("${q.url}")`).join(',')}; background-position: ${t.map((q) => `${q.x}px ${q.y}px`).join(',')}` }));
@@ -489,7 +507,7 @@ export class FlySim {
 
   makeCourse() {
     const { p } = this;
-    this.course = p.flightPath && p.linePlan ? buildCourse(p.flightPath, p.linePlan.gates) : null;
+    this.course = !this.landed && p.flightPath && p.linePlan ? buildCourse(p.flightPath, p.linePlan.gates) : null;
     this.run = this.course ? new Run(this.course) : null;
     this.lineShow = p.flightPath ? new LineShow(p.scene, p.flightPath, (x, z) => p.drawnGroundAt(x, z)) : null;
     if (!this.course) return;
@@ -553,13 +571,23 @@ export class FlySim {
 
   // Another of the spot's lines. One drawn by hand can take off from somewhere else, and then everything moves with it
   pickLine(idx) {
-    const { p } = this, was = [this.padX, this.padZ];
+    const { p } = this;
     if (idx === p.activeLineIdx) return;
     if (p.stand?.on) p.stand.close();      // its answers were for the other line
     p.selectLine(idx);
     this.dropCourse();
     this.rings = null;
     this.makeCourse();
+    this.movePad();
+    this.applyGuides();
+    this.state = 'menu';
+    this.respawn();
+    this.drawCard();
+  }
+
+  // Find the take-off again; whatever stands by it goes along
+  movePad() {
+    const { p } = this, was = [this.padX, this.padZ];
     this.findPad();
     if (this.padX !== was[0] || this.padZ !== was[1]) {
       this.tour = undefined;
@@ -570,10 +598,6 @@ export class FlySim {
       this.grass = new Grass(p, [this.padX, this.padZ], this);
       p.scene.add(this.grass.mesh);
     }
-    this.applyGuides();
-    this.state = 'menu';
-    this.respawn();
-    this.drawCard();
   }
 
   get showing() { return this.set.showLine[this.racing ? 'line' : 'free']; }
@@ -605,7 +629,7 @@ export class FlySim {
 
   get styling() { return this.set.fly === 'style'; }
 
-  get styleId() { return styleKey(new URLSearchParams(location.search).get('region') || '', this.p.spot?.id || this.p.center?.map((v) => v.toFixed(4)).join(','), this.key); }
+  get styleId() { return styleKey(new URLSearchParams(location.search).get('region') || '', this.landed ? `at${this.landed.map(Math.round)}` : this.p.spot?.id || this.p.center?.map((v) => v.toFixed(4)).join(','), this.key); }
 
   get styleBest() { return cleanScores(store(STYLE_KEY, {}))[this.styleId] || 0; }
 
@@ -744,8 +768,8 @@ export class FlySim {
   // A link that opens this spot in the simulator. The address itself is shown where it can't be copied
   copyLink(button, said, more = {}) {
     const u = new URL(location.href);
-    for (const k of ['fly', 'beat', 'line']) u.searchParams.delete(k);
-    for (const [k, v] of Object.entries({ fly: '1', ...more })) u.searchParams.set(k, v);
+    for (const k of ['fly', 'beat', 'line', 'at']) u.searchParams.delete(k);
+    for (const [k, v] of Object.entries({ fly: '1', ...(this.landed && this.from && { at: this.from.bng.map(Math.round).join(',') }), ...more })) u.searchParams.set(k, v);
     const show = () => { const box = el('input', { class: 'sim-url', type: 'text', readonly: true, value: u.href, 'aria-label': 'The link, to copy' }); button.replaceWith(box); box.focus(); box.select(); };
     if (navigator.clipboard) navigator.clipboard.writeText(u.href).then(() => { button.textContent = said; }, show); else show();
   }
@@ -828,10 +852,10 @@ export class FlySim {
   // Someone your height where the Signal planner or Where to stand has you, else a few steps behind the pad
   makePilot() {
     const { p } = this, away = (this.padHeading * Math.PI) / 180;
-    const chosen = p.standPilot || (p.planner?.on ? p.planner.pilot : null);
+    const chosen = this.landed ? null : p.standPilot || (p.planner?.on ? p.planner.pilot : null);
     const x = chosen ? chosen.x : this.padX - Math.sin(away) * 3, z = chosen ? chosen.z : this.padZ + Math.cos(away) * 3;
-    const g = p.drawnGroundAt(x, z);
-    const heading = Number.isFinite(chosen?.heading) ? chosen.heading : Math.hypot(x, z) > 1 ? (Math.atan2(-x, z) * 180) / Math.PI : this.padHeading;
+    const g = this.world.groundAt(x, z);
+    const heading = Number.isFinite(chosen?.heading) ? chosen.heading : !this.landed && Math.hypot(x, z) > 1 ? (Math.atan2(-x, z) * 180) / Math.PI : this.padHeading;
     this.pilot = { x, z, y: g + EYE, heading };
     const fig = (this.pilotFig = new THREE.Group()), mat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 });
     const add = (geo, c, y, dz = 0) => { const m = new THREE.Mesh(geo, mat(c)); m.position.set(0, y, dz); fig.add(m); };
@@ -1075,23 +1099,35 @@ export class FlySim {
     const go = (x) => { places.jumped = true; places.look = x.look || null; if (x.drone) { this.set.quad = this.key; this.save(); }          // another drone's spot, but you keep the quad you fly
       this.close(); places.go(x.id, x.drone); }, famous = () => famousCards(this.country?.famous, features, { find: q.find, not: now, others: others?.() }).filter((x) => !x.here);
     const found = () => (q.kind === 'famous' ? famous() : [...(q.kind === 'all' ? famous() : []), ...cards(features, { ...q, not: now })]);
+    // An address or postcode: looked up when asked for, not while typing
+    const there = el('div', { class: 'sim-there', 'aria-live': 'polite' }), lookUp = async () => {
+      const want = q.find.trim(); if (want.length < 3 || !places.find) return;
+      there.replaceChildren(el('p', { class: 'sim-wait' }, 'Looking it up'));
+      const got = await places.find(want).catch(() => []);
+      if (!there.isConnected || q.find.trim() !== want) return;
+      const can = got.filter((x) => x.built);
+      if (can.length && !found().length) note.textContent = '';
+      there.replaceChildren(can.length ? el('div', { class: 'sim-places' }, can.map((x) => el('button', { class: 'sim-place', onclick: () => { places.jumped = true; this.close(); places.land(x); } },
+        this.satPic(x.at), el('b', {}, x.name), el('span', {}, x.where)))) : el('p', { class: 'sim-note' }, got.length ? `${got[0].name} is outside the area you can fly so far.` : 'No address or postcode like that.'));
+    };
+    const ask = () => there.replaceChildren(...(places.find && q.find.trim().length >= 3 ? [el('button', { class: 'sim-more', onclick: lookUp }, `Take off at \u201c${q.find.trim()}\u201d`)] : []));
     const draw = () => {
       const got = found();
-      note.textContent = got.length ? `${got.length} real place${got.length > 1 ? 's' : ''} to fly, best first. Pictures \u00a9 Esri, Maxar, Earthstar Geographics.` : 'Nothing matches. Try another word or kind.';
+      note.textContent = got.length ? `${got.length} real place${got.length > 1 ? 's' : ''} to fly, best first. Pictures \u00a9 Esri, Maxar, Earthstar Geographics.` : q.find.trim().length >= 3 && places.find ? 'No spot by that name. Press Enter to look it up as an address or postcode.' : 'Nothing matches. Try another word or kind.';
       grid.replaceChildren(...got.slice(0, q.most).map((x) => el('button', { class: 'sim-place', onclick: () => go(x) },
         this.satPic(x.at), el('b', {}, x.title), el('span', {}, [x.where, x.note].filter(Boolean).join(' \u00b7 ')))),
       ...(got.length > q.most ? [el('button', { class: 'sim-more', onclick: () => { q.most += 24; draw(); } }, 'Show more')] : []));
     };
     const chips = el('div', { class: 'sim-kinds', role: 'group', 'aria-label': 'Kind of place' });
     const paint = () => chips.replaceChildren(...(this.country?.famous?.length ? [KINDS[0], ['famous', 'Famous'], ...KINDS.slice(1)] : KINDS).map(([k, l]) => el('button', { 'aria-pressed': String(q.kind === k), onclick: () => { q.kind = k; q.most = 24; paint(); draw(); } }, l)));
-    paint();
+    paint(); ask();
     if (this.country?.famous?.length && !this.askedMore) { this.askedMore = true; places.more?.().then(() => { if (grid.isConnected) draw(); }, () => { this.askedMore = false; }); }
     setTimeout(draw);            // once the card holds it: the pictures load as they scroll into view
     return [
       el('div', { class: 'sim-find' },
-        el('input', { type: 'search', placeholder: 'Search places', 'aria-label': 'Search places', value: q.find, oninput: (e) => { q.find = e.target.value; q.most = 24; draw(); } }),
+        el('input', { type: 'search', placeholder: 'Place, address or postcode', 'aria-label': 'Place, address or postcode', value: q.find, onkeydown: (e) => { if (e.key === 'Enter') lookUp(); }, oninput: (e) => { q.find = e.target.value; q.most = 24; ask(); draw(); } }),
         el('button', { onclick: () => { const got = found().slice(0, 80); if (got.length) go(got[Math.floor(Math.random() * got.length)]); } }, 'Surprise me')),
-      chips, note, grid,
+      there, chips, note, grid,
     ];
   }
 
@@ -1136,10 +1172,11 @@ export class FlySim {
     const row = (l, x) => el('label', { class: 'sim-row' }, el('span', {}, l), x);
     const say = (v) => `${Math.round(v.mean)} mph, gusts ${Math.round(v.gust)}, from the ${COMPASS[Math.round((v.from % 360) / 45) % 8]}`;
     const gaps = this.course?.rings.filter((r) => r.gap).length;
-    const track = this.lineShow?.track, lines = this.p.orderedLineEntries(), mine = this.racing ? 'line' : 'free';
+    const track = !this.landed && this.lineShow?.track, lines = this.p.orderedLineEntries(), mine = this.racing ? 'line' : 'free';
     const name = this.pad && (this.set.radios[this.padKey]?.name || radioName(this.pad.id));
     return [
       el('p', { class: 'sim-note sim-ready' }, !this.pad ? 'No radio plugged in. The keyboard works too: see Controls.' : this.map ? `${name} ready.` : `${name} needs setting up: see Controls.`),
+      this.lost ? el('p', { class: 'sim-note' }, 'That place couldn\u2019t be loaded, so you start at the nearest spot.') : this.landed && this.from?.name ? el('p', { class: 'sim-note' }, `Taking off at ${this.from.name}.`) : null,
       this.choice('What to do', [['first', 'First flight'], ['free', 'Fly around'], ['style', 'Freestyle'], this.course && ['line', 'Fly the line'], this.country && ['tour', 'Tour']].filter(Boolean), s.fly === 'tour' && !this.country ? 'free' : s.fly, (v) => { this.newcomer = false; if (v === s.fly) return; s.fly = v; this.learntFor = 0; this.restart = true; this.save(); this.setWind(); this.setLesson(); this.setTour(); if (this.seeking) this.respawn(); else this.startRun(); this.drawCard(); }),
       s.fly === 'first' ? el('p', {}, 'Never flown? Five small steps, a couple of minutes: climb, hold still, turn, fly to a light and land. No wind, and it levels itself.') :
       s.fly === 'style' ? this.styleNote() :
@@ -1148,7 +1185,7 @@ export class FlySim {
         best ? el('b', {}, `Your best: ${lapTime(best.t)}`) : 'No time set yet.') : el('p', {}, this.course ? `No clock, no rings. ${this.country ? 'Go anywhere: the country carries on past the spot.' : 'Go anywhere inside the model.'}` : 'This spot has no line yet. Draw one in the 3D view and it can be flown against the clock.'),
       s.fly === 'line' && this.course ? this.toggle('Race the ghost of your best run', 'ghost', () => this.makeGhost()) : null,
       track ? row('Show the line', this.select([['off', 'Off'], ['next', 'Next stretch'], ['all', 'Whole line']], s.showLine[mine], (v) => { s.showLine[mine] = v; this.save(); this.drawCard(); })) : null,
-      lines.length > 1 && (this.racing || this.showing !== 'off' || !track) ? row('Which line', this.select(lines.map((l) => [l.idx, l.label]), this.p.activeLineIdx, (v) => this.pickLine(Number(v)))) : null,
+      !this.landed && lines.length > 1 && (this.racing || this.showing !== 'off' || !track) ? row('Which line', this.select(lines.map((l) => [l.idx, l.label]), this.p.activeLineIdx, (v) => this.pickLine(Number(v)))) : null,
       row('Wind', this.select([['now', 'Today\u2019s, here'], ['none', 'None'], ['breeze', 'Breezy'], ['windy', 'Windy']], s.wind, (v) => { s.wind = v; this.save(); this.setWind(); this.drawCard(); })),
       el('p', { class: 'sim-note' }, s.wind === 'none' ? 'Still air.' : s.wind === 'now' ? (w ? [say(w), '. Calmer behind buildings and trees. ', weatherCredit(w.source)] : 'No forecast right now, so still air.') : [say(WINDS[s.wind]), '.']),
       s.analog ? this.powerRow() : null,
@@ -1652,7 +1689,7 @@ export class FlySim {
     windNow(this.wind, now / 1000);
     this.clouds(now / 1000);
     if (this.country) {
-      const at = this.state !== 'menu' ? this.quad.p : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
+      const at = this.state !== 'menu' ? this.quad.p : this.wish ? [this.wish[0], 0, this.wish[1]] : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
       this.country.update(eye);
       if (this.set.traffic && !this.loading && this.state !== 'paused') this.country.drive(this.replay ? this.replay.pace * dt : dt, eye);
       if (!this.loading && this.state !== 'paused') this.country.wildlife(this.replay ? this.replay.pace * dt : dt, eye);

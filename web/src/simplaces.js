@@ -1,5 +1,5 @@
 // Where else to fly: the page's spots for the simulator's Places tab. main.js fills in `host`; the rest is pure.
-export const host = { list: null, go: null };
+export const host = { list: null, go: null };          // and find, land, from: taking off at an address
 
 const c = (p, k) => p.components?.[k] || 0, s = (p, k, no = 1e9) => p.stats?.[k] ?? no;
 export const KINDS = [
@@ -20,6 +20,22 @@ export function cards(features, { kind = 'all', find = '', not = null } = {}) {
     return p.preview?.file && p.id !== not && ok(p) && want.every((w) => hay.includes(w));
   }).map(({ properties: p, geometry: g }) => ({ at: g?.coordinates || null, id: p.id, title: p.title || 'Unnamed place', where: p.locality || '', score: p.score, file: p.preview.file, note: p.drivers?.find((d) => !/permission|public|open space to|owner|quiet|sunset/i.test(d)) || '' }))
     .sort((a, b) => b.score - a.score || String(a.id).localeCompare(String(b.id)));
+}
+
+/** The spot nearest a point on the national grid: { p: its properties, d: metres }, or null. A flight from an address starts from its model */
+export function nearestTo(features, [e, n]) {
+  let best = null;
+  for (const { properties: p } of features) { const b = p.preview?.file && p.preview.bng, d = b ? Math.hypot(b[0] - e, b[1] - n) : Infinity; if (d < (best?.d ?? Infinity)) best = { p, d }; }
+  return best;
+}
+
+/** The regions the simulator has that a point lies in: [key], from worlds.json */
+export const worldsAt = (data, [e, n]) => (data?.regions || []).filter(({ bbox: b }) => b && e >= b[0] && e < b[2] && n >= b[1] && n < b[3]).map((r) => r.key);
+
+/** A place to take off in a link, at=<easting>,<northing>: [e, n], or null */
+export function readAt(s) {
+  const m = /^(\d{5,6}),(\d{5,6})$/.exec(s || '');
+  return m ? [Number(m[1]), Number(m[2])] : null;
 }
 
 const NEAR_M = 450;
