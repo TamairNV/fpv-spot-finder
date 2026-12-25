@@ -27,14 +27,19 @@
 .sim-foot { padding: 12px 16px 12px; border-top: 1px solid rgba(251, 243, 228, .16); }
 .sim-foot p { margin: 8px 0 0; font-size: 12px; color: #b9ad9d; }
 .sim-go { width: 100%; min-height: 50px; border: 0; border-radius: var(--radius-pill, 999px); background: var(--signal); color: #201d1a !important; font-weight: 800 !important; font-size: 17px !important; }
-.sim-watch { width: 100%; min-height: 44px; margin-top: 8px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid rgba(255, 255, 255, .28); border-radius: var(--radius-pill, 999px); background: none; font-weight: 700 !important; }
-.sim-watch svg { width: 18px; height: 18px; }
+:is(.sim-watch, .sim-look) { width: 100%; min-height: 44px; margin-top: 8px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid rgba(255, 255, 255, .28); border-radius: var(--radius-pill, 999px); background: none; font-weight: 700 !important; }
+:is(.sim-watch, .sim-look) svg { width: 18px; height: 18px; }
 .sim-reel { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(760px, calc(100vw - 32px)); display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 16px; background: rgba(20, 17, 15, .82); }
 .sim-reel input { flex: 1; min-width: 60px; min-height: 32px; accent-color: var(--signal); }
 .sim-reel-t { font: 700 13px var(--font-mono, monospace); white-space: nowrap; }
 .sim-shape { position: absolute; right: 0; bottom: calc(100% + 8px); display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-radius: 14px; background: rgba(20, 17, 15, .9); font-weight: 600; font-size: 14px; }
+.sim-roam { position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none; }
+.sim-roam.held { cursor: grabbing; }
+.sim-roam-bar { width: auto; max-width: calc(100vw - 32px); gap: 14px; padding: 10px 12px 10px 18px; }
+.sim-roam-bar p { margin: 0; font-size: 13px; line-height: 1.35; max-width: 46ch; }
+.sim-roam-go { flex: none; min-height: 44px; padding: 0 20px; border: 0; border-radius: var(--radius-pill, 999px); background: var(--signal); color: #201d1a !important; font-weight: 800 !important; }
 @media (max-width: 560px) { .sim-reel { flex-wrap: wrap; justify-content: center; } .sim-reel input { flex-basis: 60%; } }
-.sim-go:disabled { opacity: .55; cursor: default; }
+.sim-look:disabled, .sim-go:disabled { opacity: .55; cursor: default; }
 .sim-steps { margin: 0 0 10px; padding-left: 20px; }
 .sim-steps li { margin: 5px 0; }
 .sim-wait { display: flex; align-items: center; gap: 8px; }

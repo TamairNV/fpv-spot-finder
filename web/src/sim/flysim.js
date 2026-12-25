@@ -43,6 +43,7 @@ import { SKIES, bare, wear } from './skies.js';
 import { clearUpTo, hidden, standFor } from './outside.js';
 import { Reel } from './reel.js';
 import { Replay, worthWatching } from './replay.js';
+import { Roam } from './roam.js';
 import { KeyTrick, ROOM_M } from './keytrick.js';
 import { Logbook, GOALS, LOG_KEY, progress, flownFor } from './logbook.js';
 import { Caption } from './streetnames.js';
@@ -145,7 +146,7 @@ export class FlySim {
     this.streetBox = el('div', { class: 'sim-street' }, el('b'), el('span')); this.caption = new Caption();
     this.trace = new StickTrace();
     this.reel = new Reel();
-    this.replay = null;
+    this.replay = this.roam = null;
     this.style = new Freestyle();
     this.lesson = new Lesson();
     if (!store(SIM_KEY, null)) { this.set.fly = 'first'; this.newcomer = true; }          // never been here: start with the basics, unless a radio turns up
@@ -173,7 +174,7 @@ export class FlySim {
     // going full screen makes some systems hide the page for a moment: only a page that stays hidden is somebody leaving.
     // Nothing moves meanwhile, there are no frames
     this.onBlur = () => {
-      this.keys.clear();
+      this.keys.clear(); this.roam?.idle();
       clearTimeout(this.away);
       if (document.hidden && this.replay?.playing && !this.filming) this.replay.toggle(false);          // frames stop, the sound wouldn't
       const gone = () => document.hidden || !document.hasFocus();          // or somebody busy in another window
@@ -400,7 +401,7 @@ export class FlySim {
   close() {
     if (!this.on) return;
     this.keepBook();
-    this.replay?.end();
+    this.replay?.end(); this.roam?.end(); this.roam = null;
     this.mapOpen?.map?.close();
     this.p.vid?.end?.();
     const { p } = this;
@@ -729,7 +730,7 @@ export class FlySim {
 
   /** The name of the street you've come to, for a few seconds; not while you're racing or being taught */
   nameStreet(dt) {
-    const p = this.quad.p, on = this.set.streets && this.state === 'fly' && !this.replay && !this.racing && this.lessonBox.hidden && this.country;
+    const p = this.roam ? this.roam.p : this.quad.p, on = this.set.streets && (this.state === 'fly' || this.roam) && !this.replay && !this.racing && this.lessonBox.hidden && this.country;
     if (!on) { if (this.streetBox.classList.contains('on')) this.streetBox.classList.remove('on'); this.caption.reset(); return; }
     if ((this.nameIn = (this.nameIn || 0) + dt) < 0.2) return;
     const n = this.caption.step(this.nameIn, { ...this.country.called(p[0], p[2]), up: p[1] - this.world.groundAt(p[0], p[2]) });
@@ -983,6 +984,7 @@ export class FlySim {
       el('div', { class: 'sim-body' }, body),
       el('div', { class: 'sim-foot' }, this.goBtn,
         this.watchBtn = this.state === 'paused' && worthWatching(this.reel) ? el('button', { class: 'sim-watch', title: 'Watch it back (B while flying)', html: `${svgMarkup('play')}<span>Watch that flight back</span>`, onclick: () => this.watch() }) : null,
+        this.lookBtn = el('button', { class: 'sim-look', title: 'Move over the map freely, no quad needed', html: `${svgMarkup('locate')}<span>Look around without flying</span>`, onclick: () => this.lookAround() }),
         el('p', {}, 'Practice only. Whether you can fly here for real is on the spot\u2019s page. Settings save by themselves on this device.')));
     this.syncGo();
   }
@@ -991,6 +993,7 @@ export class FlySim {
     if (!this.goBtn) return;
     this.goBtn.textContent = !this.warm ? 'Getting ready\u2026' : this.state === 'paused' ? (this.restart ? 'Start again from take-off' : 'Carry on') : this.radio ? 'Fly' : 'Fly with the keyboard';
     this.goBtn.disabled = !this.warm || Boolean(this.teacher) || this.seeking;
+    if (this.lookBtn) this.lookBtn.disabled = !this.warm;
   }
 
   // Which control is on which stick, left across, left up, right across, right up
@@ -1144,15 +1147,16 @@ export class FlySim {
   /** The map over everything: where you are, where you've just been, and a tap to take off somewhere else */
   async openMap() {
     if (this.mapOpen || !this.country) return;
-    const { atlas } = this.country, [e, n] = atlas.home, q = this.quad.p, mark = (this.mapOpen = {});
-    const here = (x, z) => atlas.toLonLat(e + x, n - z), [a, b, c, w] = this.quad.q, f = [-2 * (a * c + b * w), 2 * (a * a + b * b) - 1];
+    const { atlas } = this.country, [e, n] = atlas.home, { roam } = this, q = roam ? roam.p : this.quad.p, mark = (this.mapOpen = {});
+    const here = (x, z) => atlas.toLonLat(e + x, n - z), [a, b, c, w] = this.quad.q, f = roam ? [roam.move.dir()[0], roam.move.dir()[2]] : [-2 * (a * c + b * w), 2 * (a * a + b * b) - 1];
     try {
       const [{ flyMap }, worlds] = await Promise.all([import('./flymap.js'), places.maps?.()]);
       if (this.mapOpen !== mark || !this.on) return;          // Escape meanwhile, or gone
       if (this.state === 'fly') { this.mapOpen = null; return; }          // carried on without it
       mark.map = await flyMap({ holder: this.root, at: here(q[0], q[2]), turned: (Math.atan2(f[0], -f[1]) * 180) / Math.PI, trail: this.reel.way().map(([x, z]) => here(x, z)), worlds: worlds || { regions: [] },
         toLonLat: (x, y) => atlas.toLonLat(x, y), toBng: (a, b) => atlas.toBng(a, b), style: places.style,
-        go: (x) => { places.jumped = true; this.close(); places.land(x); }, closed: () => { this.mapOpen = null; } });
+        ...(roam && { verb: 'Look around here' }),
+        go: (x) => { if (roam) { if (this.roam === roam) roam.jump(Math.round(x.bng[0]) - e, n - Math.round(x.bng[1])); return; } places.jumped = true; this.close(); places.land(x); }, closed: () => { this.mapOpen = null; } });
       if (!this.on || this.state === 'fly') mark.map.close();
     } catch (err) { console.warn('map:', err); this.mapOpen = null; }
   }
@@ -1406,11 +1410,11 @@ export class FlySim {
   key_(e, down) {
     if (e.key === 'Escape' && e.target?.matches?.('input[type="search"]') && e.target.value) { e.stopPropagation(); return; }     // clears the box first
     // by what is printed on the key: on many keyboards a bracket needs Alt
-    if (down && this.state === 'fly' && !e.metaKey && (e.key === '[' || e.key === ']')) { e.preventDefault(); e.stopPropagation(); this.mixBy(e.key === '[' ? -0.1 : 0.1); return; }
+    if (down && (this.state === 'fly' || this.roam) && !e.metaKey && (e.key === '[' || e.key === ']')) { e.preventDefault(); e.stopPropagation(); this.mixBy(e.key === '[' ? -0.1 : 0.1); return; }
     if (!down) this.keys.delete(e.code);          // also with Ctrl held, or it stays down
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (this.mapOpen) { if (down && (e.key === 'Escape' || e.code === 'KeyM')) { e.preventDefault(); e.stopPropagation(); if (this.mapOpen.map) this.mapOpen.map.close(); else this.mapOpen = null; } return; }
-    if (this.replay) { if (this.replay.key(e, down)) { e.preventDefault(); e.stopPropagation(); } return; }
+    if (this.replay || this.roam) { if ((this.replay || this.roam).key(e, down)) { e.preventDefault(); e.stopPropagation(); } return; }
     if (this.state !== 'fly') {
       if (down && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (this.finder || this.teacher) { this.finder = this.teacher = null; this.drawCard(); } else this.close(); }
       return;
@@ -1634,6 +1638,51 @@ export class FlySim {
     this.watchBtn?.focus({ preventScroll: true });
   }
 
+  // ---------- looking around without a quad (roam.js)
+
+  lookAround() {
+    if (!this.warm || !this.on || this.roam || !['menu', 'paused'].includes(this.state)) return;
+    this.finder = this.teacher = null;
+    // from above, on the side the menu's camera was, over a tower rather than in it
+    const at = this.model.group.position, away = (this.menuEye || this.cam.position).clone().sub(at).setY(0), eye = away.setLength(away.length() > 0.1 ? 65 : 0).add(at);
+    eye.y = Math.max(at.y, this.world.groundAt(eye.x, eye.z)) + 45;
+    for (let k = 0; k < 10 && this.world.touch(eye.x, eye.y, eye.z, 9); k++) eye.y += 12;
+    this.roam = new Roam(this, eye, at);
+    if (this.ghost) this.ghost.group.visible = false;
+    this.state = 'roam';
+    this.card.hidden = true;
+    this.setView('chase');
+    this.root.insertBefore(this.roam.area, this.card); this.root.append(this.roam.root);
+    this.roam.takeBtn.focus({ preventScroll: true });
+  }
+
+  endRoam() {
+    const r = this.roam; if (!r) return;
+    r.end();
+    this.roam = null;
+    this.state = r.was.state;
+    this.setView(r.was.view);
+    this.linearSky(false);
+    this.menuEye = null;
+    this.say('');
+    this.card.hidden = false;
+    this.drawCard();
+    this.lookBtn?.focus({ preventScroll: true });
+  }
+
+  /** The quad to where you've looked, and off you go */
+  takeOffHere() {
+    const [x, z] = this.roam?.spot || []; if (!Number.isFinite(x) || !this.world.known(x, z)) return;
+    this.endRoam();
+    this.keepBook();
+    if (this.country) { const { atlas } = this.country, [e, n] = atlas.home, bng = [Math.round(e + x), Math.round(n - z)]; this.from = { bng, at: atlas.toLonLat(...bng), name: this.country.called(x, z).street || '' }; }
+    if (this.set.fly !== 'style') this.set.fly = 'free';
+    this.restart = false; this.lost = false;
+    this.wish = [x, z];
+    this.comeDown();
+    this.fly();
+  }
+
   nextView() { this.setView(VIEWS[(VIEWS.indexOf(this.view) + 1) % VIEWS.length]); }
 
   setView(v) {
@@ -1708,8 +1757,8 @@ export class FlySim {
       const rate = this.radio ? 25 : 9;
       for (const a of Object.keys(want)) this.ease[a] += (Math.max(-1, Math.min(1, want[a])) - this.ease[a]) * Math.min(1, dt * rate);
       const lean = { roll: this.ease.roll * 0.85, pitch: this.ease.pitch * 0.85 }, off = under(this.world, q.p) - this.rest;
-      if (want.climb > 0.05) this.landed = false; else if (q.air > 0.25) this.landed = false; else if (q.air < 0.03 && q.speed < 1.5 && want.climb < -0.05) this.landed = true;          // down: motors idle, or it slides off down the slope
-      Object.assign(c, off > 0.15 ? steady(q.v, q.toWorld([0, 0, -1]), lean) : lean, { yaw: this.ease.yaw * 0.35, throttle: 0, climb: this.landed ? -9 : easeDown(this.ease.climb * 7, off) });
+      if (want.climb > 0.05 || q.air > 0.25) this.settled = false; else if (q.air < 0.03 && q.speed < 1.5 && want.climb < -0.05) this.settled = true;          // down: motors idle, or it slides off down the slope
+      Object.assign(c, off > 0.15 ? steady(q.v, q.toWorld([0, 0, -1]), lean) : lean, { yaw: this.ease.yaw * 0.35, throttle: 0, climb: this.settled ? -9 : easeDown(this.ease.climb * 7, off) });
       q.mode = 'angle';
       if (this.trick?.step(q, c, dt)) this.trick = null;
       if (q.crashed) {
@@ -1765,7 +1814,7 @@ export class FlySim {
     windNow(this.wind, now / 1000);
     this.clouds(now / 1000);
     if (this.country) {
-      const at = this.state !== 'menu' ? this.quad.p : this.wish ? [this.wish[0], 0, this.wish[1]] : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
+      const at = this.roam ? this.roam.p : this.state !== 'menu' ? this.quad.p : this.wish ? [this.wish[0], 0, this.wish[1]] : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
       this.country.update(eye);
       if (this.set.traffic && !this.loading && this.state !== 'paused') this.country.drive(this.replay ? this.replay.pace * dt : dt, eye);
       if (!this.loading && this.state !== 'paused') this.country.wildlife(this.replay ? this.replay.pace * dt : dt, eye);
@@ -1788,6 +1837,7 @@ export class FlySim {
       this.replay.frame(dt, now, ready);
       return;
     }
+    if (this.roam) { this.keepUp(dt); this.roam.frame(dt); return; }
     if (this.state !== 'fly') { this.menuFrame(now / 1000); return; }
 
     const q = this.quad;

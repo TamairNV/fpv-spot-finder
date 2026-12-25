@@ -5,14 +5,14 @@ const el = (t, a = {}, ...kids) => { const n = document.createElement(t); for (c
 const SAT = satTiles([0, 0], 1, 1, 1)[0].url.replace(/tile\/.*/, 'tile/{z}/{y}/{x}');
 
 /** at: [lon, lat]; turned: degrees from north; trail: [[lon, lat], ...] just flown; toLonLat(e, n), toBng(lon, lat); style: { url, fix };
-    go(place) with { bng, at, name, where }; closed(): after it has gone. Returns { close } */
-export async function flyMap({ holder, at, turned = 0, trail = [], worlds, toLonLat, toBng, style, go, closed }) {
+    verb: what the button says; go(place) with { bng, at, name, where }; closed(): after it has gone. Returns { close } */
+export async function flyMap({ holder, at, turned = 0, trail = [], worlds, toLonLat, toBng, style, go, closed, verb = 'Take off here' }) {
   const { default: gl } = await import('maplibre-gl');
   const card = el('div', { class: 'sim-map-card', 'aria-live': 'polite' }), box = el('div', { class: 'sim-map-in' });
-  const sat = el('button', { 'aria-pressed': 'false', onclick: () => photo() }, 'Satellite'), root = el('div', { class: 'sim-map', role: 'dialog', 'aria-label': 'Map: pick a place to take off' }, box,
+  const sat = el('button', { 'aria-pressed': 'false', onclick: () => photo() }, 'Satellite'), root = el('div', { class: 'sim-map', role: 'dialog', 'aria-label': 'Map: pick a place' }, box,
     el('div', { class: 'sim-map-bar' }, sat, el('button', { onclick: () => map.flyTo({ center: at, zoom: Math.max(map.getZoom(), 14) }) }, 'Where am I'), el('button', { onclick: () => close() }, 'Close')), card);
   let gone = false, pin = null, map = null;
-  const say = (...kids) => card.replaceChildren(...kids), hint = () => say(el('p', {}, 'Tap anywhere to take off there.'));
+  const say = (...kids) => card.replaceChildren(...kids), hint = () => say(el('p', {}, verb === 'Take off here' ? 'Tap anywhere to take off there.' : 'Tap anywhere to go there.'));
   function close() { if (gone) return; gone = true; map?.remove(); root.remove(); closed?.(); }
   // nothing of this is for the 3D view under it (Escape and M: key_() in flysim.js)
   for (const k of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'keyup']) root.addEventListener(k, (e) => e.stopPropagation());
@@ -41,7 +41,7 @@ export async function flyMap({ holder, at, turned = 0, trail = [], worlds, toLon
     const ll = [e.lngLat.lng, e.lngLat.lat], bng = toBng(...ll), name = named(e.point);
     pin ||= new gl.Marker({ color: '#4d7c0f' }); pin.setLngLat(ll).addTo(map);
     if (!worldsAt(worlds, bng).length) { say(el('p', {}, 'You can\u2019t fly here yet. The bright part of the map is ready.')); return; }
-    const b = el('button', { class: 'sim-go', onclick: () => { close(); go({ bng, at: ll, name, where: '' }); } }, 'Take off here');
+    const b = el('button', { class: 'sim-go', onclick: () => { close(); go({ bng, at: ll, name, where: '' }); } }, verb);
     say(...(name ? [el('b', {}, name)] : []), b); b.focus({ preventScroll: true });
   });
   box.querySelector('canvas')?.focus({ preventScroll: true });
