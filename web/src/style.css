@@ -197,6 +197,7 @@ body.deck-collapsed.spot-open #app { grid-template-columns: 0px 1fr 408px; }
   font-family: var(--font-display); font-weight: 800; font-size: 20px; letter-spacing: -.02em;
   white-space: nowrap; min-width: 0;
 }
+.brand-name { flex: none; }
 .ms-mark { width: 26px; height: 26px; display: block; flex: none; }
 .q-arm { stroke: var(--ink); stroke-width: 4; stroke-linecap: round; fill: none; }
 .q-ring { fill: var(--surface); stroke: var(--ink); stroke-width: 3; }
@@ -1471,7 +1472,9 @@ dialog#about::backdrop { background: rgba(36, 31, 26, .55); }
 
 /* ---------------------------------------------------------------- Tablet (2-column: panel | map) */
 @media (max-width: 1340px) and (min-width: 821px) {
-  .wx-sep, .wx-sun { display: none; }
+  .wx-sep, .wx-sun, .ms-region { display: none; }
+  .wx-pill { min-width: 0; }
+  #btn-layers .lbl, #btn-about .lbl { display: none; }
 }
 @media (max-width: 1179px) and (min-width: 821px) {
   #app, body.spot-open #app { grid-template-columns: 320px 1fr; }

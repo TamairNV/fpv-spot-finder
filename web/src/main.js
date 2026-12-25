@@ -817,7 +817,7 @@ function initMap() {
     const geo = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: false });
     map.addControl(geo, 'top-right');
     geo.on('geolocate', (e) => {
-      state.me = [e.coords.longitude, e.coords.latitude];
+      state.me = [e.coords.longitude, e.coords.latitude]; state.where = null;
       if (state.sort === 'near') renderList();
     });
   }
@@ -1458,7 +1458,7 @@ function orderedSpots() {
         state.locating = true;
         navigator.geolocation.getCurrentPosition((pos) => {
           state.locating = false;
-          state.me = [pos.coords.longitude, pos.coords.latitude];
+          state.me = [pos.coords.longitude, pos.coords.latitude]; state.where = null;
           renderList();
         }, () => {
           state.locating = false;
@@ -1680,6 +1680,7 @@ function renderList() {
   const noteBox = $('#taste-note');
   noteBox.hidden = !note;
   noteBox.innerHTML = note;
+  if (!note && state.where?.region === REGION && state.sort === 'near') whereNote(noteBox);
   noteBox.querySelector('[data-clear-like]')?.addEventListener('click', () => {
     state.like = null;
     syncControls();
@@ -2169,6 +2170,13 @@ async function offerFlight(note, place) {
   const said = note.textContent;
   if (matchMedia('(pointer: coarse)').matches || !worldsAt(await simHost.maps(), place.bng).length || note.textContent !== said) return;
   note.append(' ', el('button', { class: 'link', type: 'button', onclick: () => simHost.land(place) }, 'Fly over it in the simulator'));
+}
+
+function whereNote(note) {
+  const w = state.where;
+  note.hidden = false;
+  note.textContent = `Showing spots nearest ${w.name} (${w.title}).`;
+  offerFlight(note, w);
 }
 
 function flyToSpot(f, zoom) {
@@ -2749,10 +2757,8 @@ async function jumpToCoords(lon, lat, label, sortNear = true) {
     map.flyTo({ center: [lon, lat], zoom: 12.2, essential: true, duration: 1000 });
     if (PHONE.matches && state.sheet === 'full') setSheet('half');
     if (label) {
-      const note = $('#taste-note');
-      note.hidden = false;
-      note.textContent = `Showing spots nearest ${label} (${hit.region.name}).`;
-      offerFlight(note, { name: label, at: [lon, lat], bng: lonlatToBng(lon, lat) });
+      state.where = { region: REGION, name: label, at: [lon, lat], bng: lonlatToBng(lon, lat), title: hit.region.name };          // the list is drawn again when the account or the weather comes in
+      whereNote($('#taste-note'));
     }
     return true;
   }
