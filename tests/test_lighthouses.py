@@ -37,6 +37,15 @@ class Lights(unittest.TestCase):
         self.assertIsNone(H.fit(np.r_[x, x], np.r_[y, y], np.r_[np.zeros(900), rng.uniform(4, 12, 900)], (100, 200)))         # a big house or a wood
         self.assertIsNone(H.fit([100.0], [200.0], [5.0], (100, 200)))
 
+    def test_the_head_of_a_pier_is_no_house(self):
+        import shapely
+        from spotfinder.landmarks import _old
+        v = [0, 700, 0, 800, 700, 0, 800, 700, 800, 0, 700, 800]
+        s = {"b": [{"k": "house", "m": "brick", "v": v, "o": [1]}, {"k": "house", "m": "brick", "v": [q + 9000 for q in v]}]}
+        self.assertTrue(_old(s, ((shapely.Point(0, 0).buffer(16), "pier"),), 0, 0))
+        self.assertEqual([(p["k"], p["m"], "o" in p) for p in s["b"]], [("pier", "stone", False), ("house", "brick", False)])
+        self.assertFalse(_old(s, ((shapely.Point(0, 0).buffer(16), "pier"),), 0, 0))
+
     def test_paint(self):
         self.assertEqual([H.paint(t) for t in ({}, {"building:colour": "red"}, {"building:material": "stone"}, {"building:material": "stone", "building:colour": "white"})],
                          ["white", "red", "granite", "white"])

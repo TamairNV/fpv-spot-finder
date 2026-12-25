@@ -97,7 +97,7 @@ class Landmark:
     title: str = ""                         # for the simulator's Places tab
     gone: tuple = ()                        # kinds of bridge parts that go from there too: they're drawn here
     pier: shapely.Geometry | None = None    # low buildings mostly in here are really a pier in the river, and nothing grows on it
-    old: tuple = ()                         # (area, material): buildings with their middle in there are of that, and a ruin has no windows or chimneys
+    old: tuple = ()                         # (area, material): buildings with their middle in there are of that; a ruin or a "pier" has no windows or chimneys
     legs: shapely.Geometry | None = None    # a deck on legs: its footpath isn't painted on the sand under it (roads.py)
     parts: dict = field(default_factory=dict)
 
@@ -931,8 +931,11 @@ def _old(scene: dict, areas, cx: float, cy: float) -> bool:
             if p.get("k") == "rock" or not p.get("v"):
                 continue
             x, z = ((min(q) + max(q)) / 2 for q in (p["v"][0::3], p["v"][2::3]))          # a cut piece goes by its own middle: areas reach over such a border
-            if area.contains(shapely.Point(cx + x / 100, cy - z / 100)) and p["m"] not in ("ruin", m):
+            if area.contains(shapely.Point(cx + x / 100, cy - z / 100)) and p["m"] not in ("ruin", m) and not (m == "pier" == p["k"]):
                 p["m"], did = m, True
+                if m == "pier":                 # plain stone, not a house by the sea
+                    p.update(k="pier", m="stone")
+                    p.pop("o", None)
                 if m == "ruin":
                     p["k"] = ""
                     p.pop("o", None)

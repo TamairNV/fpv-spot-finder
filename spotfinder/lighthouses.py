@@ -18,6 +18,7 @@ NEAR_M = 6.5                    # the map's point is this good; beyond it stand 
 LOW_M, HIGH_M = 6.0, 60.0
 SLIM_M = 4.6                    # wider than this half way up: not a tower
 STOUT = 2.2                     # at least this many times higher than wide
+HEAD_M = 24.0                   # blocks this near one that stands in the water are the pier it stands on
 HAND_M = 30.0                   # this near one made by hand it's that one
 STONE = {"stone", "granite", "sandstone", "limestone"}
 PAINT = {"red": "red", "green": "green", "blue": "blue"}
@@ -104,6 +105,17 @@ def build(got: dict, kind: str):
     return make
 
 
+def at_sea(region, at) -> bool:
+    """Is it mostly water round about? Then it stands on the head of a pier."""
+    import rasterio
+    f = region.cache_dir / "water_1m.tif"
+    if not f.exists():
+        return False
+    with rasterio.open(f) as ds:
+        a = np.arange(0, 2 * np.pi, np.pi / 12)
+        return float(np.mean([v[0] == 1 for r in (22.0, 32.0) for v in ds.sample(np.c_[at[0] + r * np.cos(a), at[1] + r * np.sin(a)])])) > 0.55
+
+
 def landmarks(region, by_hand=()) -> list:
     from .landmarks import Landmark
     from .laz_points import iter_spot_points
@@ -122,6 +134,7 @@ def landmarks(region, by_hand=()) -> list:
         if not got:
             log.info("%s (%.0f, %.0f): too few points, or no tower", name, x, y)
             continue
-        out.append(Landmark(f"light {x:.0f} {y:.0f}", build(got, paint(tags)), shapely.Point(got["at"]).buffer(got["r0"] + 2.0), got["foot"] + 2.5))
+        out.append(Landmark(f"light {x:.0f} {y:.0f}", build(got, paint(tags)), shapely.Point(got["at"]).buffer(got["r0"] + 2.0), got["foot"] + 2.5,
+                            old=((shapely.Point(got["at"]).buffer(HEAD_M), "pier"),) if at_sea(region, got["at"]) else ()))
         log.info("%s: %.1f m high, %.1f m wide", name, got["top"] - got["foot"], 2 * got["r0"])
     return sorted(out, key=lambda k: k.name)
