@@ -102,6 +102,7 @@ export class FlySim {
     this.tab = Object.keys(this.set.radios).length ? 'flight' : 'controls';
     if (places.jumped || places.dare?.beat || places.dare?.race) this.tab = 'flight';
     places.jumped = false; this.facing = places.look; places.look = null;          // something famous near here to face
+    this.openAt = places.view || null; places.view = null;          // a link to a view (roam.js)
     this.from = places.from; places.from = null;          // an address: { bng, at, name }; taken off from once the country there stands (comeDown)
     if (this.from) { this.tab = 'flight'; this.facing = null; this.set.fly = 'free'; }
     this.view = eyes ? 'chase' : 'goggles';
@@ -322,7 +323,7 @@ export class FlySim {
     done?.classList.add('off'); setTimeout(() => done?.remove(), 450);
     this.warm = true;
     this.syncGo();
-    if (this.eyes) this.lookAround();
+    if (this.eyes || this.openAt) this.lookAround();
   }
 
   // Sets the driver to work on every shader for both sorts of picture, the goggles' and the one on the page, and doesn't wait. Drawing
@@ -818,7 +819,7 @@ export class FlySim {
   // A link that opens this spot in the simulator. The address itself is shown where it can't be copied
   copyLink(button, said, more = {}) {
     const u = new URL(location.href);
-    for (const k of ['fly', 'beat', 'line', 'at', 'race']) u.searchParams.delete(k);
+    for (const k of ['fly', 'beat', 'line', 'at', 'race', 'look']) u.searchParams.delete(k);
     for (const [k, v] of Object.entries({ fly: '1', ...(this.landed && this.from && { at: this.from.bng.map(Math.round).join(',') }), ...more })) u.searchParams.set(k, v);
     const show = () => { const box = el('input', { class: 'sim-url', type: 'text', readonly: true, value: u.href, 'aria-label': 'The link, to copy' }); button.replaceWith(box); box.focus(); box.select(); };
     if (navigator.clipboard) navigator.clipboard.writeText(u.href).then(() => { button.textContent = said; }, show); else show();
@@ -1654,6 +1655,7 @@ export class FlySim {
     eye.y = Math.max(at.y, this.world.groundAt(eye.x, eye.z)) + 45;
     for (let k = 0; k < 10 && this.world.touch(eye.x, eye.y, eye.z, 9); k++) eye.y += 12;
     this.roam = new Roam(this, eye, at);
+    if (this.openAt) { this.roam.stand(this.openAt); this.openAt = null; }
     if (this.ghost) this.ghost.group.visible = false;
     this.state = 'roam';
     this.card.hidden = true;

@@ -35,8 +35,8 @@
 .sim-shape { position: absolute; right: 0; bottom: calc(100% + 8px); display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-radius: 14px; background: rgba(20, 17, 15, .9); font-weight: 600; font-size: 14px; }
 .sim-roam { position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none; }
 .sim-roam.held { cursor: grabbing; }
-.sim-roam-bar { width: auto; max-width: calc(100vw - 32px); gap: 14px; padding: 10px 12px 10px 18px; }
-.sim-roam-bar p { margin: 0; font-size: 13px; line-height: 1.35; max-width: 46ch; }
+.sim-roam-bar { width: max-content; max-width: calc(100vw - 32px); gap: 14px; padding: 10px 12px 10px 18px; }
+.sim-roam-bar p { margin: 0; font-size: 13px; line-height: 1.35; max-width: 40ch; }
 .sim-roam-go { flex: none; min-height: 44px; padding: 0 20px; border: 0; border-radius: var(--radius-pill, 999px); background: var(--signal); color: #201d1a !important; font-weight: 800 !important; }
 @media (max-width: 560px) { .sim-roam-bar { flex-wrap: wrap; justify-content: center; gap: 8px; bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); } .sim-roam-bar p { flex-basis: 100%; text-align: center; } }
 @media (max-width: 560px) { .sim-reel { flex-wrap: wrap; justify-content: center; } .sim-reel input { flex-basis: 60%; } }

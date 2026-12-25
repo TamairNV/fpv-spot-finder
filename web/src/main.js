@@ -1,5 +1,5 @@
 import { nudge } from './nudge.js';
-import { host as simHost, nearestTo, readAt, readDare, worldsAt } from './simplaces.js';
+import { host as simHost, nearestTo, readAt, readDare, readLook, worldsAt } from './simplaces.js';
 import { mapSettled, markMapSettled, pfetch, slowNet, whenForegroundIdle } from './settle.js';
 // MapLibre (~215 KB gzipped) loads alongside, not ahead of, the first screen: on a slow phone link the
 // spot list renders from the head-prefetched data seconds before the map engine has arrived.
@@ -2359,7 +2359,7 @@ async function openFromHash() {
   const from = code ? decodeLine(code) : null;
   const f = feature(id) || (isBuiltId(id) ? await loadBuiltById(profile, id) : null)
     || (from && nearestSpot(state.spots[profile].features, from.centre, SAVED_MOVED_M))
-    || (readAt(params.get('at')) && feature(nearestTo(state.spots[profile].features, readAt(params.get('at')))?.p.id));
+    || ((readAt(params.get('at')) || readLook(params.get('look'))) && feature(nearestTo(state.spots[profile].features, readAt(params.get('at')) || readLook(params.get('look')).bng)?.p.id));
   if (f) {
     const line = from && fitLine(code, f.geometry.coordinates);
     params.delete('line');             // once: coming back to this spot shows your own line
@@ -2371,18 +2371,20 @@ async function openFromHash() {
       params.delete('beat'); params.delete('race');
       const bng = readAt(params.get('at')); params.delete('at');
       if (bng) simHost.from = { bng, at: null, name: '' };
+      simHost.view = readLook(params.get('look')); params.delete('look');
       const u = new URL(location.href);
       u.searchParams.delete('fly');
       u.searchParams.delete('beat');
       u.searchParams.delete('at');
       u.searchParams.delete('race');
+      u.searchParams.delete('look');
       history.replaceState(history.state, '', u);
       simHost.go?.(f.properties.id);
     }          // once, not on every step back
   } else {
     // an old link: the spot isn't in this ranking any more (or a built spot that's no longer shared)
-    for (const k of ['fly', 'beat', 'at', 'race']) params.delete(k);
-    { const u = new URL(location.href); u.searchParams.delete('fly'); u.searchParams.delete('beat'); u.searchParams.delete('at'); u.searchParams.delete('race'); history.replaceState(history.state, '', u); }      // or the next spot would be taken for the challenge
+    for (const k of ['fly', 'beat', 'at', 'race', 'look']) params.delete(k);
+    { const u = new URL(location.href); u.searchParams.delete('fly'); u.searchParams.delete('beat'); u.searchParams.delete('at'); u.searchParams.delete('race'); u.searchParams.delete('look'); history.replaceState(history.state, '', u); }      // or the next spot would be taken for the challenge
     setHash('', false);
     if (/^s/.test(id) && isBuiltId(id)) return sharedGone();
     const note = $('#taste-note');

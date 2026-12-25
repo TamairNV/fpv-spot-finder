@@ -51,6 +51,15 @@ export function readAt(s) {
   return m ? [Number(m[1]), Number(m[2])] : null;
 }
 
+/** A view in a link: easting, northing, metres above the ground, compass direction, degrees up (minus: down) */
+export function readLook(s) {
+  const m = /^(\d{5,6}),(\d{5,6}),(\d{1,3}),(\d{1,3}),(-?\d{1,2})$/.exec(s || '');
+  return m && m[4] <= 360 ? { bng: [Number(m[1]), Number(m[2])], up: Number(m[3]), way: Number(m[4]) % 360, tilt: Number(m[5]) } : null;
+}
+export function writeLook({ bng, up, way, tilt }) {
+  return [Math.round(bng[0]), Math.round(bng[1]), Math.min(450, Math.max(1, Math.round(up))), ((Math.round(way) % 360) + 360) % 360, Math.round(tilt)].join(',');
+}
+
 const NEAR_M = 450;
 /** The region's famous things ({ n: name, e, y: metres on the national grid, at: [lon, lat] }) as cards that lead to the nearest spot, if there is one near enough.
     others: [[drone, its spots]], looked at only for a thing with no spot of this drone's near it (the card then has `drone`) */

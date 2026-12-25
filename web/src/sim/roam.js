@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { el } from '../util.js';
 import { svgMarkup } from '../icons.js';
 import { RoamMove, FAR } from './roammove.js';
+import { host, nearestTo, writeLook } from '../simplaces.js';
 
 const FOV = 55, UPRIGHT = 76, KEYS = { KeyW: ['ahead', 1], ArrowUp: ['ahead', 1], KeyS: ['ahead', -1], ArrowDown: ['ahead', -1], KeyD: ['right', 1], ArrowRight: ['right', 1], KeyA: ['right', -1], ArrowLeft: ['right', -1], KeyE: ['up', 1], PageUp: ['up', 1], KeyQ: ['up', -1], PageDown: ['up', -1] };
 const TAP_PX = 7, TWICE_MS = 380;
@@ -29,7 +30,8 @@ export class Roam {
     this.root = el('div', { class: 'sim-reel sim-roam-bar', role: 'group', 'aria-label': 'Look around' },
       el('p', {}, touch ? 'Drag to look, pinch to move, tap twice to go there.' : 'Drag to look, scroll to move, double-click to go there. W A S D to glide, E and Q for up and down.'),
       this.takeBtn, ...(this.sim.country ? [el('button', { class: 'p3d-pill', title: 'Map (M)', html: `${svgMarkup('pin')}<span>Map</span>`, onclick: () => this.map() })] : []),
-      this.photoBtn = el('button', { class: 'p3d-pill', title: 'Save a photo (P)', html: `${svgMarkup('camera')}<span>Photo</span>`, onclick: () => this.photo() }), el('button', { class: 'p3d-pill', title: this.sim.eyes ? 'Close' : 'Back to the menu (Esc)', html: this.sim.eyes ? `${svgMarkup('close')}<span>Close</span>` : `${svgMarkup('back')}<span>Menu</span>`, onclick: () => this.sim.endRoam() }));
+      this.photoBtn = el('button', { class: 'p3d-pill', title: 'Save a photo (P)', html: `${svgMarkup('camera')}<span>Photo</span>`, onclick: () => this.photo() }),
+      ...(this.sim.linkable ? [this.linkBtn = el('button', { class: 'p3d-pill', title: 'A link to exactly this view', html: `${svgMarkup('share')}<span>Share view</span>`, onclick: () => this.link() })] : []), el('button', { class: 'p3d-pill', title: this.sim.eyes ? 'Close' : 'Back to the menu (Esc)', html: this.sim.eyes ? `${svgMarkup('close')}<span>Close</span>` : `${svgMarkup('back')}<span>Menu</span>`, onclick: () => this.sim.endRoam() }));
     const g = new THREE.RingGeometry(1.35, 1.75, 48).rotateX(-Math.PI / 2);
     this.ring = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xc6f432, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
     this.ring.renderOrder = 20; this.ring.visible = false;
@@ -103,8 +105,39 @@ export class Roam {
 
   map() { this.idle(); this.sim.openMap(); }
 
+  // Said on the button itself, for a moment
+  tell(btn, text, usual) { const s = btn.lastChild; s.textContent = text; clearTimeout(btn._said); btn._said = setTimeout(() => { s.textContent = usual; }, 2600); }
+
+  // Easting and northing of the simulator's own middle
+  get home() { return this.sim.country?.atlas.home || this.sim.p.spot?.preview?.bng; }
+
+  /** The address of exactly this view, by the spot nearest to it */
+  url() {
+    const [x, y, z] = this.p, [e, n] = this.home, bng = [e + x, n - z], u = new URL(location.href), { features = [] } = host.list?.() || {};
+    for (const k of [...u.searchParams.keys()]) if (k !== 'region') u.searchParams.delete(k);
+    u.searchParams.set('fly', '1');
+    u.searchParams.set('look', writeLook({ bng, up: y - this.sim.world.groundAt(x, z), way: (-this.move.yaw * 180) / Math.PI, tilt: (this.move.pitch * 180) / Math.PI }));
+    const near = nearestTo(features, bng)?.p.id, m = /^#([a-z0-9]+)\./.exec(location.hash);
+    if (near && m) u.hash = `${m[1]}.${near}`;
+    return u.href.replaceAll('%2C', ',');
+  }
+
+  async link() {
+    if (this.landing) return;
+    const url = this.url(), done = (t) => this.tell(this.linkBtn, t, 'Share view');
+    if (matchMedia('(pointer: coarse)').matches && navigator.share) { try { await navigator.share({ url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(url); done('Link copied'); } catch { window.prompt('The link to this view', url); }
+  }
+
+  /** To a view from a link, as soon as its square is here */
+  stand(look) {
+    const [e, n] = this.home;
+    this.move = new RoamMove([look.bng[0] - e, this.p[1], n - look.bng[1]], (-look.way * Math.PI) / 180, (look.tilt * Math.PI) / 180);
+    this.landing = look; this.takeBtn.disabled = true;
+  }
+
   async photo() {
-    const { sim } = this, name = this.photoBtn.lastChild, tell = (t) => { name.textContent = t; clearTimeout(this.told); this.told = setTimeout(() => { name.textContent = 'Photo'; }, 2600); };
+    const { sim } = this, tell = (t) => this.tell(this.photoBtn, t, 'Photo');
     if (this.snapping || this.landing) return;
     this.snapping = true;
     try {
@@ -125,7 +158,11 @@ export class Roam {
   frame(dt) {
     const { sim, move } = this, { world } = sim, want = { ahead: 0, right: 0, up: 0, fast: this.fast };
     for (const k of this.keys) { const [a, v] = KEYS[k]; want[a] += v; }
-    if (this.landing && sim.country.footing(move.p[0], move.p[2]) === 'here') {          // over the place, and back a little so that it's what you see
+    const there = () => (sim.country ? sim.country.footing(move.p[0], move.p[2]) : Math.max(Math.abs(move.p[0]), Math.abs(move.p[2])) < world.half ? 'here' : 'none');
+    if (this.landing?.bng && there() === 'here') {
+      move.p[1] = world.groundAt(move.p[0], move.p[2]) + this.landing.up; move.clear(world);
+      this.landing = false; this.takeBtn.disabled = false;
+    } else if (this.landing && there() === 'here') {          // over the place, and back a little so that it's what you see
       this.landing = false; this.takeBtn.disabled = false;
       const g = world.groundAt(move.p[0], move.p[2]);
       move.p[1] = g + 60; const d = move.dir();
@@ -133,7 +170,7 @@ export class Roam {
       move.clear(world);
     }
     if (this.landing) {
-      const none = sim.country.footing(move.p[0], move.p[2]) === 'none'; this.lost = none ? (this.lost || 0) + dt : 0;
+      const none = there() === 'none'; this.lost = none ? (this.lost || 0) + dt : 0;
       sim.say(this.lost > 6 ? 'That place couldn\u2019t be loaded. Pick another on the map.' : 'On the way');
       return;
     }
