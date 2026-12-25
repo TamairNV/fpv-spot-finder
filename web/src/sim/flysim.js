@@ -32,6 +32,7 @@ import { Osd } from './osd.js';
 import { MotorSound, doppler } from './sound.js';
 import { StickTrace } from './sticks.js';
 import { Wind, MPH } from './wind.js';
+import { packRun, unpackRun } from './racelink.js';
 import { buildCourse, courseId, cleanBests, Run, Tape, lapTime } from './course.js';
 import { leafyBushes, Grass } from './scenery.js';
 import { LineShow } from './lineshow.js';
@@ -93,7 +94,7 @@ export class FlySim {
     this.set = cleanSettings(store(SIM_KEY, {}), this.kit); this.setWas = structuredClone(this.set);
     this.state = 'menu';
     this.tab = Object.keys(this.set.radios).length ? 'flight' : 'controls';
-    if (places.jumped || places.dare?.beat) this.tab = 'flight';
+    if (places.jumped || places.dare?.beat || places.dare?.race) this.tab = 'flight';
     places.jumped = false; this.facing = places.look; places.look = null;          // something famous near here to face
     this.from = places.from; places.from = null;          // an address: { bng, at, name }; taken off from once the country there stands (comeDown)
     if (this.from) { this.tab = 'flight'; this.facing = null; this.set.fly = 'free'; }
@@ -144,11 +145,16 @@ export class FlySim {
     this.lesson = new Lesson();
     if (!store(SIM_KEY, null)) { this.set.fly = 'first'; this.newcomer = true; }          // never been here: start with the basics, unless a radio turns up
     if (places.dare?.beat && places.dare.id === p.spot?.id) { this.dare = places.dare; this.set.fly = 'style'; }          // somebody's score to beat, from their link
+    if (places.dare?.race && places.dare.id === p.spot?.id) {          // a friend's run to race
+      this.rival = unpackRun(places.dare.race); this.sadly = !this.rival;
+      if (this.rival) { Object.assign(this.set, { fly: 'line', quad: this.rival.quad, ghost: true }); const { line } = this.rival; if (line !== p.activeLineIdx && p.orderedLineEntries().some((l) => l.idx === line)) p.selectLine(line); }
+    }
     places.dare = null;
     this.lessonBox = el('div', { class: 'sim-lesson', role: 'status', hidden: true }, el('i'), el('b'), el('span'), el('div', {}, el('i')));
     this.styleBox = el('div', { class: 'sim-style', hidden: true }, el('i'), el('b'), el('span'), el('div', { class: 'sim-pop', role: 'status' }), el('p', { role: 'status' }));
     this.makePilot();
     this.makeCourse();
+    if (this.rival && (!this.course || courseId(this.course) !== this.rival.course)) { this.rival = null; this.sadly = true; }          // the line isn't the one they flew any more
     this.makeQuad();
     this.scenery();
     this.getWind();
@@ -623,6 +629,15 @@ export class FlySim {
     return [p.spot?.id || p.center?.map((v) => v.toFixed(4)).join(','), l?.style || 'line', this.course ? courseId(this.course) : '', this.key].join('|');
   }
 
+  /** The run in the link, while you fly the same line with the same quad */
+  get duel() { return this.rival && this.racing && this.key === this.rival.quad && courseId(this.course) === this.rival.course ? this.rival : null; }
+
+  /** Your best on this line, for a link; null if it can't go in one */
+  get raceCode() {
+    const { p } = this, l = p.availableLines?.[p.activeLineIdx], b = this.racing && this.linkable && this.best; if (!b || l?.style === 'custom') return null;
+    return packRun(b, { quad: this.key, line: p.activeLineIdx, course: courseId(this.course) });
+  }
+
   get best() { const k = this.bestKey; return cleanBests(store(BEST_KEY, [])).find((x) => x.k === k) || null; }
 
   // ---------- a freestyle run: two minutes, points for what you fly
@@ -768,7 +783,7 @@ export class FlySim {
   // A link that opens this spot in the simulator. The address itself is shown where it can't be copied
   copyLink(button, said, more = {}) {
     const u = new URL(location.href);
-    for (const k of ['fly', 'beat', 'line', 'at']) u.searchParams.delete(k);
+    for (const k of ['fly', 'beat', 'line', 'at', 'race']) u.searchParams.delete(k);
     for (const [k, v] of Object.entries({ fly: '1', ...(this.landed && this.from && { at: this.from.bng.map(Math.round).join(',') }), ...more })) u.searchParams.set(k, v);
     const show = () => { const box = el('input', { class: 'sim-url', type: 'text', readonly: true, value: u.href, 'aria-label': 'The link, to copy' }); button.replaceWith(box); box.focus(); box.select(); };
     if (navigator.clipboard) navigator.clipboard.writeText(u.href).then(() => { button.textContent = said; }, show); else show();
@@ -795,7 +810,7 @@ export class FlySim {
     this.run?.reset();
     this.lineShow?.forget();
     this.tape = new Tape();
-    this.toBeat = this.racing ? this.best : null;
+    this.toBeat = this.racing ? this.duel || this.best : null;
     this.makeGhost();
     this.showCourse();
   }
@@ -828,8 +843,9 @@ export class FlySim {
         save(BEST_KEY, [{ k: this.bestKey, t: Math.round(r.t * 100) / 100, d: this.tape.d }, ...all].slice(0, BEST_MAX));
       }
       const skipped = r.missed ? ` ${r.missed} guide ring${r.missed > 1 ? 's' : ''} skipped.` : '';
-      this.say(`${lapTime(r.t)}. ${!was ? 'That\u2019s the time to beat.' : better ? `New best, ${(was - r.t).toFixed(1)} s quicker.` : `Best is ${lapTime(was)}.`}${skipped} Reset to go again, or pause to watch it back.`);
-      this.sayFor = 7;
+      const duel = this.duel, by = duel && duel.t - r.t;
+      this.say(duel ? `${lapTime(r.t)}. ${by > 0 ? `You beat them by ${by.toFixed(1)} s! Send yours back from the Flight tab.` : `They were ${(-by).toFixed(1)} s quicker.`}${skipped} Reset to go again.` : `${lapTime(r.t)}. ${!was ? 'That\u2019s the time to beat.' : better ? `New best, ${(was - r.t).toFixed(1)} s quicker.` : `Best is ${lapTime(was)}.`}${skipped} Reset to go again, or pause to watch it back.`);
+      this.sayFor = 7; this.tab = 'flight';          // pause now and the link to send is there
     }
   }
 
@@ -1183,7 +1199,10 @@ export class FlySim {
       s.fly === 'tour' && this.country ? this.tourNote() :
       s.fly === 'line' && this.course ? el('p', {}, `The line from Watch line${this.course.laps ? `, there and back ${['', 'once', 'twice'][this.course.laps] || `${this.course.laps} times`}` : ''}: ${Math.round(this.course.length)} m, ${gaps ? `${gaps} gap${gaps > 1 ? 's' : ''} to thread` : 'no gaps'}. The clock starts when you leave the ground. `,
         best ? el('b', {}, `Your best: ${lapTime(best.t)}`) : 'No time set yet.') : el('p', {}, this.course ? `No clock, no rings. ${this.country ? 'Go anywhere: the country carries on past the spot.' : 'Go anywhere inside the model.'}` : 'This spot has no line yet. Draw one in the 3D view and it can be flown against the clock.'),
-      s.fly === 'line' && this.course ? this.toggle('Race the ghost of your best run', 'ghost', () => this.makeGhost()) : null,
+      this.sadly ? el('p', { class: 'sim-note' }, 'The run in that link can\u2019t be raced any more: the line here has changed since.') : null,
+      this.duel ? el('p', { class: 'sim-dare' }, el('b', {}, `You\u2019ve been challenged: beat ${lapTime(this.duel.t)} on this line.`), ` Flown with the ${QUADS[this.duel.quad].label}. Their ghost flies with you.`) : null,
+      this.raceCode ? el('button', { class: 'sim-link', onclick: (e) => this.copyLink(e.currentTarget, 'Race copied. Send it to someone', { race: this.raceCode }) }, 'Challenge a friend to race your ghost') : null,
+      s.fly === 'line' && this.course ? this.toggle(this.duel ? 'Show their ghost' : 'Race the ghost of your best run', 'ghost', () => this.makeGhost()) : null,
       track ? row('Show the line', this.select([['off', 'Off'], ['next', 'Next stretch'], ['all', 'Whole line']], s.showLine[mine], (v) => { s.showLine[mine] = v; this.save(); this.drawCard(); })) : null,
       !this.landed && lines.length > 1 && (this.racing || this.showing !== 'off' || !track) ? row('Which line', this.select(lines.map((l) => [l.idx, l.label]), this.p.activeLineIdx, (v) => this.pickLine(Number(v)))) : null,
       row('Wind', this.select([['now', 'Today\u2019s, here'], ['none', 'None'], ['breeze', 'Breezy'], ['windy', 'Windy']], s.wind, (v) => { s.wind = v; this.save(); this.setWind(); this.drawCard(); })),

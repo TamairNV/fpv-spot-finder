@@ -2365,21 +2365,22 @@ async function openFromHash() {
     select(f.properties.id, true, false, line ? { sharedLine: line, explore: true, autoPlay: true } : undefined);
     if (params.get('fly')) {
       params.delete('fly');
-      simHost.dare = { id: f.properties.id, ...readDare(params.get('beat')) };
-      params.delete('beat');
+      simHost.dare = { id: f.properties.id, ...readDare(params.get('beat')), race: params.get('race') };
+      params.delete('beat'); params.delete('race');
       const bng = readAt(params.get('at')); params.delete('at');
       if (bng) simHost.from = { bng, at: null, name: '' };
       const u = new URL(location.href);
       u.searchParams.delete('fly');
       u.searchParams.delete('beat');
       u.searchParams.delete('at');
+      u.searchParams.delete('race');
       history.replaceState(history.state, '', u);
       simHost.go?.(f.properties.id);
     }          // once, not on every step back
   } else {
     // an old link: the spot isn't in this ranking any more (or a built spot that's no longer shared)
-    for (const k of ['fly', 'beat', 'at']) params.delete(k);
-    { const u = new URL(location.href); u.searchParams.delete('fly'); u.searchParams.delete('beat'); u.searchParams.delete('at'); history.replaceState(history.state, '', u); }      // or the next spot would be taken for the challenge
+    for (const k of ['fly', 'beat', 'at', 'race']) params.delete(k);
+    { const u = new URL(location.href); u.searchParams.delete('fly'); u.searchParams.delete('beat'); u.searchParams.delete('at'); u.searchParams.delete('race'); history.replaceState(history.state, '', u); }      // or the next spot would be taken for the challenge
     setHash('', false);
     if (/^s/.test(id) && isBuiltId(id)) return sharedGone();
     const note = $('#taste-note');
