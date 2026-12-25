@@ -1,41 +1,6 @@
-// Night: street lamps with their light on the ground, and the lights of the cars that drive past. The map has next to no lamps, so
-// they stand where British streets have them: beside every road with pavements, some thirty metres apart, from side to side. Being a
-// guess, they can't be hit. Lit windows are in scenemesh.js (uNight), stars and moon in the sky shader (preview3d.js).
+// Night: the light of the street lamps (lamps.js; the posts stand there by day too) and the lights of the cars that drive past. Lit windows are in scenemesh.js (uNight), stars and moon in the sky shader (preview3d.js).
 import * as THREE from 'three';
-
-export const APART = 31, CLOSE = 17;          // metres from lamp to lamp along a street, and the least there is between any two
-
-/** Where a square's lamps stand, by its roads (roads.js strokes()), metres from its middle: [{ x, z, dx, dz: towards the road, h }] */
-export function lampsAlong(roads, size) {
-  const lit = roads.filter((r) => r.kind <= 1 && r.pave), out = [];
-  if (!lit.length) return out;
-  const tar = roads.filter((r) => r.kind < 3), grid = new Map();
-  const onRoad = (x, z) => tar.some(({ w, p }) => {
-    for (let q = 0; q + 3 < p.length; q += 2) {
-      const dx = p[q + 2] - p[q], dz = p[q + 3] - p[q + 1], t = Math.max(0, Math.min(1, ((x - p[q]) * dx + (z - p[q + 1]) * dz) / (dx * dx + dz * dz || 1)));
-      if (Math.hypot(x - p[q] - t * dx, z - p[q + 1] - t * dz) < w / 2 + 0.3) return true;
-    }
-    return false;
-  });
-  const cell = (x, z) => [Math.floor(x / CLOSE), Math.floor(z / CLOSE)];
-  const crowded = (x, z) => { const [a, b] = cell(x, z); for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const o of grid.get(`${a + i},${b + j}`) || []) if (Math.hypot(o.x - x, o.z - z) < CLOSE) return true; return false; };
-  for (const { w, p } of lit) {
-    let next = APART / 2, side = 1, gone = 0;
-    for (let q = 0; q + 3 < p.length; q += 2) {
-      const dx = p[q + 2] - p[q], dz = p[q + 3] - p[q + 1], l = Math.hypot(dx, dz);
-      if (l < 0.01) continue;
-      for (; next < gone + l; next += APART) {
-        const t = (next - gone) / l, nx = (-dz / l) * side, nz = (dx / l) * side, x = p[q] + dx * t + nx * (w / 2 + 0.75), z = p[q + 1] + dz * t + nz * (w / 2 + 0.75);
-        side = -side;
-        if (Math.abs(x) > size / 2 || Math.abs(z) > size / 2 || crowded(x, z) || onRoad(x, z)) continue;
-        const o = { x, z, dx: -nx, dz: -nz, h: w > 6.5 ? 8 : 6 }, k = cell(x, z).join();
-        out.push(o); grid.has(k) ? grid.get(k).push(o) : grid.set(k, [o]);
-      }
-      gone += l;
-    }
-  }
-  return out;
-}
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const HAZE = /* glsl */`uniform float uDense; float clear(float d) { return exp(-uDense * uDense * d * d); }`;
 // Points of light: as big as they look, never under a dot and a half, and then so much fainter. aWay: which way it shines (0: all round)
@@ -82,15 +47,20 @@ const poolMaterial = () => new THREE.ShaderMaterial({
 const LED = [1.0, 0.86, 0.66], SODIUM = [1.0, 0.55, 0.18];          // most of the region's lamps are white by now, some streets still orange
 const hash = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
 
+/** A lamp post of eight metres, its arm along x. No colours of its own */
+export function lampPost() {
+  const parts = [new THREE.CylinderGeometry(0.09, 0.1, 1.3, 7).translate(0, 0.65, 0), new THREE.CylinderGeometry(0.045, 0.075, 6.7, 7).translate(0, 4.65, 0),
+    new THREE.BoxGeometry(0.95, 0.055, 0.055).translate(0.45, 0, 0).rotateZ(0.09).translate(0, 7.96, 0), new THREE.BoxGeometry(0.62, 0.09, 0.24).translate(1.18, 8.05, 0)];
+  const g = mergeGeometries(parts); parts.forEach((q) => q.dispose()); return g;
+}
+
 export class Nightfall {
   /** groundAt(x, z): the world's ground, NaN where there is none. drop: how the squares' heights lie to it */
-  constructor({ groundAt, drop, size, post, dense }) {
-    Object.assign(this, { groundAt, drop, size, post });
+  constructor({ groundAt, drop, dense }) {
+    Object.assign(this, { groundAt, drop });
     this.glow = glowMaterial(); this.pool = poolMaterial(); this.glow.uniforms.uDense.value = this.pool.uniforms.uDense.value = dense;
     this.disc = new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2);
-    this.pole = new THREE.CylinderGeometry(0.045, 0.085, 1, 6).translate(0, 0.5, 0);
-    this.arm = new THREE.BoxGeometry(1, 0.07, 0.09).translate(0.5, 0, 0);
-    this.shared = new Set([this.disc, this.pole, this.arm]);
+    this.shared = new Set([this.disc]);
   }
 
   points(n) {
@@ -101,16 +71,13 @@ export class Nightfall {
     return o;
   }
 
-  /** A square's lamps -> a group to hang in the square's own (its middle at x0, z0), or null */
-  street(roads, x0, z0) {
-    const at = lampsAlong(roads, this.size).map((l) => ({ ...l, y: this.groundAt(x0 + l.x, z0 + l.z) - this.drop })).filter((l) => l.y === l.y);
+  /** The light of a square's lamps [{ x, z, dx, dz, h, y }] -> a group to hang in the square's own (its middle at x0, z0), or null */
+  street(at, x0, z0) {
     if (!at.length) return null;
     const g = new THREE.Group(), M = new THREE.Matrix4(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), c = new THREE.Color();
-    const posts = new THREE.InstancedMesh(this.pole, this.post, at.length), arms = new THREE.InstancedMesh(this.arm, this.post, at.length), pools = new THREE.InstancedMesh(this.disc, this.pool, at.length), dots = this.points(at.length);
+    const pools = new THREE.InstancedMesh(this.disc, this.pool, at.length), dots = this.points(at.length);
     at.forEach((l, i) => {
       const [r, gr, b] = hash(Math.floor((x0 + l.x) / 420), Math.floor((z0 + l.z) / 420)) < 0.3 ? SODIUM : LED, hx = l.x + l.dx * 1.25, hz = l.z + l.dz * 1.25, k = 0.85 + 0.3 * hash(l.x, l.z);
-      posts.setMatrixAt(i, M.makeScale(1, l.h, 1).setPosition(l.x, l.y, l.z));
-      arms.setMatrixAt(i, M.makeBasis(X.set(l.dx * 1.3, 0, l.dz * 1.3), Y.set(0, 1, 0), Z.set(-l.dz, 0, l.dx)).setPosition(l.x, l.y + l.h, l.z));
       dots.geometry.attributes.position.setXYZ(i, hx, l.y + l.h - 0.1, hz); dots.geometry.attributes.aLight.setXYZW(i, r * 5 * k, gr * 5 * k, b * 5 * k, 0.85);
       // the patch lies on the slope: the ground a few steps either way
       const R = l.h * 1.9, s = 5, h = (dx, dz) => { const v = this.groundAt(x0 + hx + dx, z0 + hz + dz) - this.drop; return v === v && Math.abs(v - l.y) < 2.5 ? v : l.y; };
@@ -118,7 +85,7 @@ export class Nightfall {
       pools.setMatrixAt(i, M.makeBasis(X, Y, Z).setPosition(hx, h(0, 0) + 0.14, hz)); pools.setColorAt(i, c.setRGB(r * 0.17 * k, gr * 0.17 * k, b * 0.17 * k));
     });
     pools.renderOrder = 2;
-    for (const o of [posts, arms, pools]) { o.computeBoundingSphere(); g.add(o); }
+    pools.computeBoundingSphere(); g.add(pools);
     dots.geometry.computeBoundingSphere(); dots.frustumCulled = true; g.add(dots);
     return g;
   }

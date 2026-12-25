@@ -13,7 +13,8 @@ import { boughGeometry, boughMaterial, sprayTexture, tufted } from './boughs.js'
 import { bushColour, Thicket } from './bushes.js';
 import { bark } from './bark.js';
 import { carGeometry, carPlace, cleared, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
-import { Nightfall } from './nightfall.js';
+import { Nightfall, lampPost } from './nightfall.js';
+import { inTheWay } from './lamps.js';
 import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uYard, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
 import { floorAt } from './castshadow.js';
 import { balance, carLumps, fillBays } from './bays.js';
@@ -203,6 +204,7 @@ export class Country {
     this.hedges = new NearHedges(this.m.bough); this.group.add(this.hedges.mesh);
     this.blockGeo = new THREE.BoxGeometry(1.8, 1, 1.8).translate(0, 0.5, 0);
     this.poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 1, 6).translate(0, 0.5, 0);
+    this.lampGeo = lampPost();
     this.flatTrees();
     this.swatch();
   }
@@ -623,7 +625,7 @@ export class Country {
       t.job = this.ask({ job: 'tile', url: t.source.url + t.key + '.json' + t.source.rev, box: t.uv.box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead || t.bad) return;
-      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.decks = data.decks; t.over = data.over; t.sta = data.sta; if (data.sta?.length) this.staNew = true; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
+      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.lampAt = data.lamps; t.decks = data.decks; t.over = data.over; t.sta = data.sta; if (data.sta?.length) this.staNew = true; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
       this.casts.add(t.tx, t.ty, data.cast); if (this.casts.paint(this.tiles.values(), this.atlas.keyAt(...(this.at || [0, 0])).split('_').map(Number))) this.p.sim?.grass?.again();          // the grass is coloured again with them
       if (this.homeDrives && this.atHome(t.x, t.z, this.atlas.size / 2 + 25)) this.layDrives(this.homeStay);          // it came late: they may reach a road now
       this.queue.push(() => this.stand(t));
@@ -729,6 +731,10 @@ export class Country {
     const many = (geo, mat, n, set) => { if (!n) return; const o = new THREE.InstancedMesh(geo, mat, n); for (let i = 0; i < n; i++) { set(i); o.setMatrixAt(i, M); } o.castShadow = o.receiveShadow = true; o.computeBoundingSphere(); g.add(o); return o; };
     step(() => many(this.blockGeo, m.block, d.boxes.length / 4, (i) => { const [x, y, z, h] = d.boxes.subarray(i * 4, i * 4 + 4); M.makeScale(1, h, 1).setPosition(x, y, z); }));
     step(() => many(this.poleGeo, m.pole, d.poles.length, (i) => { const q = d.poles[i]; M.makeScale(1, q.h, 1).setPosition(q.x, q.y, q.z); }));
+    step(() => {
+      t.posts = many(this.lampGeo, m.pole, d.lamps.length, (i) => this.lampMatrix(M, d.lamps[i], d.lamps[i].y));
+      if (d.lamps.some((l) => l.home)) this.homeLamps();
+    });
     step(() => this.park(d.cars, g, t));
     this.plant(t, g, step);
     step(() => {
@@ -757,15 +763,34 @@ export class Country {
     this.m.body.envMapIntensity = on ? 0.05 : this.bodyShine;
     if (!on) { this.tiles.forEach((t) => { if (t.lamps) t.lamps.visible = false; }); if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = false; if (this.night?.trainLights) this.night.trainLights.visible = false; this.dark = false; return; }
     this.dark = true;
-    this.night ||= new Nightfall({ groundAt: (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), drop: this.drop, size: this.atlas.size, post: this.m.pole, dense: this.p.scene.fog.density || 2.3e-4 });
+    this.night ||= new Nightfall({ groundAt: (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), drop: this.drop, dense: this.p.scene.fog.density || 2.3e-4 });
     if (this.night.lights) this.night.lights.visible = this.night.beams.visible = Boolean(this.moving?.visible);
     if (this.night.trainLights) this.night.trainLights.visible = Boolean(this.moving?.visible);
     this.tiles.forEach((t) => { if (t.lamps) t.lamps.visible = true; else if (t.group) this.queue.push(() => { if (this.tiles.get(t.key) === t) this.lamps(t); }); });
   }
 
+  lampMatrix(M, l, y) { const k = l.h / 8; return M.set(l.dx * k, 0, -l.dz * k, l.x, 0, k, 0, y, l.dz * k, 0, l.dx * k, l.z, 0, 0, 0, 1); }
+
+  /** The lamp posts inside the spot: on its own ground, and none where its line goes */
+  homeLamps() {
+    const path = this.p.flightPath?.positions || [], hit = [], M = new THREE.Matrix4();
+    for (const t of this.tiles.values()) if (t.posts && t.lampAt.some((l) => l.home)) {
+      t.lampAt.forEach((l, i) => {
+        if (!l.home) return;
+        const x = t.x + l.x, z = t.z + l.z, y = this.world.groundAt(x, z) - this.drop, off = inTheWay({ x, z }, path);
+        l.y = y; l.off = off; if (off) M.makeScale(0, 0, 0); else { this.lampMatrix(M, l, y); hit.push(x - 0.12, y, z - 0.12, x + 0.12, y + l.h, z + 0.12); }
+        t.posts.setMatrixAt(i, M);
+      });
+      t.posts.instanceMatrix.needsUpdate = true; t.posts.computeBoundingSphere();
+      if (t.lamps) { this.night.drop_(t.lamps); t.lamps = null; this.lamps(t); }
+    }
+    this.world.extra('lamps at home', hit);
+  }
+
   lamps(t) {
-    if (t.lamps || !this.dark || !t.roads?.length || !t.group) return;
-    t.lamps = this.night.street(t.roads, t.x, t.z);
+    const at = !t.lamps && this.dark && t.group && t.lampAt?.filter((l) => !l.off);
+    if (!at?.length) return;
+    t.lamps = this.night.street(at, t.x, t.z);
     if (t.lamps) t.group.add(t.lamps);
   }
 
@@ -856,6 +881,7 @@ export class Country {
     }
     if (t.woods) { const all = t.crowns.every((o) => o.userData.lod === 2); t.woods.visible = all; for (const o of t.crowns) o.visible = !all; }          // all of it far off: drawn in one go
     if (t.cars) t.cars.geometry = this.carGeos[t.d < CAR_PLAIN ? 0 : t.d < CAR_BOX ? 1 : 2];
+    if (t.posts) { t.posts.visible = t.d < (this.light ? 240 : 480); t.posts.castShadow = near; }
     if (t.trunks) { t.trunks.visible = lod < 2; t.trunks.castShadow = near; t.trunks.geometry = this.trunks[lod ? 1 : 0]; }
     if (t.bushes) { const was = t.thick; t.thick = lod === 0; t.bushes.visible = !t.thick && t.d < BUSH_FAR; t.bushes.castShadow = false; if (was !== t.thick && (was || t.thick)) this.thicket.again(); }
   }
@@ -870,7 +896,7 @@ export class Country {
     for (const x of Object.values(t.pics)) x.dispose();
     if (!t.group) return;
     t.group.removeFromParent();
-    const shared = new Set([...this.crowns.flat(), ...this.trunks, ...this.bushGeo, this.blockGeo, this.poleGeo, ...(this.carGeos || [])]);
+    const shared = new Set([...this.crowns.flat(), ...this.trunks, ...this.bushGeo, this.blockGeo, this.poleGeo, this.lampGeo, ...(this.carGeos || [])]);
     if (t.lamps) { this.night.drop_(t.lamps); t.lamps = null; }
     t.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); });
     for (const m of Object.values(t.skin)) m?.dispose();
@@ -1175,7 +1201,7 @@ export class Country {
     this.farSea?.geometry.dispose(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
     this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose(); this.seaPic?.dispose(); noCast(); this.casts?.tex.dispose();
     for (const m of Object.values(this.m || {})) m.dispose();
-    for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo, ...(this.carGeos || [])]) g?.dispose();
+    for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo, this.lampGeo, ...(this.carGeos || [])]) g?.dispose();
     if (p.disposed || !p.scene) return;
     if (this.fogWas) { this.fogWas.color.copy(p.scene.fog.color); p.scene.fog = this.fogWas; }
     this.baseMesh?.forEach((o) => { o.visible = true; });

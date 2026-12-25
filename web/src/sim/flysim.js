@@ -582,6 +582,7 @@ export class FlySim {
     if (p.stand?.on) p.stand.close();      // its answers were for the other line
     p.selectLine(idx);
     this.dropCourse();
+    this.country?.homeLamps();
     this.rings = null;
     this.makeCourse();
     this.movePad();

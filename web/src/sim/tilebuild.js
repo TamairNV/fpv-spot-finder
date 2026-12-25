@@ -17,6 +17,7 @@ import { outside, facesOutside, cablesOutside } from './cutout.js';
 import { balance, carLumps, fillBays, layBays } from './bays.js';
 import { drives, markDrives } from './drives.js';
 import { deckTops, overDecks, liftRoads } from './deckroads.js';
+import { lampsAlong, withRoom } from './lamps.js';
 import { strokes, hardCells, greenPark, carRoom, DRIVE, FLOOR, PARK, RAIL, RAILS, WALK } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
@@ -167,10 +168,11 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const yards = drives(found.cars, shut.walls, (x, z) => { const k = cell(x, z); return k >= 0 ? hard[k] : 0; });
   for (const r of Array.isArray(raw.fl) ? raw.fl : []) if (Array.isArray(r) && r.length > 5 && r.every(Number.isFinite)) yards.push({ kind: FLOOR, w: 0, pave: false, p: Float32Array.from(r, (v) => v / 10) });
   markDrives(hard, yards, size);
+  const lamps = withRoom(lampsAlong(roads, size), { walls: shut.walls, trees: s.trees, bad: (x, z) => { const k = cell(x, z); return k < 0 || hard[k] === RAILS || inWater(x, z); } }).map((l) => ({ ...l, y: groundAt(l.x, l.z), home: inHole(l.x, l.z) ? 1 : 0 }));
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
-    bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,
+    bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles, lamps,
     radio, roads: [...roads, ...yards], decks, over, sta, hard, shut,
-    hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes: boxes.concat(parked), more: stationBoxes(sta.filter(out3)), half }), level: level ? { n, wl: level } : null };
+    hit: solids({ roofs, walls, bars, bridges, power, poles: poles.concat(lamps.filter((l) => !l.home)), hits, bushes, boxes: boxes.concat(parked), more: stationBoxes(sta.filter(out3)), half }), level: level ? { n, wl: level } : null };
 }
 
 const strip = ({ bBoxes, triRanges, wallMeta, ...a }) => a;

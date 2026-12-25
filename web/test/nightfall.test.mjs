@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lampsAlong, CLOSE } from '../src/sim/nightfall.js';
+import { lampsAlong, withRoom, inTheWay, CLOSE } from '../src/sim/lamps.js';
 import { SKIES } from '../src/sim/skies.js';
 
 const road = (p, more = {}) => ({ kind: 1, w: 6, pave: true, p, ...more });
@@ -18,3 +18,10 @@ test('no lamps along country lanes, footpaths and railways, or without roads', (
 });
 
 test('only the night has its lights on', () => { assert.deepEqual(Object.keys(SKIES).filter((k) => SKIES[k].night), ['night']); });
+
+test('no lamp in a wall, a tree, the water or the line', () => {
+  const l = (x) => ({ x, z: 0, dx: 0, dz: 1, h: 6 }), all = () => [l(0), l(20), l(40), l(60)];
+  assert.deepEqual(withRoom(all(), { walls: [-30, 0.4, 5, 0.4, 6], trees: [{ x: 20.5, z: 0 }], bad: (x) => x > 50 }).map((q) => q.x), [40]);
+  assert.equal(withRoom(all(), {}).length, 4);
+  assert.ok(inTheWay(l(10), [{ x: 0, z: 0 }, { x: 9, z: 1 }])); assert.ok(!inTheWay(l(10), [{ x: 0, z: 0 }]));
+});
