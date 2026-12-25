@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Rails } from '../src/sim/trains.js';
+import { Rails, Route } from '../src/sim/trains.js';
 import { layTracks, SPACING, MOST } from '../src/sim/tracks.js';
 
 const line = (a, b, c, d, y) => ({ p: Float32Array.from([a, b, c, d]), ...(y ? { y: Float32Array.from(y) } : {}) });
@@ -8,7 +8,7 @@ const rows = (v, n) => Array.from({ length: v.length / n }, (_, i) => v.slice(i 
 
 test('sleepers lie at their spacing, rails join up, both near the camera only', () => {
   const t = layTracks(new Rails([line(-500, 3, 500, 3)]), 40, 0, () => 7), s = rows(t.sleepers, 5), r = rows(t.rails, 6);
-  assert.ok(s.length > 150 && s.length < 190, `${s.length}`); assert.ok(s.every(([x, y, z]) => Math.abs(x - 40) < 59 && Math.abs(y - 7) < 1e-9 && Math.abs(z - 3) < 1e-6));
+  assert.ok(s.length > 150 && s.length < 190, `${s.length}`); assert.ok(s.every(([x, y, z]) => Math.abs(x - 40) < 59 && Math.abs(y - 7) < 1e-6 && Math.abs(z - 3) < 1e-6));
   for (let i = 1; i < s.length; i++) assert.ok(Math.abs(s[i][0] - s[i - 1][0] - SPACING) < 0.03);
   for (let i = 1; i < r.length; i++) assert.ok(r[i - 1][0] + r[i - 1][5] / 2 >= r[i][0] - r[i][5] / 2 - 1e-6);
 });
@@ -27,4 +27,22 @@ test('level with the road at a crossing', () => {
 test('a marshalling yard keeps to the closest ones', () => {
   const t = layTracks(new Rails(Array.from({ length: 30 }, (_, i) => line(-300, i * 4, 300, i * 4))), 0, 0, () => 0);
   assert.equal(t.sleepers.length / 5, MOST.sleepers); assert.equal(t.rails.length / 6, MOST.rails); assert.ok(rows(t.sleepers, 5).every(([x, , z]) => Math.hypot(x, z) < 45));
+});
+
+test('sleepers stay where they are when the camera moves on; a line that comes back is laid only where it is near', () => {
+  const r = new Rails([line(-500, 3, 500, 3)]), a = rows(layTracks(r, 0, 0, () => 0).sleepers, 5), b = rows(layTracks(r, 14, 0, () => 0).sleepers, 5), at = new Set(a.map((q) => q[0].toFixed(3)));
+  assert.ok(b.filter((q) => at.has(q[0].toFixed(3))).length > 100);
+  const u = layTracks(new Rails([{ p: Float32Array.from([-600, 0, 400, 0, 400, 60, -600, 60]) }]), -300, 0, () => 0); assert.ok(rows(u.rails, 6).every(([x, , z]) => Math.hypot(x + 300, z) < 123)); assert.ok(rows(u.rails, 6).some((q) => q[2] === 60));
+});
+
+test('a train runs on the track that is drawn, up a ramp, over a dip and on to a bridge', () => {
+  const g = (x) => (x < 0 ? 0 : x < 10 ? x / 5 : 2) - (Math.abs(x + 60) < 5 ? 4 : 0), r = new Rails([line(-200, 0, 60, 0), line(60, 0, 100, 0, [2, 2])]), w = new Route(r, { k: 0, at: 0, sign: 1 }, g); w.to(290);
+  const laid = rows(layTracks(r, 0, 0, g).rails, 6); assert.ok(laid.length > 70);
+  for (const [x, y] of laid) { const h = w.at(x + 200, [])[1]; assert.ok(Math.abs(h - y) < 0.12, `${x} ${y} ${h}`); if (Math.abs(x + 60) < 5) assert.ok(y > -0.5, `${x} ${y}`); assert.ok(y > (x < 0 ? 0 : x < 10 ? x / 5 : 2) - 0.6); }
+  assert.ok(w.raised(280) && !w.raised(100));
+});
+
+test('heights nobody knew yet are filled in when the ground comes', () => {
+  let known = false; const g = (x) => (known || x < 0 ? 5 : NaN), r = () => new Rails([line(-200, 0, 200, 0)]), w = new Route(r(), { k: 0, at: 0, sign: 1 }, (x) => (known ? 9 : g(x))); w.to(390);
+  known = true; w.renew(r()); assert.ok(Math.abs(w.at(350, [])[1] - 9) < 1e-6);
 });

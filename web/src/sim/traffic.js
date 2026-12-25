@@ -388,7 +388,7 @@ export class Traffic {
       if (end) {
         const owner = end.owner;
         if (end.until < this.time || (owner && owner.junction !== end && (owner.x - end.x) ** 2 + (owner.z - end.z) ** 2 > 36)) end.owner = null;
-        if (!end.owner && gap > 6.6) {
+        if (!end.owner && gap > 6.6 && gap >= c.stop) {          // not past a car that is still in front of it, nor through a shut crossing
           let first = true;
           for (let j = 0; j < this.n; j++) {
             const b = this.cars[j];

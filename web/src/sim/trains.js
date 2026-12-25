@@ -6,6 +6,7 @@ const GAP = 170, SIDE = 6;                                   // a tunnel or a br
 const CRUISE = 21, BRAKE = 0.8, PULL = 0.5, SWAY = 1.1;      // m/s, m/s2: the last is what a bend may ask for
 const LOOK = 600, SAME = 2.4;                                // how far a driver looks ahead: two trains at full speed need 450 m between them to stop; a train closer to the side than this is on the same track
 const FAR = 980, WAIT = 14;                                  // gone from there on; seconds at the end of a line before it goes back
+const GRID = 2.6, FILL = 5, EVEN = 3, AROUND = FILL * 2 + EVEN;          // a line's heights: metres between them; how many either side a dip is filled from, and it's evened out over
 const key = (i, j) => i * 100003 + j, cell = (v) => Math.floor(v / CELL);
 
 /** The lines, [{ p: [x, z, ...], y? }], and a way along them */
@@ -35,6 +36,41 @@ export class Rails {
     while (a > 0 && s[a + 1] === s[a]) a--;
     const l = s[a + 1] - s[a] || 1, t = Math.min(1, (at - s[a]) / l), x = p[a * 2], z = p[a * 2 + 1], ex = p[a * 2 + 2] - x, ez = p[a * 2 + 3] - z;
     return [x + ex * t, z + ez * t, y ? y[a] + (y[a + 1] - y[a]) * t : NaN, ex / l, ez / l];
+  }
+
+  /** The ground's (or the deck's) own height `at` metres along line k; past its end, that of the line it goes on as */
+  bare(k, at, ground, deep = 0) {
+    const L = this.lines[k];
+    if (at < 0 || at > L.len) {
+      const e = at < 0 ? 0 : 1, ends = L.ends ||= [], over = at < 0 ? -at : at - L.len;
+      if (ends[e] === undefined) { const w = this.onward({ k, at: e ? L.len : 0, sign: e ? 1 : -1 }); ends[e] = w && !w.over ? w : null; }
+      const w = ends[e];
+      return w && deep < 3 ? this.bare(w.k, w.at + w.sign * over, ground, deep + 1) : NaN;
+    }
+    const i = Math.round(at / GRID), raw = L.raw ||= new Float64Array(Math.ceil(L.len / GRID) + 2).fill(NaN);
+    if (Number.isNaN(raw[i])) { const p = this.spot(k, i * GRID); raw[i] = Number.isFinite(p[2]) ? p[2] : ground(p[0], p[1]); }
+    return raw[i];
+  }
+
+  /** How high the track lies there, the same for whatever runs on it and for what's drawn: dips where a street goes under a bridge we
+   * don't have are filled, steps evened out. NaN where the ground isn't known */
+  height(k, at, ground) {
+    const L = this.lines[k], even = L.even ||= new Map(), f = Math.max(0, Math.min(L.len, at)) / GRID, i = Math.floor(f);
+    const one = (j) => {
+      const had = even.get(j); if (had !== undefined) return had;
+      const h = [], d = [], c = []; let all = true;
+      for (let q = -AROUND; q <= AROUND; q++) { const v = this.bare(k, (j + q) * GRID, ground); h.push(v); if (Number.isNaN(v) && !((j + q) * GRID < 0 || (j + q) * GRID > L.len)) all = false; }
+      const mid = h[AROUND]; if (Number.isNaN(mid)) return NaN;
+      for (let q = FILL; q < h.length - FILL; q++) { let m = -Infinity; for (let r = -FILL; r <= FILL; r++) if (h[q + r] > m) m = h[q + r]; d.push(m); }
+      for (let q = FILL; q < d.length - FILL; q++) { let m = Infinity; for (let r = -FILL; r <= FILL; r++) if (d[q + r] > -Infinity && d[q + r] < m) m = d[q + r]; c.push(m); }
+      let sum = 0, w = 0; for (let q = 0; q < c.length; q++) if (Number.isFinite(c[q])) { const u = EVEN + 1 - Math.abs(q - EVEN); sum += c[q] * u; w += u; }
+      const y = Math.max(sum / w, mid - 0.03);
+      if (all) even.set(j, y);
+      return y;
+    };
+    const a = one(i); if (f - i < 1e-6) return a;
+    const b = (i + 1) * GRID > L.len + GRID ? a : one(i + 1);
+    return Number.isNaN(b) ? a : a + (b - a) * (f - i);
   }
 
   /** Lines within r of (x, z) that run along (dx, dz): [{ k, at, sign, d, off }], off = metres to the right of it */
@@ -72,25 +108,26 @@ export class Rails {
 /** A way along the rails, a point every 4 metres, laid as it is needed. ground(x, z): NaN where nothing is known yet */
 export class Route {
   constructor(rails, from, ground) {
-    this.rails = rails; this.ground = ground; this.w = { ...from }; this.x = []; this.z = []; this.y = []; this.end = false;
-    this.put(rails.spot(from.k, from.at));
+    this.rails = rails; this.ground = ground; this.w = { ...from }; this.x = []; this.z = []; this.y = []; this.up = []; this.end = false;
+    this.lay();
   }
 
   get length() { return (this.x.length - 1) * STEP; }
 
-  put([x, z, y]) {
-    const n = this.y.length, was = this.y[n - 1];
-    let v = Number.isFinite(y) ? y : this.ground(x, z);
-    if (!Number.isFinite(v)) v = was ?? 0;
-    // railways hardly climb: a dip where a street goes under a bridge we don't have isn't followed down
-    if (n) v = Math.max(was - 0.03 * STEP, Math.min(was + 0.03 * STEP, v));
-    this.x.push(x); this.z.push(z); this.y.push(v);
-  }
+  /** up: on a bridge, or across a gap: 0 or 1 */
+  put(x, z, y, up) { this.x.push(x); this.z.push(z); this.y.push(Number.isFinite(y) ? y : this.y[this.y.length - 1] ?? 0); this.up.push(up); }
+  lay() { const { k, at } = this.w, [x, z] = this.rails.spot(k, at); this.put(x, z, this.rails.height(k, at, this.ground), this.rails.lines[k].y ? 1 : 0); }
+  raised(s) { return !!this.up[Math.max(0, Math.min(this.up.length - 1, Math.round(s / STEP)))]; }
 
   /** New squares came in: on from the last point laid, along the new lines */
   renew(rails) {
     const n = this.x.length, [x, z, , ex, ez] = n > 1 ? [this.x[n - 1], this.z[n - 1], 0, this.x[n - 1] - this.x[n - 2], this.z[n - 1] - this.z[n - 2]] : this.rails.spot(this.w.k, this.w.at), l = (Math.hypot(ex, ez) || 1) * (n > 1 ? 1 : this.w.sign);
-    const c = rails.along(x, z, ex / l, ez / l, 1.5).sort((a, b) => a.d - b.d)[0];
+    const nearest = (u, v, dx, dz) => rails.along(u, v, dx, dz, 1.5).sort((a, b) => a.d - b.d)[0];
+    for (let i = 0; n > 1 && i < n; i++) {                     // heights nobody knew yet when it was laid
+      const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1), dx = this.x[b] - this.x[a], dz = this.z[b] - this.z[a], m = Math.hypot(dx, dz) || 1, on = nearest(this.x[i], this.z[i], dx / m, dz / m); if (!on) continue;
+      const y = rails.height(on.k, on.at, this.ground); if (Number.isFinite(y)) { this.y[i] = y; this.up[i] = rails.lines[on.k].y ? 1 : 0; }
+    }
+    const c = nearest(x, z, ex / l, ez / l);
     if (!c) return;                                            // its square is gone: it goes on by the old ones
     this.rails = rails; this.w = { k: c.k, at: c.at, sign: c.sign }; this.end = false;
   }
@@ -99,7 +136,7 @@ export class Route {
   turned(s, long) {
     const k = Math.min(this.x.length - 1, Math.ceil(s / STEP)), r = Object.create(Route.prototype);
     Object.assign(r, { rails: this.rails, ground: this.ground, w: null, end: true });
-    for (const c of ['x', 'y', 'z']) r[c] = this[c].slice(0, k + 1).reverse();
+    for (const c of ['x', 'y', 'z', 'up']) r[c] = this[c].slice(0, k + 1).reverse();
     r.renew(this.rails);                                       // no track there any more: it ends where it once began
     return [r, k * STEP - s + long];
   }
@@ -115,22 +152,22 @@ export class Route {
         const next = turns < 40 && this.rails.onward(w);
         if (!next) { this.end = true; return false; }
         if (next.over > 0) {                                   // straight across, evenly up or down, still a point every STEP metres
-          const a = this.rails.spot(w.k, w.at), b = this.rails.spot(next.k, next.at), y1 = Number.isFinite(b[2]) ? b[2] : this.ground(b[0], b[1]), y0 = this.y[this.y.length - 1];
-          for (; need <= next.over; need += STEP) { const t = need / next.over; this.put([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, Number.isFinite(y1) ? y0 + (y1 - y0) * t : NaN]); }
+          const a = this.rails.spot(w.k, w.at), b = this.rails.spot(next.k, next.at), y1 = this.rails.height(next.k, next.at, this.ground), y0 = this.y[this.y.length - 1];
+          for (; need <= next.over; need += STEP) { const t = need / next.over; this.put(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, Number.isFinite(y1) ? y0 + (y1 - y0) * t : NaN, 1); }
           need -= next.over;
         }
         this.w = { k: next.k, at: next.at, sign: next.sign };
       }
-      this.put(this.rails.spot(this.w.k, this.w.at));
+      this.lay();
     }
     return this.length >= s;
   }
 
-  /** [x, height, z] s metres along; the height evened out, as ballast is */
+  /** [x, height, z] s metres along */
   at(s, out) {
-    const n = this.x.length, f = Math.max(0, Math.min(n - 1.001, s / STEP)), i = Math.floor(f), t = f - i, h = (k) => { const c = (q) => this.y[Math.max(0, Math.min(n - 1, q))]; return (c(k - 2) + 2 * c(k - 1) + 3 * c(k) + 2 * c(k + 1) + c(k + 2)) / 9; };
+    const n = this.x.length, f = Math.max(0, Math.min(n - 1.001, s / STEP)), i = Math.floor(f), t = f - i;
     if (n < 2) { out[0] = this.x[0]; out[1] = this.y[0]; out[2] = this.z[0]; return out; }
-    out[0] = this.x[i] + (this.x[i + 1] - this.x[i]) * t; out[2] = this.z[i] + (this.z[i + 1] - this.z[i]) * t; out[1] = h(i) + (h(i + 1) - h(i)) * t;
+    out[0] = this.x[i] + (this.x[i + 1] - this.x[i]) * t; out[2] = this.z[i] + (this.z[i + 1] - this.z[i]) * t; out[1] = this.y[i] + (this.y[i + 1] - this.y[i]) * t;
     return out;
   }
 

@@ -627,7 +627,7 @@ export class Country {
       this.queue.push(() => this.stand(t));
       // walls and trees shade the ground too, roads or not; what's further off gets its turn as you move
       if (t.d < 200) this.roadsNew = true;
-      if (t.d < 360 && (data.roads.length || data.over.length)) this.lanesNew = true;
+      if (t.d < 360 && (data.roads.length || data.over.length)) { this.lanesNew = true; this.lanesN = (this.lanesN || 0) + 1; }
       if (data.roads.some((r) => r.kind === RAIL) || data.over.some((r) => r.kind === RAIL)) this.railsNew = true;
     } catch (e) {
       if (!this.dead && !t.bad && this.tiles.get(t.key) === t) {
@@ -741,7 +741,8 @@ export class Country {
     // Keep the collision world in step with what the pilot can see.
     step(() => {
       this.world.add(t.key, { x: t.x, z: t.z, ...d });
-      if (t.d < 360) this.lanesNew = true;          // only now is there something for a road to be blocked by
+      if (t.d < 360) { this.lanesNew = true; this.lanesN = (this.lanesN || 0) + 1; }          // only now is there something for a road to be blocked by
+      if ([...(t.roads || []), ...(t.over || [])].some((r) => r.kind === RAIL)) this.railsNew = true;          // and a height for a track
       this.show(t);
     });
     step(() => this.radio.add(t.x, t.z, this.atlas.size, d.radio));
@@ -934,7 +935,7 @@ export class Country {
     if (!this.settled) return;
     const net = this.railways(eye);
     if (!this.tracks) { this.tracks = new Tracks(this.m.body, this.small); this.group.add(this.tracks.group); }
-    this.tracks.step(net, eye.x, eye.z, (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), this.crossings?.list || [], `${this.railsT} ${this.crossings?.list.length || 0}`);
+    this.tracks.step(net, eye.x, eye.z, (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), this.levels(eye, net));
     if (!this.birds) {
       const W = this.world;
       this.birds = new Birds({ flocks: this.small ? 1 : 3, world: { ground: (x, z) => (W.known(x, z) ? W.groundAt(x, z) : NaN), wet: (x, z) => !Number.isNaN(W.water(x, z)), free: (x, y, z, r) => !W.touch(x, y, z, r) && !(W.foliage(x, y, z) > 0) } });
@@ -955,6 +956,16 @@ export class Country {
     return this.railNet;
   }
 
+  // Where they cross a road on the level, with cars about or not
+  levels(eye, net) {
+    const now = performance.now(), was = this.levelAt;
+    if (!was || was.rails !== net || ((was.roads !== this.lanesN || Math.hypot(eye.x - was.x, eye.z - was.z) > 60) && now - was.t > 1500)) {
+      this.levelAt = { x: eye.x, z: eye.z, t: now, rails: net, roads: this.lanesN };
+      this.levelList = findCrossings(this.roadsNear(eye.x, eye.z, 420, 'roads', (r) => r.kind < 2 && r.w >= 4.5), net);
+    }
+    return this.levelList;
+  }
+
   // Trains on the railways there are, out to where you'd still see one. They run on through a replay
   runTrains(dt, eye) {
     if (!this.trains) {
@@ -967,10 +978,8 @@ export class Country {
     this.coaches.put(this.trains);
     const g = this.trains.ground;
     if (!this.crossings) { this.crossings = new Crossings(); this.barriers = new CrossingMeshes(this.m.body); this.group.add(this.barriers.group); }
-    if (this.crossT !== this.railsT || this.crossL !== this.laneAt) {          // new rails or new roads
-      this.crossT = this.railsT; this.crossL = this.laneAt;
-      this.traffic.setGates(this.crossings.set(findCrossings(this.roadsNear(eye.x, eye.z, 420, 'roads', (r) => r.kind < 2 && r.w >= 4.5), this.trains.rails), eye.x, eye.z, g));
-    }
+    const found = this.levels(eye, net);
+    if (this.crossF !== found || this.gated !== this.traffic) { this.crossF = found; this.gated = this.traffic; this.traffic.setGates(this.crossings.set(found, eye.x, eye.z)); }
     this.crossings.step(dt, this.trains.under()); this.barriers.put(this.crossings, g);
     if (this.dark) this.night.trains(this.trains, this.group);
   }

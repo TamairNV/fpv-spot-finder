@@ -19,6 +19,8 @@ const CHROME_CANDIDATES = [
 const executablePath = CHROME_CANDIDATES.find((p) => fs.existsSync(p));
 
 const consoleErrors = [];
+// Run from the server itself, repeated runs use up the site's own limit on new profiles: that is the limit working, not a fault of the page
+const isProfileLimit = (url) => /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/api\/profile$/.test(url);
 const pageErrors = [];
 const failedRequests = [];
 
@@ -45,12 +47,14 @@ try {
     if (msg.type() === 'error') {
       const txt = msg.text();
       if (ALLOW_MISSING_NATIONAL && /status of 404/.test(txt)) return;
+      if (/status of 429/.test(txt) && isProfileLimit(msg.location().url)) return;
       consoleErrors.push(txt);
     }
   });
   page.on('response', (res) => {
     if (res.status() >= 400) {
       const url = res.url();
+      if (res.status() === 429 && isProfileLimit(url)) { console.log('   note: no new profile, this address has had its 30 for today'); return; }
       if (!isAllowedStaging404(url)) failedRequests.push(`${res.status()} ${url}`);
     }
   });
