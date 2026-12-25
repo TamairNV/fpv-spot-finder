@@ -23,6 +23,8 @@ import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place, probeRoads } from './traffic.js';
 import { Trains } from './trains.js';
 import { TrainMeshes } from './trainbody.js';
+import { Crossings, findCrossings } from './crossings.js';
+import { CrossingMeshes } from './crossingmesh.js';
 import { noCast, uCast, uCastAt, uCastFar } from '../satmix.js';
 import { Casts, N as CASTS } from './cast.js';
 import { joinDecks } from './deckroads.js';
@@ -938,6 +940,13 @@ export class Country {
     }
     this.trains.step(dt, eye.x, eye.z);
     this.coaches.put(this.trains);
+    const g = this.trains.ground;
+    if (!this.crossings) { this.crossings = new Crossings(); this.barriers = new CrossingMeshes(this.m.body); this.group.add(this.barriers.group); }
+    if (this.crossT !== this.railsT || this.crossL !== this.laneAt) {          // new rails or new roads
+      this.crossT = this.railsT; this.crossL = this.laneAt;
+      this.traffic.setGates(this.crossings.set(findCrossings(this.roadsNear(eye.x, eye.z, 420, 'roads', (r) => r.kind < 2 && r.w >= 4.5), this.trains.rails)));
+    }
+    this.crossings.step(dt, this.trains.under()); this.barriers.put(this.crossings, g);
     if (this.dark) this.night.trains(this.trains, this.group);
   }
 
@@ -949,7 +958,7 @@ export class Country {
     if (this.traffic && this.moving) this.drive(0, eye);
   }
 
-  noCars(off) { if (this.coaches) { this.coaches.group.visible = !off; if (this.night?.trainLights) this.night.trainLights.visible = !off && this.dark; } if (this.moving) this.moving.visible = this.under.visible = !off; if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = !off && this.dark; }
+  noCars(off) { if (this.coaches) { this.coaches.group.visible = !off; if (this.barriers) this.barriers.group.visible = !off; if (this.night?.trainLights) this.night.trainLights.visible = !off && this.dark; } if (this.moving) this.moving.visible = this.under.visible = !off; if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = !off && this.dark; }
 
   roadsNear(x, z, reach, kind = 'roads', want = null) {
     const list = [];
@@ -1101,7 +1110,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) {

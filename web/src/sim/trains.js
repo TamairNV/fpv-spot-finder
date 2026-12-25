@@ -26,6 +26,8 @@ export class Rails {
     }
   }
 
+  at(u, v) { return this.grid.get(key(u, v)) || []; }
+
   /** Where line k is, `at` metres along: [x, z, height or NaN, dx, dz] */
   spot(k, at) {
     const { p, y, s, len } = this.lines[k], n = s.length; at = Math.max(0, Math.min(len, at));
@@ -214,6 +216,9 @@ export class Trains {
     const long = t.n * (COACH.l + COACH.gap); [t.route, t.s] = t.route.turned(t.s, long);
     t.still = t.v = 0; t.look = 0;
   }
+
+  /** For the level crossings: where each train is on its way, and how long */
+  under() { return this.list.map((t) => ({ route: t.route, s: t.s, v: t.v, back: t.n * (COACH.l + COACH.gap) })); }
 
   // Metres to a coach of another train on the track ahead, half of it if that one comes this way
   clear(t) {

@@ -57,7 +57,7 @@ const EYE = 1.7;
 const FIELD_MS = 10.5;
 const VIEWS = ['goggles', 'chase', 'pilot'], V3 = new THREE.Vector3();
 const VIEW_LABEL = { goggles: 'Goggles', chase: 'Chase', pilot: 'From the ground' };
-const HIT_NAME = { car: 'a car', train: 'a train', ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
+const HIT_NAME = { car: 'a car', train: 'a train', barrier: 'a barrier', ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
 const TEACH = {
   rest: ['Hands off', 'Throttle all the way down, let the other stick sit in the middle.'],
   throttle: ['Throttle up', 'Push the throttle all the way up, hold it a moment, then pull it right down.'],
@@ -1386,8 +1386,19 @@ export class FlySim {
     this.carHit = i;
   }
 
+  meetBarrier() {
+    const q = this.quad, on = this.country.crossings?.hit(q.p[0], q.p[1], q.p[2], this.spec.arm[0], this.country.trains.ground) || false;
+    if (on && !this.gateHit) {
+      const hard = Math.hypot(...q.v);
+      for (let k = 0; k < 3; k++) q.v[k] *= -0.3;
+      if (q.armed && !q.crashed && hard > this.spec.crash) q.crash('barrier', hard);
+    }
+    this.gateHit = on;
+  }
+
   // Trains: the same, but nothing gives
   meetTrain(trains) {
+    this.meetBarrier();
     const q = this.quad, i = trains.hit(q.p[0], q.p[1], q.p[2], this.spec.arm[0] * 1.3);
     if (i >= 0 && i !== this.trainHit) {
       const v = trains.speed, along = [v[i * 3], 0, v[i * 3 + 2]], hard = Math.hypot(q.v[0] - along[0], q.v[1], q.v[2] - along[2]);
@@ -1682,7 +1693,7 @@ export class FlySim {
       this.reel.add(q, STEP);
       if ((this.bookN = (this.bookN + 1 || 0) % 8) === 0) this.stepBook(STEP * 8);
       if (cars && ++this.carN % 4 === 0) this.meetCar(cars);
-      if (trains?.n && this.carN % 4 === 2) this.meetTrain(trains);
+      if (trains && (trains.n || this.country.crossings?.list.length) && this.carN % 4 === 2) this.meetTrain(trains);
       if (race) this.stepRun(STEP); else if (tour) this.stepTour(STEP); else if (style && (this.styleN = (this.styleN + 1 || 0) % 8) === 0) this.stepStyle(STEP * 8);
       else if (learn && (this.lessonN = (this.lessonN + 1 || 0) % 8) === 0) this.stepLesson(STEP * 8);
       this.acc -= STEP;
@@ -1711,7 +1722,7 @@ export class FlySim {
     const near = this.view === 'goggles' ? 1 : Math.min(1, 6 / Math.max(3, this.cam.position.distanceTo(this.model.group.position)));
     this.sound?.update(q.n, q.speed, near, this.view === 'pilot' ? doppler(q.p, q.v, this.cam.position) : 1);
     if (this.sound) {
-      const e = this.cam.position, tr = this.set.traffic && this.state === 'fly' && this.country?.trains?.near(e.x, e.y, e.z); this.sound.train(tr ? tr[0] : 999, tr ? tr[1] : 0);
+      const e = this.cam.position, tr = this.set.traffic && this.state === 'fly' && this.country?.trains?.near(e.x, e.y, e.z); this.sound.train(tr ? tr[0] : 999, tr ? tr[1] : 0); this.sound.alarm(tr && this.country.crossings ? this.country.crossings.near(e.x, e.z) : 999);
       // one look a frame, in turn round the quad: a single wide one misses what's in the next cell
       const w = this.world, i = (this.ear = ((this.ear || 0) + 1) % 5), ox = [0, 2.2, -2.2, 0, 0][i], oz = [0, 0, 0, 2.2, -2.2][i];
       let gap = 9;

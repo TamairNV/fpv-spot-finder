@@ -232,7 +232,7 @@ export class Traffic {
   setRoads(list) {
     const { lanes } = new Roads(list);
     const grid = this.n ? laneGrid(lanes) : null;
-    this.lanes = lanes; this.pool = new Array(lanes.length); this.refresh = 0;
+    this.lanes = lanes; this.pool = new Array(lanes.length); this.refresh = 0; this.setGates(this.gates || []);
     for (let i = 0; i < this.n; i++) {
       const c = this.cars[i], old = c.l;
       const x = old.x + c.s * old.dx, z = old.z + c.s * old.dz;
@@ -266,6 +266,18 @@ export class Traffic {
       }
       if (old.b.owner === c) { found.b.owner = c; found.b.until = old.b.until; }
       if (old.a.owner === c) { found.a.owner = c; found.a.until = old.a.until; }
+    }
+  }
+
+  /** Level crossings (crossings.js): cars stop in front of one that is shut */
+  setGates(list) {
+    this.gates = list;
+    for (const l of this.lanes) {
+      l.gates = null; if (l.up) continue;
+      for (const g of list) {
+        const x = g.x - l.a.x, z = g.z - l.a.z, s = x * l.dx + z * l.dz;
+        if (s > 0 && s <= l.len && Math.abs(x * l.dz - z * l.dx) < 3 && Math.abs(l.dx * g.dx + l.dz * g.dz) > 0.7) (l.gates ||= []).push({ g, s: s - g.reach + 3.4 });
+      }
     }
   }
 
@@ -355,6 +367,8 @@ export class Traffic {
         for (let b = p.lead; b; b = b.behind) {
           if (b !== c && b.s + d > 0) gap = Math.min(gap, b.s + d);
         }
+        // one that can't stop any more drives on, and so does one that's already past the arm
+        if (p.gates) for (const { g, s } of p.gates) if (g.shut && s + d - 6.5 > (c.v * c.v) / 7.5 - 0.4) gap = Math.min(gap, s + d);
         d += p.len;
         if (!next) break;
         const limit = Math.min(corner(p, next), c.pace * (next.major ? 13 : 8.5));

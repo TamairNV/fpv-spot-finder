@@ -49,6 +49,8 @@ export class MotorSound {
     this.rail = ac.createBufferSource(); this.rail.buffer = buf; this.rail.loop = true; this.rail.playbackRate.value = 0.5;
     this.railF = ac.createBiquadFilter(); this.railF.type = 'lowpass'; this.railF.frequency.value = 200; this.railG = ac.createGain(); this.railG.gain.value = 0;
     this.rail.connect(this.railF).connect(this.railG).connect(this.out); this.rail.start();
+    this.bell = ac.createOscillator(); this.bell.type = 'triangle'; this.bell.frequency.value = 660; this.bellG = ac.createGain(); this.bellG.gain.value = 0;
+    this.bell.connect(this.bellG).connect(this.out); this.bell.start();
     this.setVolume(volume);
   }
 
@@ -65,6 +67,14 @@ export class MotorSound {
     this.echoG.gain.setTargetAtTime(0.75 * close ** 1.5, t, 0.03);
     this.rushF.frequency.setTargetAtTime(420 + 900 * v + 2600 * leaves, t, 0.03);
     this.rushG.gain.setTargetAtTime(0.7 * v * v * close ** 1.3 + 0.4 * leaves * (0.15 + v), t, 0.02);
+  }
+
+  /** d: metres to a level crossing that is about to shut or is shut: the two notes of its alarm */
+  alarm(d) {
+    if (!this.ac) return;
+    const t = this.ac.currentTime;
+    this.bell.frequency.setTargetAtTime(Math.floor(t * 4.4) % 2 ? 660 : 880, t, 0.004);
+    this.bellG.gain.setTargetAtTime(d > 160 ? 0 : 0.1 / (1 + (d / 14) ** 1.7), t, 0.05);
   }
 
   /** d: metres to the closest coach; v: how fast it runs, m/s */
