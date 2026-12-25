@@ -94,5 +94,14 @@ export class RoamMove {
   }
 }
 
+/** An ordinary gamepad, as games have it: left stick moves, right stick looks, triggers go up and down, a stick pressed in is fast.
+    -> { ahead, right, up, fast, turn, tilt } (turn and tilt in radians per second) or null: untouched, or not that kind (a radio's throttle rests at the bottom) */
+export function padWant(pad) {
+  if (!pad || pad.mapping !== 'standard' || pad.axes.length < 4) return null;
+  const dead = (v) => (Math.abs(v) < 0.12 ? 0 : (v - Math.sign(v) * 0.12) / 0.88), b = (k) => pad.buttons[k]?.value || 0, [x, y, rx, ry] = pad.axes.map(dead), up = dead(b(7)) - dead(b(6));
+  if (!x && !y && !rx && !ry && !up) return null;
+  return { ahead: -y, right: x, up, fast: b(10) > 0.5 || b(11) > 0.5, turn: -rx * Math.abs(rx) * 2.2, tilt: -ry * Math.abs(ry) * 1.6 };
+}
+
 function floor(world, x, z) { const w = world.waterAt?.(x, z); return Number.isFinite(w) ? Math.max(w, world.groundAt(x, z)) : world.groundAt(x, z); }
 function solid(world, x, y, z, r) { for (let q = 0, n = world.touch(x, y, z, r); q < n; q++) if (!SOFT.has(world.pool[q].kind)) return true; return false; }

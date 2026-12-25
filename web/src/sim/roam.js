@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { el } from '../util.js';
 import { svgMarkup } from '../icons.js';
-import { RoamMove, FAR } from './roammove.js';
+import { RoamMove, FAR, padWant } from './roammove.js';
 import { host, nearestTo, writeLook } from '../simplaces.js';
 
 const FOV = 55, UPRIGHT = 76, KEYS = { KeyW: ['ahead', 1], ArrowUp: ['ahead', 1], KeyS: ['ahead', -1], ArrowDown: ['ahead', -1], KeyD: ['right', 1], ArrowRight: ['right', 1], KeyA: ['right', -1], ArrowLeft: ['right', -1], KeyE: ['up', 1], PageUp: ['up', 1], KeyQ: ['up', -1], PageDown: ['up', -1] };
@@ -174,6 +174,8 @@ export class Roam {
       sim.say(this.lost > 6 ? 'That place couldn\u2019t be loaded. Pick another on the map.' : 'On the way');
       return;
     }
+    let pad = null; try { for (const g of navigator.getGamepads?.() || []) pad ||= padWant(g); } catch { /* blocked by the browser */ }
+    if (pad) { want.ahead += pad.ahead; want.right += pad.right; want.up += pad.up; want.fast ||= pad.fast; move.turn(pad.turn * dt, pad.tilt * dt); }
     const held = move.step(dt, want, world, sim.country ? (x, z) => sim.country.footing(x, z) : (x, z) => (Math.max(Math.abs(x), Math.abs(z)) < world.half ? 'here' : 'none'));
     sim.say(held === 'coming' ? 'Loading the map there' : held === 'none' ? 'The map stops here' : '');
     if ((this.aimIn -= dt) <= 0) { this.aimIn = 0.08; this.mark(); }
