@@ -162,11 +162,12 @@ def quay(q: np.ndarray, fine, coarse, town, green, tree=lambda x, y: np.zeros(le
 
 
 def region_quays(region) -> list[tuple[np.ndarray, np.ndarray]]:
+    from .docks import docks
     from .sources import overture
     w = overture.load_layer(region, "water")
     flat = w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])
     big = w["subtype"].isin(["river", "canal"]) | (w["class"] == "dock") | (w["subtype"].isin(WATER) & (w.geometry.area > 4000))
-    water = shapely.union_all(shapely.buffer(w.geometry[flat & big].values, 0.3))
+    water = shapely.union_all([*shapely.buffer(w.geometry[flat & big].values, 0.3), *(g for g, _ in docks(region))])
     u = overture.load_layer(region, "land_use")
     u = u[u.geometry.geom_type.isin(["Polygon", "MultiPolygon"])]
     b = overture.load_layer(region, "buildings").geometry.values

@@ -116,6 +116,18 @@ def spot(scene: dict, frame, tide: Tide, wet: np.ndarray, runs) -> np.ndarray:
     return out
 
 
+def basin(scene: dict, frame, m: np.ndarray, level: float, runs, spot_: bool) -> None:
+    """A dock at a height of its own, m: its cells. The bed goes where the page finds the water's level from (see square, spot)"""
+    if spot_:
+        scene.setdefault("tide", []).append([int(round((level - frame.ground_min) * 100)), *runs(m)])
+        frame.ground[m] = level - UNDER_M - frame.ground_min
+        return
+    n = int(np.sqrt(len(scene["g"])))
+    i = np.clip((np.arange(n) * len(m) / (n - 1)).astype(int), 0, len(m) - 1)
+    g = np.asarray(scene["g"], dtype="int64").reshape(n, n)
+    scene["g"] = np.where(m[np.ix_(i, i)], round((level - UNDER_M) * 100), g).ravel().tolist()
+
+
 def far(folder, tide: Tide) -> int:
     """The hills to the horizon (far.png, world.write_far): the sea in them lies a little under the squares' water, not on the seabed."""
     import json

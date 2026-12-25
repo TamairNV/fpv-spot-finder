@@ -172,7 +172,7 @@ def main(argv=None) -> None:
     from .config import load_region
     from .sources import osm, overture
     from .scene_frame import Frame
-    from . import tide
+    from . import docks, tide
     from .context import load_dtm
     from .world import Heights, runs
     from .rooftops import square_frame
@@ -198,7 +198,9 @@ def main(argv=None) -> None:
     d = overture.load_layer(region, "infrastructure")
     piers = shapely.union_all([shapely.buffer(g, 2 if "Polygon" in g.geom_type else 6) for g in [*piers, *d.geometry[d["class"].isin(PIERS)]]])
     shapely.prepare(piers)
-    river = shapely.union_all(w.geometry[w["class"].isin(["river", "dock"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].values)
+    basins = docks.Basins(docks.docks(region))
+    print("docks nobody mapped (m2, height):", [(round(g.area), round(z, 2)) for g, z in basins.found])
+    river = shapely.union_all([*w.geometry[w["class"].isin(["river", "dock"]) & w.geometry.geom_type.isin(["Polygon", "MultiPolygon"])], *(g for g, _ in basins.found)])
     shapely.prepare(river)
     runs_ = w["subtype"].isin(["river", "canal", "stream"])
     line = w.geometry.geom_type.isin(["LineString", "MultiLineString"])          # as wide as rasterize.py has them
@@ -220,6 +222,9 @@ def main(argv=None) -> None:
             s.pop(q, None)
         if tides.near(frame.cx, frame.cy):          # also a square without water of its own: its border is somebody's shore
             grid = tide.spot(s, frame, tides, grid, runs) if a.web else tide.square(s, frame, tides, grid)
+        for m, z in basins.cells(frame, len(grid)):
+            grid = grid | m
+            tide.basin(s, frame, m, z, runs, bool(a.web))
         moved = was != json.dumps([s.get("g"), s.get("tide"), s.get("dry")])
         if not grid.any() and not moved and not s.get("br") and not s.get("water"):
             continue

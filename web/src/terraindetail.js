@@ -99,6 +99,9 @@ export function nearDetail(mat, uDetail, cut = null) {
           float up = vGPos.y - uTide + 2.08, damp = 0.0, sn1 = 0.0, sn2 = 0.0;          // up: above the water
           if (up < 6.0) {
             float open = smoothstep(0.03, 0.2, textureLod(uSea, uSeaAt.xy + gp * vec2(1.0, -1.0) * uSeaAt.zw, 0.0).r), lum = dot(pic, vec3(0.3, 0.55, 0.15));
+            #ifdef USE_MAP
+              pic = satWide(map, vMapUv, mdx / 32.0, mdy / 32.0, vec3(gdx, 0.0), vec3(gdy, 0.0), 8.0);          // the photo keeps its colours in squares of 3 m: what it is, is asked of a wider patch
+            #endif
             sn1 = gNoise(gp * 0.07); sn2 = gNoise(gp * 0.6 + 4.0);
             float hid = (1.0 - smoothstep(1.6, 3.0, up + (sn1 - 0.5) * 1.2)) * (1.0 - smoothstep(0.02, 0.07, pic.r - pic.b)) * smoothstep(0.62, 0.80, pic.b / (pic.g + 0.001));          // sea or grey, not sand already and not a field
             float seen = smoothstep(0.02, 0.07, pic.r - pic.b) * (1.0 - smoothstep(-0.005, 0.02, pic.g - pic.r)) * smoothstep(0.08, 0.15, lum) * (1.0 - smoothstep(3.6, 6.0, up));
