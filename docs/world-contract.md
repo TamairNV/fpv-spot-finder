@@ -264,3 +264,10 @@ three borders in ten that have water. `node web/scripts/water_borders.mjs <world
 works out with the page's own code how deep each point on a border lies in the squares that share it, and writes key `dip` into those
 that have it higher: `[point, cm above sea level, ...]`, point = row * 65 + column of `g`. It is the last step for a region, takes
 about 15 s and can be run again; run it again on both regions when one next door is installed. `sim-check/bedsteps.mjs` measures it.
+
+## Plant
+`python -m spotfinder.plant <region> <squares> --scenes <spots> --web <web data> --write` (after wholelines; safe to run again). Maps
+draw chemical works and grain stores without a kind, so they had flats' windows. Blocks on industrial land that nobody named, at least
+18 m high and 1.4 times as high as they are wide (parts that touch count as one, over the squares' borders), get kind `silo` and
+material `metal`: sheet metal, no windows. Where and how high is measured; that they're clad in sheet metal is a guess. 24 were looked
+at on satellite pictures: silos, process towers, or gone since.
