@@ -128,7 +128,7 @@ export function joinDecks(low, high) {
   for (const { p } of low) for (const [i, k] of [[0, 2], [p.length - 2, p.length - 4]]) {
     const l = Math.hypot(p[k] - p[i], p[k + 1] - p[i + 1]); if (l > 0) ends.push([p[i], p[i + 1], (p[k] - p[i]) / l, (p[k + 1] - p[i + 1]) / l]);
   }
-  const out = [];
+  const out = [], boxes = low.map(({ p }) => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (let q = 0; q < p.length; q += 2) { a = Math.min(a, p[q]); b = Math.max(b, p[q]); c = Math.min(c, p[q + 1]); d = Math.max(d, p[q + 1]); } return [a - 1, b + 1, c - 1, d + 1]; });
   for (const r of high) {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (let q = 0; q < r.p.length; q += 2) { x0 = Math.min(x0, r.p[q]); x1 = Math.max(x1, r.p[q]); z0 = Math.min(z0, r.p[q + 1]); z1 = Math.max(z1, r.p[q + 1]); }
@@ -148,7 +148,7 @@ export function joinDecks(low, high) {
       if (b.s - a.s < (a.x !== undefined && b.x !== undefined ? 0.3 : 4)) return;
       const { p, y } = part(r, a.s, b.s), n = p.length;
       const m = part(r, (a.s + b.s) / 2, b.s + 0.01).p;
-      if (m.length && low.some((g) => { const e = nearest(g, m[0], m[1]), c = nearest(r, m[0], m[1]); return e.d < 0.8 && Math.abs(e.dx * c.dx + e.dz * c.dz) > ALONG; })) return;          // so short a bridge that the road never left the ground
+      if (m.length && low.some((g, i) => { const w = boxes[i]; if (m[0] < w[0] || m[0] > w[1] || m[1] < w[2] || m[1] > w[3]) return false; const e = nearest(g, m[0], m[1]), c = nearest(r, m[0], m[1]); return e.d < 0.8 && Math.abs(e.dx * c.dx + e.dz * c.dz) > ALONG; })) return;          // so short a bridge that the road never left the ground
       if (a.x !== undefined) { p[0] = a.x; p[1] = a.z; }
       if (b.x !== undefined) { p[n - 2] = b.x; p[n - 1] = b.z; }
       out.push({ ...r, up: true, p, y, on: [a.x !== undefined, b.x !== undefined] });

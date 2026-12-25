@@ -628,7 +628,6 @@ export class Country {
       // walls and trees shade the ground too, roads or not; what's further off gets its turn as you move
       if (t.d < 200) this.roadsNew = true;
       if (t.d < 360 && (data.roads.length || data.over.length)) { this.lanesNew = true; this.lanesN = (this.lanesN || 0) + 1; }
-      if (data.roads.some((r) => r.kind === RAIL) || data.over.some((r) => r.kind === RAIL)) this.railsNew = true;
     } catch (e) {
       if (!this.dead && !t.bad && this.tiles.get(t.key) === t) {
         if (!e.status && !/stopped|abort|fetch|time|network/i.test(String(e))) console.warn('square', t.key, e);          // ours, not the network's
@@ -742,7 +741,7 @@ export class Country {
     step(() => {
       this.world.add(t.key, { x: t.x, z: t.z, ...d });
       if (t.d < 360) { this.lanesNew = true; this.lanesN = (this.lanesN || 0) + 1; }          // only now is there something for a road to be blocked by
-      if ([...(t.roads || []), ...(t.over || [])].some((r) => r.kind === RAIL)) this.railsNew = true;          // and a height for a track
+      if ([...(t.roads || []), ...(t.over || [])].some((r) => r.kind === RAIL)) this.railsNew = true;          // the tracks wait for this too: now there's ground for them to lie on
       this.show(t);
     });
     step(() => this.radio.add(t.x, t.z, this.atlas.size, d.radio));
