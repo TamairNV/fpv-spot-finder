@@ -28,7 +28,8 @@ export class Roam {
     this.takeBtn = this.sim.eyes ? el('button', { hidden: true }) : el('button', { class: 'sim-roam-go', onclick: () => this.sim.takeOffHere() }, 'Take off here');
     this.root = el('div', { class: 'sim-reel sim-roam-bar', role: 'group', 'aria-label': 'Look around' },
       el('p', {}, touch ? 'Drag to look, pinch to move, tap twice to go there.' : 'Drag to look, scroll to move, double-click to go there. W A S D to glide, E and Q for up and down.'),
-      this.takeBtn, ...(this.sim.country ? [el('button', { class: 'p3d-pill', title: 'Map (M)', html: `${svgMarkup('pin')}<span>Map</span>`, onclick: () => this.map() })] : []), el('button', { class: 'p3d-pill', title: this.sim.eyes ? 'Close' : 'Back to the menu (Esc)', html: this.sim.eyes ? `${svgMarkup('close')}<span>Close</span>` : `${svgMarkup('back')}<span>Menu</span>`, onclick: () => this.sim.endRoam() }));
+      this.takeBtn, ...(this.sim.country ? [el('button', { class: 'p3d-pill', title: 'Map (M)', html: `${svgMarkup('pin')}<span>Map</span>`, onclick: () => this.map() })] : []),
+      this.photoBtn = el('button', { class: 'p3d-pill', title: 'Save a photo (P)', html: `${svgMarkup('camera')}<span>Photo</span>`, onclick: () => this.photo() }), el('button', { class: 'p3d-pill', title: this.sim.eyes ? 'Close' : 'Back to the menu (Esc)', html: this.sim.eyes ? `${svgMarkup('close')}<span>Close</span>` : `${svgMarkup('back')}<span>Menu</span>`, onclick: () => this.sim.endRoam() }));
     const g = new THREE.RingGeometry(1.35, 1.75, 48).rotateX(-Math.PI / 2);
     this.ring = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xc6f432, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
     this.ring.renderOrder = 20; this.ring.visible = false;
@@ -95,11 +96,24 @@ export class Roam {
     if (KEYS[e.code]) { if (down) this.keys.add(e.code); else this.keys.delete(e.code); return true; }
     if (!down) return false;
     if (e.key === 'Escape') { this.sim.endRoam(); return true; }
+    if (e.code === 'KeyP') { if (!e.repeat) this.photo(); return true; }
     if (e.code === 'KeyM' && this.sim.country) { if (!e.repeat) this.map(); return true; }
     return false;
   }
 
   map() { this.idle(); this.sim.openMap(); }
+
+  async photo() {
+    const { sim } = this, name = this.photoBtn.lastChild, tell = (t) => { name.textContent = t; clearTimeout(this.told); this.told = setTimeout(() => { name.textContent = 'Photo'; }, 2600); };
+    if (this.snapping || this.landing) return;
+    this.snapping = true;
+    try {
+      const { takePhoto } = await import('./photo.js');
+      if (sim.roam !== this) return;
+      const got = await takePhoto(sim, () => { this.ring.visible = false; this.shoot(0); }, sim.p.spotName || sim.p.spot?.title || '');
+      if (got) tell(got === 'saved' ? 'Saved' : 'Shared');
+    } catch (e) { console.warn('photo', e); tell('Didn\u2019t work'); } finally { this.snapping = false; }
+  }
 
   /** Over another place, as soon as its squares are here */
   jump(x, z) { this.move = new RoamMove([x, this.p[1], z], this.move.yaw, -0.6); this.landing = true; this.span = this.spot = null; this.ring.visible = false; this.takeBtn.disabled = true; }
@@ -109,7 +123,7 @@ export class Roam {
   // ---------- the picture
 
   frame(dt) {
-    const { sim, move } = this, { cam, p, world } = sim, want = { ahead: 0, right: 0, up: 0, fast: this.fast };
+    const { sim, move } = this, { world } = sim, want = { ahead: 0, right: 0, up: 0, fast: this.fast };
     for (const k of this.keys) { const [a, v] = KEYS[k]; want[a] += v; }
     if (this.landing && sim.country.footing(move.p[0], move.p[2]) === 'here') {          // over the place, and back a little so that it's what you see
       this.landing = false; this.takeBtn.disabled = false;
@@ -126,7 +140,12 @@ export class Roam {
     const held = move.step(dt, want, world, sim.country ? (x, z) => sim.country.footing(x, z) : (x, z) => (Math.max(Math.abs(x), Math.abs(z)) < world.half ? 'here' : 'none'));
     sim.say(held === 'coming' ? 'Loading the map there' : held === 'none' ? 'The map stops here' : '');
     if ((this.aimIn -= dt) <= 0) { this.aimIn = 0.08; this.mark(); }
-    const v = sim.viewSize(), [x, y, z] = move.p, d = move.dir();
+    this.shoot(dt);
+  }
+
+  // One picture from where the eye is
+  shoot(dt) {
+    const { sim, move } = this, { cam, p } = sim, v = sim.viewSize(), [x, y, z] = move.p, d = move.dir();
     cam.fov = this.fov; cam.aspect = v.w / v.h;
     cam.position.set(x, y, z); cam.lookAt(x + d[0], y + d[1], z + d[2]);
     cam.updateProjectionMatrix();

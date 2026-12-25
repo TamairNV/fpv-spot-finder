@@ -70,11 +70,17 @@ export function wrapLines(text, maxW, measure, maxLines = 2) {
   });
 }
 
-const slug = (s, max) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+export const slug = (s, max) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
   .replace(/[^a-z0-9]+/g, '-').slice(0, max).replace(/^-|-$/g, '');
 
 export function videoFileName(title, style, mime) {
   return `${slug(title, 40) || 'fpv-spot'}-${slug(style, 16) || 'line'}.${/^video\/mp4/.test(mime) ? 'mp4' : 'webm'}`;
+}
+
+/** Width and height of a photo with the shape of the view: long edge as asked, even numbers, never a sliver */
+export function photoSize(w, h, long) {
+  const a = Math.min(2.4, Math.max(1 / 2.4, (w || 16) / (h || 9))), even = (v) => Math.round(v / 2) * 2;
+  return a >= 1 ? [even(long), even(long / a)] : [even(long * a), even(long)];
 }
 
 // ---------- codec
