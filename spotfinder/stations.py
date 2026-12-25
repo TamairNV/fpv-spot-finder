@@ -326,6 +326,7 @@ def main(argv=None) -> None:
     region = load_region(a.region)
     stations, _ = load(region)
     coarse = Heights(region.cache_dir / "dtm_5m.tif").at
+    stations = [s for s in stations if level(s[1], coarse) is not None]          # none can be built without a height: leave what's there
     tree = shapely.STRtree([s[0] for s in stations])
     if a.web:
         places = [(k, f.cx, f.cy, f.ground_min, f.half) for k, f in ((k, Frame.from_preview(s.png, s.preview, s.cx, s.cy)) for k, s in discover_previews(a.web).items())]
@@ -334,7 +335,7 @@ def main(argv=None) -> None:
     done = gone = 0
     todo, found = [], {}
     for k, cx, cy, zero, half in sorted(places):
-        f, near = a.dir / f"{k}.json", sorted(tree.query(shapely.box(cx - half, cy - half, cx + half, cy + half)).tolist())
+        f, near = a.dir / f"{k}.json", sorted(tree.query(shapely.box(cx - half, cy - half, cx + half, cy + half), predicate="dwithin", distance=8).tolist())          # and beside it: its track may be here
         if not f.exists():
             continue
         text = f.read_text()

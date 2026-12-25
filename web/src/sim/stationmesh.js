@@ -20,7 +20,7 @@ const ROWS = 16, PX = [1024, 64];
 
 /** Shelters, lamps, benches and name boards round you: five draws */
 export class StationMeshes {
-  constructor(mat, sign, max = 160) {
+  constructor(mat, sign, max = 320) {
     this.group = new THREE.Group(); this.group.name = 'stations'; this.max = max; this.sign = sign;
     this.of = Object.entries(SHAPES).map(([k, list]) => {
       const o = new THREE.InstancedMesh(boxes(list), mat, max); o.count = 0; o.frustumCulled = false; o.castShadow = o.receiveShadow = true; o.setColorAt(0, new THREE.Color(1, 1, 1)); this.group.add(o); return [Number(k), o];
@@ -37,8 +37,9 @@ export class StationMeshes {
       o.count = n; o.instanceMatrix.needsUpdate = true;
     }
     const rows = new Map(), pos = [], nor = [], uv = [], index = [];
+    let boards = 0;
     for (const t of things) {
-      if (t.what !== BOARD || !t.name) continue;
+      if (t.what !== BOARD || ++boards > this.max || !t.name) continue;          // no lettering without its board
       if (!rows.has(t.name)) { if (rows.size >= ROWS) continue; rows.set(t.name, rows.size); }
       const r = rows.get(t.name), f = [Math.cos(t.a), Math.sin(t.a)];
       for (const e of [1, -1]) {                                                 // both sides

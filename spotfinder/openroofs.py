@@ -114,6 +114,27 @@ def shape_of(tris):
     return [p for p in shapely.get_parts(g) if p.geom_type == "Polygon" and p.area > 0.5]
 
 
+def rim(ring, tris, roof) -> np.ndarray:
+    """A plan's ring with heights: its corners, and where the roof's height turns along a straight side (the top of a gable)"""
+    c, v = shapely.get_coordinates(ring.simplify(0.02)), np.unique(np.round(tris[:, :, :2].reshape(-1, 2), 3), axis=0)
+    out = []
+    for a, b in zip(c, c[1:]):
+        d = b - a
+        long = np.hypot(*d)
+        t = (v - a) @ d / long**2
+        on = (np.abs((v - a) @ [-d[1], d[0]]) / long < 0.1) & (t * long > 0.05) & ((1 - t) * long > 0.05)
+        p = a + d * np.concatenate([[0], np.unique(np.round(t[on], 4)), [1]])[:, None]
+        p = np.column_stack([p, roof.at(p, 0.1)])
+        p = p[np.isfinite(p[:, 2]) | (np.arange(len(p)) == 0) | (np.arange(len(p)) == len(p) - 1)]
+        out.append(p[0])
+        for k in range(1, len(p) - 1):          # only where it isn't in line with the last one and the next
+            u, w = out[-1], p[k + 1]
+            e = np.hypot(*(p[k, :2] - u[:2])) / max(1e-9, np.hypot(*(w[:2] - u[:2])))
+            if not abs(p[k, 2] - (u[2] + (w[2] - u[2]) * e)) < 0.03:
+                out.append(p[k])
+    return np.array([*out, out[0]])
+
+
 def cover(tris: np.ndarray, box, under=None) -> tuple[np.ndarray, np.ndarray]:
     """The roof, its underside and its edge as (corners, faces). under: that high its underside lies, flat (a building over a track)"""
     v, f = [], []
@@ -129,8 +150,8 @@ def cover(tris: np.ndarray, box, under=None) -> tuple[np.ndarray, np.ndarray]:
     roof = Roof(tris)
     for p in shape_of(tris):
         for ring in (p.exterior, *p.interiors):
-            c = shapely.get_coordinates(ring.simplify(0.02))
-            z = roof.at(c, 0.1)
+            c = rim(ring, tris, roof)
+            c, z = c[:, :2], c[:, 2]
             for i in range(len(c) - 1):
                 a, b, za, zb = c[i], c[i + 1], z[i], z[i + 1]
                 if not np.isfinite(za + zb) or any(abs(a[k % 2] - e) < 0.03 and abs(b[k % 2] - e) < 0.03 for k, e in enumerate(box)):
@@ -195,13 +216,12 @@ def walls(tris) -> list[list[tuple]]:
     roof, out = Roof(tris), []
     for p in shape_of(tris):
         for k, ring in enumerate((p.exterior, *p.interiors)):
-            c = shapely.get_coordinates(ring.simplify(0.02))[:-1]
+            c = rim(ring, tris, roof)[:-1]
             if shapely.is_ccw(ring) != (k == 0):
                 c = c[::-1]
-            z = roof.at(c, 0.1)
-            on = np.isfinite(z)
-            if on.sum() >= 3:
-                out.append([(*q, h) for q, h in zip(c[on], z[on])])
+            c = c[np.isfinite(c[:, 2])]
+            if len(c) >= 3:
+                out.append([tuple(q) for q in c])
     return out
 
 
@@ -218,9 +238,12 @@ class Region:
         self.shapes = shapely.STRtree([p[0] for p in platforms])
         # judged by the whole building: in the scenes it's in pieces, one for each roof
         self.through = []
-        b = np.array(list(buildings), dtype=object)
+        b = np.array([p for g in buildings for p in shapely.get_parts(shapely.make_valid(g)) if p.geom_type == "Polygon" and p.area > 1], dtype=object)
         for i in np.unique(self.tracks.query(b, predicate="intersects")[0]) if len(b) and len(self.tracks) else ():
-            got = self.over_tracks(b[i])
+            try:
+                got = self.over_tracks(b[i])
+            except shapely.errors.GEOSException:
+                got, self.failed = None, self.failed + 1
             if got:
                 self.through.append((b[i], *got))
         self.halls = shapely.STRtree([t[0] for t in self.through])
@@ -229,9 +252,11 @@ class Region:
         return bool(len(self.roofs.query(box)) or len(self.tracks.query(box)) or len(self.halls.query(box)))
 
     def build(self):
-        """The sheds' roofs, from the pieces found in every square"""
+        """The sheds' roofs, from the pieces found in every square; one made before stays (what's left of its pieces is a scrap)"""
         self.gather = False
         for i, t in self.pieces.items():
+            if i in self.sheds:
+                continue
             t = vault(np.concatenate(t), shapely.make_valid(self.through[i][1]))
             v, f = cover(t, (1e9,) * 4)
             roof = Roof(t)
@@ -240,7 +265,7 @@ class Region:
                 if h > g + LOW_M and not len(self.tracks.query(shapely.Point(q), predicate="dwithin", distance=TRACK_M)):
                     pv, pf = post(*q, h - THICK_M / 2, g - 0.3)
                     v, f = np.concatenate([v, pv]), np.concatenate([f, pf + len(v)])
-            self.sheds[i] = (v, f)
+            self.sheds[i] = (np.round(v, 3), f)          # as in the file, so that the spots' is the same
 
     def name(self, i) -> str:
         c = self.through[i][0].centroid
@@ -281,11 +306,13 @@ class Region:
 def open_one(b: dict, region: Region, box, cx: float, cy: float, zero: float, floor: list):
     """(the parts of its roof and the posts, what stays of the building) or None: it stays as it is"""
     keep, parts = [], []
+    if not b.get("f"):
+        return None
     only = b.get("k") in OPEN
     v = np.asarray(b["v"], float).reshape(-1, 3) / 100
     lo, hi = v.min(0), v.max(0)
     hull = shapely.box(lo[0] + cx, cy - hi[2], hi[0] + cx, cy - lo[2])
-    if not b["f"] or not (only or len(region.tracks.query(hull, predicate="intersects")) or len(region.halls.query(hull, predicate="intersects"))):
+    if not (only or len(region.tracks.query(hull, predicate="intersects")) or len(region.halls.query(hull, predicate="intersects"))):
         return None
     tris = _tris(b, cx, cy, zero)
     plan = shapely.make_valid(shapely.union_all(shape_of(tris), grid_size=GRID))
@@ -313,7 +340,7 @@ def open_one(b: dict, region: Region, box, cx: float, cy: float, zero: float, fl
             under = None
     if only or shed:
         floor.append(shapely.union_all(shape_of(inside), grid_size=GRID) if len(inside) else shapely.Polygon())
-    if not only and shed and hall is not None:          # its roof is made as one
+    if not only and shed and hall is not None and (region.gather or int(hall) in region.sheds):          # its roof is made as one
         if region.gather:
             region.pieces.setdefault(int(hall), []).append(inside)
         parts.append(int(hall))
@@ -349,6 +376,12 @@ def open_one(b: dict, region: Region, box, cx: float, cy: float, zero: float, fl
     return parts, keep
 
 
+def same(a: dict, b: dict) -> bool:
+    """Whether two parts fill the same box, to 3 cm"""
+    p, q = (np.asarray(o["v"], int).reshape(-1, 3) for o in (a, b))
+    return len(p) > 0 and max(np.abs(p.min(0) - q.min(0)).max(), np.abs(p.max(0) - q.max(0)).max()) <= 3
+
+
 def no_roof_deck(part: dict, area, roof, cx: float, cy: float, zero: float):
     """A bridge's part without what lies in a shed as high as its roof: a footbridge there got the height of the roof over it"""
     if part["k"] not in ("deck", "side", "pier", "arch", "truss"):
@@ -357,7 +390,11 @@ def no_roof_deck(part: dict, area, roof, cx: float, cy: float, zero: float):
     c = v[f].mean(1)
     at = np.column_stack([c[:, 0] + cx, cy - c[:, 2]])
     on = shapely.contains_xy(area, at)
-    if not on.any() or not v[f[on]][:, :, 1].max() + zero > np.nanmedian(roof.at(at[on], 0.3)) - UNDER_ROOF_M:
+    if not on.any():
+        return part
+    z = roof.at(at[on], 0.3)
+    on[on] = v[f[on]][:, :, 1].max(1) + zero > np.where(np.isfinite(z), z, np.nanmedian(z)) - UNDER_ROOF_M          # a lower one may run under it
+    if not on.any():
         return part
     if on.all():
         return None
@@ -381,17 +418,20 @@ def opened(scene: dict, region: Region, cx: float, cy: float, zero: float) -> in
         parts += got[0]
         keep += got[1]
         done += 1
-    halls, parts = {q for q in parts if isinstance(q, int)}, [q for q in parts if not isinstance(q, int)]
+    parts = [q for q in parts if not isinstance(q, int)]
     if region.gather:
         return done
     half_cm = scene["size"] // 2
-    for i in sorted(halls & set(region.sheds)):
+    # a shed's roof wherever it reaches, also over a gap between its pieces
+    for i in sorted(set(region.halls.query(shapely.box(*box), predicate="intersects").tolist()) & set(region.sheds)):
         a, t = region.sheds[i]
         q = np.round(np.column_stack([a[:, 0] - cx, a[:, 2] - zero, cy - a[:, 1]]) * 100).astype("int64")
-        scene["br"] = [p for b in scene.get("br") or [] if (p := no_roof_deck(b, region.through[i][1], Roof(a[t]), cx, cy, zero))]
         p = faces_in({"k": KIND, "v": q.ravel().tolist(), "f": t.ravel().tolist()}, (-half_cm, -half_cm, half_cm, half_cm))
-        if p:
-            scene.setdefault("br", []).append(p)
+        if not p or any(o["k"] == KIND and same(o, p) for o in scene.get("br") or []):
+            continue          # it's there from an earlier run
+        scene["br"] = [o for b in scene.get("br") or [] if (o := no_roof_deck(b, region.through[i][1], Roof(a[t]), cx, cy, zero))] + [p]
+        floor.append(region.through[i][1])
+        done += 1
     if not done:
         return 0
     scene["b"] = keep
@@ -448,14 +488,14 @@ def main(argv=None) -> None:
     if a.web:
         known.keep(json.loads(kept.read_text()) if kept.exists() else {})
     else:
+        known.keep(json.loads(kept.read_text()) if kept.exists() else {})          # a second run
         known.gather = True
         for k, cx, cy, zero, half in sorted(places):
             if (a.dir / f"{k}.json").exists() and len(known.halls.query(shapely.box(cx - half, cy - half, cx + half, cy + half))):
                 opened(json.loads((a.dir / f"{k}.json").read_text()), known, cx, cy, zero)
         known.build()
         if known.sheds and a.write:
-            old = json.loads(kept.read_text()) if kept.exists() else {}          # a second run finds only what the first left
-            kept.write_text(json.dumps({known.name(i): [np.round(v, 3).ravel().tolist(), f.ravel().tolist()] for i, (v, f) in known.sheds.items()} | old))
+            kept.write_text(json.dumps({known.name(i): [v.ravel().tolist(), f.ravel().tolist()] for i, (v, f) in known.sheds.items()}))
     files = n = 0
     for k, cx, cy, zero, half in sorted(places):
         f = a.dir / f"{k}.json"

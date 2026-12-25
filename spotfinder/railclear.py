@@ -1,4 +1,5 @@
-"""No tree, bush or pole stands on a railway line: the laser finds a tree's top, and by a line that leans out over the track.
+"""No tree, bush or pole stands on a railway line: the laser finds a tree's top, and by a line that leans out over the track. Nor do parked
+trains taken for buildings.
 
 `python -m spotfinder.railclear <region> <dir> [--web <web data dir>, for the spots' files] [--write]`; without --write it only counts."""
 
@@ -12,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 
+TRAIN_CM = 650
 CLEAR_M, REACH_M, BUSH_M = 2.7, 9.0, 2.3          # from the middle of the track; a tree is moved no further than this
 ANGLES = np.linspace(0, 2 * np.pi, 24, endpoint=False)
 
@@ -37,6 +39,24 @@ def places(x, y, tracks: shapely.STRtree, box) -> tuple[np.ndarray, np.ndarray, 
     return x, y, n
 
 
+def trains(scene: dict, frame, tracks) -> int:
+    """Takes away the "buildings" no map has that stand on a track, low and hardly wider than one: trains and wagons"""
+    keep = []
+    for b in scene.get("b") or []:
+        if not b.get("k") and b.get("f") and b["ridge"] - b["base"] < TRAIN_CM:
+            v = np.asarray(b["v"], float).reshape(-1, 3) / 100
+            t = shapely.polygons(np.column_stack(frame.to_bng(v[:, 0], v[:, 2]))[np.asarray(b["f"], int).reshape(-1, 3)])
+            g = shapely.union_all(shapely.buffer(t[shapely.area(t) > 0.01], 0.02))
+            on = tracks.geometries[tracks.query(g, predicate="intersects")]
+            if len(on) and shapely.intersection(g, shapely.union_all(shapely.buffer(on, BUSH_M, cap_style="flat"))).area > 0.7 * g.area:
+                continue
+        keep.append(b)
+    n = len(scene.get("b") or []) - len(keep)
+    if n:
+        scene["b"] = keep
+    return n
+
+
 def clear(scene: dict, frame, tracks) -> int:
     n, (x0, y0, x1, y1) = 0, frame.bounds
     t = np.asarray(scene.get("trees") or [], float).reshape(-1, 5)
@@ -54,6 +74,7 @@ def clear(scene: dict, frame, tracks) -> int:
         if on.any():
             scene["bush"] = b[~on].ravel().tolist()
             n += int(on.sum())
+    n += trains(scene, frame, tracks)
     p = scene.get("poles") or []
     if p:
         x, y, m = places(*frame.to_bng(np.array([q["x"] for q in p]) / 100, np.array([q["z"] for q in p]) / 100), tracks, (x0 + 0.05, y0 + 0.05, x1 - 0.05, y1 - 0.05))

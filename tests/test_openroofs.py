@@ -100,10 +100,47 @@ def test_a_train_shed_in_pieces_is_opened_as_one():
     r.gather = True
     assert r.through[0][2] and O.opened(s, r, 0.0, 0.0, 0.0) == 10 and "br" not in s and len(s["b"]) == 11
     r.build()
-    assert O.opened(s, r, 0.0, 0.0, 0.0) == 10 and len(s["br"]) == 1 and s["fl"]
+    assert O.opened(s, r, 0.0, 0.0, 0.0) == 11 and len(s["br"]) == 1 and s["fl"]
     v = np.array(s["br"][0]["v"]).reshape(-1, 3)
     top = v[v[:, 1] > 1900]
     assert len(top) and abs(v[:, 0].min() + 900) < 4 and abs(v[:, 0].max() - 900) < 4 and len(s["b"]) == 21
+
+
+def shed_region():
+    return O.Region([], [shapely.LineString([(0, -100), (0, 100)])], [], GROUND, [shapely.box(-30, -50, 30, 50)])
+
+
+def test_a_shed_nobody_made_a_roof_for_keeps_its_own():
+    s = scene(box_building("train_station", -30, -50, 30, 50, 2000))
+    assert O.opened(s, shed_region(), 0.0, 0.0, 0.0) == 1
+    assert max(s["br"][0]["v"][1::3]) == 2000
+
+
+def test_a_shed_reaches_over_a_gap_and_only_once():
+    r = shed_region()
+    r.gather = True
+    O.opened(scene(box_building("train_station", -30, -50, 30, 0, 2000)), r, 0.0, 0.0, 0.0)
+    r.build()
+    s = scene()
+    assert O.opened(s, r, 0.0, 0.0, 0.0) == 1 and s["fl"]
+    was = str(s)
+    assert O.opened(s, r, 0.0, 0.0, 0.0) == 0 and str(s) == was
+
+
+def test_odd_buildings_do_not_stop_a_region():
+    bow = shapely.Polygon([(-30, -50), (30, 50), (30, -50), (-30, 50)])
+    r = O.Region([], [shapely.LineString([(0, -100), (0, 100)])], [], GROUND, [bow])
+    empty = {**box_building("roof", 0, 0, 5, 5, 1500), "v": [], "f": []}
+    assert O.opened(scene(empty), r, 0.0, 0.0, 0.0) == 0
+
+
+def test_a_gables_end_follows_the_ridge():
+    t = np.array([[[-5, 0, 15], [0, 0, 18], [0, 20, 18]], [[-5, 0, 15], [0, 20, 18], [-5, 20, 15]], [[0, 0, 18], [5, 0, 15], [5, 20, 15]], [[0, 0, 18], [5, 20, 15], [0, 20, 18]]], float)
+    v, f = O.cover(t, (1e9,) * 4)
+    end = v[f][(np.abs(v[f][:, :, 1]) < 0.01).all(1)]
+    assert np.isclose(end[:, :, 2].max(), 18) and len(end) == 4
+    ring = O.walls(t)[0]
+    assert len(ring) == 6 and max(q[2] for q in ring) == 18
 
 
 def test_a_footbridge_as_high_as_the_shed_is_the_shed():
@@ -112,5 +149,7 @@ def test_a_footbridge_as_high_as_the_shed_is_the_shed():
     area = shapely.box(-20, -20, 20, 20)
     got = O.no_roof_deck(flat("deck", 1900), area, roof, 0.0, 0.0, 0.0)
     assert got["f"] == [0, 1, 2] and got["v"][0] == 9000
+    both = {"k": "deck", "v": flat("deck", 1900)["v"][:9] + flat("deck", 1200)["v"][:9], "f": [0, 1, 2, 3, 4, 5]}
+    assert O.no_roof_deck(both, area, roof, 0.0, 0.0, 0.0)["v"] == flat("deck", 1200)["v"][:9]
     for k, y in (("deck", 1200), ("platform", 1900)):
         assert O.no_roof_deck(flat(k, y), area, roof, 0.0, 0.0, 0.0) == flat(k, y)

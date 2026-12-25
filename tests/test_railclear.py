@@ -39,6 +39,14 @@ class RailClear(unittest.TestCase):
         railclear.clear(s, self.f, self.tracks)
         self.assertEqual(railclear.clear(s, self.f, self.tracks), 0)
 
+    def test_trains_that_look_like_buildings_go(self):
+        def house(z, k="", top=400):
+            return {"k": k, "base": 0, "ridge": top, "v": [-900, top, z - 140, 900, top, z - 140, 900, top, z + 140, -900, top, z + 140], "f": [0, 2, 1, 0, 3, 2]}
+        s = {"b": [house(0), house(0, "house"), house(0, top=900), house(900)]}
+        stay = s["b"][1:]
+        self.assertEqual(railclear.clear(s, self.f, self.tracks), 1)
+        self.assertEqual(s["b"], stay)
+
     def test_nothing_without_a_railway(self):
         s = {"trees": [0, 0, 1000, 250, 30]}
         self.assertEqual(railclear.clear(s, self.f, shapely.STRtree([])), 0)
