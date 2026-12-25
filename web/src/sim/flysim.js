@@ -45,6 +45,7 @@ import { Replay, worthWatching } from './replay.js';
 import { KeyTrick, ROOM_M } from './keytrick.js';
 import { Logbook, GOALS, LOG_KEY, progress, flownFor } from './logbook.js';
 import { Caption } from './streetnames.js';
+import { MEDALS, parTimes, medalFor, lineOfTheDay, today } from './medals.js';
 import { Freestyle, RUN_S, cleanScores, roomRound, styleKey } from './freestyle.js';
 import {
   STICKS, SWITCHES, pickPad, radioKey, radioName, guessMap, readSticks, widen, switchOn, SwitchFinder, Teacher, PAD_MAP,
@@ -643,6 +644,14 @@ export class FlySim {
     return packRun(b, { quad: this.key, line: p.activeLineIdx, course: courseId(this.course) });
   }
 
+  /** [bronze, silver, gold] in seconds for this line and quad */
+  get par() { return parTimes(this.course, this.p.flightPath?.totalTime, this.key); }
+
+  medalRow(best) {
+    const par = this.par, got = Math.max(medalFor(best?.t, par), this.book.log.medals[this.bestKey] || 0);
+    return el('ul', { class: 'sim-medals', 'aria-label': 'Times to beat' }, par.map((t, i) => el('li', { class: `m${i + 1}${got > i ? ' got' : ''}` }, el('i', { 'aria-hidden': 'true' }), el('b', {}, MEDALS[i + 1]), el('span', {}, lapTime(t)), got > i ? el('em', {}, 'Won') : null)));
+  }
+
   get best() { const k = this.bestKey; return cleanBests(store(BEST_KEY, [])).find((x) => x.k === k) || null; }
 
   // ---------- a freestyle run: two minutes, points for what you fly
@@ -733,8 +742,10 @@ export class FlySim {
     const l = this.book.log, n = (v) => Math.floor(v).toLocaleString('en-GB'), done = GOALS.filter((g) => l.done[g.id]).length, tricks = Object.values(l.moves).reduce((a, b) => a + b, 0);
     const day = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     const facts = [[flownFor(l.secs), 'in the air'], [`${(l.m / 1000).toFixed(1)} km`, 'flown'], [`${n(l.top * 3.6)} km/h`, 'top speed'], [n(l.spots.length), l.spots.length === 1 ? 'spot' : 'spots'], [n(tricks), tricks === 1 ? 'move' : 'moves'], [n(l.crashes), l.crashes === 1 ? 'crash' : 'crashes']];
+    const medals = [3, 2, 1].map((m) => [m, Object.values(l.medals).filter((x) => x === m).length]).filter(([, k]) => k);
     return [
       el('dl', { class: 'sim-facts' }, facts.map(([v, t]) => el('div', {}, el('dt', {}, t), el('dd', {}, v)))),
+      medals.length ? el('p', {}, `Medals on lines: ${medals.map(([m, k]) => `${k} ${MEDALS[m].toLowerCase()}`).join(', ')}.`) : null,
       el('h3', {}, `Goals: ${done} of ${GOALS.length}`),
       el('ul', { class: 'sim-goals' }, GOALS.map((g) => {
         const [part, words] = progress(g, l), d = l.done[g.id];
@@ -860,8 +871,9 @@ export class FlySim {
         save(BEST_KEY, [{ k: this.bestKey, t: Math.round(r.t * 100) / 100, d: this.tape.d }, ...all].slice(0, BEST_MAX));
       }
       const skipped = r.missed ? ` ${r.missed} guide ring${r.missed > 1 ? 's' : ''} skipped.` : '';
-      const duel = this.duel, by = duel && duel.t - r.t;
-      this.say(duel ? `${lapTime(r.t)}. ${by > 0 ? `You beat them by ${by.toFixed(1)} s! Send yours back from the Flight tab.` : `They were ${(-by).toFixed(1)} s quicker.`}${skipped} Reset to go again.` : `${lapTime(r.t)}. ${!was ? 'That\u2019s the time to beat.' : better ? `New best, ${(was - r.t).toFixed(1)} s quicker.` : `Best is ${lapTime(was)}.`}${skipped} Reset to go again, or pause to watch it back.`);
+      const duel = this.duel, by = duel && duel.t - r.t, par = this.par, m = medalFor(r.t, par), up = this.book.medal(this.bestKey, m);
+      const won = duel ? '' : up ? ` ${MEDALS[m]}!${m < 3 ? ` ${MEDALS[m + 1]} is ${lapTime(par[m])}.` : ''}` : '';
+      this.say(duel ? `${lapTime(r.t)}. ${by > 0 ? `You beat them by ${by.toFixed(1)} s! Send yours back from the Flight tab.` : `They were ${(-by).toFixed(1)} s quicker.`}${skipped} Reset to go again.` : `${lapTime(r.t)}.${won} ${!was ? 'That\u2019s the time to beat.' : better ? `New best, ${(was - r.t).toFixed(1)} s quicker.` : `Best is ${lapTime(was)}.`}${skipped} Reset to go again, or pause to watch it back.`);
       this.sayFor = 7; this.tab = 'flight';          // pause now and the link to send is there
     }
   }
@@ -1171,9 +1183,12 @@ export class FlySim {
     paint(); ask();
     if (this.country?.famous?.length && !this.askedMore) { this.askedMore = true; places.more?.().then(() => { if (grid.isConnected) draw(); }, () => { this.askedMore = false; }); }
     setTimeout(draw);            // once the card holds it: the pictures load as they scroll into view
+    // one line a day, the same for everybody who flies this drone
+    const daily = lineOfTheDay(features, today()), day = daily && el('button', { class: 'sim-day', onclick: () => { this.set.fly = 'line'; this.save(); if (daily.id === now) { this.tab = 'flight'; this.setWind(); this.startRun(); this.drawCard(); } else go(daily); } }, this.satPic(daily.at), el('span', {}, el('i', {}, 'Line of the day'), el('b', {}, daily.title), daily.where && el('small', {}, daily.where)));
     return [
+      day,
       el('div', { class: 'sim-find' },
-        el('input', { type: 'search', placeholder: 'Place, address or postcode', 'aria-label': 'Place, address or postcode', value: q.find, onkeydown: (e) => { if (e.key === 'Enter') lookUp(); }, oninput: (e) => { q.find = e.target.value; q.most = 24; ask(); draw(); } }),
+        el('input', { type: 'search', placeholder: 'Place or postcode', 'aria-label': 'Place, address or postcode', value: q.find, onkeydown: (e) => { if (e.key === 'Enter') lookUp(); }, oninput: (e) => { q.find = e.target.value; q.most = 24; ask(); draw(); } }),
         ...(this.country && places.style ? [el('button', { onclick: () => this.openMap() }, 'Map')] : []),
         el('button', { onclick: () => { const got = found().slice(0, 80); if (got.length) go(got[Math.floor(Math.random() * got.length)]); } }, 'Surprise me')),
       there, chips, note, grid,
@@ -1232,6 +1247,7 @@ export class FlySim {
       s.fly === 'tour' && this.country ? this.tourNote() :
       s.fly === 'line' && this.course ? el('p', {}, `The line from Watch line${this.course.laps ? `, there and back ${['', 'once', 'twice'][this.course.laps] || `${this.course.laps} times`}` : ''}: ${Math.round(this.course.length)} m, ${gaps ? `${gaps} gap${gaps > 1 ? 's' : ''} to thread` : 'no gaps'}. The clock starts when you leave the ground. `,
         best ? el('b', {}, `Your best: ${lapTime(best.t)}`) : 'No time set yet.') : el('p', {}, this.course ? `No clock, no rings. ${this.country ? 'Go anywhere: the country carries on past the spot.' : 'Go anywhere inside the model.'}` : 'This spot has no line yet. Draw one in the 3D view and it can be flown against the clock.'),
+      s.fly === 'line' && this.course ? this.medalRow(best) : null,
       this.sadly ? el('p', { class: 'sim-note' }, 'The run in that link can\u2019t be raced any more: the line here has changed since.') : null,
       this.duel ? el('p', { class: 'sim-dare' }, el('b', {}, `You\u2019ve been challenged: beat ${lapTime(this.duel.t)} on this line.`), ` Flown with the ${QUADS[this.duel.quad].label}. Their ghost flies with you.`) : null,
       this.raceCode ? el('button', { class: 'sim-link', onclick: (e) => this.copyLink(e.currentTarget, 'Race copied. Send it to someone', { race: this.raceCode }) }, 'Challenge a friend to race your ghost') : null,
