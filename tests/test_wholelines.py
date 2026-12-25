@@ -26,6 +26,14 @@ class WholeLines(unittest.TestCase):
             self.assertEqual(measure.call_count, len(heights))
             return result
 
+    def test_substation_is_low_frames_and_not_a_forest_of_pylons(self):
+        tags = {"voltage": "400000"}
+        paths = [[(-150, 0), (0, 0), (12, 0), (12, 14)], [(0, 14), (12, 14)]]
+        power = hz._cut_power(self.fit(paths, [tags, tags], [46] * 5), frame(0))
+        tall = {(t["x"], t["z"]): t["h"] for t in power["towers"]}
+        self.assertEqual({k: v for k, v in tall.items() if k[0] >= 0}, {(0, 0): 1300, (1200, 0): 1300, (1200, -1400): 1300, (0, -1400): 1300})
+        self.assertEqual(tall[(-15000, 0)], 4800)
+
     def test_reversed_way_changes_circuits_at_missing_support(self):
         paths = [[(-100, 0), (0, 0)], [(100, 20), (2, 1)], [(20, 50), (25, 50)]]
         fit = self.fit(paths, [{"circuits": "2"}, {"circuits": "1"}, {}], [30, 65, 30])

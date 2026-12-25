@@ -228,6 +228,12 @@ stop (the middle of the platform, on the track; extra = its length in m). Lamps,
 Small huts, trees, columns and bushes on a platform are taken away; whole buildings stay, and nothing is put into them. Platforms with no
 track on the ground beside them (tunnels, bridges) are left out. `railclear` also takes bushes off the tracks: lumps there were trains.
 
+## Substations
+
+Inside a substation the map has no pylons, only wires with bends 5 to 20 m apart. Each bend used to become a 46 m pylon (118 in one square
+at Stella West). A bend that isn't a mapped support and has two others within 30 m is now a steel frame of 11 m with three wires side by side
+(`_switchyard` in hazards3d.py; the height is a typical one).
+
 ## Street names
 
 `spotfinder/streetnames.py` (last, safe to run again; squares only). `nm`: `in` = the town, suburb or hamlet you'd say you were in (from the

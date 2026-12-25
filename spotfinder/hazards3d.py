@@ -1345,9 +1345,24 @@ def _power_network(rc, bounds) -> _PowerNetwork:
     return _PowerNetwork(supports, support_dirs, support_volts, spans_to_build)
 
 
+YARD_M, YARD_OTHERS, GANTRY_M = 30.0, 2, 11.0
+
+
+def _switchyard(support_info: dict) -> set:
+    """The bends of the wires inside a substation. The map has no pylon there, and they stand far closer together than pylons do:
+    low steel frames in truth, which would otherwise be a forest of tall pylons."""
+    keys = list(support_info)
+    if not keys:
+        return set()
+    xy = np.array([support_info[k]["xy"] for k in keys], dtype=float)
+    near = [len(q) - 1 for q in cKDTree(xy).query_ball_point(xy, YARD_M)]
+    return {k for k, n in zip(keys, near) if n >= YARD_OTHERS and not support_info[k]["real"] and support_info[k]["kind"] == "tower"}
+
+
 def _fit_power(rc, network, points_at, frame=None):
     """Fit in BNG metres and absolute heights. Only local builds use preview terrain."""
     support_info, spans_to_build = network.supports, network.spans
+    yard = _switchyard(support_info)
     # Resolve ground & height for every referenced support (inside OR outside the square)
     skeys = list(support_info.keys())
     s_xs = np.array([support_info[k]["xy"][0] for k in skeys], dtype=np.float64)
@@ -1369,6 +1384,8 @@ def _fit_power(rc, network, points_at, frame=None):
         h_m, is_est = _measure_support_height(
             rc, sx, sy, float(g_asl), info["kind"], volt_max, points_at(info["xy"], info["xy"]), _parse_height_m(info["tags"]),
         )
+        if skey in yard:
+            h_m, is_est = GANTRY_M, True
         info["ground"] = float(g_asl)
         info["h"] = h_m
         info["est"] = is_est
@@ -1383,7 +1400,7 @@ def _fit_power(rc, network, points_at, frame=None):
     heights = {k: v["h"] for k, v in support_info.items()}
     for skey, info in support_info.items():
         near = neighbours[skey]
-        peers = near.union(*(neighbours[k] for k in near)) - {skey}
+        peers = near.union(*(neighbours[k] for k in near)) - {skey} - yard if skey not in yard else set()
         same = [heights[k] for k in peers if support_info[k]["kind"] == info["kind"]]
         if len(same) >= 2:
             typical = float(np.median(same))
@@ -1442,6 +1459,8 @@ def _fit_power(rc, network, points_at, frame=None):
         s0, s1 = support_info[k0], support_info[k1]
         is_tower_span = (s0["kind"] == "tower" or s1["kind"] == "tower")
         volt = _parse_voltage_v(ltags) or max(s0["voltage"] or 0, s1["voltage"] or 0) or None
+        if k0 in yard or k1 in yard:          # three wires side by side, low down
+            volt, ltags = 33_000, {"cables": "3"}
         clearance = _wire_clearance(volt, is_tower_span)
         cables_tag = _parse_count_tag(ltags, "cables")
         circuits_tag = _parse_count_tag(ltags, "circuits")
