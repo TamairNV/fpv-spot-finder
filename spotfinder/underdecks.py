@@ -26,6 +26,7 @@ BESIDE_M = 9.0       # how far beyond its edge the ground is looked at
 STEP_M = 1.0
 WALL_M, SHEER = 4, 0.8
 NEAR = 4             # steps along the bridge
+DECK_M, ROUND_M, AGREE = 26.0, 50.0, 0.8          # opened(): how far from the line a gap may reach, where the two surveys are compared, how much of it must match
 
 
 def lines(region) -> list:
@@ -87,6 +88,32 @@ def across(z: np.ndarray, at, line, sheer_only=True, reach=REACH_M, beside=BESID
     return r[inside], c[inside], new[inside]
 
 
+def opened(z: np.ndarray, older: np.ndarray, at, line):
+    """Where the older survey has a gap under this bridge that the newer one lacks -> rows, columns. A road that crosses a railway at a
+    slant drops away on one side only wherever you cut across it, so across() can't see those. None unless the two agree round about:
+    an older survey with holes in it was filled with coarse terrain."""
+    (r0, c0), (r1, c1) = at(0.0, 0.0), at(1.0, 1.0)
+    ry, cx = r1 - r0, c1 - c0          # row by y, column by x
+    x0, y0, x1, y1 = line.buffer(ROUND_M).bounds
+    rows, cols = sorted((r0 + ry * y0, r0 + ry * y1)), sorted((c0 + cx * x0, c0 + cx * x1))
+    a, b = (slice(max(0, int(q[0])), max(0, min(n, int(q[1]) + 1))) for q, n in ((rows, z.shape[0]), (cols, z.shape[1])))
+    if a.stop <= a.start or b.stop <= b.start:
+        return None
+    x, y = (np.arange(b.start, b.stop) + 0.5 - c0) / cx, (np.arange(a.start, a.stop) + 0.5 - r0) / ry
+    far = shapely.distance(line, shapely.points(*np.meshgrid(x, y)))
+    d = z[a, b] - older[a, b]
+    known, gap = np.isfinite(d), np.nan_to_num(d) > DROP_M
+    round_ = known & (far < ROUND_M) & ~(gap & (far < DECK_M))
+    if round_.sum() < 20 or (abs(d[round_]) < 0.7).mean() < AGREE:
+        return None
+    lab, _ = ndimage.label(gap & (far < DECK_M), np.ones((3, 3)))
+    touch = np.setdiff1d(np.unique(lab[far < 4]), [0])          # it has to pass under the mapped line itself
+    # its sloping rim too, or a kerb of the old bank is left standing
+    hole = ndimage.binary_dilation(np.isin(lab, touch), np.ones((3, 3)), 2) & (np.nan_to_num(d) > 0.4) & (far < DECK_M + 4) if len(touch) else np.zeros(d.shape, bool)
+    r, c = np.nonzero(hole)
+    return (r + a.start, c + b.start) if len(r) else None
+
+
 def cut(z: np.ndarray, at, bridges: list, older: np.ndarray | None = None) -> np.ndarray:
     """The heights without the decks in them. older: heights of the same cells that never had them, NaN where unknown"""
     def under(sheer_only):
@@ -99,6 +126,10 @@ def cut(z: np.ndarray, at, bridges: list, older: np.ndarray | None = None) -> np
     new = under(True)
     if older is not None:
         new = np.where(np.isfinite(older), np.where(np.isfinite(under(False)), older, np.inf), new)
+        for g in bridges:
+            q = opened(z, older, at, g)
+            if q is not None:
+                new[q] = np.minimum(new[q], older[q])
     return np.where(z > new + 0.4, new, z).astype(z.dtype)
 
 

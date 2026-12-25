@@ -53,6 +53,33 @@ def test_an_older_survey_is_believed_where_there_is_one():
     assert (cut(z, at, line, z) == z).all()          # it says that's a bank
 
 
+def slant(gap=True):
+    """A dual carriageway 40 m wide on a level bank, a railway cutting 14 m wide across it at 45 degrees"""
+    x, y, _, _ = land()
+    real = np.where((abs(x - y) / 2 ** 0.5 < 7) & gap, 4.0, 10.0)
+    z = real.copy()
+    z[abs(y - 100) < 20] = 10.0
+    return x, y, z.astype("float32"), real.astype("float32")
+
+
+def test_a_wide_road_over_a_railway_at_a_slant_opens_where_the_older_survey_has_the_gap():
+    x, y, z, real = slant()
+    line = [shapely.LineString([(80, 108), (125, 108)])]          # one carriageway of the two
+    new = cut(z, at, line, real)
+    assert (new == real).all()
+    assert (cut(z, at, line, slant(False)[3]) == z).all()          # it has none
+
+
+def test_an_older_survey_that_is_wrong_all_round_is_not_believed():
+    x, y, z, real = slant()
+    line = [shapely.LineString([(80, 108), (125, 108)])]
+    coarse = real + np.where(x > 90, 2.5, -2.5).astype("float32")
+    assert (cut(z, at, line, coarse) == z).all()
+    elsewhere = z.copy()
+    elsewhere[(abs(x - 96) < 8) & (abs(y - 128) < 5)] = 3          # a pit beside the road, not under the line
+    assert (cut(z, at, line, elsewhere) == z).all()
+
+
 def test_heights_above_the_ground_are_quarter_metres_in_a_byte():
     h = np.array([[0, 8, 255, 250]], "uint8")
     assert higher(h, np.array([[5.0, 0.1, 5.0, 5.0]])).tolist() == [[20, 8, 255, 254]]
