@@ -27,17 +27,29 @@ STEP_M = 1.0
 WALL_M, SHEER = 4, 0.8
 NEAR = 4             # steps along the bridge
 DECK_M, ROUND_M, AGREE = 26.0, 50.0, 0.8          # opened(): how far from the line a gap may reach, where the two surveys are compared, how much of it must match
+PIECE_M, SPAN_M = 300.0, 60.0          # roads that may have a bridge: looked at in pieces, a gap is no longer than this along the road
 
 
-def lines(region) -> list:
-    """Every mapped stretch on a bridge, as lines in BNG."""
+def lines(region, maybe=False) -> list:
+    """Every mapped stretch on a bridge, as lines in BNG. maybe: instead the roads of which the map only says that there is a bridge
+    somewhere along them, in pieces for passes()."""
     from . import bridges
     from .sources import overture
+    if maybe:
+        whole = {g.wkb: g for s in bridges.sites(region)[0] if s.rank == 2 for g in shapely.get_parts(s.geom) if g.geom_type == "LineString"}
+        return [q for g in whole.values() for q in pieces(g)]
     out = [g for g in overture.load_bridges(region).geometry]
     for s in bridges.sites(region)[0]:
         g = s.along if s.outline else s.geom if s.rank == 1 else None          # rank 2: Overture's whole segments, most of them no bridge
         out += [p for p in shapely.get_parts(g) if p.geom_type == "LineString"] if g is not None else []
     return [g for g in out if g.length > 2]
+
+
+def pieces(line, long=PIECE_M, lap=2 * SPAN_M) -> list:
+    """A long line in stretches that overlap: any gap lies whole in one of them."""
+    from shapely.ops import substring
+    n = max(1, int(np.ceil((line.length - lap) / (long - lap))))
+    return [substring(line, k * (long - lap), min(line.length, k * (long - lap) + long)) for k in range(n)]
 
 
 def across(z: np.ndarray, at, line, sheer_only=True, reach=REACH_M, beside=BESIDE_M):
@@ -88,10 +100,29 @@ def across(z: np.ndarray, at, line, sheer_only=True, reach=REACH_M, beside=BESID
     return r[inside], c[inside], new[inside]
 
 
-def opened(z: np.ndarray, older: np.ndarray, at, line):
+def passes(hole, d, z, older, line, x, y, far) -> bool:
+    """Whether one gap looks like a way under the road and not like a bank or a road built since the older survey: short along the road,
+    and on both sides it comes out on ground that the newer survey has just as low."""
+    r, c = np.nonzero(hole)
+    s = shapely.line_locate_point(line, shapely.points(x[c], y[r]))
+    if np.ptp(s) > SPAN_M or s.min() < 1 or s.max() > line.length - 1:          # at the end of a piece: the next one has it whole
+        return False
+    floor, deck = np.median(older[hole]), np.median(z[hole & (far < 6)]) if (hole & (far < 6)).any() else np.nan
+    rim = ndimage.binary_dilation(hole, np.ones((3, 3)), 4) & ~hole & (abs(np.nan_to_num(d, nan=9.0)) < 0.7) & (z < min(deck - DROP_M, floor + 1.5))
+    r, c = np.nonzero(rim)
+    if not len(r):
+        return False
+    p = shapely.points(x[c], y[r])
+    s = shapely.line_locate_point(line, p)
+    a, b = (shapely.get_coordinates(shapely.line_interpolate_point(line, np.clip(s + k, 0, line.length))) for k in (-2, 2))
+    side = (b[:, 0] - a[:, 0]) * (y[r] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (x[c] - a[:, 0])
+    return min((side > 0).sum(), (side < 0).sum()) >= 3
+
+
+def opened(z: np.ndarray, older: np.ndarray, at, line, maybe=False):
     """Where the older survey has a gap under this bridge that the newer one lacks -> rows, columns. A road that crosses a railway at a
     slant drops away on one side only wherever you cut across it, so across() can't see those. None unless the two agree round about:
-    an older survey with holes in it was filled with coarse terrain."""
+    an older survey with holes in it was filled with coarse terrain. maybe: nobody says the bridge is here, so passes() has to agree."""
     (r0, c0), (r1, c1) = at(0.0, 0.0), at(1.0, 1.0)
     ry, cx = r1 - r0, c1 - c0          # row by y, column by x
     x0, y0, x1, y1 = line.buffer(ROUND_M).bounds
@@ -108,14 +139,17 @@ def opened(z: np.ndarray, older: np.ndarray, at, line):
         return None
     lab, _ = ndimage.label(gap & (far < DECK_M), np.ones((3, 3)))
     touch = np.setdiff1d(np.unique(lab[far < 4]), [0])          # it has to pass under the mapped line itself
+    if maybe:
+        touch = [k for k in touch if passes(lab == k, d, z[a, b], older[a, b], line, x, y, far)]
     # its sloping rim too, or a kerb of the old bank is left standing
     hole = ndimage.binary_dilation(np.isin(lab, touch), np.ones((3, 3)), 2) & (np.nan_to_num(d) > 0.4) & (far < DECK_M + 4) if len(touch) else np.zeros(d.shape, bool)
     r, c = np.nonzero(hole)
     return (r + a.start, c + b.start) if len(r) else None
 
 
-def cut(z: np.ndarray, at, bridges: list, older: np.ndarray | None = None) -> np.ndarray:
-    """The heights without the decks in them. older: heights of the same cells that never had them, NaN where unknown"""
+def cut(z: np.ndarray, at, bridges: list, older: np.ndarray | None = None, maybe: list = ()) -> np.ndarray:
+    """The heights without the decks in them. older: heights of the same cells that never had them, NaN where unknown.
+    maybe: roads that may have a bridge somewhere, only looked at together with older"""
     def under(sheer_only):
         out = np.full(z.shape, np.inf, "float32")
         for g in bridges:
@@ -126,8 +160,8 @@ def cut(z: np.ndarray, at, bridges: list, older: np.ndarray | None = None) -> np
     new = under(True)
     if older is not None:
         new = np.where(np.isfinite(older), np.where(np.isfinite(under(False)), older, np.inf), new)
-        for g in bridges:
-            q = opened(z, older, at, g)
+        for g, m in [*((g, False) for g in bridges), *((g, True) for g in maybe)]:
+            q = opened(z, older, at, g, m)
             if q is not None:
                 new[q] = np.minimum(new[q], older[q])
     return np.where(z > new + 0.4, new, z).astype(z.dtype)
@@ -163,7 +197,7 @@ def main(argv=None) -> None:
             if src.shape != z.shape or src.transform != t:
                 raise SystemExit("the older heights are on another grid")
             was = src.read(1)
-    new = cut(z, lambda x, y: ((t.f - y) / -t.e, (x - t.c) / t.a), todo, was)
+    new = cut(z, lambda x, y: ((t.f - y) / -t.e, (x - t.c) / t.a), todo, was, lines(region, True) if old else ())
     del was
     with np.errstate(invalid="ignore"):
         d = np.where(np.isfinite(z) & (z - new > 0.4), z - new, 0).astype("float32")

@@ -1,7 +1,7 @@
 import numpy as np
 import shapely
 
-from spotfinder.underdecks import cut, higher
+from spotfinder.underdecks import PIECE_M, SPAN_M, cut, higher, pieces
 
 
 def at(x, y):
@@ -78,6 +78,32 @@ def test_an_older_survey_that_is_wrong_all_round_is_not_believed():
     elsewhere = z.copy()
     elsewhere[(abs(x - 96) < 8) & (abs(y - 128) < 5)] = 3          # a pit beside the road, not under the line
     assert (cut(z, at, line, elsewhere) == z).all()
+
+
+def test_a_bridge_the_map_only_hints_at_opens_when_the_gap_leads_through():
+    x, y, z, real = slant()
+    road = [shapely.LineString([(10, 108), (190, 108)])]
+    assert (cut(z, at, [], real, road) == real).all()
+    assert (cut(z, at, [], None, road) == z).all()          # nothing older to go by
+
+
+def test_a_road_built_up_since_the_older_survey_is_no_bridge():
+    x, y, z, real = slant()
+    road = [shapely.LineString([(10, 108), (190, 108)])]
+    bank = np.full(z.shape, 10, "float32")
+    long = np.where((abs(y - 108) < 8) & (x > 50) & (x < 150), 14, bank).astype("float32")          # raised along 100 m
+    assert (cut(long, at, [], bank, road) == long).all()
+    shut = np.where((abs(y - 108) < 8) & (abs(x - 100) < 10), 6, bank).astype("float32")          # a pit filled in: no way out either side
+    assert (cut(bank, at, [], shut, road) == bank).all()
+
+
+def test_long_roads_are_looked_at_in_pieces_that_overlap():
+    line = shapely.LineString([(0, 0), (1000, 0)])
+    got = pieces(line)
+    assert max(p.length for p in got) <= PIECE_M
+    for s in np.arange(1, 1000 - SPAN_M, 7):          # any gap lies whole in one of them
+        assert any(p.bounds[0] < s and p.bounds[2] > s + SPAN_M for p in got)
+    assert [p.length for p in pieces(shapely.LineString([(0, 0), (40, 0)]))] == [40]
 
 
 def test_heights_above_the_ground_are_quarter_metres_in_a_byte():
