@@ -1371,15 +1371,20 @@ export function buildBarrierArrays(barriers, groundAt) {
   return { stone: pack(stone), fence: pack(fence), panel: pack(panel), hedge: pack(hedge), leafy: new Float32Array(leafy) };
 }
 
-export const PYLON_LEVELS = [
-  { y: -0.05, w: 0.165 },
-  { y: 0.08, w: 0.145 },
-  { y: 0.28, w: 0.105 },
-  { y: 0.48, w: 0.078 },
-  { y: 0.64, w: 0.058 },
-  { y: 0.78, w: 0.045 },
-  { y: 0.91, w: 0.032 },
+export const PYLON_LEVELS = [          // a British double-circuit pylon: splayed feet, a slim body from half way up
+  { y: -0.02, w: 0.084 },
+  { y: 0.13, w: 0.066 },
+  { y: 0.26, w: 0.051 },
+  { y: 0.37, w: 0.040 },
+  { y: 0.46, w: 0.0315 },
+  { y: 0.54, w: 0.026 },
+  { y: 0.62, w: 0.0235 },
+  { y: 0.70, w: 0.0215 },
+  { y: 0.78, w: 0.0195 },
+  { y: 0.86, w: 0.0175 },
+  { y: 0.93, w: 0.0145 },
 ];
+const pylonWidth = (y) => { let k = 0; while (k < PYLON_LEVELS.length - 2 && PYLON_LEVELS[k + 1].y < y) k++; const a = PYLON_LEVELS[k], b = PYLON_LEVELS[k + 1]; return Math.max(0.008, a.w + ((b.w - a.w) * (y - a.y)) / (b.y - a.y)); };
 
 // Both the mesh and the flight model use the ends of these struts.
 export function powerArms(t) {
@@ -1387,18 +1392,19 @@ export function powerArms(t) {
   const point = (w, h, along = 0) => [t.x - s * w + c * along, t.y + h, t.z + c * w + s * along];
   const parts = [];
   for (const [h, w] of t.arms || []) {
-    const lattice = t.k === 'tower';
-    const y = Math.min(t.h, h + (lattice ? 1.2 : 0.25));
-    if (w) parts.push([point(-w, y), point(w, y)]);
-    for (const d of w ? [-w, w] : [0]) {
-      const tip = point(d, y);
-      parts.push([tip, point(d, h)]);
-      if (lattice) {
-        // Brace the tip to the nearest ring on the tapered frame.
-        const ring = PYLON_LEVELS.reduce((a, b) => Math.abs(a.y * t.h - y) < Math.abs(b.y * t.h - y) ? a : b);
-        const r = ring.w * t.h;
-        for (const x of [-r, r]) parts.push([point(d < 0 ? -r : r, ring.y * t.h, x), tip]);
-      } else if (w) parts.push([point(0, y - w * 0.3), tip]);
+    const lattice = t.k === 'tower', y = Math.min(t.h * 0.985, h + (lattice ? Math.max(1.2, Math.min(3, t.h * 0.055)) : 0.25));
+    if (!lattice || !w) {
+      if (w) parts.push([point(-w, y), point(w, y)]);
+      for (const d of w ? [-w, w] : [0]) { const tip = point(d, y); parts.push([tip, point(d, h)]); if (w) parts.push([point(0, y - w * 0.3), tip]); }
+      continue;
+    }
+    // each arm a long pyramid lying on its side: two chords level with its tip, two coming down to it, struts between; the insulator hangs from the tip
+    const r = pylonWidth(y / t.h) * t.h, rise = Math.min(w * 0.36, t.h * 0.995 - y), R = pylonWidth((y + rise) / t.h) * t.h;
+    for (const s of [-1, 1]) {
+      const tip = point(s * w, y), low = (k, x) => point(s * (r + (w - r) * k), y, x * r * (1 - k)), top = (k, x) => point(s * (R + (w - R) * k), y + rise * (1 - k), x * R * (1 - k));
+      parts.push([tip, point(s * w, h)]);
+      for (const x of [-1, 1]) parts.push([low(0, x), tip], [top(0, x), tip], [low(0, x), top(0.33, x)], [low(0.33, x), top(0.33, x)], [low(0.33, x), top(0.66, x)]);
+      parts.push([low(0.33, -1), low(0.33, 1)], [low(0, -1), low(0.33, 1)]);
     }
   }
   return parts;

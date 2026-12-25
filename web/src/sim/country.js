@@ -626,6 +626,7 @@ export class Country {
       if (t.d < 360 && (data.roads.length || data.over.length)) this.lanesNew = true;
     } catch (e) {
       if (!this.dead && !t.bad && this.tiles.get(t.key) === t) {
+        if (!e.status && !/stopped|abort|fetch|time|network/i.test(String(e))) console.warn('square', t.key, e);          // ours, not the network's
         failed(t, e.status, performance.now());
         if (t.bad) { t.pic?.stop(); this.joinUp(); }
       }

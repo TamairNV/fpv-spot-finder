@@ -20,7 +20,7 @@ test('pilot sight rays intersect the drawn wall, hedge, pylon and chimney', () =
   group.updateMatrixWorld(true);
   assert.equal(losMeshes.length, 4);
   // The ray through the pylon runs across its first bay at an intermediate height.
-  for (const [z, y] of [[-16, 1.5], [-8, 1.5], [8.7, 1.5], [20, 1.5]]) {
+  for (const [z, y] of [[-16, 1.5], [-8, 1.5], [9.28, 1.0], [20, 1.5]]) {
     const ray = new Raycaster(new Vector3(-5, y, z), new Vector3(1, 0, 0), 0.05, 9.4);
     assert.ok(ray.intersectObjects(losMeshes, false).length, `obstacle at z=${z}`);
   }

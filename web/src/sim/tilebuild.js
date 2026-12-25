@@ -5,7 +5,7 @@ import { blockers } from './shadeground.js';
 import { carPlace, cleared, findCars, isSurf, byWater, realCar } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
-import { powerArms, parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
+import { PYLON_LEVELS, powerArms, parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
 import { bridgeSpans } from '../spans.js';
 import { quayFloor, quayTops } from '../quayfloor.js';
 import { waterLevels, waterArrays } from '../waterarrays.js';
@@ -182,7 +182,7 @@ function solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes
   }
   const bx = [], leaf = [], wires = [];
   for (let q = 0; q < boxes.length; q += 4) bx.push(boxes[q] - LUMP_W / 2, boxes[q + 1], boxes[q + 2] - LUMP_W / 2, boxes[q] + LUMP_W / 2, boxes[q + 1] + boxes[q + 3], boxes[q + 2] + LUMP_W / 2);
-  for (const t of power.towers) { const w = t.k === 'tower' ? t.h * 0.05 : 0.15; bx.push(t.x - w, t.y, t.z - w, t.x + w, t.y + t.h, t.z + w); }
+  for (const t of power.towers) { if (t.k !== 'tower') { bx.push(t.x - 0.15, t.y, t.z - 0.15, t.x + 0.15, t.y + t.h, t.z + 0.15); continue; } for (let q = 0; q < PYLON_LEVELS.length; q++) { const a = PYLON_LEVELS[q], b = PYLON_LEVELS[q + 1] || { y: 1, w: 0.004 }, w = ((a.w + b.w) / 2) * t.h; bx.push(t.x - w, t.y + a.y * t.h, t.z - w, t.x + w, t.y + b.y * t.h, t.z + w); } }
   for (const p of poles) bx.push(p.x - 0.12, p.y, p.z - 0.12, p.x + 0.12, p.y + p.h, p.z + 0.12);
   for (let q = 0; q < bushes.length; q += 4) { const h = Math.max(0.9, bushes[q + 3]); leaf.push(bushes[q], bushes[q + 1] + h * 0.42, bushes[q + 2], 1.35, h * 0.52); }
   for (const t of power.towers) for (const [a, b] of powerArms(t)) wires.push(...a, ...b);

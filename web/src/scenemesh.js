@@ -874,8 +874,8 @@ function makePylonGeometry(legacy) {
   // 4 corner legs + bay rings + X-bracing
   for (let li = 0; li < rings.length - 1; li++) {
     const r0 = rings[li], r1 = rings[li + 1];
-    const legR = li < 2 ? 0.015 : 0.012;
-    const brR = 0.0085;
+    const legR = li < 4 ? 0.0056 : 0.0044;
+    const brR = 0.0026;
     for (let c = 0; c < 4; c++) {
       const nc = (c + 1) % 4;
       addStrut(pos, norm, r0[c], r1[c], legR);
@@ -889,24 +889,24 @@ function makePylonGeometry(legacy) {
   // Top ring + spire to earth-wire peak
   const topR = rings[rings.length - 1];
   for (let c = 0; c < 4; c++) {
-    addStrut(pos, norm, topR[c], topR[(c + 1) % 4], 0.0085);
-    addStrut(pos, norm, topR[c], peak, 0.011);
+    addStrut(pos, norm, topR[c], topR[(c + 1) % 4], 0.0026);
+    addStrut(pos, norm, topR[c], peak, 0.0044);
   }
 
   // 3 pairs of cross-arms sticking out along +-Z (perpendicular to +X wire travel)
   const arms = [
-    { y: 0.64, w: 0.058, span: 0.24, tieY: 0.72 },
-    { y: 0.78, w: 0.045, span: 0.28, tieY: 0.85 },
-    { y: 0.91, w: 0.032, span: 0.20, tieY: 0.96 },
+    { y: 0.64, w: 0.023, span: 0.12, tieY: 0.69 },
+    { y: 0.77, w: 0.020, span: 0.15, tieY: 0.82 },
+    { y: 0.89, w: 0.016, span: 0.12, tieY: 0.94 },
   ];
   for (const arm of legacy ? arms : []) {
     for (const s of [-1, 1]) {
       const tip = [0, arm.y, s * arm.span];
-      addStrut(pos, norm, [-arm.w, arm.y, s * arm.w], tip, 0.011);
-      addStrut(pos, norm, [arm.w, arm.y, s * arm.w], tip, 0.011);
-      addStrut(pos, norm, [0, arm.tieY, s * arm.w * 0.85], tip, 0.0095);
+      addStrut(pos, norm, [-arm.w, arm.y, s * arm.w], tip, 0.004);
+      addStrut(pos, norm, [arm.w, arm.y, s * arm.w], tip, 0.004);
+      addStrut(pos, norm, [0, arm.tieY, s * arm.w * 0.85], tip, 0.0035);
       // Hanging insulator string at tip
-      addStrut(pos, norm, tip, [0, arm.y - 0.045, s * arm.span], 0.008);
+      addStrut(pos, norm, tip, [0, arm.y - 0.045, s * arm.span], 0.004);
     }
   }
 
@@ -1055,7 +1055,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
       }
       const vertices = [], normals = [];
       for (const t of items) for (const [a, b] of powerArms(t)) {
-        addStrut(vertices, normals, a, b, lattice ? 0.12 : 0.06);
+        addStrut(vertices, normals, a, b, lattice ? Math.max(0.05, t.h * 0.0022) : 0.06);
       }
       if (vertices.length) {
         const geo = new THREE.BufferGeometry();
