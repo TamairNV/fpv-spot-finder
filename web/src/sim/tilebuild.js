@@ -5,14 +5,14 @@ import { blockers } from './shadeground.js';
 import { cleared, findCars, isSurf, byWater, realCar } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
-import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
+import { powerArms, parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
 import { bridgeSpans } from '../spans.js';
 import { quayFloor, quayTops } from '../quayfloor.js';
 import { waterLevels, waterArrays } from '../waterarrays.js';
 import { SimWorld } from './world.js';
 import { heightOn } from './atlas.js';
 import { flat } from './flat.js';
-import { outside, facesOutside } from './cutout.js';
+import { outside, facesOutside, cablesOutside } from './cutout.js';
 import { balance, carLumps, fillBays, layBays } from './bays.js';
 import { drives, markDrives } from './drives.js';
 import { deckTops, overDecks } from './deckroads.js';
@@ -150,8 +150,14 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     if (!inHole(x, z)) boxes.push(x, groundAt(x, z), z, h);
   }
   const out3 = (p) => !inHole(p.x, p.z);
-  const power = { towers: s.power.towers.filter(out3), cables: [] };
-  for (const c of s.power.cables) { let p = []; const end = () => { if (p.length > 3) power.cables.push({ ...c, p }); p = []; }; for (let q = 0; q + 2 < c.p.length; q += 3) if (inHole(c.p[q], c.p[q + 2])) end(); else p.push(c.p[q], c.p[q + 1], c.p[q + 2]); end(); }
+  const power = { towers: s.power.towers.filter(out3), cables: cablesOutside(s.power.cables, hole) };
+  // Water and quay adjustments move the foot only. Keep the survey heights.
+  for (const t of power.towers) if (t.arms) {
+    const y = groundAt(t.x, t.z), shift = t.y - y;
+    t.y = y;
+    t.h += shift;
+    t.arms = t.arms.map(([h, w]) => [h + shift, w]);
+  }
   const poles = s.poles.filter(out3).map((p) => ({ ...p, y: groundAt(p.x, p.z) }));
 
   const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
@@ -178,6 +184,7 @@ function solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes
   for (const t of power.towers) { const w = t.k === 'tower' ? t.h * 0.05 : 0.15; bx.push(t.x - w, t.y, t.z - w, t.x + w, t.y + t.h, t.z + w); }
   for (const p of poles) bx.push(p.x - 0.12, p.y, p.z - 0.12, p.x + 0.12, p.y + p.h, p.z + 0.12);
   for (let q = 0; q < bushes.length; q += 4) { const h = Math.max(0.9, bushes[q + 3]); leaf.push(bushes[q], bushes[q + 1] + h * 0.42, bushes[q + 2], 1.35, h * 0.52); }
+  for (const t of power.towers) for (const [a, b] of powerArms(t)) wires.push(...a, ...b);
   for (const c of power.cables) for (let q = 0; q + 5 < c.p.length; q += 3) wires.push(...c.p.slice(q, q + 6));
   for (const t of hits) far = Math.max(far, Math.abs(t.x) + t.r, Math.abs(t.z) + t.r);
   const w = new SimWorld({ half: Math.min(far, half + 90) + 1, groundAt: null, tris: Float32Array.from(tris), boxes: Float32Array.from(bx), trees: hits, bushes: Float32Array.from(leaf), wires: Float32Array.from(wires) });

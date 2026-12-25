@@ -85,3 +85,41 @@ export function outside(b, hole, sliver = 1) {
   }
   return out;
 }
+
+// Keep the crossing point on the edge where the spot takes over the wire.
+export function cablesOutside(cables, hole) {
+  if (!hole) return cables;
+  const out = [];
+  for (const cable of cables) {
+    const p = cable.p;
+    let chain = [];
+    const finish = () => {
+      if (chain.length >= 6) out.push({ ...cable, p: chain });
+      chain = [];
+    };
+    for (let i = 0; i + 5 < p.length; i += 3) {
+      const a = p.slice(i, i + 3), b = p.slice(i + 3, i + 6);
+      const at = (t) => a.map((x, j) => x + (b[j] - x) * t);
+      let enter = 0, exit = 1;
+      for (const [axis, lo, hi] of [[0, hole[0], hole[2]], [2, hole[1], hole[3]]]) {
+        const d = b[axis] - a[axis];
+        if (d === 0) {
+          if (a[axis] <= lo || a[axis] >= hi) exit = 0;
+          continue;
+        }
+        const u = (lo - a[axis]) / d, v = (hi - a[axis]) / d;
+        enter = Math.max(enter, Math.min(u, v));
+        exit = Math.min(exit, Math.max(u, v));
+      }
+      if (!chain.length) chain.push(...a);
+      if (enter >= exit) chain.push(...b);
+      else {
+        if (enter > 0) chain.push(...at(enter));
+        finish();
+        if (exit < 1) chain.push(...at(exit), ...b);
+      }
+    }
+    finish();
+  }
+  return out;
+}

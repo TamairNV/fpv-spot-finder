@@ -42,6 +42,19 @@ of the preview. Minified JSON, target under 400 KB raw for a dense housing squar
 }
 ```
 
+## Power attachments
+
+Each tower or pole may carry `"arms": [[2600,350],[2150,430],[1700,380]]`.
+Each pair gives the wire height above the foot and the half width across the line, both in cm.
+The insulators hang from the arm down to that height. Zero width means a central attachment.
+An earth wire meets the peak. Without `arms` the viewer uses the original fixed proportions.
+
+`python -m spotfinder.wholelines REGION SQUARES --spots SCENES --web DATA --workers 1`
+reports changes. Add `--write` to replace only the power sections. The fit uses metres above
+sea level. Square files store absolute cm (`index.gn` counts ground samples per side).
+Spot files subtract the preview's `ground_min` before rounding to cm. The foot follows the
+local ground, so its height can differ between files while the top and wires stay aligned.
+
 ## `br` (optional)
 
 Bridges and viaducts (`spotfinder/bridges.py`): `[{"k": "deck", "v": [x,y,z, ...], "f": [corners]}]`, plain triangles in cm.
