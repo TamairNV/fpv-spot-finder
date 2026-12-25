@@ -131,6 +131,13 @@ They are `br` parts of kind `green white red rust ashlar granite shell`; `green`
 `index.json` gets `famous`: `[{ n: name, e, y: metres on the national grid, at: [lon, lat] }]` for the simulator's Places tab, which leads to the
 nearest spot within 450 m; things the general rules do well enough can be listed too (`ALSO`).
 
+
+Teesside has a list of its own: the Transporter Bridge (kind `blue`), the Newport Bridge and the Infinity Bridge, all read off the laser
+points. A page older than the kind `blue` doesn't draw it, so the page goes first.
+
+Hills of water: high girders over a river can pull the whole laser surface up to them (52 m under the Transporter Bridge). `lifted()` in
+`underdecks.py` puts the water back level with the river around it. It needs `--older` and the map's `water_1m.tif`.
+
 ## Quays
 
 `python -m spotfinder.quays <region> <dir> [--web ..]`, after landmarks and safe to run again. Where the 2 m laser ground jumps 1.2-8 m at the

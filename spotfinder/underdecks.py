@@ -27,6 +27,7 @@ STEP_M = 1.0
 WALL_M, SHEER = 4, 0.8
 NEAR = 4             # steps along the bridge
 DECK_M, ROUND_M, AGREE = 26.0, 50.0, 0.8          # opened(): how far from the line a gap may reach, where the two surveys are compared, how much of it must match
+HILL_M, HILL_CELLS, HILL_ROUND = 7.0, 30, 100          # lifted(): water this much higher than it was, in cells: the smallest hill, how far round it to look
 PIECE_M, SPAN_M = 300.0, 60.0          # roads that may have a bridge: looked at in pieces, a gap is no longer than this along the road
 
 
@@ -167,6 +168,33 @@ def cut(z: np.ndarray, at, bridges: list, older: np.ndarray | None = None, maybe
     return np.where(z > new + 0.4, new, z).astype(z.dtype)
 
 
+def lifted(z: np.ndarray, older: np.ndarray, water: np.ndarray) -> np.ndarray:
+    """The heights without hills of water: high girders over a river, taken for ground, pull the whole surface up to them (the Tees
+    Transporter Bridge, 52 m). The two surveys saw different tides, so the water is compared with the water round about, not with the
+    older survey as such. water: where the map has some, same cells"""
+    d = np.nan_to_num(z - older)
+    lab, n = ndimage.label(water & (d > HILL_M), np.ones((3, 3)))
+    out = z.copy()
+    for k, at in enumerate(ndimage.find_objects(lab), 1):
+        if (lab[at] == k).sum() < HILL_CELLS:
+            continue
+        a, b = (slice(max(0, q.start - HILL_ROUND), q.stop + HILL_ROUND) for q in at)
+        dd, w = d[a, b], water[a, b] & np.isfinite(older[a, b])
+        near = w & ~ndimage.binary_dilation(lab[a, b] == k, np.ones((3, 3)), 3)
+        if near.sum() < HILL_CELLS:
+            continue
+        tide = float(np.median(dd[near]))
+        if np.median(dd[lab[a, b] == k]) - tide < HILL_M / 2:          # all the water is that much higher: a tide, or a new reservoir
+            continue
+        over = np.isfinite(older[a, b]) & (dd - np.where(w, max(tide, 0.0), 0.0) > np.where(w, 1.5, 0.5))
+        m = ndimage.label(over, np.ones((3, 3)))[0]
+        hill = np.isin(m, np.setdiff1d(np.unique(m[lab[a, b] == k]), [0]))
+        if not hill.any() or w[hill].mean() < 0.5:          # mostly land: ground that has been built up or dug out since
+            continue
+        out[a, b][hill] = np.minimum(out[a, b], older[a, b] + np.where(w, max(tide, 0.0), 0.0))[hill]
+    return out
+
+
 def higher(ndsm: np.ndarray, by: np.ndarray) -> np.ndarray:
     """Heights above the ground after the ground went down `by` metres. The file holds quarter metres in a byte, 255 = unknown"""
     up = np.where(by > 0.4, np.round(by * 4), 0)
@@ -175,9 +203,10 @@ def higher(ndsm: np.ndarray, by: np.ndarray) -> np.ndarray:
 
 def main(argv=None) -> None:
     import rasterio
+    import rasterio.transform
     import rasterio.windows
 
-    from .config import load_region
+    from .config import DATA_DIR, load_region
     argv = list(sys.argv[1:] if argv is None else argv)
     region, jobs = load_region(argv[0]), [(Path(argv[1]), Path(argv[2]))]
     if "--ndsm" in argv:
@@ -198,6 +227,14 @@ def main(argv=None) -> None:
                 raise SystemExit("the older heights are on another grid")
             was = src.read(1)
     new = cut(z, lambda x, y: ((t.f - y) / -t.e, (x - t.c) / t.a), todo, was, lines(region, True) if old else ())
+    if old:
+        from rasterio.enums import Resampling
+        f = Path(a).parent / "water_1m.tif"
+        f = f if f.exists() else DATA_DIR / "cache" / argv[0] / "water_1m.tif"
+        with rasterio.open(f) as src:
+            if tuple(round(v) for v in src.bounds) != tuple(round(v) for v in rasterio.transform.array_bounds(*z.shape, t)):
+                raise SystemExit("the map's water is on another grid")
+            new = lifted(new, was, src.read(1, out_shape=z.shape, resampling=Resampling.nearest) > 0)
     del was
     with np.errstate(invalid="ignore"):
         d = np.where(np.isfinite(z) & (z - new > 0.4), z - new, 0).astype("float32")

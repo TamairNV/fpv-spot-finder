@@ -3,7 +3,7 @@
 const HARD = 7;
 export const DECK = 6, DECK_T = 2.5;       // old scene files: the preview's own deck, this thick
 
-const BEAMS = new Set(['steel', 'green', 'timber']);          // open work: stops a quad, not a radio
+const BEAMS = new Set(['steel', 'green', 'blue', 'timber']);          // open work: stops a quad, not a radio
 const AT = [-0.31, 0.02, 0.34];            // sample points in a cell (fraction of it), off the edges triangles share
 
 function cross(parts, n, res, half) {

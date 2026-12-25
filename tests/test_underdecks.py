@@ -1,7 +1,7 @@
 import numpy as np
 import shapely
 
-from spotfinder.underdecks import PIECE_M, SPAN_M, cut, higher, pieces
+from spotfinder.underdecks import PIECE_M, SPAN_M, cut, higher, lifted, pieces
 
 
 def at(x, y):
@@ -109,3 +109,33 @@ def test_long_roads_are_looked_at_in_pieces_that_overlap():
 def test_heights_above_the_ground_are_quarter_metres_in_a_byte():
     h = np.array([[0, 8, 255, 250]], "uint8")
     assert higher(h, np.array([[5.0, 0.1, 5.0, 5.0]])).tolist() == [[20, 8, 255, 254]]
+
+
+def river(hill=0.0, tide=5.0, bank=6.0):
+    """A river 60 cells wide between banks: the older survey, the newer one at another tide with a hill of water in it, the map's water"""
+    y, x = np.mgrid[:200, :200]
+    water = abs(x - 100) < 30
+    older = np.where(water, -3.9, bank).astype("float32")
+    new = older + np.where(water, tide, 0) + hill * np.exp(-((x - 100) ** 2 + (y - 100) ** 2) / 300)
+    return new.astype("float32"), older, water
+
+
+def test_a_hill_of_water_goes_and_the_tide_stays():
+    new, older, water = river(hill=50.0)
+    out = lifted(new, older, water)
+    assert new[100, 100] > 50 and abs(out[100, 100] - 1.1) < 0.1          # level with the river as the newer survey has it
+    assert np.abs(out[water] - 1.1).max() < 1.7 and np.array_equal(out[:30], new[:30])
+    assert np.abs(out[~water] - 6.0).max() < 0.6          # and its foot on the bank
+
+
+def test_a_higher_tide_alone_is_left_as_it_is():
+    new, older, water = river(tide=8.0)
+    assert np.array_equal(lifted(new, older, water), new)
+
+
+def test_a_filled_quarry_with_a_pond_in_it_is_no_hill_of_water():
+    new, older, water = river()
+    pond = np.zeros_like(water)
+    pond[90:100, 60:70] = True
+    new[50:150, 20:120] = older[50:150, 20:120] + 15
+    assert np.array_equal(lifted(new, older, pond), new)

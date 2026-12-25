@@ -43,6 +43,7 @@ export const BRIDGE_LOOK = {
   seats: { color: 0x59606a, roughness: 0.9, metalness: 0 },
   // landmarks (spotfinder/landmarks.py)
   green: { color: 0x4a7f62, roughness: 0.55, metalness: 0.1 },
+  blue: { color: 0x2f6496, roughness: 0.5, metalness: 0.1 },
   white: { color: 0xe9e9e4, roughness: 0.5, metalness: 0 },
   red: { color: 0xa62a20, roughness: 0.5, metalness: 0 },
   rust: { color: 0x7d4a30, roughness: 0.9, metalness: 0.1 },

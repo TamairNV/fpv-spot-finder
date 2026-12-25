@@ -45,7 +45,7 @@ export function dipped(g, gn, size, water) {
  * null: what stands in there is drawn from the spot's scene.
  */
 // parts that aren't cut into small faces: cut along the spot's edge instead of face by face
-const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge', 'cover']);
+const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'blue', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge', 'cover']);
 
 export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const got = parseScene(raw);

@@ -23,7 +23,7 @@ from scipy import ndimage
 from .borders import faces_in
 from .scene_frame import Frame
 
-KINDS = ("green", "white", "red", "rust", "ashlar", "granite", "shell", "timber")
+KINDS = ("green", "blue", "white", "red", "rust", "ashlar", "granite", "shell", "timber")
 DATA = Path(__file__).with_name("landmarks_data")
 Z = np.array([0.0, 0.0, 1.0])
 
@@ -602,9 +602,220 @@ def newcastle() -> list[Landmark]:
     ]
 
 
-REGIONS = {"newcastle": newcastle}
+# ---------- Teesside: every size below was read off the laser points, seen from the side of each bridge (along it x, across it t).
+# Bracing between the levels follows the points where they show it; sections of the bars are typical ones
+
+class _Along:
+    """Points of a bridge by x along it, t across it and height"""
+
+    def __init__(self, at, u, x0: float = 0.0, t0: float = 0.0):
+        self.u = np.asarray(u, float) / np.linalg.norm(u)
+        self.v = np.array([-self.u[1], self.u[0]])
+        self.c = np.asarray(at, float) + self.u * x0 + self.v * t0
+        self.out = np.r_[self.u, 0.0]
+
+    def __call__(self, x: float, t: float, z: float) -> np.ndarray:
+        return np.r_[self.c + self.u * x + self.v * t, z]
+
+    def strip(self, x0: float, x1: float, half: float):
+        return _strip(self.c, self.u, x0, x1, half)
+
+
+TRANS = _Along((449991.0, 521300.5), (104, 167), -0.6, -1.8)
+TRANS_TOP = ((3.0, 53.0), (8.5, 58.1), (12, 58.4), (20, 59.0), (28, 59.7), (36, 60.6), (44, 61.8), (52, 63.3), (60, 64.9), (68, 66.7), (76, 68.8), (86, 71.3), (92, 69.0), (100, 65.5), (108, 61.9), (116, 58.2), (124.5, 54.2))
+TRANS_LEVELS = (5.0, 10.0, 14.0, 18.5, 23.4, 28.4, 33.4, 37.7, 42.5, 47.0, 51.6)
+
+
+def transporter(m: Mesh):
+    """The Tees Transporter Bridge, 1911: two cantilevers on four-legged towers, and a car that hangs from them"""
+    p, half, tower, low = TRANS, 5.4, 86.0, 52.3
+    top = lambda x: float(np.interp(abs(x), *zip(*TRANS_TOP)))  # noqa: E731
+    bar = lambda a, b, wide, deep=None: m.beam("blue", a, b, wide, deep or wide)  # noqa: E731
+    step = tower / 7
+    for side in (-1, 1):
+        for t in (-half, half):
+            xs = [x for x, _ in TRANS_TOP]
+            for a, b in zip(xs, xs[1:]):
+                bar(p(side * a, t, top(a)), p(side * b, t, top(b)), 0.55, 0.6)
+            for i in range(1, 10):          # a W between the chords, with a post under each peak and half way
+                a, b = i * step, (i + 1) * step
+                lo, hi = (a, b) if i % 2 else (b, a)
+                zh = min(top(hi), 200.0)
+                bar(p(side * lo, t, low), p(side * hi, t, zh), 0.34)
+                if zh - low > 6:
+                    bar(p(side * (lo + hi) / 2, t, low), p(side * (lo + hi) / 2, t, (low + zh) / 2), 0.2)
+                    bar(p(side * hi, t, low), p(side * (lo + hi) / 2, t, (low + zh) / 2), 0.2)
+                if not i % 2:
+                    bar(p(side * a, t, low), p(side * a, t, top(a)), 0.26)
+            bar(p(side * 133, t, low), p(side * 131, t * 1.05, 4.0), 0.22)          # what holds the ends down
+        for i in range(2, 10):
+            x = i * step
+            if top(x) > low + 4:
+                bar(p(side * x, -half, top(x) - 0.2), p(side * x, half, top(x) - 0.2), 0.3)
+                if i not in (6, 9):
+                    bar(p(side * x, -half, top(x) - 0.3), p(side * (x + step), half, top(x + step) - 0.3), 0.18)
+        # the tower: up through the deck to the peak
+        for t in (-half - 0.4, half + 0.4):
+            bar(p(side * tower, t, 51.0), p(side * tower, t, 71.4), 1.2, 0.9)
+        for z in (56.0, 63.5, 71.0):
+            bar(p(side * tower, -half, z), p(side * tower, half, z), 0.5, 0.7)
+        for a, b in ((56.0, 63.5), (63.5, 71.0)):
+            for s in (-1, 1):
+                bar(p(side * tower, -half * s, a), p(side * tower, half * s, b), 0.25)
+        for q in (-1, 1):                   # its legs lean out, both ways
+            x = lambda k, z: side * (85.9 if not k else 88.2 + (51.6 - z) * 0.166)  # noqa: E731
+            t = lambda k, z: q * (6.2 if not k else 8.3 + (51.6 - z) * 0.158)  # noqa: E731
+            at = lambda i, j, z: p(x(i, z), t(j, z), z)  # noqa: E731
+            faces = [((0, 0), (1, 0)), ((1, 0), (1, 1)), ((1, 1), (0, 1)), ((0, 1), (0, 0))]
+            for c in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                bar(at(*c, 4.5), at(*c, 51.8), 0.55)
+                m.block("granite", at(*c, 5.0)[:2], p.u, 2.8, 2.8, -4.0, 4.6)
+            for k, (a, b) in enumerate(faces):
+                for z in TRANS_LEVELS[1:]:
+                    bar(at(*a, z), at(*b, z), 0.28)
+                for j, (z0, z1) in enumerate(zip(TRANS_LEVELS, TRANS_LEVELS[1:])):
+                    one, two = (a, b) if (j + k) % 2 else (b, a)
+                    bar(at(*one, z0), at(*two, z1), 0.2)
+                    if j < 6:
+                        bar(at(*two, z0), at(*one, z1), 0.2)
+    for t in (-half, half):
+        bar(p(-133.5, t, low), p(133.5, t, low), 0.6, 1.0)
+        bar(p(-133.5, t * 1.12, 54.1), p(133.5, t * 1.12, 54.1), 0.1)          # the walkway's rail
+        m.beam("blue", p(-133.5, t * 0.88, 52.9), p(133.5, t * 0.88, 52.9), 1.5, 0.12)
+    for x in np.linspace(-133, 133, 45):
+        bar(p(x, -half, low), p(x, half, low), 0.35, 0.7)
+    # the car, on the south bank as the laser saw it
+    x = -89.8
+    m.block("blue", p(x, 0, 0)[:2], p.u, 13.0, 11.2, 4.4, 5.1)
+    for t in (-4.6, 4.6):
+        m.block("blue", p(x, t, 0)[:2], p.u, 12.4, 1.9, 5.1, 6.3)
+        m.block("shell", p(x, t, 0)[:2], p.u, 12.2, 1.75, 6.3, 7.8)
+        m.block("white", p(x, t, 0)[:2], p.u, 12.8, 2.3, 7.8, 8.1)
+    m.block("white", p(x, 0, 0)[:2], p.u, 12.8, 11.2, 9.5, 9.8, 0.93)
+    for a in (-6.0, 6.0):
+        for t in (-5.3, 5.3):
+            bar(p(x + a, t, 5.0), p(x + a, t, 9.6), 0.25)
+            for b in (a, -a):
+                bar(p(x + a, t, 9.7), p(x + (b * 1.3 if b == a else b * 0.2), t * 0.75, 51.6), 0.07)
+    m.block("blue", p(x, 0, 0)[:2], p.u, 17.5, 8.6, 51.2, 51.7)
+
+
+NEWPORT = _Along((447849.0, 519874.0), (80, -24), 4.7, 3.95)
+NEWPORT_BACK = ((12.0, 63.0), (15.0, 59.0), (20.3, 54.8), (27.0, 51.4), (33.8, 49.8), (40.7, 48.3), (45.8, 47.5), (50.9, 46.9), (57.6, 46.5))
+
+
+def newport(m: Mesh):
+    """The Tees Newport Bridge, 1934: a road span that could be lifted between two towers"""
+    p, half, front, deck = NEWPORT, 6.9, 39.2, 11.0
+    bar = lambda a, b, wide, deep=None, up=Z: m.beam("green", a, b, wide, deep or wide, up)  # noqa: E731
+    back = lambda z: float(np.interp(z, *zip(*NEWPORT_BACK)))  # noqa: E731
+    for side in (-1, 1):
+        for t in (-half, half):
+            bar(p(side * front, t, 9.5), p(side * front, t, 57.6), 0.9, 1.1)
+            for (a, _), (b, _) in zip(NEWPORT_BACK, NEWPORT_BACK[1:]):
+                bar(p(side * back(a), t, a), p(side * back(b), t, b), 0.9, 0.9, p.out)
+            z = [q for q, _ in NEWPORT_BACK[2:]]
+            for i, (a, b) in enumerate(zip(z, z[1:])):          # its two sides
+                bar(p(side * front, t, a), p(side * back(a), t, a), 0.4, 0.5)
+                bar(p(side * (front if i % 2 else back(a)), t, a), p(side * (back(b) if i % 2 else front), t, b), 0.35)
+            bar(p(side * front, t, 15.2), p(side * back(20.3), t, 20.3), 0.4)
+        for i, (z, x) in enumerate(NEWPORT_BACK[2:]):          # across the road: a tie at each level, a peak between two
+            for q in (front, x):
+                bar(p(side * q, -half, z), p(side * q, half, z), 0.45, 0.7)
+                if i + 3 < len(NEWPORT_BACK):
+                    up, xu = NEWPORT_BACK[i + 3]
+                    for s in (-1, 1):
+                        bar(p(side * q, s * half, z), p(side * (q if q == front else xu), 0, up), 0.3)
+        # the machinery on top: platform, the wheels the ropes ran over, a hut
+        m.block("green", p(side * 42.0, 0, 0)[:2], p.u, 11.0, 22.8, 57.3, 57.8)
+        for t in (-10.0, -7.6, -5.2, -2.9, 2.9, 5.2, 7.6, 10.0):
+            a = np.arange(20) / 20 * 2 * np.pi
+            ring = lambda w: [p(side * 41.4 + 2.5 * np.cos(q), w, 58.9 + 2.5 * np.sin(q)) for q in a]  # noqa: E731
+            m.loft("green", [ring(t - 0.45), ring(t + 0.45)])
+        m.block("green", p(side * 43.3, 0, 0)[:2], p.u, 3.6, 3.4, 57.8, 62.9)
+        m.block("green", p(side * 43.3, 0, 0)[:2], p.u, 4.2, 4.0, 62.9, 63.7, 0.3)
+        for t in (-half, half):
+            for end in (-1, 1):
+                bar(p(side * 42 + end * 5.4, t * 1.62, 58.9), p(side * 42 + end * 5.4, 0, 58.9), 0.08)
+    # the lifting span
+    top = lambda x: 23.0 - 0.0039 * x * x  # noqa: E731
+    xs, low = np.linspace(-38.6, 38.6, 13), deck - 0.8
+    for t in (-6.6, 6.6):
+        for i in range(12):
+            a, b = xs[i], xs[i + 1]
+            bar(p(a, t, top(a)), p(b, t, top(b)), 0.6, 0.65)
+            bar(p(a, t, low), p(b, t, low), 0.6, 0.8)
+            one, two = (a, b) if a + b > 0 else (b, a)
+            bar(p(one, t, top(one)), p(two, t, low), 0.38)
+        for x in xs:
+            bar(p(x, t, low), p(x, t, top(x)), 0.45, 0.5, p.out)
+    for i, x in enumerate(xs):
+        bar(p(x, -6.6, top(x)), p(x, 6.6, top(x)), 0.4, 0.55)
+        bar(p(x, -6.6, low - 0.4), p(x, 6.6, low - 0.4), 0.5, 0.9)
+        if i < 12:
+            for s in (-1, 1):
+                bar(p(x, -6.6 * s, top(x)), p(xs[i + 1], 6.6 * s, top(xs[i + 1])), 0.2)
+    m.block("green", p(0, 0, 0)[:2], p.u, 8.6, 15.0, 23.0, 26.4)          # the winding house on its back
+    m.block("green", p(0, 0, 0)[:2], p.u, 10.0, 16.4, 27.2, 29.6, 0.12)
+    m.block("shell", p(0, 0, 0)[:2], p.u, 8.4, 14.8, 26.4, 27.2)
+
+
+INF = _Along((445409.5, 519063.0), (33, 182))
+#        x, height, half of its width, middle: one rib at the ends, two side by side where the arches meet
+INF_ARCH = np.array([(-91.5, 9.2, .45, -3.0), (-86, 13.8, .45, -3.0), (-80, 18.0, .55, -3.0), (-74, 21.7, .8, -2.95), (-68, 24.2, .95, -2.9), (-62, 25.6, 1.2, -3.0), (-56, 26.0, 1.4, -2.95), (-50, 25.1, 1.8, -2.9),
+                     (-44, 22.9, 2.3, -2.85), (-38, 19.5, 2.65, -2.75), (-34.5, 17.6, 2.8, -2.8), (-31, 16.9, 2.9, -2.9), (-27.5, 17.9, 2.95, -2.85), (-24, 20.0, 2.95, -2.8), (-20, 23.5, 2.85, -2.7), (-14, 28.8, 2.65, -2.7), (-8, 32.8, 2.35, -2.7), (-2, 36.2, 2.2, -2.6),
+                     (4, 39.0, 2.0, -2.55), (10, 41.0, 1.75, -2.6), (16, 42.4, 1.6, -2.5), (22, 43.1, 1.5, -2.5), (28, 43.1, 1.4, -2.45), (34, 42.5, 1.15, -2.35), (40, 41.3, 1.1, -2.3), (46, 39.5, .9, -2.25), (52, 37.1, .8, -2.2), (58, 34.2, .7, -2.2), (64, 30.6, .7, -2.1), (70, 26.5, .55, -2.1), (76, 22.2, .5, -2.2), (82, 17.0, .45, -2.2), (89, 10.2, .45, -2.2)])
+INF_DECK = ((-90, 9.1), (-56, 10.4), (-20, 11.2), (10, 11.4), (40, 11.2), (64, 10.7), (89, 9.7))
+
+
+def infinity(m: Mesh):
+    """The Infinity Bridge, 2009: two arches that run into one another over the river"""
+    p, A = INF, INF_ARCH
+    x = np.linspace(A[0, 0], A[-1, 0], 73)
+    z, h, c = (np.interp(x, A[:, 0], A[:, k]) for k in (1, 2, 3))
+    z = np.convolve(np.pad(z, 1, mode="edge"), [0.2, 0.6, 0.2], "valid")
+
+    def rib(i0, i1, off, half):
+        rings = []
+        for i in range(i0, i1 + 1):
+            a, b = max(i - 1, 0), min(i + 1, len(x) - 1)
+            d = np.array([x[b] - x[a], z[b] - z[a]]) / np.hypot(x[b] - x[a], z[b] - z[a])
+            n = np.array([-d[1], d[0]]) * 0.42
+            rings.append([p(x[i] + n[0] * k, c[i] + off(i) + half(i) * w, z[i] + n[1] * k) for w, k in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+        m.loft("white", rings)
+
+    two = np.flatnonzero(h > 2.0)
+    a, b = int(two[0]), int(two[-1])
+    rib(0, a, lambda i: 0.0, lambda i: h[i])
+    rib(b, len(x) - 1, lambda i: 0.0, lambda i: h[i])
+    for s in (-1, 1):
+        rib(a, b, lambda i, s=s: s * (h[i] - half(i)), half := lambda i: 0.55 + 0.45 * float(np.clip((2.35 - h[i]) / 0.35, 0, 1)))
+        for q in (-1, 1):                   # where they meet: legs down past the deck to the pier
+            m.beam("white", p(-31 + q * 5.6, -2.85 + s * 2.4, 19.0), p(-31 - q * 0.6, -2.85 + s * 2.5, 10.4), 0.7, 0.7)
+            m.beam("white", p(-31 - q * 0.6, -2.85 + s * 2.5, 10.6), p(-31 - q * 4.0, -2.85 + s * 2.2, 2.6), 0.8, 0.8)
+    m.block("granite", p(-31, -2.85, 0)[:2], p.u, 11.0, 6.4, -4.0, 3.0)
+    deck = lambda q: float(np.interp(q, *zip(*INF_DECK)))  # noqa: E731
+    for q in np.arange(-79.5, 83, 7.5):          # hangers to both edges of the deck
+        t, w, up = (float(np.interp(q, x, k)) for k in (c, h, z))
+        if up > deck(q) + 2.5:
+            for s in (-1, 1):
+                m.beam("white", p(q, t + s * w * 0.8, up - 0.3), p(q, -2.8 + s * 2.9, deck(q)), 0.08, 0.08)
+
+
+def teesside() -> list[Landmark]:
+    return [
+        Landmark("transporter", transporter, shapely.union_all([TRANS.strip(s * 91 - 9, s * 91 + 9, 17) for s in (-1, 1)] + [TRANS.strip(-134, 134, 6.5)]), 12.5, "Transporter Bridge", ("steel",)),
+        Landmark("newport", newport, NEWPORT.strip(-66, 66, 12.5), 14.0, "Newport Bridge", ("steel",)),
+        Landmark("infinity", infinity, INF.strip(-93, 91, 5.5), 13.0, "Infinity Bridge", ("steel",)),
+        Landmark("infinity pier", None, INF.strip(-41, -21, 9), gone=("pier",)),
+    ]
+
+
+REGIONS = {"newcastle": newcastle, "teesside": teesside}
 # built by the general rules, and still what people look for
-ALSO = {"newcastle": [("St James' Park", 424316, 564622), ("Stadium of Light", 439318, 557915), ("Tynemouth Priory", 437268, 569377), ("Marsden Rock", 440037, 564999)]}
+ALSO = {"newcastle": [("St James' Park", 424316, 564622), ("Stadium of Light", 439318, 557915), ("Tynemouth Priory", 437268, 569377), ("Marsden Rock", 440037, 564999)],
+        "teesside": [("Yarm Viaduct", 441737, 512950), ("Riverside Stadium", 450716, 520626), ("The Heugh Lighthouse", 453196, 533808), ("Gisborough Priory", 461683, 516033), ("Roseberry Topping", 457904, 512598),
+                     ("Wilton Castle", 458140, 519651), ("Tees Viaduct", 447369, 519661), ("Victoria Park", 450853, 532952)]}
 
 
 def put(scene: dict, marks: list[Landmark], cx: float, cy: float, zero: float, ground=None) -> bool:
