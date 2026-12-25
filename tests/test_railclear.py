@@ -34,6 +34,11 @@ class RailClear(unittest.TestCase):
         self.assertLess(s["trees"][0], 16000)
         self.assertGreater(self.off(s)[0].min(), 2.6)
 
+    def test_a_second_time_changes_nothing(self):
+        s = {"trees": [v for x in range(-900, 900, 7) for v in (x, x % 340 - 170, 900, 220, 30)]}
+        railclear.clear(s, self.f, self.tracks)
+        self.assertEqual(railclear.clear(s, self.f, self.tracks), 0)
+
     def test_nothing_without_a_railway(self):
         s = {"trees": [0, 0, 1000, 250, 30]}
         self.assertEqual(railclear.clear(s, self.f, shapely.STRtree([])), 0)

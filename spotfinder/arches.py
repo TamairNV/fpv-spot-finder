@@ -14,6 +14,7 @@ from .sources import osm, overture
 _maps: dict = {}
 LOW_M = 4.0          # less room than this under the deck: a wall, no arch
 MIN_M = 6.5          # at least this high somewhere, or it isn't a viaduct
+BANK_M = 8.0         # a deck that ends higher up than this was cut off there, by the edge of what we look at
 RING_M = 0.9         # stone over the top of an arch, under the deck's own depth
 RANGES = ((8.0, 24.1), (26.0, 40.1))          # pier to pier; apart, or the many wide ones drown the narrow ones
 SURE, TRIES = 0.95, 30                         # the row of piers must beat this share of shuffled measurements
@@ -305,9 +306,9 @@ def build(p: Profile, piers, mesh) -> int:
             n = np.cross(np.subtract(q[1], q[0]), np.subtract(q[2], q[0]))
             quad(q if (n[2] > 0) == up else q[::-1])
 
-    def end(s, lo, hi, forward):
-        """The side of a pier, looking into the arch."""
-        if hi - lo < 0.05:
+    def end(s, lo, hi, forward, last=False):
+        """The side of a pier, looking into the arch. last: where the deck ends, a wall only if the bank is near."""
+        if hi - lo < 0.05 or (last and at(p.top, s) - at(p.floor, s) > BANK_M):
             return
         a, b = col(p.left, s), col(p.right, s)
         q = [[*a, lo], [*b, lo], [*b, hi], [*a, hi]]
@@ -318,7 +319,7 @@ def build(p: Profile, piers, mesh) -> int:
         if is_open:
             if not was_open:
                 arches += 1
-                end(s, foot(s), zs, True)
+                end(s, foot(s), zs, True, s <= p.s[0] + 0.05)
             slab(s, t, zs, zt)
             last = (t, zt)
         else:
@@ -331,7 +332,7 @@ def build(p: Profile, piers, mesh) -> int:
                     slab(u, v, foot(u), foot(v))
         was_open = is_open
     if was_open:
-        end(last[0], foot(last[0]), last[1], False)
+        end(last[0], foot(last[0]), last[1], False, last[0] >= p.s[-1] - 0.05)
     return arches
 
 

@@ -66,7 +66,7 @@ test('no line, no train', () => { const [t] = run([], 5); assert.equal(t.n, 0); 
 
 test('you can hit a coach, not the air beside it', () => {
   const [t] = run([line(-1500, 0, 1500, 0)], 20), [x, y, z] = t.pos;
-  assert.equal(t.hit(x, y + 2, z, 0.1), 0); assert.equal(t.hit(x, y + 2, z + 1.8, 0.1), -1); assert.equal(t.hit(x + 5, y + 4.1, z, 0.1), -1); assert.equal(t.hit(x + 9.5, y + 2, z + 1.4, 0.1), 0);
+  assert.equal(t.hit(x, y + 2, z, 0.1), 0); assert.equal(t.hit(x, y + 2, z + 1.8, 0.1), -1); assert.equal(t.hit(x + 5, y + 4.1, z, 0.1), -1); assert.equal(t.hit(x, y + 3.91, z, 0.1), 0); assert.equal(t.hit(x + 9.5, y + 2, z + 1.4, 0.1), 0);
 });
 
 test('the coaches look outwards and are no bigger than they are to hit', () => {
@@ -78,3 +78,32 @@ test('the coaches look outwards and are no bigger than they are to hit', () => {
     assert.ok(i.length / 3 < 1600, `${i.length / 3} triangles`);
   }
 });
+
+test('two trains on one track stop short of each other', () => {
+  for (let seed = 1; seed <= 12; seed++) {
+    const t = new Trains({ ground: flat, seed }); t.setRails([line(-700, 0, 700, 0)]); let most = 0;
+    for (let i = 0; i < 300 * 30; i++) {
+      t.step(1 / 30, 0, 60); most = Math.max(most, t.list.length); if (t.list.length < 2 || i % 10) continue;
+      const [a, b] = t.list.map((q) => { const p = q.route.at(q.s, [])[0], r = q.route.at(q.s - q.n * (COACH.l + COACH.gap), [])[0]; return [Math.min(p, r), Math.max(p, r)]; });
+      assert.ok(a[1] < b[0] || b[1] < a[0], `seed ${seed}, ${i / 30} s: ${a} ${b}`);
+    }
+  }
+});
+
+test('it goes back the way it came, past a junction, and its coaches stay put', () => {
+  const t = new Trains({ ground: flat, seed: 1, most: 1 }); t.setRails([line(-800, 160, 0, 0), line(-150, 0, 0, 0), line(0, 0, 20, 0)]);
+  let was = null, stood = 0, worst = 0;
+  for (let i = 0; i < 400 * 30; i++) {
+    t.step(1 / 30, 0, 60); const q = t.list[0]; if (!q) { was = null; stood = 0; continue; }
+    const now = [q.route.at(q.s, [])[0], q.route.at(q.s - q.n * (COACH.l + COACH.gap), [])[0]].sort((a, b) => a - b); if (was) assert.ok(Math.abs(now[0] - was[0]) < 1, `${was} ${now}`); was = now;
+    stood = q.v < 0.1 ? stood + 1 / 30 : 0; worst = Math.max(worst, stood);
+  }
+  assert.ok(worst < 60, `${worst}`);
+});
+
+test('points stay 4 metres apart across a gap', () => {
+  const r = new Rails([line(-97.9, 0, 0, 0), line(5.9, 0, 400, 0)]), w = new Route(r, { k: 0, at: 0, sign: 1 }, flat); w.to(300);
+  for (let i = 1; i < w.x.length; i++) assert.ok(Math.abs(w.x[i] - w.x[i - 1] - 4) < 1e-6, `${i}`);
+});
+
+test('the lamps know front from back when it stands still', () => { const [t] = run([line(-1500, 0, 1500, 0)], 20); assert.equal(t.cab[0], 1); assert.equal(t.cab[t.list[0].n - 1], 2); });

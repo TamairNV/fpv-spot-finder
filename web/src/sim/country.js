@@ -623,7 +623,7 @@ export class Country {
       // walls and trees shade the ground too, roads or not; what's further off gets its turn as you move
       if (t.d < 200) this.roadsNew = true;
       if (t.d < 360 && (data.roads.length || data.over.length)) this.lanesNew = true;
-      if (data.roads.some((r) => r.kind === RAIL)) this.railsNew = true;
+      if (data.roads.some((r) => r.kind === RAIL) || data.over.some((r) => r.kind === RAIL)) this.railsNew = true;
     } catch (e) {
       if (!this.dead && !t.bad && this.tiles.get(t.key) === t) {
         if (!e.status && !/stopped|abort|fetch|time|network/i.test(String(e))) console.warn('square', t.key, e);          // ours, not the network's
@@ -748,7 +748,7 @@ export class Country {
   nightfall(on) {
     this.bodyShine ??= this.m.body.envMapIntensity;
     this.m.body.envMapIntensity = on ? 0.05 : this.bodyShine;
-    if (!on) { this.tiles.forEach((t) => { if (t.lamps) t.lamps.visible = false; }); if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = false; this.dark = false; return; }
+    if (!on) { this.tiles.forEach((t) => { if (t.lamps) t.lamps.visible = false; }); if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = false; if (this.night?.trainLights) this.night.trainLights.visible = false; this.dark = false; return; }
     this.dark = true;
     this.night ||= new Nightfall({ groundAt: (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), drop: this.drop, size: this.atlas.size, post: this.m.pole, dense: this.p.scene.fog.density || 2.3e-4 });
     if (this.night.lights) this.night.lights.visible = this.night.beams.visible = Boolean(this.moving?.visible);

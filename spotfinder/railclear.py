@@ -28,7 +28,7 @@ def places(x, y, tracks: shapely.STRtree, box) -> tuple[np.ndarray, np.ndarray, 
         for r in np.arange(0.5, REACH_M + 0.1, 0.5):
             u, v = x[i] + np.cos(ANGLES) * r, y[i] + np.sin(ANGLES) * r
             free = np.ones(len(u), bool)
-            free[tracks.query(shapely.points(u, v), predicate="dwithin", distance=CLEAR_M)[0]] = False
+            free[tracks.query(shapely.points(u, v), predicate="dwithin", distance=CLEAR_M + 0.02)[0]] = False          # files hold whole centimetres
             free &= (u > x0) & (u < x1) & (v > y0) & (v < y1)
             if free.any():
                 k = np.flatnonzero(free)[0]
@@ -77,7 +77,7 @@ def main(argv=None) -> None:
         todo = {f: square_frame(*map(int, f.stem.split("_"))) for f in sorted(a.dir.glob("[0-9]*_*.json"))}
     files = moved = 0
     for f, frame in todo.items():
-        if not len(tracks.query(shapely.box(*frame.bounds))):
+        if not len(tracks.query(shapely.box(*frame.bounds).buffer(CLEAR_M))):
             continue
         scene = json.loads(f.read_text())
         n = clear(scene, frame, tracks)

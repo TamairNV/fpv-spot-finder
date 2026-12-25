@@ -80,8 +80,8 @@ export class TrainMeshes {
   put({ n, pos, dir, cab, tint }) {
     const at = [0, 0];
     for (let i = 0; i < n; i++) {
-      this.q.fromArray(dir, i * 4); this.v.fromArray(pos, i * 3); this.v.y += 0.12; this.M.compose(this.v, this.q, this.one);
-      const o = this.pools[cab[i]], k = at[cab[i]]++; o.setMatrixAt(k, this.M); o.setColorAt(k, this.c.set(LIVERY[tint[i]]));
+      this.q.fromArray(dir, i * 4); this.v.fromArray(pos, i * 3); this.v.y += COACH.up; this.M.compose(this.v, this.q, this.one);
+      const c = cab[i] ? 1 : 0, o = this.pools[c], k = at[c]++; o.setMatrixAt(k, this.M); o.setColorAt(k, this.c.set(LIVERY[tint[i]]));
       this.v.y -= 0.05; this.under.setMatrixAt(i, this.M.compose(this.v, this.q, this.one));
     }
     this.pools.forEach((o, k) => { o.count = at[k]; if (at[k]) o.instanceMatrix.needsUpdate = o.instanceColor.needsUpdate = true; });

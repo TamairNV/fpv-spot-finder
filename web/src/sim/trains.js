@@ -1,9 +1,10 @@
 // Trains on the map's own railways, over its bridges too. Pure: country.js draws them, trainbody.js is what they look like.
 // Which line a train takes, how long it is and when it comes are made up; the track is the map's.
-export const COACH = { l: 20, w: 2.72, h: 3.78, gap: 0.8, bogie: 6.9 };
+export const COACH = { l: 20, w: 2.72, h: 3.78, top: 3.84, up: 0.12, gap: 0.8, bogie: 6.9 };
 const STEP = 4, CELL = 24, MEET = 2.6, ALONG = 0.9;          // metres: between a route's points; of the look-up grid; how far apart the ends of two lines may lie, and how much alike they run
 const GAP = 170, SIDE = 6;                                   // a tunnel or a bridge we don't have: carried on across, if the line goes on this far ahead and this little to the side
 const CRUISE = 21, BRAKE = 0.8, PULL = 0.5, SWAY = 1.1;      // m/s, m/s2: the last is what a bend may ask for
+const LOOK = 420, SAME = 2.4;                                // how far a driver looks ahead; a train closer to the side than this is on the same track
 const FAR = 980, WAIT = 14;                                  // gone from there on; seconds at the end of a line before it goes back
 const key = (i, j) => i * 100003 + j, cell = (v) => Math.floor(v / CELL);
 
@@ -84,11 +85,21 @@ export class Route {
     this.x.push(x); this.z.push(z); this.y.push(v);
   }
 
-  /** New squares came in: the same place on the new lines */
+  /** New squares came in: on from the last point laid, along the new lines */
   renew(rails) {
-    const [x, z, , ex, ez] = this.rails.spot(this.w.k, this.w.at), dx = ex * this.w.sign, dz = ez * this.w.sign, c = rails.along(x, z, dx, dz, 1.5).sort((a, b) => a.d - b.d)[0];
+    const n = this.x.length, [x, z, , ex, ez] = n > 1 ? [this.x[n - 1], this.z[n - 1], 0, this.x[n - 1] - this.x[n - 2], this.z[n - 1] - this.z[n - 2]] : this.rails.spot(this.w.k, this.w.at), l = (Math.hypot(ex, ez) || 1) * (n > 1 ? 1 : this.w.sign);
+    const c = rails.along(x, z, ex / l, ez / l, 1.5).sort((a, b) => a.d - b.d)[0];
     if (!c) return;                                            // its square is gone: it goes on by the old ones
     this.rails = rails; this.w = { k: c.k, at: c.at, sign: c.sign }; this.end = false;
+  }
+
+  /** The same way back from s metres along; -> [the route, how far along it that place `long` metres behind is] */
+  turned(s, long) {
+    const k = Math.min(this.x.length - 1, Math.ceil(s / STEP)), r = Object.create(Route.prototype);
+    Object.assign(r, { rails: this.rails, ground: this.ground, w: null, end: true });
+    for (const c of ['x', 'y', 'z']) r[c] = this[c].slice(0, k + 1).reverse();
+    r.renew(this.rails);                                       // no track there any more: it ends where it once began
+    return [r, k * STEP - s + long];
   }
 
   /** Lay it to s metres. False: the line ends before that */
@@ -101,13 +112,12 @@ export class Route {
         w.at += w.sign * left; need -= left;
         const next = turns < 40 && this.rails.onward(w);
         if (!next) { this.end = true; return false; }
-        if (next.over > 0) {                                   // straight across, evenly up or down
-          const a = this.rails.spot(w.k, w.at), b = this.rails.spot(next.k, next.at), n = Math.max(1, Math.round(next.over / STEP)), y1 = Number.isFinite(b[2]) ? b[2] : this.ground(b[0], b[1]), y0 = this.y[this.y.length - 1];
-          for (let i = 1; i < n; i++) { const t = i / n; this.put([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, Number.isFinite(y1) ? y0 + (y1 - y0) * t : NaN]); }
-          need = 0;
+        if (next.over > 0) {                                   // straight across, evenly up or down, still a point every STEP metres
+          const a = this.rails.spot(w.k, w.at), b = this.rails.spot(next.k, next.at), y1 = Number.isFinite(b[2]) ? b[2] : this.ground(b[0], b[1]), y0 = this.y[this.y.length - 1];
+          for (; need <= next.over; need += STEP) { const t = need / next.over; this.put([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, Number.isFinite(y1) ? y0 + (y1 - y0) * t : NaN]); }
+          need -= next.over;
         }
         this.w = { k: next.k, at: next.at, sign: next.sign };
-        if (!need) break;
       }
       this.put(this.rails.spot(this.w.k, this.w.at));
     }
@@ -179,10 +189,12 @@ export class Trains {
     this.time += dt;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const t = this.list[i], { route } = t, long = t.n * (COACH.l + COACH.gap);
-      route.to(t.s + 220);
+      route.to(t.s + LOOK);
+      if (!((t.look = (t.look || 0) - dt) > 0)) { t.look = 0.25; t.room = this.clear(t); }
       let want = CRUISE * t.pace;
       for (let s = t.s - long; s < t.s + 80; s += 14) { const k = route.bend(s); if (k > 1e-4) want = Math.min(want, Math.sqrt(SWAY / k + 2 * BRAKE * Math.max(0, s - t.s))); }
       if (route.end) want = Math.min(want, Math.sqrt(2 * BRAKE * Math.max(0, route.length - 6 - t.s)));
+      if (t.room < Infinity) { t.room -= t.v * dt; want = Math.min(want, Math.sqrt(2 * BRAKE * Math.max(0, t.room - 12))); }
       t.v += Math.max(-1.6 * BRAKE * dt, Math.min(PULL * dt, want - t.v)); t.v = Math.max(0, t.v);
       t.s = Math.min(route.length - 2, t.s + t.v * dt);
       const p = route.at(t.s - long / 2, this.p ||= []), d = Math.hypot(p[0] - x, p[2] - z);
@@ -197,16 +209,25 @@ export class Trains {
     this.write();
   }
 
-  // The driver walks to the other end
+  // The driver walks to the other end: the coaches stay on the rails they are on
   back(t) {
-    const long = t.n * (COACH.l + COACH.gap), p = t.route.at(t.s - long, []), q = t.route.at(t.s - long + 6, []), dx = p[0] - q[0], dz = p[2] - q[2], l = Math.hypot(dx, dz) || 1;
-    const head = t.route.at(t.s, []), h = t.route.at(t.s - 6, []), m = Math.hypot(h[0] - head[0], h[2] - head[2]) || 1;
-    const c = this.rails.along(head[0], head[2], (h[0] - head[0]) / m, (h[2] - head[2]) / m, 2).sort((a, b) => a.d - b.d)[0]; t.still = 0;
-    if (!c) return;
-    const route = new Route(this.rails, { k: c.k, at: c.at, sign: c.sign }, this.ground); route.to(long + 60);
-    const e = route.at(long, []);
-    if (Math.hypot(e[0] - p[0], e[2] - p[2]) > 4 || (dx / l) * (route.at(long + 6, [])[0] - e[0]) + (dz / l) * (route.at(long + 6, [])[2] - e[2]) < 0) return;
-    t.route = route; t.s = long; t.v = 0;
+    const long = t.n * (COACH.l + COACH.gap); [t.route, t.s] = t.route.turned(t.s, long);
+    t.still = t.v = 0; t.look = 0;
+  }
+
+  // Metres to a coach of another train on the track ahead, half of it if that one comes this way
+  clear(t) {
+    let best = Infinity; const p = this.p ||= [];
+    for (const o of this.list) if (o !== t) {
+      const q = o.route.at(o.s, []); if (Math.hypot(q[0] - t.route.at(t.s, p)[0], q[2] - p[2]) > LOOK + 100) continue;
+      const cars = []; for (let i = 0; i < o.n; i++) { const m = o.s - (i + 0.5) * (COACH.l + COACH.gap), a = o.route.at(m + 10, []), b = o.route.at(m - 10, []), l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1; cars.push([(a[0] + b[0]) / 2, (a[2] + b[2]) / 2, (a[0] - b[0]) / l, (a[2] - b[2]) / l]); }
+      for (let s = t.s + 2; s < Math.min(t.route.length, t.s + LOOK) && s < best; s += 5) {
+        t.route.at(s, p);
+        const c = cars.find(([x, z, dx, dz]) => Math.abs((p[0] - x) * dx + (p[2] - z) * dz) < COACH.l / 2 + 3 && Math.abs((p[0] - x) * dz - (p[2] - z) * dx) < SAME); if (!c) continue;
+        const f = t.route.at(s + 4, []); best = Math.min(best, o.v > 0.3 && (f[0] - p[0]) * c[2] + (f[2] - p[2]) * c[3] < 0 ? (s - t.s) / 2 : s - t.s); break;
+      }
+    }
+    return best;
   }
 
   write() {
@@ -220,7 +241,7 @@ export class Trains {
       this.pos[k * 3] = (a[0] + b[0]) / 2; this.pos[k * 3 + 1] = (a[1] + b[1]) / 2; this.pos[k * 3 + 2] = (a[2] + b[2]) / 2;
       this.dir[k * 4] = s * h; this.dir[k * 4 + 1] = s * g; this.dir[k * 4 + 2] = c * h; this.dir[k * 4 + 3] = c * g;
       this.speed[k * 3] = (t.v * (a[0] - b[0])) / l; this.speed[k * 3 + 1] = 0; this.speed[k * 3 + 2] = (t.v * (a[2] - b[2])) / l;
-      this.cab[k] = i === 0 || last ? 1 : 0; this.tint[k] = t.tint;
+      this.cab[k] = i === 0 ? 1 : last ? 2 : 0; this.tint[k] = t.tint;
     }
   }
 
@@ -230,7 +251,7 @@ export class Trains {
       const dx = x - this.pos[i * 3], dy = y - this.pos[i * 3 + 1], dz = z - this.pos[i * 3 + 2]; if (Math.abs(dx) > 13 || Math.abs(dz) > 13 || dy > 6 || dy < -3) continue;
       const [a, b, c, d] = [this.dir[i * 4], this.dir[i * 4 + 1], this.dir[i * 4 + 2], this.dir[i * 4 + 3]];
       const u = (1 - 2 * (b * b + c * c)) * dx + 2 * (a * b + c * d) * dy + 2 * (a * c - b * d) * dz, v = 2 * (a * b - c * d) * dx + (1 - 2 * (a * a + c * c)) * dy + 2 * (b * c + a * d) * dz, w = 2 * (a * c + b * d) * dx + 2 * (b * c - a * d) * dy + (1 - 2 * (a * a + b * b)) * dz;
-      if (Math.hypot(Math.max(0, Math.abs(u) - COACH.l / 2), Math.max(0, Math.abs(v - COACH.h / 2 - 0.1) - COACH.h / 2 + 0.1), Math.max(0, Math.abs(w) - COACH.w / 2)) <= r) return i;
+      if (Math.hypot(Math.max(0, Math.abs(u) - COACH.l / 2), Math.max(0, v - COACH.up - COACH.top, 0.2 + COACH.up - v), Math.max(0, Math.abs(w) - COACH.w / 2)) <= r) return i;
     }
     return -1;
   }
