@@ -35,6 +35,7 @@ import { Wind, MPH } from './wind.js';
 import { packRun, unpackRun } from './racelink.js';
 import { buildCourse, courseId, cleanBests, Run, Tape, lapTime } from './course.js';
 import { leafyBushes, Grass } from './scenery.js';
+import { uAutumn } from './season.js';
 import { LineShow } from './lineshow.js';
 import { weather, weatherCredit } from '../conditions.js';
 import { SIM_KEY, cleanSettings, mergeSettings } from './settings.js';
@@ -930,6 +931,7 @@ export class FlySim {
   applyLight() {
     const { p } = this, sky = SKIES[this.set.light];
     let t = this.timeWas;
+    uAutumn.value = this.set.season === 'autumn' ? 1 : 0;
     if (this.country) this.country.sunAt = null;          // the patch of shadows round you, from the new side
     if (sky && p.skyUniforms) { wear(p, sky); this.country?.nightfall(Boolean(sky.night)); p.markShadowsDirty(); return; }
     this.country?.nightfall(false);
@@ -1261,6 +1263,7 @@ export class FlySim {
       s.analog ? this.powerRow() : null,
       s.analog ? this.rangeRow() : null,
       row('Light', this.select([['summer', 'Summer afternoon'], ...Object.entries(SKIES).map(([k, v]) => [k, v.name]), ['now', 'As in the 3D view']], s.light, (v) => { s.light = v; this.save(); this.applyLight(); })),
+      this.country ? row('Trees', this.select([['summer', 'Summer green'], ['autumn', 'Autumn']], s.season, (v) => { s.season = v; this.save(); this.applyLight(); })) : null,
       this.toggle('After a crash, carry on from where it landed', 'flip'),
       this.toggle('Battery never runs out', 'endless', () => { this.quad.infiniteBattery = s.endless; }),
       this.toggle('Show every gap and power lines', 'guides', () => this.applyGuides()),

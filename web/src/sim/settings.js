@@ -62,6 +62,7 @@ export function cleanSettings(raw = {}, kit = {}) {
     grass: s.grass !== false,
     traffic: s.traffic !== false,
     streets: s.streets !== false,
+    season: pick(s.season, ['summer', 'autumn'], 'summer'),
     nearPaint: s.nearPaint !== false,
     guides: Boolean(s.guides),
     fullscreen: s.fullscreen !== false,
