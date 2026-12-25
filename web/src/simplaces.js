@@ -23,14 +23,18 @@ export function cards(features, { kind = 'all', find = '', not = null } = {}) {
 }
 
 const NEAR_M = 450;
-/** The region's famous things ({ n: name, e, y: metres on the national grid, at: [lon, lat] }) as cards that lead to the nearest spot, if there is one near enough */
-export function famousCards(famous, features, { find = '', not = null } = {}) {
+/** The region's famous things ({ n: name, e, y: metres on the national grid, at: [lon, lat] }) as cards that lead to the nearest spot, if there is one near enough.
+    others: [[drone, its spots]], looked at only for a thing with no spot of this drone's near it (the card then has `drone`) */
+export function famousCards(famous, features, { find = '', not = null, others = [] } = {}) {
   const want = find.trim().toLowerCase().split(/\s+/).filter(Boolean), out = [];
   for (const a of famous || []) {
     if (!want.every((w) => a.n.toLowerCase().includes(w))) continue;
-    let best = null, d = NEAR_M;
-    for (const { properties: p } of features) { const b = p.preview?.bng, q = b && p.preview.file ? Math.hypot(b[0] - a.e, b[1] - a.y) : Infinity; if (q < d) { d = q; best = p; } }
-    if (best) out.push({ at: a.at, id: best.id, title: a.n, where: '', note: best.id === not ? 'right here' : '', look: [a.e, a.y], here: best.id === not });
+    let best = null, drone = null, d = NEAR_M;
+    const near = (list, whose) => { for (const { properties: p } of list) { const b = p.preview?.bng, q = b && p.preview.file ? Math.hypot(b[0] - a.e, b[1] - a.y) : Infinity; if (q < d) { d = q; best = p; drone = whose; } } };
+    near(features, null);
+    if (!best) for (const [k, list] of others) near(list, k);
+    const here = Boolean(best) && !drone && best.id === not;
+    if (best) out.push({ at: a.at, id: best.id, title: a.n, where: '', note: here ? 'right here' : '', look: [a.e, a.y], here, ...(drone && { drone }) });
   }
   return out;
 }

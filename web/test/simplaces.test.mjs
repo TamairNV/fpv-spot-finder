@@ -32,3 +32,9 @@ test('famous things lead to the nearest spot, and face them', () => {
   assert.ok(famousCards(all, list, { not: 'b' })[0].here);
   assert.deepEqual(famousCards(undefined, list), []);
 });
+test('a famous thing with no spot of this drone near it borrows another drone\'s', () => {
+  const at = (id, x, y) => ({ properties: { id, preview: { file: id, bng: [x, y] } } }), angel = [{ n: 'Angel', e: 1000, y: 1000, at: [0, 0] }];
+  assert.deepEqual(famousCards(angel, [at('a', 5000, 5000)], { others: [['cine5', [at('b', 1100, 1000)]]] }).map((x) => [x.id, x.drone]), [['b', 'cine5']]);
+  assert.deepEqual(famousCards(angel, [at('a', 1300, 1000)], { others: [['cine5', [at('b', 1100, 1000)]]] }).map((x) => [x.id, x.drone]), [['a', undefined]]);
+  assert.equal(famousCards(angel, [], { not: 'b', others: [['cine5', [at('b', 1100, 1000)]]] })[0].here, false);      // the same id with another drone is another place
+});

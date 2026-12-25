@@ -1070,9 +1070,10 @@ export class FlySim {
   }
 
   placesTab() {
-    const { features, now } = places.list(), q = (this.looking ||= { kind: 'all', find: '', most: 24 });
+    const { features, now, others } = places.list(), q = (this.looking ||= { kind: 'all', find: '', most: 24 });
     const grid = el('div', { class: 'sim-places' }), note = el('p', { class: 'sim-note', 'aria-live': 'polite' });
-    const go = (x) => { places.jumped = true; places.look = x.look || null; this.close(); places.go(x.id); }, famous = () => famousCards(this.country?.famous, features, { find: q.find, not: now }).filter((x) => !x.here);
+    const go = (x) => { places.jumped = true; places.look = x.look || null; if (x.drone) { this.set.quad = this.key; this.save(); }          // another drone's spot, but you keep the quad you fly
+      this.close(); places.go(x.id, x.drone); }, famous = () => famousCards(this.country?.famous, features, { find: q.find, not: now, others: others?.() }).filter((x) => !x.here);
     const found = () => (q.kind === 'famous' ? famous() : [...(q.kind === 'all' ? famous() : []), ...cards(features, { ...q, not: now })]);
     const draw = () => {
       const got = found();
@@ -1084,6 +1085,7 @@ export class FlySim {
     const chips = el('div', { class: 'sim-kinds', role: 'group', 'aria-label': 'Kind of place' });
     const paint = () => chips.replaceChildren(...(this.country?.famous?.length ? [KINDS[0], ['famous', 'Famous'], ...KINDS.slice(1)] : KINDS).map(([k, l]) => el('button', { 'aria-pressed': String(q.kind === k), onclick: () => { q.kind = k; q.most = 24; paint(); draw(); } }, l)));
     paint();
+    if (this.country?.famous?.length && !this.askedMore) { this.askedMore = true; places.more?.().then(() => { if (grid.isConnected) draw(); }, () => { this.askedMore = false; }); }
     setTimeout(draw);            // once the card holds it: the pictures load as they scroll into view
     return [
       el('div', { class: 'sim-find' },

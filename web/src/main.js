@@ -2116,8 +2116,12 @@ function select(id, fromList, push = true, opts = {}) {
 }
 
 // The simulator's Places tab, and links that open straight into it (?fly=1#freestyle5.440-264)
-simHost.list = () => ({ features: state.spots?.[state.profile]?.features || [], base: BASE, now: state.selected });
-simHost.go = async (id) => {
+simHost.list = () => ({ features: state.spots?.[state.profile]?.features || [], base: BASE, now: state.selected,
+  others: () => profiles().filter((k) => k !== state.profile && state.spots?.[k]).map((k) => [k, state.spots[k].features]) });
+// The other drones' spots, for famous places this one has none near
+simHost.more = async () => { for (const k of profiles()) if (k !== state.profile && !state.spots[k]) await ensureProfile(k); };
+simHost.go = async (id, drone = null) => {
+  if (drone && drone !== state.profile) { await setProfile(drone); if (state.profile !== drone) return false; state.selected = null; }
   const f = feature(id), was = $('.p3d-wrap')?._p3d;
   if (!f || (matchMedia('(pointer: coarse)').matches && !navigator.getGamepads?.()?.[0])) return false;       // touch only: no simulator, the page is as far as it goes
   const cover = el('div', { class: 'sim-going', role: 'status' }, el('b', {}, f.properties.title || 'On the way'), el('span', {}, 'Building the place\u2026'));
