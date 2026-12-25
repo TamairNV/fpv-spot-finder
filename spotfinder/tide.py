@@ -1,6 +1,6 @@
 """One level for the open sea, and beaches where the map draws high-water sea.
 
-The ground model isn't flat under the sea: it holds whatever tide the laser flew at (-2 to +0.6 m), and far out the seabed (-43 m). So the sea
+The ground model isn't flat under the sea: it holds whatever tide the laser flew at (-2 to +1.3 m), and far out the seabed (-43 m). So the sea
 lay in slopes and steps, and a beach the laser saw dry was under water because the map's sea begins at the high-water mark. Here the sea
 stands at half tide, LEVEL_M: mapped sea that lies above it and hangs on to the land is beach or rock, all the rest is flat water. The
 last kilometres of the rivers rise to meet it. Everything is a function of the position, so neighbouring squares and spots agree.
@@ -13,11 +13,31 @@ import numpy as np
 import shapely
 from scipy import ndimage
 
-LEVEL_M = 0.7          # above sea level (OD). Lower, and sea the laser saw at a higher tide would come out as sandbanks (looked at: Newcastle)
+LEVEL_M = 0.7          # above sea level (OD). Sea the laser saw at a higher tide is told by its flatness (surface)
 ROCK_M = 1.6           # what stands alone in the sea has to be this high to be a rock and not a wave or another tide
 FULL_M, REACH_M = 800.0, 3000.0     # rivers: raised all the way this near the sea, not at all from there on, in between by a share
 UNDER_M = 0.12         # the page draws water this far above the ground it finds under it (waterarrays.js)
 RES = 5.0
+FLAT_WIDE, FLAT_M, FLAT_CELLS = 11, 0.4, 1200          # the sea's surface: this level (m) over so many cells of 5 m, at least 3 ha of it
+TOP_M, BESIDE_M = 3.0, 150.0          # no tide lies higher; this far from it what's as low is water too
+
+
+def surface(z: np.ndarray, sea: np.ndarray) -> np.ndarray:
+    """Where the ground model holds the sea's own surface, whatever the tide: level over FLAT_WIDE cells and over a good area, which no beach is;
+    and what lies as low as that next to it, up to the waterline of that day."""
+    n = ndimage.uniform_filter(sea.astype("float32"), 3)
+    even = np.where(sea, ndimage.uniform_filter(np.where(sea, z, 0).astype("float32"), 3) / np.maximum(n, 0.01), 0)          # without the waves
+    top = ndimage.maximum_filter(np.where(sea, even, -99), FLAT_WIDE)
+    low = ndimage.minimum_filter(np.where(sea, even, 99), FLAT_WIDE)
+    core = sea & (top - low < FLAT_M) & (z < TOP_M) & (ndimage.uniform_filter(sea.astype("float32"), FLAT_WIDE) > 0.6)
+    lab, k = ndimage.label(core)
+    if not k:
+        return core
+    core = (np.bincount(lab.ravel()) >= FLAT_CELLS)[lab] & core
+    if not core.any():
+        return core
+    away, (i, j) = ndimage.distance_transform_edt(~core, return_indices=True)
+    return core | (sea & (away * RES < BESIDE_M) & (z < even[i, j] + 0.25))
 
 
 class Tide:
@@ -34,6 +54,7 @@ class Tide:
         self.any = bool(self.sea.any())
         if not self.any:
             return
+        z = np.where(surface(z, self.sea), np.minimum(z, LEVEL_M - 0.5), z)          # flown at a higher tide: water all the same
         high = self.sea & (z >= LEVEL_M)
         lab, n = ndimage.label(high)
         on = np.zeros(n + 1, bool)

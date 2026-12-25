@@ -85,3 +85,12 @@ def test_far_hills(tmp_path):
     assert T.far(tmp_path, t) > 20 and T.far(tmp_path, t) == 0
     a = np.asarray(Image.open(tmp_path / "far.png")).astype(int); z = (a[..., 0] * 256 + a[..., 1]) / 10 - 45
     assert abs(z[4, 7] + 0.3) < 0.06 and z[4, 1] == -45
+
+
+def test_a_high_tide_is_still_the_sea():
+    from spotfinder.tide import surface
+    x = np.arange(200)[None, :].repeat(200, 0)          # 1 km: land, 100 m of beach at 1:40, then water flown at 0.95 m with waves
+    z = np.where(x < 20, 6.0, np.where(x < 60, 0.95 + (60 - x) * 5 / 40, 0.95)) + np.random.default_rng(1).normal(0, 0.05, x.shape)
+    wet = surface(z, x >= 20)
+    assert wet[:, 62:].all() and not wet[:, :48].any()
+    assert not surface(np.where(x < 20, 6.0, 0.8 + (200 - x) * 5 / 60), x >= 20).any()          # nothing but beach
