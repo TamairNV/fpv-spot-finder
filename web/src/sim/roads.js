@@ -187,10 +187,12 @@ export function paint(g, list, x, z, px, span = SPAN, onDeck = false) {
   for (const s of list) if (s.kind === PARK) { g.beginPath(); for (let q = 0; q < s.p.length; q += 2) g.lineTo(s.p[q], s.p[q + 1]); g.closePath(); g.fill(); }
   run([RAIL], '#ff0', (s) => s.w, { cap: 'butt' });
   // sleepers, then two rails: a wide light line with the bed put back between them
-  run([RAIL], '#ffff68', () => 2.4, { cap: 'butt', dash: [0.28, 0.42] });
+  // (under 12 dots a metre one sleeper is a dot or two, and they'd make white dashes of their own: an even shade instead)
+  const tie = k < 12 ? ['#ffff2a', {}] : ['#ffff68', { dash: [0.28, 0.42] }];
+  run([RAIL], tie[0], () => 2.4, { cap: 'butt', ...tie[1] });
   run([RAIL], '#ffffb0', () => 1.72, { cap: 'butt' });
   run([RAIL], '#ff0', () => 1.34, { cap: 'butt' });
-  run([RAIL], '#ffff68', () => 1.34, { cap: 'butt', dash: [0.28, 0.42] });
+  run([RAIL], tie[0], () => 1.34, { cap: 'butt', ...tie[1] });
   g.setLineDash([]);          // and the roads over them: a level crossing is tarmac
   run(ROAD, EDGE, (s) => s.pave && s.w + KERB * 2);
   g.strokeStyle = EDGE; g.lineWidth = KERB * 2; for (const { kerb: k, 0: a, 1: c, 2: b } of kerb) if (k) { g.beginPath(); g.moveTo(...a); g.quadraticCurveTo(...c, ...b); g.stroke(); }

@@ -937,7 +937,7 @@ export class Country {
     this.stations(eye);
     const net = this.railways(eye);
     if (!this.tracks) { this.tracks = new Tracks(this.m.body, this.small); this.group.add(this.tracks.group); }
-    this.tracks.step(net, eye.x, eye.z, (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), this.levels(eye, net));
+    this.tracks.step(net, eye.x, eye.y, eye.z, (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), this.levels(eye, net));
     if (!this.birds) {
       const W = this.world;
       this.birds = new Birds({ flocks: this.small ? 1 : 3, world: { ground: (x, z) => (W.known(x, z) ? W.groundAt(x, z) : NaN), wet: (x, z) => !Number.isNaN(W.water(x, z)), free: (x, y, z, r) => !W.touch(x, y, z, r) && !(W.foliage(x, y, z) > 0) } });

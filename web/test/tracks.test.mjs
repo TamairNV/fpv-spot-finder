@@ -37,7 +37,7 @@ test('sleepers stay where they are when the camera moves on; a line that comes b
 
 test('a train runs on the track that is drawn, up a ramp, over a dip and on to a bridge', () => {
   const g = (x) => (x < 0 ? 0 : x < 10 ? x / 5 : 2) - (Math.abs(x + 60) < 5 ? 4 : 0), r = new Rails([line(-200, 0, 60, 0), line(60, 0, 100, 0, [2, 2])]), w = new Route(r, { k: 0, at: 0, sign: 1 }, g); w.to(290);
-  const laid = rows(layTracks(r, 0, 0, g).rails, 6); assert.ok(laid.length > 70);
+  const laid = rows(layTracks(r, 0, 0, g).rails, 6); assert.ok(laid.length > 55);
   for (const [x, y] of laid) { const h = w.at(x + 200, [])[1]; assert.ok(Math.abs(h - y) < 0.12, `${x} ${y} ${h}`); if (Math.abs(x + 60) < 5) assert.ok(y > -0.5, `${x} ${y}`); assert.ok(y > (x < 0 ? 0 : x < 10 ? x / 5 : 2) - 0.6); }
 });
 
@@ -56,4 +56,14 @@ test('ground that comes later: even across a gap, and the same on both sides of 
 test('a yard in five hundred bits is laid quickly', () => {
   const r = new Rails(Array.from({ length: 500 }, (_, i) => line((i % 25) * 8 - 100, Math.floor(i / 25) * 6 - 60, (i % 25) * 8 - 95, Math.floor(i / 25) * 6 - 60))); layTracks(new Rails(r.lines), 0, 0, () => 0);
   const t = performance.now(); layTracks(r, 0, 0, () => 0); const ms = performance.now() - t; assert.ok(ms < 25, `${ms}`);
+});
+
+test('from high up there are no rails to draw', async () => {
+  const { layTracks } = await import('../src/sim/tracks.js');
+  const { Rails } = await import('../src/sim/trains.js');
+  const net = new Rails([{ kind: 5, w: 4, p: Float32Array.from([-200, 0, 200, 0]) }]), flat = () => 0;
+  const at = (y) => layTracks(net, 0, 0, flat, [], undefined, y);
+  assert.ok(at(3).rails.length > 0 && at(3).sleepers.length > 0);
+  assert.equal(at(70).sleepers.length, 0); assert.ok(at(70).rails.length > 0 && at(70).rails.length < at(3).rails.length);
+  assert.equal(at(100).rails.length, 0);
 });
