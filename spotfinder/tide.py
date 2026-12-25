@@ -22,6 +22,9 @@ FLAT_WIDE, FLAT_M, FLAT_CELLS = 11, 0.4, 1200          # the sea's surface: this
 TOP_M, BESIDE_M = 3.0, 150.0          # no tide lies higher; this far from it what's as low is water too
 
 
+SHALLOWS_M = 250.0   # land the map has, lower than the tide and joined to the sea: this far from the mapped sea at most
+
+
 def surface(z: np.ndarray, sea: np.ndarray) -> np.ndarray:
     """Where the ground model holds the sea's own surface, whatever the tide: level over FLAT_WIDE cells and over a good area, which no beach is;
     and what lies as low as that next to it, up to the waterline of that day."""
@@ -40,6 +43,17 @@ def surface(z: np.ndarray, sea: np.ndarray) -> np.ndarray:
     return core | (sea & (away * RES < BESIDE_M) & (z < even[i, j] + 0.25))
 
 
+def shallows(z: np.ndarray, sea: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """The map's sea can start 150 m out in a bay (Blast Beach). Land as low as this that is joined to the sea is under it at half tide.
+    Not far, and never past a bank: the Fens lie lower than the sea."""
+    if not sea.any():
+        return sea.copy()
+    low = ~sea & ~other & (z < LEVEL_M - 0.2) & (ndimage.distance_transform_edt(~sea) * RES < SHALLOWS_M)
+    lab, _ = ndimage.label(low)
+    on = np.unique(lab[ndimage.binary_dilation(sea) & low])
+    return np.isin(lab, on[on > 0])
+
+
 class Tide:
     def __init__(self, sea, rivers, z: np.ndarray, bbox, inland=None):
         """sea, rivers, inland (all other water): BNG geometries; z: the region's 5 m ground (Heights.z), row 0 north"""
@@ -54,6 +68,11 @@ class Tide:
         self.any = bool(self.sea.any())
         if not self.any:
             return
+        self.river = grid(rivers) & ~self.sea
+        other = grid(inland)
+        self.more = shallows(z, self.sea, self.river | other)
+        self.sea |= self.more
+        self.more = ndimage.binary_dilation(self.more, structure=np.ones((3, 3), bool), iterations=2)
         z = np.where(surface(z, self.sea), np.minimum(z, LEVEL_M - 0.5), z)          # flown at a higher tide: water all the same
         high = self.sea & (z >= LEVEL_M)
         lab, n = ndimage.label(high)
@@ -61,12 +80,11 @@ class Tide:
         on[np.unique(lab[ndimage.binary_dilation(~self.sea, iterations=2) & high])] = True
         on[0] = False
         dry = on[lab] | (self.sea & (z >= ROCK_M))
-        self.river = grid(rivers) & ~self.sea
         # the 5 m cells and the 2 m ones of a square don't end in the same place: what the finer ones have as water just outside is sea too
-        self.wide = self.sea | (ndimage.binary_dilation(self.sea, structure=np.ones((3, 3), bool), iterations=2) & ~self.river & ~grid(inland))
+        self.wide = self.sea | (ndimage.binary_dilation(self.sea, structure=np.ones((3, 3), bool), iterations=2) & ~self.river & ~other)
         # corners of dry land that hold the low tide next door: not below the sea
         flat = self.sea & ~dry
-        self.by = ndimage.binary_dilation(flat, structure=np.ones((3, 3), bool)) & ~flat & ~self.river & ~grid(inland)
+        self.by = ndimage.binary_dilation(flat, structure=np.ones((3, 3), bool)) & ~flat & ~self.river & ~other
         # heights with the sea's own surface out of the way: under the level wherever it's wet
         self.z = np.where(self.sea & ~dry, np.minimum(z, LEVEL_M - 0.5), z).astype("float32")
         self.off = ndimage.distance_transform_edt(~self.sea[::8, ::8]).astype("float32") * RES * 8
@@ -113,7 +131,7 @@ def square(scene: dict, frame, tide: Tide, wet: np.ndarray) -> np.ndarray:
     g = np.where(flat, LEVEL_M - UNDER_M, np.where(r, tide.raised(gx, gy, g), g))
     g = np.where(tide._is(tide.by, gx, gy) & ~flat & ~r, np.maximum(g, LEVEL_M - UNDER_M), g)
     scene["g"] = np.round(g * 100).astype("int64").ravel().tolist()
-    return wet & ~(sea & dry)
+    return (wet | (tide._is(tide.more, x, y) & sea)) & ~(sea & dry)
 
 
 def spot(scene: dict, frame, tide: Tide, wet: np.ndarray, runs) -> np.ndarray:
@@ -121,7 +139,7 @@ def spot(scene: dict, frame, tide: Tide, wet: np.ndarray, runs) -> np.ndarray:
     cells the preview has as water. Also puts the level into frame.ground, for what stands in the water."""
     x, y = cells(frame, len(wet))
     sea, dry, river, h = tide.at(x, y)
-    out = wet & ~(sea & dry)
+    out = (wet | (tide._is(tide.more, x, y) & sea)) & ~(sea & dry)
     flat, up = out & sea, out & river & ~sea
     got = []
     bed = tide.raised(x, y, h)

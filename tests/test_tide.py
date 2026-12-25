@@ -94,3 +94,18 @@ def test_a_high_tide_is_still_the_sea():
     wet = surface(z, x >= 20)
     assert wet[:, 62:].all() and not wet[:, :48].any()
     assert not surface(np.where(x < 20, 6.0, 0.8 + (200 - x) * 5 / 60), x >= 20).any()          # nothing but beach
+
+
+def test_a_bay_the_map_has_as_land_is_sea_but_not_low_land_behind_a_bank():
+    import shapely
+
+    from spotfinder.tide import LEVEL_M, Tide
+    z = np.full((100, 100), 5.0, "float32")          # 500 m square, row 0 north; the mapped sea is its eastern 200 m
+    z[:, 60:] = -1.2
+    z[20:40, 45:60] = -1.2                            # a bay, 75 m further in
+    z[60:80, 40:58] = -1.0                            # low fields behind a bank of 10 m
+    t = Tide(shapely.box(300, 0, 500, 500), None, z, (0, 0, 500, 500))
+    at = lambda col, row: (col * 5 + 2.5, 500 - row * 5 - 2.5)  # noqa: E731
+    sea, dry, _, h = t.at(*map(np.array, zip(at(50, 30), at(50, 70), at(80, 50), at(30, 30))))
+    assert sea.tolist() == [True, False, True, False] and not dry[0] and h[0] < LEVEL_M
+    assert t._is(t.more, *map(np.array, zip(at(50, 30), at(50, 70), at(80, 50)))).tolist() == [True, False, False]
