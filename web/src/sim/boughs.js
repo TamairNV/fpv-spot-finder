@@ -176,7 +176,8 @@ export function boughMaterial(map, { bush = false } = {}) {
         #endif`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         normal = normalize(vNormal);
-        if (lfNear > 0.0) { vec3 lfFace = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); normal = normalize(normal + lfFace * sign(dot(lfFace, normal)) * 0.75 * lfNear); }`)
+        vec3 lfFace = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)) + vec3(0.0, 0.0, 1e-9));
+        if (lfNear > 0.0) { normal = normalize(normal + lfFace * sign(dot(lfFace, normal)) * 0.75 * lfNear); }`)
       .replace('#include <alphatest_fragment>', `{ vec2 px = fwidth(vMapUv) * 1024.0; float far = clamp(log2(max(1.0, max(px.x, px.y))) * 0.085, 0.0, 0.34);
           float al = (diffuseColor.a - 0.5 + far) / max(fwidth(diffuseColor.a), 0.001) + 0.5;
           // a spray seen edge-on is a streak: leave it out, there are others behind it

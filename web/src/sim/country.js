@@ -960,7 +960,7 @@ export class Country {
     const now = performance.now(), was = this.levelAt;
     if (!was || was.rails !== net || ((was.roads !== this.lanesN || Math.hypot(eye.x - was.x, eye.z - was.z) > 60) && now - was.t > 1500)) {
       this.levelAt = { x: eye.x, z: eye.z, t: now, rails: net, roads: this.lanesN };
-      this.levelList = findCrossings(this.roadsNear(eye.x, eye.z, 420, 'roads', (r) => r.kind < 2 && r.w >= 4.5), net);
+      this.levelList = findCrossings(this.roadsNear(eye.x, eye.z, 420, 'roads', (r) => r.kind < 2 && r.w >= 4.5), net, (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN));
     }
     return this.levelList;
   }

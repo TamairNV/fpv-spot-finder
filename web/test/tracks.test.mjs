@@ -39,10 +39,21 @@ test('a train runs on the track that is drawn, up a ramp, over a dip and on to a
   const g = (x) => (x < 0 ? 0 : x < 10 ? x / 5 : 2) - (Math.abs(x + 60) < 5 ? 4 : 0), r = new Rails([line(-200, 0, 60, 0), line(60, 0, 100, 0, [2, 2])]), w = new Route(r, { k: 0, at: 0, sign: 1 }, g); w.to(290);
   const laid = rows(layTracks(r, 0, 0, g).rails, 6); assert.ok(laid.length > 70);
   for (const [x, y] of laid) { const h = w.at(x + 200, [])[1]; assert.ok(Math.abs(h - y) < 0.12, `${x} ${y} ${h}`); if (Math.abs(x + 60) < 5) assert.ok(y > -0.5, `${x} ${y}`); assert.ok(y > (x < 0 ? 0 : x < 10 ? x / 5 : 2) - 0.6); }
-  assert.ok(w.raised(280) && !w.raised(100));
 });
 
 test('heights nobody knew yet are filled in when the ground comes', () => {
   let known = false; const g = (x) => (known || x < 0 ? 5 : NaN), r = () => new Rails([line(-200, 0, 200, 0)]), w = new Route(r(), { k: 0, at: 0, sign: 1 }, (x) => (known ? 9 : g(x))); w.to(390);
   known = true; w.renew(r()); assert.ok(Math.abs(w.at(350, [])[1] - 9) < 1e-6);
+});
+
+test('ground that comes later: even across a gap, and the same on both sides of a join', () => {
+  let known = false; const g = (x) => (x < 25 ? 0 : known ? 4 : NaN), make = () => new Rails([line(-100, 0, 0, 0), line(40, 0, 200, 0)]), w = new Route(make(), { k: 0, at: 0, sign: 1 }, g); w.to(250);
+  known = true; w.renew(make()); for (let s = 0; s < 246; s += 4) assert.ok(Math.abs(w.at(s + 4, [])[1] - w.at(s, [])[1]) < 0.8, `${s}`);
+  known = false; const r = new Rails([line(-52, 0, 0, 0), line(0, 0, 52, 0)]), h = (x) => (x <= 0 ? 0 : known ? 3 : NaN); r.height(0, 52, h); known = true;
+  assert.ok(Math.abs(r.height(0, 52, h) - r.height(1, 0, h)) < 0.05);
+});
+
+test('a yard in five hundred bits is laid quickly', () => {
+  const r = new Rails(Array.from({ length: 500 }, (_, i) => line((i % 25) * 8 - 100, Math.floor(i / 25) * 6 - 60, (i % 25) * 8 - 95, Math.floor(i / 25) * 6 - 60))); layTracks(new Rails(r.lines), 0, 0, () => 0);
+  const t = performance.now(); layTracks(r, 0, 0, () => 0); const ms = performance.now() - t; assert.ok(ms < 25, `${ms}`);
 });

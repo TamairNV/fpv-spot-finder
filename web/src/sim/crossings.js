@@ -7,7 +7,7 @@ export const ARM_Y = 1.02, MOST = 12;                     // crossings at once
 const POST = 0.55;                                          // the post, off the edge of the road
 
 /** roads: strokes the cars use, on the ground; rails: a Rails (trains.js) -> [{ x, z, dx, dz, w, reach }], (dx, dz) along the road */
-export function findCrossings(roads, rails) {
+export function findCrossings(roads, rails, ground = null) {
   const hits = [], cell = (v) => Math.floor(v / 24);
   for (const r of roads) for (let q = 0; q + 3 < r.p.length; q += 2) {
     const a = r.p[q], b = r.p[q + 1], ex = r.p[q + 2] - a, ez = r.p[q + 3] - b, l = Math.hypot(ex, ez), done = new Set(); if (!l) continue;
@@ -16,7 +16,7 @@ export function findCrossings(roads, rails) {
       const { p } = rails.lines[k], c = p[i * 2], d = p[i * 2 + 1], gx = p[i * 2 + 2] - c, gz = p[i * 2 + 3] - d, m = Math.hypot(gx, gz), x = ex * gz - ez * gx;
       if (!m || Math.abs(x) < 0.4 * l * m) continue;          // side by side, not across: a tram in the street
       const t = ((c - a) * gz - (d - b) * gx) / x, s = ((c - a) * ez - (d - b) * ex) / x;
-      if (t >= 0 && t <= 1 && s >= 0 && s <= 1) hits.push({ x: a + ex * t, z: b + ez * t, dx: ex / l, dz: ez / l, w: r.w, sin: Math.abs(x) / (l * m), cos: Math.abs(ex * gx + ez * gz) / (l * m) });
+      if (t >= 0 && t <= 1 && s >= 0 && s <= 1) { if (ground && rails.height(k, rails.lines[k].s[i] + m * s, ground) - ground(a + ex * t, b + ez * t) > UNDER) continue; hits.push({ x: a + ex * t, z: b + ez * t, dx: ex / l, dz: ez / l, w: r.w, sin: Math.abs(x) / (l * m), cos: Math.abs(ex * gx + ez * gz) / (l * m) }); }
     }
   }
   const out = [];
@@ -27,7 +27,7 @@ export function findCrossings(roads, rails) {
   return out.map(({ x, z, dx, dz, w, at }) => {
     const s = at.map((g) => (g.x - x) * dx + (g.z - z) * dz), lo = Math.min(...s), hi = Math.max(...s), m = (lo + hi) / 2;
     const wide = Math.max(w, ...at.map((g) => g.w));          // where the road crosses at an angle, a post beside it would stand nearer to the track
-    return { x: x + dx * m, z: z + dz * m, dx, dz, w: wide, at: at.map((g) => [g.x, g.z]), reach: (hi - lo) / 2 + Math.max(...at.map((g) => (CLEAR + (wide / 2 + POST) * g.cos) / g.sin)) };
+    return { x: x + dx * m, z: z + dz * m, dx, dz, w: wide, y: ground ? ground(x + dx * m, z + dz * m) : NaN, at: at.map((g) => [g.x, g.z]), reach: (hi - lo) / 2 + Math.max(...at.map((g) => (CLEAR + (wide / 2 + POST) * g.cos) / g.sin)) };
   });
 }
 
@@ -77,11 +77,11 @@ export class Crossings {
   near(x, z) { let d = Infinity; for (const c of this.list) if (c.shut) d = Math.min(d, Math.hypot(c.x - x, c.z - z)); return d; }
 }
 
-const P = [], MEETS = 4.5;
+const P = [], MEETS = 4.5, UNDER = 3;                       // metres: a road this far below the track goes under it
 function coming(t, c) {
   const long = t.s - t.back, to = t.s + t.v * SOON + 25;
   t.route.at(t.s, P); if (Math.hypot(P[0] - c.x, P[2] - c.z) > to - t.s + t.back + 40) return false;
   // by where its own track meets the road: not one on the next track over, nor on a bridge overhead
-  for (let s = long - 6; s <= to; s += 6) { t.route.at(s, P); if (c.at.some(([x, z]) => Math.hypot(P[0] - x, P[2] - z) < MEETS) && !t.route.raised(s)) return true; }
+  for (let s = long - 6; s <= to; s += 6) { t.route.at(s, P); if (c.at.some(([x, z]) => Math.hypot(P[0] - x, P[2] - z) < MEETS) && !(P[1] - c.y > UNDER)) return true; }
   return false;
 }
