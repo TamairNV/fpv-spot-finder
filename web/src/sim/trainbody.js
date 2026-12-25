@@ -1,11 +1,11 @@
 // What a train looks like from a few metres: a coach with a driver's cab at one end, and one without. No real operator's train.
-// Metres, x along (the cab at +x), y up from the rails; the same colours and aKind as carbody.js (1 = the train's own colour, 2 = glass, 3 = lamps).
+// Metres, x along (the cab at +x), y up from the rails; the same colours and aKind as carbody.js (1 = the train's own colour, 2 = glass, 3 = lamps, 4 = windows with light behind them).
 import * as THREE from 'three';
 import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { COACH } from './trains.js';
 
 export const LIVERY = [0x23508c, 0xc4c9cc, 0x2d6a55, 0x8c2f39];
-const SKIN = [1, 1, 1, 1], DARK = [0.03, 0.031, 0.034, 0], GREY = [0.16, 0.165, 0.17, 0], PALE = [0.62, 0.63, 0.63, 0], ROOF = [0.2, 0.205, 0.21, 0], GLASS = [0.012, 0.016, 0.02, 2], YELLOW = [0.75, 0.42, 0.02, 0], LAMP = [0.9, 0.9, 0.86, 3], TAIL = [0.45, 0.012, 0.01, 3], STEEL = [0.3, 0.29, 0.28, 3];
+const SKIN = [1, 1, 1, 1], DARK = [0.03, 0.031, 0.034, 0], GREY = [0.16, 0.165, 0.17, 0], PALE = [0.62, 0.63, 0.63, 0], ROOF = [0.2, 0.205, 0.21, 0], GLASS = [0.012, 0.016, 0.02, 2], PANE = [0.012, 0.016, 0.02, 4], YELLOW = [0.75, 0.42, 0.02, 0], LAMP = [0.9, 0.9, 0.86, 3], TAIL = [0.45, 0.012, 0.01, 3], STEEL = [0.3, 0.29, 0.28, 3];
 // half of the cross-section from the sole bar up to the middle of the roof: [z, y]
 const HALF = [[1.28, 0.92], [1.36, 1.2], [1.36, 2.72], [1.29, 3.12], [1.02, 3.48], [0.55, 3.7], [0, COACH.h]];
 const made = new Map();
@@ -30,8 +30,8 @@ function build(cab) {
     const front = cab ? H - 1.5 : H - 0.25, doors = [-5.2, 4.6];
     pane(-H + 0.25, front, 1.22, 1.42, PALE);
     pane(-H + 0.6, front - 0.2, 1.72, 2.62, DARK);          // the dark band the windows sit in
-    for (const d of doors) { pane(d - 0.75, d + 0.75, 1.0, 2.71, PALE, 0.02); for (const k of [-0.36, 0.36]) pane(d + k - 0.24, d + k + 0.24, 1.75, 2.5, GLASS, 0.03); pane(d - 0.015, d + 0.015, 1.0, 2.71, DARK, 0.032); }
-    for (let x = -H + 0.9; x + 1.5 < front - 0.2; x += 1.72) if (!doors.some((d) => x < d + 0.95 && x + 1.5 > d - 0.95)) pane(x, x + 1.5, 1.79, 2.55, GLASS, 0.024);
+    for (const d of doors) { pane(d - 0.75, d + 0.75, 1.0, 2.71, PALE, 0.02); for (const k of [-0.36, 0.36]) pane(d + k - 0.24, d + k + 0.24, 1.75, 2.5, PANE, 0.03); pane(d - 0.015, d + 0.015, 1.0, 2.71, DARK, 0.032); }
+    for (let x = -H + 0.9; x + 1.5 < front - 0.2; x += 1.72) if (!doors.some((d) => x < d + 0.95 && x + 1.5 > d - 0.95)) pane(x, x + 1.5, 1.79, 2.55, PANE, 0.024);
     // under the floor
     for (const [x, l] of [[-1.9, 2.6], [1.4, 2.2]]) box(x, 0.62, s * 0.95, l, 0.5, 0.55, GREY);
     for (const b of [COACH.bogie, -COACH.bogie]) {

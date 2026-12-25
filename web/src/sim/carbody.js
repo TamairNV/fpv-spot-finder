@@ -1,7 +1,8 @@
 // Cars as you see them from a few metres: a hatchback, an estate, a 4x4 and a van, all from one recipe. Nothing downloaded, no
 // real make. One metre long, wide and high like the plain one in cars.js, nose along +x, so the same matrices fit both.
-// aKind: 1 = the car's own colour, 2 = glass, 3 = lamps and rims, 0 = rubber and plastic.
+// aKind: 1 = the car's own colour, 2 = glass, 3 = lamps and rims, 0 = rubber and plastic, 4 = a train's window, lit at night.
 import * as THREE from 'three';
+import { uNight } from '../scenemesh.js';
 import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const PLASTIC = [0.022, 0.023, 0.025, 0], TYRE = [0.014, 0.014, 0.015, 0], PAINT = [1, 1, 1, 1], GLASS = [0.012, 0.016, 0.02, 2], RIM = [0.42, 0.43, 0.45, 3], LAMP = [0.85, 0.87, 0.88, 3], TAIL = [0.42, 0.012, 0.015, 3];
@@ -125,11 +126,13 @@ export function bodyMaterial(env) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.1, envMap: env, envMapIntensity: 0.62 });
   m.customProgramCacheKey = () => 'spotter-car';
   m.onBeforeCompile = (s) => {
+    s.uniforms.uNight = uNight;
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aKind; varying float vKind;')
       .replace('#include <color_vertex>', '#include <color_vertex>\nvKind = aKind; if (abs(aKind - 1.0) > 0.5) vColor.rgb = color.rgb;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vKind;')
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vKind < 0.5 ? 0.85 : vKind < 1.5 ? 0.3 : vKind < 2.5 ? 0.04 : 0.2;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vKind > 2.5 ? 0.35 : 0.0;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vKind; uniform float uNight;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (vKind > 3.5) totalEmissiveRadiance += vec3(1.0, 0.86, 0.62) * 0.55 * uNight;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vKind < 0.5 ? 0.85 : vKind < 1.5 ? 0.3 : vKind < 2.5 || vKind > 3.5 ? 0.04 : 0.2;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vKind > 2.5 && vKind < 3.5 ? 0.35 : 0.0;')
       // the sky and the sun light it already: from the reflections only what shines
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)\niblIrradiance = vec3(0.0);\n#endif');
   };
