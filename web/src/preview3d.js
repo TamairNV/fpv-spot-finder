@@ -1736,7 +1736,8 @@ export class Preview3D {
   }
 
   // The simulator (sim/), loaded on tap
-  flyIt() {
+  /** look: only to look around, no quad (touch screens) */
+  flyIt(look = false) {
     this.tipDone?.();
     if (this.sim || this.simLoading || !this.renderer) return;
     if (this.play) this.stopLine();
@@ -1747,7 +1748,7 @@ export class Preview3D {
     this.simLoading = import('./sim/flysim.js').then(async ({ FlySim }) => {
       while (this.building && !this.disposed) await new Promise((r) => setTimeout(r, 50));   // still compiling the view
       if (this.disposed || !this.wrap.classList.contains('full')) return;
-      new FlySim(this).open();
+      new FlySim(this, { eyes: look }).open();
     }).catch((e) => {
       console.warn('sim:', e);
       this.sim?.close();
@@ -3575,6 +3576,9 @@ export class Preview3D {
         html: `${svgMarkup('quad')}<span>Simulator</span>`,
         onclick: () => this.flyIt(),
       });
+      this.tools.prepend(this.flyBtn);
+    } else if (this.worldUrl) {          // fingers are enough to look around
+      this.flyBtn = el('button', { class: 'p3d-pill p3d-fly-btn', title: 'Move over the area in 3D, as far as you like', html: `${svgMarkup('locate')}<span>Look around</span>`, onclick: () => this.flyIt(true) });
       this.tools.prepend(this.flyBtn);
     }
     // Explore leads the small view's tool row (on a phone that row scrolls sideways; it was off-screen at the end)

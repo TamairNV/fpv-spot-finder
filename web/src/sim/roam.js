@@ -4,7 +4,7 @@ import { el } from '../util.js';
 import { svgMarkup } from '../icons.js';
 import { RoamMove, FAR } from './roammove.js';
 
-const FOV = 55, KEYS = { KeyW: ['ahead', 1], ArrowUp: ['ahead', 1], KeyS: ['ahead', -1], ArrowDown: ['ahead', -1], KeyD: ['right', 1], ArrowRight: ['right', 1], KeyA: ['right', -1], ArrowLeft: ['right', -1], KeyE: ['up', 1], PageUp: ['up', 1], KeyQ: ['up', -1], PageDown: ['up', -1] };
+const FOV = 55, UPRIGHT = 76, KEYS = { KeyW: ['ahead', 1], ArrowUp: ['ahead', 1], KeyS: ['ahead', -1], ArrowDown: ['ahead', -1], KeyD: ['right', 1], ArrowRight: ['right', 1], KeyA: ['right', -1], ArrowLeft: ['right', -1], KeyE: ['up', 1], PageUp: ['up', 1], KeyQ: ['up', -1], PageDown: ['up', -1] };
 const TAP_PX = 7, TWICE_MS = 380;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -25,10 +25,10 @@ export class Roam {
     const on = (k, f) => this.area.addEventListener(k, f, { passive: false });
     on('pointerdown', (e) => this.press(e)); on('pointermove', (e) => this.drag(e)); on('pointerup', (e) => this.lift(e)); on('pointercancel', (e) => this.lift(e, true));
     on('wheel', (e) => this.wheel(e)); on('contextmenu', (e) => e.preventDefault());
-    this.takeBtn = el('button', { class: 'sim-roam-go', onclick: () => this.sim.takeOffHere() }, 'Take off here');
+    this.takeBtn = this.sim.eyes ? el('button', { hidden: true }) : el('button', { class: 'sim-roam-go', onclick: () => this.sim.takeOffHere() }, 'Take off here');
     this.root = el('div', { class: 'sim-reel sim-roam-bar', role: 'group', 'aria-label': 'Look around' },
       el('p', {}, touch ? 'Drag to look, pinch to move, tap twice to go there.' : 'Drag to look, scroll to move, double-click to go there. W A S D to glide, E and Q for up and down.'),
-      this.takeBtn, ...(this.sim.country ? [el('button', { class: 'p3d-pill', title: 'Map (M)', html: `${svgMarkup('pin')}<span>Map</span>`, onclick: () => this.map() })] : []), el('button', { class: 'p3d-pill', title: 'Back to the menu (Esc)', html: `${svgMarkup('back')}<span>Menu</span>`, onclick: () => this.sim.endRoam() }));
+      this.takeBtn, ...(this.sim.country ? [el('button', { class: 'p3d-pill', title: 'Map (M)', html: `${svgMarkup('pin')}<span>Map</span>`, onclick: () => this.map() })] : []), el('button', { class: 'p3d-pill', title: this.sim.eyes ? 'Close' : 'Back to the menu (Esc)', html: this.sim.eyes ? `${svgMarkup('close')}<span>Close</span>` : `${svgMarkup('back')}<span>Menu</span>`, onclick: () => this.sim.endRoam() }));
     const g = new THREE.RingGeometry(1.35, 1.75, 48).rotateX(-Math.PI / 2);
     this.ring = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xc6f432, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
     this.ring.renderOrder = 20; this.ring.visible = false;
@@ -39,14 +39,17 @@ export class Roam {
 
   // ---------- hands
 
+  // up and down; an upright phone sees too little to the sides with the same
+  get fov() { const r = this.area.getBoundingClientRect(); return r.height > r.width ? UPRIGHT : FOV; }
+
   // a point of the picture as tangents from its middle
-  at(x, y) { const r = this.area.getBoundingClientRect(), t = Math.tan((FOV * Math.PI) / 360) / (r.height / 2 || 1); return [(x - r.left - r.width / 2) * t, (y - r.top - r.height / 2) * t, t]; }
+  at(x, y) { const r = this.area.getBoundingClientRect(), t = Math.tan((this.fov * Math.PI) / 360) / (r.height / 2 || 1); return [(x - r.left - r.width / 2) * t, (y - r.top - r.height / 2) * t, t]; }
 
   press(e) {
     e.preventDefault();
     try { this.area.setPointerCapture(e.pointerId); } catch { /* already up again */ }
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (this.touches.size === 1) this.went = 0; else this.went = 1e9;          // two fingers are never a tap
+    if (this.touches.size === 1) this.went = 0; else { this.went = 1e9; const n = this.pinch(); this.span = this.reach(this.move.dir(...this.at(n.x, n.y))); }          // two fingers are never a tap
     this.area.classList.add('held');
   }
 
@@ -57,8 +60,10 @@ export class Roam {
     t.x = e.clientX; t.y = e.clientY;
     const now = this.pinch(), k = this.at(0, 0)[2];
     if (!now) { this.went += Math.abs(dx) + Math.abs(dy); this.move.turn(dx * k, dy * k); return; }          // the place under the pointer stays under it
-    const d = this.move.dir(...this.at(now.x, now.y)), m = this.reach(d);
-    this.move.along(d, m * clamp(1 - was.d / Math.max(20, now.d), -0.5, 0.5));
+    // twice as far apart: half the way there
+    const d = this.move.dir(...this.at(now.x, now.y)), f = clamp(was.d / Math.max(20, now.d), 0.5, 1.5), m = this.span;
+    this.move.along(d, m * (1 - f));
+    this.span = clamp(m * f, 6, 900);
     const s = (m * k), c = Math.cos(this.move.yaw), q = Math.sin(this.move.yaw), px = -(now.x - was.x) * s, pz = -(now.y - was.y) * s;
     this.move.along([c * px + q * pz, 0, -q * px + c * pz], 1);
   }
@@ -122,7 +127,7 @@ export class Roam {
     sim.say(held === 'coming' ? 'Loading the map there' : held === 'none' ? 'The map stops here' : '');
     if ((this.aimIn -= dt) <= 0) { this.aimIn = 0.08; this.mark(); }
     const v = sim.viewSize(), [x, y, z] = move.p, d = move.dir();
-    cam.fov = FOV; cam.aspect = v.w / v.h;
+    cam.fov = this.fov; cam.aspect = v.w / v.h;
     cam.position.set(x, y, z); cam.lookAt(x + d[0], y + d[1], z + d[2]);
     cam.updateProjectionMatrix();
     sim.placeModel(dt);
@@ -137,8 +142,8 @@ export class Roam {
   mark() {
     const { world } = this.sim, hit = this.move.aim(world, this.move.dir(), 900), g = this.ring, dry = hit && !hit.solid && !Number.isFinite(world.waterAt?.(hit.p[0], hit.p[2]));
     this.spot = dry ? [hit.p[0], hit.p[2]] : [this.p[0], this.p[2]];
-    g.visible = Boolean(dry);
-    if (!dry) return;
+    g.visible = Boolean(dry) && !this.sim.eyes;
+    if (!g.visible) return;
     const [x, , z] = hit.p, e = 0.8, s = (a, b) => world.groundAt(a, b);
     g.position.set(x, s(x, z) + 0.12, z);
     g.quaternion.setFromUnitVectors(UP, (this.n ||= new THREE.Vector3()).set(s(x - e, z) - s(x + e, z), 2 * e, s(x, z - e) - s(x, z + e)).normalize());

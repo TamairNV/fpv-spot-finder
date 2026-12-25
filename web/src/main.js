@@ -2123,8 +2123,8 @@ simHost.list = () => ({ features: state.spots?.[state.profile]?.features || [], 
 simHost.more = async () => { for (const k of profiles()) if (k !== state.profile && !state.spots[k]) await ensureProfile(k); };
 simHost.go = async (id, drone = null) => {
   if (drone && drone !== state.profile) { await setProfile(drone); if (state.profile !== drone) return false; state.selected = null; }
-  const f = feature(id), was = $('.p3d-wrap')?._p3d;
-  if (!f || (matchMedia('(pointer: coarse)').matches && !navigator.getGamepads?.()?.[0])) return false;       // touch only: no simulator, the page is as far as it goes
+  const f = feature(id), was = $('.p3d-wrap')?._p3d, look = matchMedia('(pointer: coarse)').matches && !navigator.getGamepads?.()?.[0];       // touch only: nothing to steer with, but you can look around
+  if (!f) return false;
   const cover = el('div', { class: 'sim-going', role: 'status' }, el('b', {}, f.properties.title || 'On the way'), el('span', {}, 'Building the place\u2026'));
   const mine = (simHost.jump = {}), file = f.properties.preview?.file, still = () => simHost.jump === mine && state.selected === id, t0 = performance.now();
   const rest = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -2134,8 +2134,9 @@ simHost.go = async (id, drone = null) => {
     while (still() && performance.now() - t0 < 25000) {
       // full screen moves the view out of the page, so look everywhere, for this place's own
       const p = [...document.querySelectorAll('.p3d-wrap')].map((w) => w._p3d).find((x) => x && !x.disposed && file && x.srcUrl?.includes(file));
+      if (look && p && !p.building && !p.worldUrl) return false;          // no country built there: the page is as far as it goes
       if (p && !p.building && p.flyBtn) {
-        p.flyIt();
+        p.flyIt(look);
         await Promise.race([p.simLoading, rest(20000)]);
         if (!still()) p.sim?.close();
         return Boolean(p.sim);
@@ -2169,8 +2170,8 @@ simHost.land = async (place) => {
 // After a search on the page: straight into the simulator there, where it has the place and there's something to steer with
 async function offerFlight(note, place) {
   const said = note.textContent;
-  if (matchMedia('(pointer: coarse)').matches || !worldsAt(await simHost.maps(), place.bng).length || note.textContent !== said) return;
-  note.append(' ', el('button', { class: 'link', type: 'button', onclick: () => simHost.land(place) }, 'Fly over it in the simulator'));
+  if (!worldsAt(await simHost.maps(), place.bng).length || note.textContent !== said) return;
+  note.append(' ', el('button', { class: 'link', type: 'button', onclick: () => simHost.land(place) }, matchMedia('(pointer: coarse)').matches ? 'Look around there in 3D' : 'Fly over it in the simulator'));
 }
 
 function whereNote(note) {

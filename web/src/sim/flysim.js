@@ -90,8 +90,9 @@ const TIPS = [
 ];
 
 export class FlySim {
-  constructor(preview) {
-    this.p = preview;
+  /** eyes: only to look around, for a touch screen: no goggles, no menu, a lighter map */
+  constructor(preview, { eyes = false } = {}) {
+    this.p = preview; this.eyes = eyes;
     this.pace = pace;
     pace.moved();
     this.work = 0;
@@ -103,7 +104,8 @@ export class FlySim {
     places.jumped = false; this.facing = places.look; places.look = null;          // something famous near here to face
     this.from = places.from; places.from = null;          // an address: { bng, at, name }; taken off from once the country there stands (comeDown)
     if (this.from) { this.tab = 'flight'; this.facing = null; this.set.fly = 'free'; }
-    this.view = 'goggles';
+    this.view = eyes ? 'chase' : 'goggles';
+    if (eyes) { this.set.fly = 'free'; this.tab = 'flight'; }
     this.keys = new Set();
     this.ease = { climb: 0, yaw: 0, pitch: 0, roll: 0 };
     this.sticks = null;
@@ -149,7 +151,7 @@ export class FlySim {
     this.replay = this.roam = null;
     this.style = new Freestyle();
     this.lesson = new Lesson();
-    if (!store(SIM_KEY, null)) { this.set.fly = 'first'; this.newcomer = true; }          // never been here: start with the basics, unless a radio turns up
+    if (!store(SIM_KEY, null)) { this.set.fly = this.eyes ? 'free' : 'first'; this.newcomer = true; }          // never been here: start with the basics, unless a radio turns up
     if (places.dare?.beat && places.dare.id === p.spot?.id) { this.dare = places.dare; this.set.fly = 'style'; }          // somebody's score to beat, from their link
     if (places.dare?.race && places.dare.id === p.spot?.id) {          // a friend's run to race
       this.rival = unpackRun(places.dare.race); this.sadly = !this.rival;
@@ -197,7 +199,7 @@ export class FlySim {
   async goOut() {
     const { p } = this;
     if (!p.worldUrl) return;
-    const c = new Country(p, this.world, { url: p.worldUrl, small: (navigator.deviceMemory || 8) < 4 });
+    const c = new Country(p, this.world, { url: p.worldUrl, small: this.eyes || (navigator.deviceMemory || 8) < 4 });
     this.leaving = () => c.dispose();
     if (!(await c.open().catch((e) => { console.warn('country', e); return false; })) || !this.on) { c.dispose(); return; }
     this.country = c;
@@ -269,9 +271,9 @@ export class FlySim {
       const t = satTiles(at, 960, 600);
       pic.append(el('i', { style: `background-image: ${t.map((q) => `url("${q.url}")`).join(',')}; background-position: ${t.map((q) => `${q.x}px ${q.y}px`).join(',')}` }));
     }
-    l.el = el('div', { class: 'sim-load', role: 'progressbar', 'aria-label': 'Loading the simulator', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, pic,
+    l.el = el('div', { class: 'sim-load', role: 'progressbar', 'aria-label': this.eyes ? 'Loading the map' : 'Loading the simulator', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, pic,
       el('b', {}, name), el('div', { class: 'sim-load-bar' }, l.bar), l.what,
-      el('p', { class: 'sim-load-tip' }, TIPS[Math.floor(Math.random() * TIPS.length)]),
+      el('p', { class: 'sim-load-tip' }, this.eyes ? 'Drag to look, pinch to move, tap twice on something to go there.' : TIPS[Math.floor(Math.random() * TIPS.length)]),
       at && el('small', {}, 'Imagery © Esri, Maxar, Earthstar Geographics'),
       el('button', { class: 'sim-x', 'aria-label': 'Leave the simulator', html: svgMarkup('close'), onclick: () => this.close() }));
     return l.el;
@@ -287,7 +289,7 @@ export class FlySim {
     if (!this.on) return;
     try {
       this.goggles.setLens(this.tune.hfov, this.aspect());
-      this.showCourse();
+      if (!this.eyes) this.showCourse();
       this.buildShaders();
       const until = performance.now() + 9000;
       while (this.on && r.info.programs.some((g) => !g.isReady()) && performance.now() < until) await wait(20);
@@ -297,16 +299,16 @@ export class FlySim {
       const q = this.quad, was = [...q.q], round = async (each) => {
         for (let k = 0; k < 4 && this.on; k++) {
           const a = Math.PI * k / 4; q.q = [0, Math.sin(a), 0, Math.cos(a)];
-          try { this.goggleFrame(performance.now() / 1000, 1 / 60); each?.(k); } finally { q.q = [...was]; }
+          try { if (!this.eyes) this.goggleFrame(performance.now() / 1000, 1 / 60); each?.(k); } finally { q.q = [...was]; }
           await wait(0);
         }
       };
       this.makeShadows();
       await round((k) => { this.menuFrame(performance.now() / 1000); this.load(0.9 + k * 0.02); });
-      await this.tryOut();
+      if (!this.eyes) await this.tryOut();
       // a slow one may go down to small pictures in the air: have those ready too
       const g = this.goggles, sharp = g.scale;
-      if (this.on && Object.values(this.pace.level).some(Boolean)) {
+      if (this.on && !this.eyes && Object.values(this.pace.level).some(Boolean)) {
         g.plainToo = g.again = true; g.scale = Math.min(sharp, 0.66);
         try { await round(); } catch (e) { g.plainToo = false; throw e; } finally { g.scale = sharp; g.again = true; }
       }
@@ -320,6 +322,7 @@ export class FlySim {
     done?.classList.add('off'); setTimeout(() => done?.remove(), 450);
     this.warm = true;
     this.syncGo();
+    if (this.eyes) this.lookAround();
   }
 
   // Sets the driver to work on every shader for both sorts of picture, the goggles' and the one on the page, and doesn't wait. Drawing
@@ -327,12 +330,14 @@ export class FlySim {
   buildShaders() {
     const r = this.p.renderer, was = r.getRenderTarget();
     try {
-      r.setRenderTarget(this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
-      r.compile(this.p.scene, this.goggles.cam);
-      this.goggles.compile(false);
+      if (!this.eyes) {
+        r.setRenderTarget(this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
+        r.compile(this.p.scene, this.goggles.cam);
+        this.goggles.compile(false);
+      }
       r.setRenderTarget(null);
       r.compile(this.p.scene, this.cam);
-      this.goggles.compile(true);
+      if (!this.eyes) this.goggles.compile(true);
     } catch (e) { console.warn('shaders', e); } finally { r.setRenderTarget(was); }
   }
 
@@ -360,7 +365,7 @@ export class FlySim {
     blind.position.set(this.quad.p[0], this.quad.p[1] + 500, this.quad.p[2]); blind.updateMatrixWorld();
     try {
       p.scene.add(...all); p.markShadowsDirty();
-      r.setRenderTarget(this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
+      r.setRenderTarget(this.eyes ? null : this.goggles.sceneTarget(!this.set.analog, this.viewSize().w));
       r.render(p.scene, blind);
     } finally {
       r.setRenderTarget(was);
@@ -966,6 +971,7 @@ export class FlySim {
     this.root = el('div', { class: `sim${this.loading ? ' sim-loading' : ''}` }, this.card, this.hud, this.credit, this.styleBox, this.lessonBox, this.goalBox, this.streetBox, this.msg, this.loadScreen());
     this.p.wrap.append(this.root);
     this.drawCard();
+    this.card.hidden = this.eyes;
   }
 
   drawCard() {
@@ -1658,6 +1664,7 @@ export class FlySim {
 
   endRoam() {
     const r = this.roam; if (!r) return;
+    if (this.eyes) { this.close(); return; }          // there's no menu behind it
     r.end();
     this.roam = null;
     this.state = r.was.state;
@@ -1900,7 +1907,7 @@ export class FlySim {
     }
   }
 
-  get grassy() { return this.set.grass && !this.lite; }
+  get grassy() { return this.set.grass && !this.lite && !this.eyes; }
 
   // Slow machine: do with less rather than drop frames (pace.js), and have it back when there's room
   keepUp(dt) {
