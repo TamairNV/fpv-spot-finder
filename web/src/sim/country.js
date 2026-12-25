@@ -18,7 +18,7 @@ import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uYard,
 import { floorAt } from './castshadow.js';
 import { balance, carLumps, fillBays } from './bays.js';
 import { SimWorld } from './world.js';
-import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, RAIL, RAILS } from './roads.js';
+import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, RAIL, RAILS, WALK } from './roads.js';
 import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place, probeRoads } from './traffic.js';
 import { Rails, Trains } from './trains.js';
@@ -302,7 +302,7 @@ export class Country {
 
   combSurf() {
     this.homeLumps(this.roadsNear(0, 0, 340)); this.nearCars.again();
-    const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null, seen = (x, z) => p.sat.sampleRGB((x + p.half) / (2 * p.half), (p.half - z) / (2 * p.half)), gone = [];
+    const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null, seen = (x, z) => p.sat.sampleRGB((x + p.half) / (2 * p.half), (p.half - z) / (2 * p.half)), gone = this.surf.clutter || [];
     this.surf = null; const stay = [];
     const [parked, cars] = this.homeCars || [];           // nobody parks on the railway, or in the river
     if (parked) {
@@ -375,9 +375,9 @@ export class Country {
         cars.push(...got.filter((c) => Math.max(Math.abs(c[0]), Math.abs(c[1])) <= E)); for (const k of used) done.add(k);          // the rest are the next square's
       }
     }
-    const left = [...cells.keys()].filter((k) => !done.has(k)), where = roads.length ? carPlace({ room: carRoom(roads, 2 * E), near: carRoom(roads, 2 * E, 5), reach: carRoom(roads, 2 * E, 25), walls: this.homeWalls().walls, bars: p.sceneData?.bar || [] }) : null, found = findCars(left.map((k) => cells[k]), p.res, rgb, where), keep = new Set([...found.rest].map((k) => left[k]));
+    const left = [...cells.keys()].filter((k) => !done.has(k)), where = roads.length ? carPlace({ room: carRoom(roads, 2 * E), near: carRoom(roads, 2 * E, 5), reach: carRoom(roads, 2 * E, 25), walls: this.homeWalls().walls, bars: p.sceneData?.bar || [], paths: roads.filter((r) => r.kind === RAIL || r.kind === WALK) }) : null, found = findCars(left.map((k) => cells[k]), p.res, rgb, where), keep = new Set([...found.rest].map((k) => left[k]));
     cars.push(...found.cars);
-    this.surf.keep = keep;
+    this.surf.keep = keep; this.surf.clutter = found.clutter.map((k) => cells[left[k]]);
     const none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;       // nor leaves in the way of the radio
     const was = (this.surf.was ||= { at: bushes.instanceMatrix.array.slice(), soft: soft?.slice() });
     for (let i = 0; i < cells.length; i++) {

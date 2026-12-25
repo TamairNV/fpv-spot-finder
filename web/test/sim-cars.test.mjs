@@ -88,3 +88,12 @@ test('the map says where a car can be', async () => {
   assert.ok(got(row(-60, 16, 9, 3))[0] > 4);                          // side by side in a yard by the road
   assert.equal(got(row(-60, 100, 9, 3))[0], 0);                       // a thick hedge between two fields
 });
+
+test('a lump by a house on grey ground is no bush, on green ground it is', async () => {
+  const { findCars, carPlace } = await import('../src/sim/cars.js');
+  const at = carPlace({ room: () => false, near: () => false, walls: [0, 0, 20, 0, 0], paths: [{ p: [0, 100, 40, 100], w: 3 }] });
+  const cells = [[5, 5, 1], [15, 5, 1], [5, 60, 1], [10, 102, 1]], grey = (x) => (x < 10.5 && x > -6 ? [0.4, 0.4, 0.4] : [0.3, 0.42, 0.25]);
+  const r = findCars(cells, 2, (x, z) => (z > 80 ? [0.4, 0.4, 0.4] : grey(x < 10 ? 0 : 20)), at);
+  assert.deepEqual([...r.rest].sort(), [1, 2]); assert.deepEqual([...r.clutter].sort(), [0, 3]);          // 2: nothing near it says so
+  assert.deepEqual(findCars(cells, 2, () => [0.03, 0.03, 0.03], at).clutter, []);          // too dark to say
+});

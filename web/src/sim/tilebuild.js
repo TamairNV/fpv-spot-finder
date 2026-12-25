@@ -17,7 +17,7 @@ import { outside, facesOutside, cablesOutside } from './cutout.js';
 import { balance, carLumps, fillBays, layBays } from './bays.js';
 import { drives, markDrives } from './drives.js';
 import { deckTops, overDecks, liftRoads } from './deckroads.js';
-import { strokes, hardCells, greenPark, carRoom, DRIVE, FLOOR, PARK, RAIL, RAILS } from './roads.js';
+import { strokes, hardCells, greenPark, carRoom, DRIVE, FLOOR, PARK, RAIL, RAILS, WALK } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
 
@@ -133,7 +133,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     // on the edge of the spot: the side the car's middle is on draws it (homeLumps in country.js), if it can see any of it
     stood.push(...got.filter((c) => !inHole(c[0], c[1]) || !c.from.some((k) => inHole(spots[k][0], spots[k][1])))); for (const k of used) done.add(k);
   }
-  const shut = blockers(s), left = [...lumps.keys()].filter((k) => !done.has(own[k])), mapped = roads.some((r) => r.kind !== DRIVE) && carPlace({ room: carRoom(roads, size), near: carRoom(roads, size, 5), reach: carRoom(roads, size, 25), walls: shut.walls, bars: s.bar }), found = shade ? findCars(left.map((k) => lumps[k]), RES, shade, mapped || null) : { cars: [], rest: left.keys(), walls: [] };
+  const shut = blockers(s), left = [...lumps.keys()].filter((k) => !done.has(own[k])), mapped = roads.some((r) => r.kind !== DRIVE) && carPlace({ room: carRoom(roads, size), near: carRoom(roads, size, 5), reach: carRoom(roads, size, 25), walls: shut.walls, bars: s.bar, paths: roads.filter((r) => r.kind === RAIL || r.kind === WALK) }), found = shade ? findCars(left.map((k) => lumps[k]), RES, shade, mapped || null) : { cars: [], rest: left.keys(), walls: [] };
   found.rest = [...found.rest].map((k) => left[k]);
   const bars = buildBarrierArrays([...bar, ...found.walls.map((w) => ({ k: 'wall', ...w }))], groundAt);          // with the walls the map doesn't have
   found.cars = [...found.cars, ...stood].filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
