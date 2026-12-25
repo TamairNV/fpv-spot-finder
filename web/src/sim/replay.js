@@ -28,6 +28,7 @@ export class Replay {
     this.cam = el('button', { class: 'p3d-pill', title: 'Another camera (V)', onclick: () => this.nextCam() });
     this.root = el('div', { class: 'sim-reel', role: 'group', 'aria-label': 'Replay' }, this.playBtn, this.bar, this.time, this.slow, this.cam,
       this.saveBtn = el('button', { class: 'p3d-pill', title: `Save ${CLIP_S} seconds from here as a video`, html: `${svgMarkup('camera')}<span>Save video</span>`, 'aria-expanded': 'false', onclick: () => this.askShape() }),
+      this.photoBtn = el('button', { class: 'p3d-pill', title: 'Save this picture (P)', html: `${svgMarkup('camera')}<span>Photo</span>`, onclick: () => this.photo() }),
       el('button', { class: 'p3d-pill', title: 'Back to the menu (Esc)', onclick: () => this.sim.endReplay() }, 'Done'));
     this.labels();
   }
@@ -71,6 +72,19 @@ export class Replay {
     } catch (e) { console.warn('replay video', e); this.panel = null; this.saveBtn.lastChild.textContent = 'Couldn\u2019t load, try again'; }
   }
 
+  /** The picture on screen, large */
+  async photo() {
+    if (this.panel || this.snapping) return;
+    this.snapping = true;
+    const tell = (t) => { const s = this.photoBtn.lastChild; s.textContent = t; clearTimeout(this.told); this.told = setTimeout(() => { s.textContent = 'Photo'; }, 2600); };
+    try {
+      const { takePhoto } = await import('./photo.js'), { p } = this.sim;
+      if (this.sim.replay !== this) return;
+      const got = await takePhoto(this.sim, () => this.draw(0, performance.now()), p.spotName || p.spot?.title || '');
+      if (got) tell(got === 'saved' ? 'Saved' : 'Shared');
+    } catch (e) { console.warn('photo', e); tell('Didn\u2019t work'); } finally { this.snapping = false; }
+  }
+
   end() { this.panel?.close(); this.root.remove(); }
 
   key(e, down) {
@@ -80,6 +94,7 @@ export class Replay {
     if (e.key === 'Escape') { if (this.shape) { this.askShape(); this.saveBtn.focus(); } else this.sim.endReplay(); }
     else if (e.code === 'Space' && e.target?.tagName !== 'BUTTON') { if (!e.repeat) this.toggle(); }
     else if (e.code === 'KeyV') { if (!e.repeat) this.nextCam(); }
+    else if (e.code === 'KeyP') { if (!e.repeat) this.photo(); }
     else if (e.code === 'KeyS') { if (!e.repeat) this.slower(); }
     else if (!onBar && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) this.seek(this.t + (e.code === 'ArrowLeft' ? -3 : 3));
     else return false;
