@@ -110,6 +110,7 @@ def higher(ndsm: np.ndarray, by: np.ndarray) -> np.ndarray:
 
 def main(argv=None) -> None:
     import rasterio
+    import rasterio.windows
 
     from .config import load_region
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -122,27 +123,35 @@ def main(argv=None) -> None:
             raise SystemExit("the same file: write a new one")
     todo = lines(region)
     old = Path(argv[argv.index("--older") + 1]) if "--older" in argv else None
-    lower = None
-    for a, b in jobs:
-        with rasterio.open(a) as src:
-            z, meta, t = src.read(1), src.profile, src.transform
-        if lower is None:
-            was = None
-            if old:
-                with rasterio.open(old) as src:
-                    if src.shape != z.shape or src.transform != t:
-                        raise SystemExit("the older heights are on another grid")
-                    was = src.read(1)
-            new = cut(z, lambda x, y: ((t.f - y) / -t.e, (x - t.c) / t.a), todo, was)
-            lower = (np.where(np.isfinite(z), z - new, 0), t)
-            print(f"{len(todo)} mapped stretches; ground under decks put right on {(lower[0] > 0.4).sum() * t.a * t.a / 1e4:.1f} ha, by {np.median(lower[0][lower[0] > 0.4]) if (lower[0] > 0.4).any() else 0:.1f} m")
-        else:          # heights above the ground: what stands there is that much higher above it now
-            d, u = lower
-            r, c = (np.floor((u.f - (t.f + t.e * (np.arange(z.shape[0]) + 0.5))) / -u.e).astype(int), np.floor((t.c + t.a * (np.arange(z.shape[1]) + 0.5) - u.c) / u.a).astype(int))
-            new = higher(z, d[np.ix_(np.clip(r, 0, d.shape[0] - 1), np.clip(c, 0, d.shape[1] - 1))])
+    a, b = jobs[0]
+    with rasterio.open(a) as src:
+        z, meta, t = src.read(1), src.profile, src.transform
+    was = None
+    if old:
+        with rasterio.open(old) as src:
+            if src.shape != z.shape or src.transform != t:
+                raise SystemExit("the older heights are on another grid")
+            was = src.read(1)
+    new = cut(z, lambda x, y: ((t.f - y) / -t.e, (x - t.c) / t.a), todo, was)
+    del was
+    with np.errstate(invalid="ignore"):
+        d = np.where(np.isfinite(z) & (z - new > 0.4), z - new, 0).astype("float32")
+    some = d[d > 0]
+    print(f"{len(todo)} mapped stretches; ground under decks put right on {len(some) * t.a * t.a / 1e4:.1f} ha, by {np.median(some) if len(some) else 0:.1f} m")
+    tmp = b.with_name(f".{b.name}.tmp")
+    with rasterio.open(tmp, "w", **meta) as dst:
+        dst.write(new.astype(meta["dtype"]), 1)
+    tmp.replace(b)
+    del z, new
+    for a, b in jobs[1:]:          # heights above the ground: what stands there is that much higher above it now. In strips: these are big
         tmp = b.with_name(f".{b.name}.tmp")
-        with rasterio.open(tmp, "w", **meta) as dst:
-            dst.write(new.astype(meta["dtype"]), 1)
+        with rasterio.open(a) as src, rasterio.open(tmp, "w", **src.profile) as dst:
+            u, n = src.transform, 2048
+            c = np.clip(np.floor((u.c + u.a * (np.arange(src.width) + 0.5) - t.c) / t.a).astype(int), 0, d.shape[1] - 1)
+            for r0 in range(0, src.height, n):
+                w = rasterio.windows.Window(0, r0, src.width, min(n, src.height - r0))
+                r = np.clip(np.floor((t.f - (u.f + u.e * (r0 + np.arange(w.height) + 0.5))) / -t.e).astype(int), 0, d.shape[0] - 1)
+                dst.write(higher(src.read(1, window=w), d[np.ix_(r, c)]), 1, window=w)
         tmp.replace(b)
 
 
