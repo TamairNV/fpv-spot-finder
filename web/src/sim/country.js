@@ -2,7 +2,7 @@
 // (docs/world-contract.md), hills to the horizon behind them, and sharper satellite pictures on everything, the spot
 // included. Building and picture-stitching happen in tile.worker.js; here they are put on the card a piece at a time.
 import * as THREE from 'three';
-import { Pool, within, json, failed, usable } from './stream.js';
+import { Pool, within, json, failed, usable, persist } from './stream.js';
 import { Worlds, hill } from './worlds.js';
 import { WideWorld, COLLAR } from './wideworld.js';
 import { WideRadio } from './wideradio.js';
@@ -20,7 +20,7 @@ import { balance, carLumps, fillBays } from './bays.js';
 import { SimWorld } from './world.js';
 import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
-import { Traffic, trafficMesh, place, clearRoads } from './traffic.js';
+import { Traffic, trafficMesh, place, probeRoads } from './traffic.js';
 import { noCast, uCast, uCastAt, uCastFar } from '../satmix.js';
 import { Casts, N as CASTS } from './cast.js';
 import { joinDecks } from './deckroads.js';
@@ -94,7 +94,7 @@ export class Country {
   async open() {
     this.stopIndex = new AbortController();
     // always asked for: `rev` says whether the squares the browser kept from last time still count
-    const index = await this.readIndex(this.url + 'index.json');
+    const index = await this.getIndex(this.url + 'index.json');
     this.famous = index?.famous || [];
     if (!index?.tiles?.length || this.dead || !this.p.center || !Number.isFinite(this.p.preview?.ground_min)) return false;
     const { p } = this, a = (this.atlas = new Worlds(index, new URL(this.url, location.href).href));
@@ -124,23 +124,20 @@ export class Country {
     p.sceneMeshes?.setSatMap(p.satMode && p.sat ? p.sat.texture : this.plain);
     this.homePicture().catch(() => {});
     this.look(0, 0);
-    this.readIndex(new URL('worlds.json', a.root)).then((data) => {
-      if (this.dead) return;
-      a.list(data); this.look(...this.at); this.joinUp();
-    });
+    this.readIndex(new URL('worlds.json', a.root), (data) => { a.list(data); this.look(...this.at); this.joinUp(); });
     return true;
   }
 
   // Everything within a few hundred metres is standing: time to take off without seeing the world arrive
   get settled() { return this.ready || (this.ready = this.allHere(this.eye.x, this.eye.z, 260)); }
 
-  async readIndex(url) {
-    return within(this.stopIndex.signal, 10000, (signal) => json(url, signal, 'no-cache')).catch(() => null);
-  }
+  getIndex(url, why) { return within(this.stopIndex.signal, 10000, (signal) => json(url, signal, 'no-cache')).catch((e) => { why?.(e); return null; }); }
 
-  async neighbour(r) {
-    const index = await this.readIndex(r.url + 'index.json' + r.rev);
-    if (this.dead) return;
+  readIndex(url, take) { return persist((why) => this.getIndex(url, why), take, () => this.dead); }
+
+  neighbour(r) { return this.readIndex(r.url + 'index.json' + r.rev, (index) => this.join(r, index)); }
+
+  join(r, index) {
     if (this.atlas.install(r, index)) {
       this.ready = false;
       this.paintSea(...this.at);
@@ -736,6 +733,7 @@ export class Country {
     // Keep the collision world in step with what the pilot can see.
     step(() => {
       this.world.add(t.key, { x: t.x, z: t.z, ...d });
+      if (t.d < 360) this.lanesNew = true;          // only now is there something for a road to be blocked by
       this.show(t);
     });
     step(() => this.radio.add(t.x, t.z, this.atlas.size, d.radio));
@@ -905,12 +903,13 @@ export class Country {
       this.group.add(this.moving, this.under);
     }
     const now = performance.now(), due = this.lanesNew && now - (this.lanesT || 0) > 700;          // squares arrive in bunches
-    if (due || !this.laneAt || Math.hypot(eye.x - this.laneAt[0], eye.z - this.laneAt[1]) > 60) {
+    if (!this.probing && (due || !this.laneAt || Math.hypot(eye.x - this.laneAt[0], eye.z - this.laneAt[1]) > 60)) {
       this.lanesNew = false; this.lanesT = now; this.laneAt = [eye.x, eye.z];
       const low = dryRoads(this.roadsNear(eye.x, eye.z, 340).filter((r) => r.kind < 3 && !r.shut), (x, z) => !Number.isNaN(this.world.water(x, z)));
-      const W = this.world, solid = (x, z, y = W.groundAt(x, z)) => { for (let k = 0, n = W.touch(x, y + 1.25, z, 0.3); k < n; k++) if (W.pool[k].kind === 'building') return true; return false; };
-      this.traffic.setRoads(clearRoads([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 340, 'over'))], solid));
+      const W = this.world, solid = (x, z, y = W.groundAt(x, z)) => { for (let k = 0, n = W.touch(x, y + 1.25, z, 0.5); k < n; k++) if (W.pool[k].kind === 'building') return true; return false; };
+      this.probing = probeRoads([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 340, 'over'))], solid);
     }
+    if (this.probing) for (const t = performance.now(); performance.now() - t < 0.7;) { const r = this.probing.next(); if (r.done) { this.probing = null; this.traffic.setRoads(r.value); break; } }
     this.traffic.step(dt, eye.x, eye.z);
     place(this.moving, this.traffic);
     const { n, pos, dir } = this.traffic, M = this.blobM ||= new THREE.Matrix4(), p = this.blobP ||= new THREE.Vector3(), q = this.blobQ ||= new THREE.Quaternion();

@@ -98,3 +98,16 @@ export class Pool {
     }
   }
 }
+
+/** take(what get() brought, or null). A connection that drops out gets more chances; the flight goes on without it meanwhile. get(why): why(error) */
+export async function persist(get, take, dead, waits = [2000, 8000, 30000, 120000]) {
+  for (let i = 0; ; i++) {
+    let missing = false;
+    const data = await get((e) => { missing = e.status === 404; });
+    if (dead()) return;
+    take(data);
+    if (data || missing || i === waits.length) return;
+    await new Promise((r) => setTimeout(r, waits[i]));
+    if (dead()) return;
+  }
+}

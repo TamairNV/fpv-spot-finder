@@ -87,3 +87,11 @@ test('a road the map runs along the ground below a bridge goes over it; none squ
   assert.equal(under(7).low.length, 1); assert.equal(under(7).over.length, 0);          // room enough: straight on
   assert.equal(under(3).low.filter((r) => r.shut).length, 1); assert.equal(under(3).low.length, 3);
 });
+
+test('the middle of a long bridge nobody mapped goes over it, a road that only passes under it stays', async () => {
+  const { liftRoads } = await import('../src/sim/deckroads.js');
+  const along = { kind: 0, w: 7, p: Float32Array.from([-160, 0, 160, 0]) }, across = { kind: 0, w: 7, p: Float32Array.from([0, -160, 0, 160]) };
+  const top = (x, z) => (Math.abs(z) < 6 ? 8 : NaN), got = liftRoads([along, across], top, () => 0, 320);
+  assert.equal(got.over.length, 1); assert.equal(got.over[0].p[0], -160);
+  assert.equal(got.low.length, 1); assert.equal(got.low[0].p[1], -160);
+});

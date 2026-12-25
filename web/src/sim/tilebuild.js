@@ -187,6 +187,7 @@ function solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes
   for (let q = 0; q < bushes.length; q += 4) { const h = Math.max(0.9, bushes[q + 3]); leaf.push(bushes[q], bushes[q + 1] + h * 0.42, bushes[q + 2], 1.35, h * 0.52); }
   for (const t of power.towers) for (const [a, b] of powerArms(t)) wires.push(...a, ...b);
   for (const c of power.cables) for (let q = 0; q + 5 < c.p.length; q += 3) wires.push(...c.p.slice(q, q + 6));
+  for (const l of [wires, bx]) for (let q = 0; q < l.length; q += 3) far = Math.max(far, Math.abs(l[q]), Math.abs(l[q + 2]));
   for (const t of hits) far = Math.max(far, Math.abs(t.x) + t.r, Math.abs(t.z) + t.r);
   const w = new SimWorld({ half: Math.min(far, half + 90) + 1, groundAt: null, tris: Float32Array.from(tris), boxes: Float32Array.from(bx), trees: hits, bushes: Float32Array.from(leaf), wires: Float32Array.from(wires) });
   return { half: w.half, nc: w.nc, tris: w.tris, boxes: w.boxes, trees: w.trees, bushes: w.bushes, wires: w.wires, lists: w.lists };

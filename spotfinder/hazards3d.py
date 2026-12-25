@@ -1555,8 +1555,11 @@ def _cut_power(fitted, frame, ground_at=None):
     towers, sites, cables, lines = fitted
     box = shapely.box(*frame.bounds)
     towers_out, cables_out = [], []
+    x0, y0, x1, y1 = frame.bounds
     for i in sorted(sites.query(box)):
         t = towers[i]
+        if not (x0 <= t["xy"][0] < x1 and y0 <= t["xy"][1] < y1):          # on the line between two squares: one of them has it
+            continue
         x, z = cm(frame.to_local(*t["xy"]))
         ground = (ground_at or frame.ground_at)(x / 100, z / 100)
         if not np.isfinite(ground):

@@ -10,6 +10,7 @@ boats it has made keep the height they were made at."""
 from __future__ import annotations
 
 import numpy as np
+import shapely
 from scipy import ndimage
 
 LEVEL_M = 0.7          # above sea level (OD). Lower, and sea the laser saw at a higher tide would come out as sandbanks (looked at: Newcastle)
@@ -116,16 +117,19 @@ def spot(scene: dict, frame, tide: Tide, wet: np.ndarray, runs) -> np.ndarray:
     return out
 
 
-def basin(scene: dict, frame, m: np.ndarray, level: float, runs, spot_: bool) -> None:
-    """A dock at a height of its own, m: its cells. The bed goes where the page finds the water's level from (see square, spot)"""
+def basin(scene: dict, frame, m: np.ndarray, level: float, runs, area, spot_: bool) -> None:
+    """A dock at a height of its own, m: its cells, area: in BNG. The bed goes where the page finds the water's level from (see square, spot)"""
     if spot_:
+        if not m.any():
+            return
         scene.setdefault("tide", []).append([int(round((level - frame.ground_min) * 100)), *runs(m)])
         frame.ground[m] = level - UNDER_M - frame.ground_min
         return
     n = int(np.sqrt(len(scene["g"])))
-    i = np.clip((np.arange(n) * len(m) / (n - 1)).astype(int), 0, len(m) - 1)
+    v = np.linspace(-frame.half, frame.half, n)
+    x, y = frame.to_bng(*np.meshgrid(v, v))          # by position, so that squares side by side agree on the points they share
     g = np.asarray(scene["g"], dtype="int64").reshape(n, n)
-    scene["g"] = np.where(m[np.ix_(i, i)], round((level - UNDER_M) * 100), g).ravel().tolist()
+    scene["g"] = np.where(shapely.contains_xy(area, x, y), round((level - UNDER_M) * 100), g).ravel().tolist()
 
 
 def far(folder, tide: Tide) -> int:

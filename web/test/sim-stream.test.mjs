@@ -88,3 +88,10 @@ test('a worker which cannot start also gets only one retry', async () => {
   assert.equal(attempts, 2);
   pool.dispose();
 });
+
+test('an index that did not come is asked for again; one that is not there is not', async () => {
+  const { persist } = await import('../src/sim/stream.js'), run = async (answers) => { let n = 0; const got = []; await persist(async (why) => { const a = answers[n++]; if (a?.status) { why(a); return null; } return a; }, (d) => got.push(d), () => false, [0, 0]); return [n, got]; };
+  assert.deepEqual(await run([{ status: 500 }, 'here', 'no more']), [2, [null, 'here']]);
+  assert.deepEqual(await run([{ status: 404 }, 'here']), [1, [null]]);
+  assert.deepEqual(await run([null, null, null, 'too late']), [3, [null, null, null]]);
+});

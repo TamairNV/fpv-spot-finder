@@ -47,7 +47,7 @@ def polygon(z: np.ndarray, seed: np.ndarray, level: float, transform):
     m = ndimage.binary_opening(m, iterations=2)          # not up a gutter or a level path
     m = ndimage.binary_closing(m, iterations=2)
     g = [shapely.geometry.shape(s) for s, v in shapes(m.astype("uint8"), mask=m, transform=transform) if v]
-    g = shapely.union_all([shapely.Polygon(p.exterior) if all(shapely.Polygon(r).area < HOLE_M2 for r in p.interiors) else p for p in g])
+    g = shapely.union_all([shapely.Polygon(p.exterior, [r for r in p.interiors if shapely.Polygon(r).area >= HOLE_M2]) for p in g])
     return g.buffer(2.0, join_style="mitre").buffer(-2.0, join_style="mitre").simplify(1.5)
 
 
@@ -57,12 +57,12 @@ class Basins:
     def __init__(self, found):
         self.found, self.tree = found, shapely.STRtree([g for g, _ in found])
 
-    def cells(self, frame, n: int) -> list[tuple[np.ndarray, float]]:
-        """(mask of n x n cells, height of the water) of each one in the frame"""
+    def cells(self, frame, n: int) -> list[tuple[np.ndarray, float, shapely.Geometry]]:
+        """(mask of n x n cells, height of the water, its area in BNG) of each one in the frame"""
         near = self.tree.query(shapely.box(*frame.bounds)) if self.found else []
         t = from_origin(frame.bounds[0], frame.bounds[3], frame.size_m / n, frame.size_m / n)
-        got = [(rasterize([(self.found[i][0], 1)], out_shape=(n, n), transform=t).astype(bool), self.found[i][1]) for i in near]
-        return [(m, z) for m, z in got if m.any()]
+        got = [(rasterize([(self.found[i][0], 1)], out_shape=(n, n), transform=t).astype(bool), *self.found[i]) for i in near]
+        return [(m, z, g) for m, g, z in got]
 
 
 def docks(region) -> list[tuple[shapely.Geometry, float]]:

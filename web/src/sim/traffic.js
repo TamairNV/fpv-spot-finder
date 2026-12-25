@@ -112,8 +112,11 @@ export class Roads {
 
 /** The strokes with the stretches taken out where something stands in the way of a car: a pier, a deck too low, a house the map has on the
  * road. hit(x, z, y): is there anything at bonnet height? y is the deck's height, undefined on the ground */
-export function clearRoads(list, hit) {
-  const out = [], STEP = 3;
+export function clearRoads(list, hit) { const w = probeRoads(list, hit); for (;;) { const r = w.next(); if (r.done) return r.value; } }
+
+/** The same a little at a time: it stops after every few metres, so that a whole neighbourhood can be spread over many pictures */
+export function* probeRoads(list, hit) {
+  const out = [], STEP = 0.8;          // closer together than what's looked for is wide
   for (const r of list) {
     if ((r.kind !== MAJOR && r.kind !== MINOR) || r.w < 4.5) { out.push(r); continue; }
     const side = besides(r), s = [];
@@ -122,9 +125,11 @@ export function clearRoads(list, hit) {
       if (!l) continue;
       for (let i = 0; i < n + (last ? 1 : 0); i++) {
         const u = x + (dx * i) / n, w = z + (dz * i) / n, y = r.y ? r.y[q / 2] + ((r.y[q / 2 + 1] - r.y[q / 2]) * i) / n : undefined, ox = (dz / l) * side, oz = (-dx / l) * side;
+        if (i % 16 === 15) yield;
         s.push([u, w, y, i === 0 || i === n, hit(u + ox, w + oz, y) || hit(u - ox, w - oz, y)]);
       }
     }
+    yield;
     if (!s.some((k) => k[4])) { out.push(r); continue; }
     for (let a = 0; a < s.length; a++) {
       if (s[a][4]) continue;

@@ -190,3 +190,8 @@ test('a road is closed where something stands in it, and only there', async () =
   const up = clearRoads([{ ...r, up: true, on: [true, true], y: Float32Array.from([1, 5, 1]) }], (x, z, y) => y > 4.7);
   assert.equal(up.length, 2); assert.deepEqual(up[0].on, [true, false]); assert.equal(up[0].y.length, up[0].p.length / 2);
 });
+
+test('a narrow pier beside the middle of a road is seen', async () => {
+  const { clearRoads } = await import('../src/sim/traffic.js'), { MINOR } = await import('../src/sim/roads.js');
+  assert.notEqual(clearRoads([{ kind: MINOR, w: 8, p: Float32Array.from([0, 0, 12, 0]) }], (x, z) => Math.hypot(x - 4.5, z - 2) < 0.8).length, 1);
+});

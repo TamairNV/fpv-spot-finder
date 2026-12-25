@@ -222,9 +222,9 @@ def main(argv=None) -> None:
             s.pop(q, None)
         if tides.near(frame.cx, frame.cy):          # also a square without water of its own: its border is somebody's shore
             grid = tide.spot(s, frame, tides, grid, runs) if a.web else tide.square(s, frame, tides, grid)
-        for m, z in basins.cells(frame, len(grid)):
+        for m, z, area in basins.cells(frame, len(grid)):
             grid = grid | m
-            tide.basin(s, frame, m, z, runs, bool(a.web))
+            tide.basin(s, frame, m, z, runs, area, bool(a.web))
         moved = was != json.dumps([s.get("g"), s.get("tide"), s.get("dry")])
         if not grid.any() and not moved and not s.get("br") and not s.get("water"):
             continue

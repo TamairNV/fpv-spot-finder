@@ -79,8 +79,9 @@ export function liftRoads(list, top, ground, size) {
       let b = a; while (b + 1 < s.length && !Number.isNaN(s[b + 1][3])) b++;
       const gaps = s.slice(a, b + 1).map((k) => k[3]), edge = (k) => (k === 0 || k === s.length - 1) && Math.max(Math.abs(s[k][0]), Math.abs(s[k][1])) > rim;
       const on = [a, b].map((k) => Math.abs(s[k][3]) < LEVEL), fine = [a, b].every((k, i) => on[i] || edge(k));
+      const middle = a === 0 && b === s.length - 1 && fine && at > size * 0.7;          // under the deck from one side of the square to the other: it's the bridge's own road, and its ends are next door
       if (Math.max(...gaps) > 0.6) {
-        if (fine && (on[0] || on[1])) for (let k = 0; k < s.length; k++) { if (s[k][2] > s[a][2] - RAMP && s[k][2] < s[b][2] + RAMP) mark[k] = 1; }
+        if (fine && (on[0] || on[1] || middle)) for (let k = 0; k < s.length; k++) { if (s[k][2] > s[a][2] - RAMP && s[k][2] < s[b][2] + RAMP) mark[k] = 1; }
         else for (let k = a; k <= b; k++) if (s[k][3] > 0.6 && s[k][3] < ROOM && !mark[k]) mark[k] = 2;
       }
       a = b;

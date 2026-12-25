@@ -1,7 +1,9 @@
 import numpy as np
+import shapely
 from rasterio.transform import from_origin
 
 from spotfinder import docks, tide
+from spotfinder.rooftops import square_frame
 
 
 def test_level_water_is_found_and_a_beach_or_a_field_is_not():
@@ -27,7 +29,14 @@ def test_polygon_takes_uneven_water_and_stops_at_the_quay():
 def test_basin_sets_the_bed_of_a_square():
     m = np.zeros((160, 160), bool)
     m[:80, :80] = True
+    left, right = square_frame(100, 100), square_frame(101, 100)
+    e, n = left.bounds[2], left.bounds[3]
+    area = shapely.box(e - 320, n - 160, e, n)          # ends right at the border
+    a, b = {"g": [450] * 65 * 65}, {"g": [450] * 65 * 65}
+    tide.basin(a, left, m, 2.1, None, area.buffer(3), False)
+    tide.basin(b, right, m & False, 2.1, None, area.buffer(3), False)
+    assert np.array_equal(np.array(a["g"]).reshape(65, 65)[:, -1], np.array(b["g"]).reshape(65, 65)[:, 0])
     s = {"g": [450] * 65 * 65}
-    tide.basin(s, None, m, 2.1, None, False)
+    tide.basin(s, left, m, 2.1, None, shapely.box(e - 320, n - 160, e - 160, n), False)
     g = np.array(s["g"]).reshape(65, 65)
     assert g[10, 10] == 198 and g[50, 50] == 450 and g[10, 50] == 450
