@@ -164,7 +164,19 @@ export function boughMaterial(map, { bush = false } = {}) {
           float own = dot(position - aLean, vec3(17.0, 9.0, 23.0)) + at.x;
           mvPosition.xyz += vec3(sin(t * 5.1 + own), sin(t * 6.3 + own * 1.7), cos(t * 4.4 + own)) * uWind.z * (0.35 + 0.65 * gust) * 0.055 * min(1.0, length(aLean) * 5.0);`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
+      // Close up no two leaves are alike: the ones underneath darker and bluer, the ones on top yellower, every sprig caught by the light its own way
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float lfNear = 1.0 - smoothstep(4.0, 18.0, length(vViewPosition));
+        #ifdef USE_MAP
+        if (lfNear > 0.0) {
+          float lfTop = clamp((sampledDiffuseColor.g - 0.2) / 0.62, 0.0, 1.0);
+          vec3 lf = diffuseColor.rgb * mix(vec3(0.40, 0.48, 0.46), vec3(0.94, 0.95, 0.90), lfTop);
+          diffuseColor.rgb = mix(diffuseColor.rgb, max(vec3(0.0), mix(vec3(dot(lf, vec3(0.3, 0.6, 0.1))), lf, 1.04)), lfNear);
+        }
+        #endif`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        normal = normalize(vNormal);
+        if (lfNear > 0.0) { vec3 lfFace = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); normal = normalize(normal + lfFace * sign(dot(lfFace, normal)) * 0.75 * lfNear); }`)
       .replace('#include <alphatest_fragment>', `{ vec2 px = fwidth(vMapUv) * 1024.0; float far = clamp(log2(max(1.0, max(px.x, px.y))) * 0.085, 0.0, 0.34);
           float al = (diffuseColor.a - 0.5 + far) / max(fwidth(diffuseColor.a), 0.001) + 0.5;
           // a spray seen edge-on is a streak: leave it out, there are others behind it
