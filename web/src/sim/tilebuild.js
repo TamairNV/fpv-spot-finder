@@ -23,6 +23,23 @@ import { strokes, hardCells, greenPark, carRoom, DRIVE, FLOOR, PARK, RAIL, RAILS
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
 
+/** The ground (g, metres, changed in place) lowered under and beside the water, as far as this square knows of any.
+ *  Next door may have a river where this one has none: scripts/water_borders.mjs finds what the border needs (key `dip`).
+ *  @returns {{cls: Uint8Array, cg: Float32Array, level: Float32Array|null, step: number}} water cells, ground per cell before, water level, metres between the points of g */
+export function dipped(g, gn, size, water) {
+  const half = size / 2, n = Math.round(size / RES);
+  const cls = new Uint8Array(n * n), cg = new Float32Array(n * n);
+  for (let q = 0; q + 2 < (water?.length || 0); q += 3) cls.fill(1, water[q] * n + water[q + 1], water[q] * n + water[q + 1] + water[q + 2]);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) cg[i * n + j] = heightOn(g, gn, size, (j + 0.5) * RES - half, (i + 0.5) * RES - half);
+  const level = waterLevels(cls, cg, n), step = size / (gn - 1), cells = step / RES;
+  if (level) for (let i = 0; i < gn; i++) for (let j = 0; j < gn; j++) {
+    let lo = Infinity;
+    for (let a = Math.max(0, Math.floor((i - 0.7) * cells)); a < Math.min(n, (i + 0.7) * cells); a++) for (let b = Math.max(0, Math.floor((j - 0.7) * cells)); b < Math.min(n, (j + 0.7) * cells); b++) if (level[a * n + b] < lo) lo = level[a * n + b];
+    if (lo < Infinity) g[i * gn + j] = Math.min(g[i * gn + j], lo - (cls[Math.min(n - 1, Math.floor(i * cells)) * n + Math.min(n - 1, Math.floor(j * cells))] ? 0.45 : 0.15));
+  }
+  return { cls, cg, level, step };
+}
+
 /**
  * raw: the square's file; uv: Atlas.picture().uv; hole: the spot's own square in this one's axes [x0, z0, x1, z1] or
  * null: what stands in there is drawn from the spot's scene.
@@ -39,16 +56,9 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const inHole = (x, z, m = 0) => hole && x > hole[0] - m && x < hole[2] + m && z > hole[1] - m && z < hole[3] + m;
   const U = (x, z) => uv[0] + uv[1] * x + uv[2] * z, V = (x, z) => uv[3] + uv[4] * x + uv[5] * z;
 
-  // water first: the ground dips under it
-  const cls = new Uint8Array(n * n), cg = new Float32Array(n * n);
-  for (let q = 0; q + 2 < (raw.water?.length || 0); q += 3) cls.fill(1, raw.water[q] * n + raw.water[q + 1], raw.water[q] * n + raw.water[q + 1] + raw.water[q + 2]);
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) cg[i * n + j] = heightOn(g, gn, size, (j + 0.5) * RES - half, (i + 0.5) * RES - half);
-  const level = waterLevels(cls, cg, n), step = size / (gn - 1), cells = step / RES;
-  if (level) for (let i = 0; i < gn; i++) for (let j = 0; j < gn; j++) {
-    let lo = Infinity;
-    for (let a = Math.max(0, Math.floor((i - 0.7) * cells)); a < Math.min(n, (i + 0.7) * cells); a++) for (let b = Math.max(0, Math.floor((j - 0.7) * cells)); b < Math.min(n, (j + 0.7) * cells); b++) if (level[a * n + b] < lo) lo = level[a * n + b];
-    if (lo < Infinity) g[i * gn + j] = Math.min(g[i * gn + j], lo - (cls[Math.min(n - 1, Math.floor(i * cells)) * n + Math.min(n - 1, Math.floor(j * cells))] ? 0.45 : 0.15));
-  }
+  // water first: the ground dips under it, along the border as deep as it does next door
+  const { cls, cg, level, step } = dipped(g, gn, size, raw.water);
+  for (let q = 0; q + 1 < (raw.dip?.length || 0); q += 2) if (raw.dip[q] < g.length) g[raw.dip[q]] = Math.min(g[raw.dip[q]], raw.dip[q + 1] / 100);
   // what stands here stands on the quay where there is one; houses reach down to the ground under it
   const quay = quayTops(s.br), paved = quayFloor(quay), earthAt = (x, z) => heightOn(g, gn, size, x, z), groundAt = (x, z) => Math.max(earthAt(x, z), paved(x, z));
   const lowAlong = (x0, z0, x1, z1) => { let lo = Infinity; const k = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / step)); for (let q = 0; q <= k; q++) lo = Math.min(lo, earthAt(x0 + ((x1 - x0) * q) / k, z0 + ((z1 - z0) * q) / k)); return lo; };

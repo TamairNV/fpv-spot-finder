@@ -239,3 +239,11 @@ at Stella West). A bend that isn't a mapped support and has two others within 30
 `spotfinder/streetnames.py` (last, safe to run again; squares only). `nm`: `in` = the town, suburb or hamlet you'd say you were in (from the
 map's own labels, `places.json`), `st` = `[[name, [x, z, x, z, ...], ...], ...]`: every named street in the square and 30 m round it, whole
 metres from the middle, z south, thinned to 3 m. Only for the caption in the simulator (`web/src/sim/streetnames.js`). No tunnels.
+
+## Water at the borders
+
+The page lowers the ground under the water of a square, and knows nothing of the river next door: that left steps in the banks at
+three borders in ten that have water. `node web/scripts/water_borders.mjs <world dir> [--beside <world dir of a region next door>]`
+works out with the page's own code how deep each point on a border lies in the squares that share it, and writes key `dip` into those
+that have it higher: `[point, cm above sea level, ...]`, point = row * 65 + column of `g`. It is the last step for a region, takes
+about 15 s and can be run again; run it again on both regions when one next door is installed. `sim-check/bedsteps.mjs` measures it.
