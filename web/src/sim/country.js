@@ -20,7 +20,7 @@ import { balance, carLumps, fillBays } from './bays.js';
 import { SimWorld } from './world.js';
 import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, RAILS } from './roads.js';
 import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
-import { Traffic, trafficMesh, place } from './traffic.js';
+import { Traffic, trafficMesh, place, clearRoads } from './traffic.js';
 import { noCast, uCast, uCastAt, uCastFar } from '../satmix.js';
 import { Casts, N as CASTS } from './cast.js';
 import { joinDecks } from './deckroads.js';
@@ -908,7 +908,8 @@ export class Country {
     if (due || !this.laneAt || Math.hypot(eye.x - this.laneAt[0], eye.z - this.laneAt[1]) > 60) {
       this.lanesNew = false; this.lanesT = now; this.laneAt = [eye.x, eye.z];
       const low = dryRoads(this.roadsNear(eye.x, eye.z, 340).filter((r) => r.kind < 3 && !r.shut), (x, z) => !Number.isNaN(this.world.water(x, z)));
-      this.traffic.setRoads([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 340, 'over'))]);
+      const W = this.world, solid = (x, z, y = W.groundAt(x, z)) => { for (let k = 0, n = W.touch(x, y + 1.25, z, 0.3); k < n; k++) if (W.pool[k].kind === 'building') return true; return false; };
+      this.traffic.setRoads(clearRoads([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 340, 'over'))], solid));
     }
     this.traffic.step(dt, eye.x, eye.z);
     place(this.moving, this.traffic);

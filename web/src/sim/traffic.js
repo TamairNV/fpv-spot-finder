@@ -12,8 +12,10 @@ function node(x, z) {
   return { x, z, out: [], owner: null, until: 0 };
 }
 
+const besides = (road) => Math.max(0.95, road.w * (road.w < 6.5 ? 0.18 : 0.25));          // clear of what's parked along the kerb
+
 function lane(a, b, road, len) {
-  const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len, side = Math.max(0.95, road.w * (road.w < 6.5 ? 0.18 : 0.25));          // clear of what's parked along the kerb
+  const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len, side = besides(road);
   const l = { a, b, dx, dz, len, side, x: a.x + dz * side, z: a.z - dx * side,
     major: road.kind === MAJOR, back: null, through: null, wait: 0, lead: null, loose: false, weight: 0, lo: 0, hi: 0, up: false, y0: 0, y1: 0 };
   a.out.push(l);
@@ -106,6 +108,33 @@ export class Roads {
       }
     }
   }
+}
+
+/** The strokes with the stretches taken out where something stands in the way of a car: a pier, a deck too low, a house the map has on the
+ * road. hit(x, z, y): is there anything at bonnet height? y is the deck's height, undefined on the ground */
+export function clearRoads(list, hit) {
+  const out = [], STEP = 3;
+  for (const r of list) {
+    if ((r.kind !== MAJOR && r.kind !== MINOR) || r.w < 4.5) { out.push(r); continue; }
+    const side = besides(r), s = [];
+    for (let q = 0; q + 3 < r.p.length; q += 2) {
+      const x = r.p[q], z = r.p[q + 1], dx = r.p[q + 2] - x, dz = r.p[q + 3] - z, l = Math.hypot(dx, dz), n = Math.max(1, Math.ceil(l / STEP)), last = q + 5 >= r.p.length;
+      if (!l) continue;
+      for (let i = 0; i < n + (last ? 1 : 0); i++) {
+        const u = x + (dx * i) / n, w = z + (dz * i) / n, y = r.y ? r.y[q / 2] + ((r.y[q / 2 + 1] - r.y[q / 2]) * i) / n : undefined, ox = (dz / l) * side, oz = (-dx / l) * side;
+        s.push([u, w, y, i === 0 || i === n, hit(u + ox, w + oz, y) || hit(u - ox, w - oz, y)]);
+      }
+    }
+    if (!s.some((k) => k[4])) { out.push(r); continue; }
+    for (let a = 0; a < s.length; a++) {
+      if (s[a][4]) continue;
+      let b = a; while (b + 1 < s.length && !s[b + 1][4]) b++;
+      const run = s.slice(a, b + 1).filter((k, i) => k[3] || i === 0 || i === b - a);
+      if (run.length > 1) out.push({ ...r, p: Float32Array.from(run.flatMap((k) => [k[0], k[1]])), ...(r.y ? { y: Float32Array.from(run, (k) => k[2]), on: [a === 0 && r.on?.[0], b === s.length - 1 && r.on?.[1]] } : {}) });
+      a = b;
+    }
+  }
+  return out;
 }
 
 function choose(l, random) {

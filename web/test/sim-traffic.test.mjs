@@ -180,3 +180,13 @@ test('rematching 60 cars after lanes split only inspects local candidates', () =
   assert.ok(t.cars.every(c => !c.withdrawn && c.l.len === 22.5));
   assert.ok(reads < 60 * 100, reads + ' direction reads');
 });
+
+test('a road is closed where something stands in it, and only there', async () => {
+  const { clearRoads } = await import('../src/sim/traffic.js'), { MINOR, WALK } = await import('../src/sim/roads.js');
+  const r = { kind: MINOR, w: 6, p: Float32Array.from([-50, 0, 0, 0, 50, 0]) }, walk = { kind: WALK, w: 2, p: Float32Array.from([-50, 5, 50, 5]) };
+  assert.deepEqual(clearRoads([r, walk], () => false), [r, walk]);
+  const cut = clearRoads([r], (x) => Math.abs(x - 20) < 2);
+  assert.equal(cut.length, 2); assert.equal(cut[0].p[0], -50); assert.ok(cut[0].p.at(-2) < 18); assert.ok(cut[1].p[0] > 22); assert.equal(cut[1].p.at(-2), 50);
+  const up = clearRoads([{ ...r, up: true, on: [true, true], y: Float32Array.from([1, 5, 1]) }], (x, z, y) => y > 4.7);
+  assert.equal(up.length, 2); assert.deepEqual(up[0].on, [true, false]); assert.equal(up[0].y.length, up[0].p.length / 2);
+});
