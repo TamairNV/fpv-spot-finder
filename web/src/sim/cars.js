@@ -2,11 +2,14 @@
 // what stands on tarmac in car-sized pieces is a car. Pure, but for carGeometry().
 import * as THREE from 'three';
 
-/** cells: [x, z, h][] on a `res` grid; rgb(x, z) -> [r, g, b] 0..1. Returns { cars: [x, z, yaw, len, wide, h][], rest: index[] } */
-export function findCars(cells, res, rgb) {
+/** cells: [x, z, h][] on a `res` grid; rgb(x, z) -> [r, g, b] 0..1. Returns { cars: [x, z, yaw, len, wide, h][], rest: index[], walls: { p, h }[] }
+ * where: what the map knows (carPlace() below). Away from roads and car parks hardly a lump is a car (of 60 looked at on satellite pictures 5
+ * were): there it takes one car's shape on a house's drive, or a yard full of them side by side. Long, thin and even in the open is a wall. */
+export function findCars(cells, res, rgb, where = null) {
   const at = new Map(), key = (i, j) => i * 100003 + j, ij = cells.map(([x, z]) => [Math.floor(z / res + 1e-6), Math.floor(x / res + 1e-6)]);
   ij.forEach(([i, j], q) => at.set(key(i, j), q));
-  const seen = new Uint8Array(cells.length), cars = [], rest = [];
+  const seen = new Uint8Array(cells.length), cars = [], rest = [], walls = [];
+  const green = (list) => { let t = 0; for (const [x, z] of list) { const [r, g, b] = rgb(x, z); t += (2 * g - r - b) / (r + g + b + 0.01); } return t / Math.max(1, list.length); };
   const paved = (x, z) => { const [r, g, b] = rgb(x, z), hi = Math.max(r, g, b), lo = Math.min(r, g, b); return (2 * g - r - b) / (r + g + b + 0.01) < 0.05 && (hi - lo) / (hi + 0.02) < 0.3; };
   for (let s = 0; s < cells.length; s++) {
     if (seen[s]) continue;
@@ -26,6 +29,17 @@ export function findCars(cells, res, rgb) {
     const uv = got.map((k) => { const u = (cells[k][0] - mx) * c + (cells[k][1] - mz) * d, v = -(cells[k][0] - mx) * d + (cells[k][1] - mz) * c; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); return [u, v]; });
     const L = u1 - u0 + res * 0.7, W = v1 - v0 + res * 0.7;
     if (W > 13 || n > 260) { rest.push(...got); continue; }
+    if (where) {
+      const roomy = got.filter((k) => where.room(cells[k][0], cells[k][1])).length > n * 0.5;
+      const yard = W > 3.9 && L > 9 && grey > all * 0.8 && where.reach(mx, mz) && !where.house(mx, mz) && green(got.map((k) => cells[k])) < 0.02, drive = L < 6.6 && W < 3.7 && n > 1 && grey > all * 0.75 && top > 1.25 && where.drive(mx, mz);
+      if (roomy ? top < 1.2 : !yard && !drive) {
+        const mean = got.reduce((t, k) => t + cells[k][2], 0) / n, even = Math.sqrt(got.reduce((t, k) => t + (cells[k][2] - mean) ** 2, 0) / n);
+        if (roomy || W > 3.3 || L < 8 || even > 0.3 || where.house(mx, mz)) { rest.push(...got); continue; }
+        const v = (v0 + v1) / 2, a = [mx + u0 * c - v * d, mz + u0 * d + v * c, mx + u1 * c - v * d, mz + u1 * d + v * c];
+        if (!where.known(mx, mz)) walls.push({ p: a, h: Math.round(Math.min(1.8, mean) * 100) / 100 });          // else the map's own wall, fence or hedge stands there
+        continue;
+      }
+    }
     const across = W > 3.9 && L > 5.5, rows = across ? Math.max(1, Math.round(W / 5.2)) : 1, gap = across ? 2.55 : 5.6, many = Math.max(1, Math.round(L / gap));
     for (let r = 0; r < rows; r++) for (let q = 0; q < many; q++) {
       const u = u0 - res * 0.35 + (L * (q + 0.5)) / many, v = v0 - res * 0.35 + (W * (r + 0.5)) / rows;
@@ -34,7 +48,16 @@ export function findCars(cells, res, rgb) {
       cars.push([mx + u * c - v * d, mz + u * d + v * c, across ? yaw + Math.PI / 2 : yaw, top > 2.05 ? 5 : 4.3, top > 2.05 ? 1.95 : 1.78, Math.min(2.4, Math.max(1.42, Math.min(h, top)))]);
     }
   }
-  return { cars, rest };
+  return { cars, rest, walls };
+}
+
+/** What the map says about where cars stand, for findCars. room: see carRoom() in roads.js; near(x, z): a road's edge within a drive's length,
+ * reach(x, z): within a yard's; * walls: x0, z0, x1, z1, ... (stride 5) of the buildings; bars: { p: [x, z, ...] }[] of its walls, fences and hedges */
+export function carPlace({ room, near, reach = near, walls = [], bars = [] }) {
+  const cells = (put) => { const at = new Set(); put((x0, z0, x1, z1, r) => { const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2)), k = Math.ceil(r / 2); for (let q = 0; q <= n; q++) { const i = Math.floor((x0 + ((x1 - x0) * q) / n) / 2), j = Math.floor((z0 + ((z1 - z0) * q) / n) / 2); for (let a = -k; a <= k; a++) for (let b = -k; b <= k; b++) if (Math.hypot(a, b) * 2 <= r) at.add((i + a) * 100003 + j + b); } }); return (x, z) => at.has(Math.floor(x / 2) * 100003 + Math.floor(z / 2)); };
+  const house = cells((line) => { for (let q = 0; q + 3 < walls.length; q += 5) line(walls[q], walls[q + 1], walls[q + 2], walls[q + 3], 8); });
+  const known = cells((line) => { for (const { p } of bars) for (let q = 0; q + 3 < p.length; q += 2) line(p[q], p[q + 1], p[q + 2], p[q + 3], 3); });
+  return { room, reach, house, known, drive: (x, z) => near(x, z) && house(x, z) };
 }
 
 /** Cleared since the laser flew: the picture shows nothing but even, bare ground, ten metres across, where a bush or a car would be. Not

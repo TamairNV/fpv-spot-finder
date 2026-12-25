@@ -2,7 +2,7 @@
 // fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
 // Axes: metres from the square's middle, y above sea level.
 import { blockers } from './shadeground.js';
-import { cleared, findCars, isSurf, byWater, realCar } from './cars.js';
+import { carPlace, cleared, findCars, isSurf, byWater, realCar } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
 import { parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
@@ -15,8 +15,8 @@ import { flat } from './flat.js';
 import { outside, facesOutside } from './cutout.js';
 import { balance, carLumps, fillBays, layBays } from './bays.js';
 import { drives, markDrives } from './drives.js';
-import { deckTops, overDecks } from './deckroads.js';
-import { strokes, hardCells, greenPark, carRoom, PARK, RAILS } from './roads.js';
+import { deckTops, overDecks, liftRoads } from './deckroads.js';
+import { strokes, hardCells, greenPark, carRoom, DRIVE, PARK, RAILS } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
 
@@ -84,7 +84,6 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   // fences and walls, broken where they run into the spot's square
   const bar = [];
   for (const b of s.bar) { let p = []; const end = () => { if (p.length > 2) bar.push({ ...b, p }); p = []; }; for (let q = 0; q < b.p.length; q += 2) if (inHole(b.p[q], b.p[q + 1])) end(); else p.push(b.p[q], b.p[q + 1]); end(); }
-  const bars = buildBarrierArrays(bar, groundAt);
 
   const bridges = {}, kinds = {};
   for (const r of s.br) {
@@ -118,7 +117,8 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     spots.push([x, z, raw.bush[q + 2] / 10]);          // with the ones in the hole: the bays of a car park on its edge must fit them too
   }
   const cars = [];
-  const roads = strokes(raw.rd).filter((r) => r.kind !== PARK || !rgb || !greenPark(r, size, (x, z) => rgb(U(x, z), V(x, z)))), hard = hardCells(roads, n, size);
+  const top = deckTops(s.br.some((r) => r.k === 'deck') ? s.br : null), all = strokes(raw.rd).filter((r) => r.kind !== PARK || !rgb || !greenPark(r, size, (x, z) => rgb(U(x, z), V(x, z))));
+  const drive = (r) => r.kind < 3, lift = s.br.some((r) => r.k === 'deck') ? liftRoads(all.filter(drive), top, groundAt, size) : { low: all.filter(drive), over: [] }, roads = [...lift.low, ...all.filter((r) => !drive(r))], hard = hardCells(roads, n, size);
   // the picture, with the tarmac in it made grey
   const lit = new Set(spots.map(([x, z]) => Math.floor((z + half) / RES) * n + Math.floor((x + half) / RES))), tar = [];
   if (rgb && spots.length) for (let k = 0; k < n * n; k += 3) if (hard[k] === 1 && !lit.has(k)) tar.push([(k % n + 0.5) * RES - half, (Math.floor(k / n) + 0.5) * RES - half]);
@@ -132,12 +132,13 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     // on the edge of the spot: the side the car's middle is on draws it (homeLumps in country.js), if it can see any of it
     stood.push(...got.filter((c) => !inHole(c[0], c[1]) || !c.from.some((k) => inHole(spots[k][0], spots[k][1])))); for (const k of used) done.add(k);
   }
-  const left = [...lumps.keys()].filter((k) => !done.has(own[k])), found = shade ? findCars(left.map((k) => lumps[k]), RES, shade) : { cars: [], rest: left.keys() };
+  const shut = blockers(s), left = [...lumps.keys()].filter((k) => !done.has(own[k])), mapped = roads.some((r) => r.kind !== DRIVE) && carPlace({ room: carRoom(roads, size), near: carRoom(roads, size, 5), reach: carRoom(roads, size, 25), walls: shut.walls, bars: s.bar }), found = shade ? findCars(left.map((k) => lumps[k]), RES, shade, mapped || null) : { cars: [], rest: left.keys(), walls: [] };
   found.rest = [...found.rest].map((k) => left[k]);
+  const bars = buildBarrierArrays([...bar, ...found.walls.map((w) => ({ k: 'wall', ...w }))], groundAt);          // with the walls the map doesn't have
   found.cars = [...found.cars, ...stood].filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
   const cell = (x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1; };
   const inWater = (x, z) => { const k = level ? cell(x, z) : -1; return k >= 0 && level[k] === level[k]; }, wet = byWater(inWater);
-  const decks = strokes(raw.bd), top = deckTops(decks.length ? s.br : null), over = decks.length ? overDecks(decks.filter((r) => r.kind < 3), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z))) : [];
+  const decks = [...strokes(raw.bd), ...lift.over], over = decks.length ? overDecks(decks.filter((r) => r.kind < 3), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z))) : [];
   const seen = rgb && ((x, z) => rgb(U(x, z), V(x, z)));
   if (found.cars.length) {
     const spans = bridgeSpans(s, n, RES, half), at = { wet: inWater, under: (x, z) => Boolean(spans?.has(cell(x, z))), low: decks.length ? (x, z) => top(x, z) - groundAt(x, z) < 3.5 : null, room: carRoom(roads, size), ground: groundAt };
@@ -155,7 +156,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const poles = s.poles.filter(out3).map((p) => ({ ...p, y: groundAt(p.x, p.z) }));
 
   const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
-  const shut = blockers(s), yards = drives(found.cars, shut.walls, (x, z) => { const k = cell(x, z); return k >= 0 ? hard[k] : 0; });
+  const yards = drives(found.cars, shut.walls, (x, z) => { const k = cell(x, z); return k >= 0 ? hard[k] : 0; });
   markDrives(hard, yards, size);
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: strip(roofs), walls: strip(walls), tint: walls.wallMeta.map((w) => { const [x, z] = buildingCentroid(s.b[w.bldId]); return { a: w.startVert, b: w.endVert, u: U(x, z), v: V(x, z), c: w.baseSrgb }; }),
     bars, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles,

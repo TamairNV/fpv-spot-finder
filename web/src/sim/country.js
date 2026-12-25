@@ -7,11 +7,12 @@ import { Worlds, hill } from './worlds.js';
 import { WideWorld, COLLAR } from './wideworld.js';
 import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, crownColour, BARK, PALE, PINE } from '../trees3d.js';
+import { buildBarrierArrays } from '../scene3d.js';
 import { patchBridgeMaterial, patchBarrierMaterial, panelMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture, tufted } from './boughs.js';
 import { bushColour, Thicket } from './bushes.js';
 import { bark } from './bark.js';
-import { carGeometry, cleared, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
+import { carGeometry, carPlace, cleared, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall } from './nightfall.js';
 import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uYard, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
 import { floorAt } from './castshadow.js';
@@ -368,7 +369,7 @@ export class Country {
         cars.push(...got.filter((c) => Math.max(Math.abs(c[0]), Math.abs(c[1])) <= E)); for (const k of used) done.add(k);          // the rest are the next square's
       }
     }
-    const left = [...cells.keys()].filter((k) => !done.has(k)), found = findCars(left.map((k) => cells[k]), p.res, rgb), keep = new Set([...found.rest].map((k) => left[k]));
+    const left = [...cells.keys()].filter((k) => !done.has(k)), where = roads.length ? carPlace({ room: carRoom(roads, 2 * E), near: carRoom(roads, 2 * E, 5), reach: carRoom(roads, 2 * E, 25), walls: this.homeWalls().walls, bars: p.sceneData?.bar || [] }) : null, found = findCars(left.map((k) => cells[k]), p.res, rgb, where), keep = new Set([...found.rest].map((k) => left[k]));
     cars.push(...found.cars);
     this.surf.keep = keep;
     const none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;       // nor leaves in the way of the radio
@@ -380,6 +381,15 @@ export class Country {
     bushes.instanceMatrix.needsUpdate = true;
     if (this.homeCars?.[0]) { this.homeCars[0].removeFromParent(); this.homeCars[0].dispose(); }
     const g = (a, b) => this.world.groundAt(a, b);
+    this.homeStone?.removeFromParent(); this.homeStone?.geometry.dispose(); this.homeStone = null;
+    const stone = buildBarrierArrays(found.walls.map((w) => ({ k: 'wall', ...w })), g).stone, hit = [];          // walls the map doesn't have
+    if (stone?.vertexCount) {
+      const geo = new THREE.BufferGeometry();
+      for (const k of ['position', 'normal', 'color']) geo.setAttribute(k, new THREE.BufferAttribute(stone[k], 3));
+      this.group.add(this.homeStone = new THREE.Mesh(geo, this.m.stone)); this.homeStone.castShadow = this.homeStone.receiveShadow = true;
+    }
+    for (const { p: [a, b, c, d], h } of found.walls) { const n = Math.ceil(Math.hypot(c - a, d - b) / 0.5); for (let q = 0; q <= n; q++) { const x = a + ((c - a) * q) / n, z = b + ((d - b) * q) / n, y = g(x, z) - this.drop; hit.push(x - 0.25, y, z - 0.25, x + 0.25, y + h, z + 0.25); } }
+    this.world.extra('walls at home', hit);
     this.homeCars = [this.park(new Float32Array(cars.flatMap(([x, z, yaw, l, w, h]) => { const c = Math.cos(yaw) * 1.4, d = Math.sin(yaw) * 1.4; return [x, g(x, z), z, yaw, l, w, h, Math.atan2(g(x + c, z + d) - g(x - c, z - d), 2.8)]; })), this.group), cars];
   }
 
@@ -896,7 +906,7 @@ export class Country {
     const now = performance.now(), due = this.lanesNew && now - (this.lanesT || 0) > 700;          // squares arrive in bunches
     if (due || !this.laneAt || Math.hypot(eye.x - this.laneAt[0], eye.z - this.laneAt[1]) > 60) {
       this.lanesNew = false; this.lanesT = now; this.laneAt = [eye.x, eye.z];
-      const low = dryRoads(this.roadsNear(eye.x, eye.z, 340).filter((r) => r.kind < 3), (x, z) => !Number.isNaN(this.world.water(x, z)));
+      const low = dryRoads(this.roadsNear(eye.x, eye.z, 340).filter((r) => r.kind < 3 && !r.shut), (x, z) => !Number.isNaN(this.world.water(x, z)));
       this.traffic.setRoads([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 340, 'over'))]);
     }
     this.traffic.step(dt, eye.x, eye.z);
@@ -1068,7 +1078,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     for (const [o, g, m] of this.wore || []) {

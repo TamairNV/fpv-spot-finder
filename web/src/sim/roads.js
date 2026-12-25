@@ -70,10 +70,10 @@ export function dryRoads(list, wet) {
   return out;
 }
 
-/** (x, z) -> could a car be parked here, by the map? On a road, along its kerb or in a car park of a size-metre square round 0, 0 */
-export function carRoom(list, size) {
+/** (x, z) -> could a car be parked here, by the map? On a road, along its kerb (`by` metres out) or in a car park of a size-metre square round 0, 0 */
+export function carRoom(list, size, by = 2.5) {
   if (!list.some((r) => r.kind !== DRIVE)) return () => true;             // no roads known here: the laser and the picture decide
-  const n = Math.ceil(size / 2), grid = hardCells(list.filter((r) => r.kind < WALK || r.kind === PARK).map((r) => ({ ...r, pave: false, w: r.w + 5 })), n, size);
+  const n = Math.ceil(size / 2), grid = hardCells(list.filter((r) => r.kind < WALK || r.kind === PARK).map((r) => ({ ...r, pave: false, w: r.w + 2 * by })), n, size);
   return (x, z) => { const i = Math.floor((z / size + 0.5) * n), j = Math.floor((x / size + 0.5) * n); return i >= 0 && j >= 0 && i < n && j < n && grid[i * n + j] === 1; };
 }
 

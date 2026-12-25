@@ -74,3 +74,17 @@ test('what is gone no longer stands in the way of the video link, in a copy', as
   r.forget([[5, 7]], 2);
   assert.equal(r.fine.h[at(4, 6)], 0); assert.equal(r.fine.h[at(4, 7)], 1.5); assert.equal(r.fine.h[at(8, 6)], 9); assert.equal(fine.h[at(4, 6)], 1.5); assert.ok(sum() <= before); assert.equal(r.fine.n, n);
 });
+
+test('the map says where a car can be', async () => {
+  const { carPlace } = await import('../src/sim/cars.js'), { carRoom, MINOR } = await import('../src/sim/roads.js');
+  const roads = [{ kind: MINOR, w: 6, p: [-100, 0, 100, 0] }], row = (x, z, n, m, h = 1.5) => Array.from({ length: n * m }, (_, q) => [x + (q % n) * 2 + 1, z + Math.floor(q / n) * 2 + 1, h]);
+  const where = carPlace({ room: carRoom(roads, 320), near: carRoom(roads, 320, 5), reach: carRoom(roads, 320, 25), walls: [-20, 12, -10, 12, 5], bars: [{ p: [40, -61, 80, -61] }] });
+  const got = (c) => { const f = findCars(c, 2, () => [0.4, 0.4, 0.4], where); return [f.cars.length, f.walls.length, [...f.rest].length]; };
+  assert.deepEqual(got(row(20, 2, 2, 1)), [1, 0, 0]);                 // at the kerb
+  assert.deepEqual(got(row(-16, 6, 2, 1)), [1, 0, 0]);                // on the drive
+  assert.deepEqual(got(row(-60, -60, 2, 1)), [0, 0, 2]);              // in a field
+  assert.deepEqual(got(row(-60, 60, 15, 1)), [0, 1, 0]);              // a farm's wall, once a row of cars
+  assert.deepEqual(got(row(44, -62, 12, 1)), [0, 0, 0]);              // the map has that one
+  assert.ok(got(row(-60, 16, 9, 3))[0] > 4);                          // side by side in a yard by the road
+  assert.equal(got(row(-60, 100, 9, 3))[0], 0);                       // a thick hedge between two fields
+});

@@ -58,6 +58,46 @@ export function overDecks(list, top, ground) {
   return out;
 }
 
+const LEVEL = 2, ROOM = 3.4, RAMP = 6;          // metres: a road this close to a deck's height where it begins goes over it; under less than this no car fits; a deck road starts this far before the deck
+
+/** The map doesn't know every bridge: a road that is level with a deck where that begins and ends runs over it, not along the ground below.
+ * list: ground strokes of a square `size` metres wide; top: deckTops(); ground(x, z) -> height. -> { low, over }: the strokes cut up, those that
+ * belong on a deck in `over`; `shut` on the ones left with too little room for a car under a deck */
+export function liftRoads(list, top, ground, size) {
+  const low = [], over = [], rim = size / 2 - 1.5;
+  for (const r of list) {
+    const s = [];                                  // x, z, along, how high the deck is above the ground (NaN without one), a corner of the stroke's own?
+    let at = 0;
+    for (let q = 0; q + 1 < r.p.length; q += 2) {
+      const x = r.p[q], z = r.p[q + 1], l = q ? Math.hypot(x - r.p[q - 2], z - r.p[q - 1]) : 0, n = Math.max(1, Math.ceil(l / 2));
+      for (let i = q ? 1 : n; i <= n; i++) { const u = q ? r.p[q - 2] + ((x - r.p[q - 2]) * i) / n : x, w = q ? r.p[q - 1] + ((z - r.p[q - 1]) * i) / n : z; s.push([u, w, at + (l * i) / n, top(u, w) - ground(u, w), i === n]); }
+      at += l;
+    }
+    const mark = new Uint8Array(s.length);          // 1 onto the deck, 2 no room under it
+    for (let a = 0; a < s.length; a++) {
+      if (Number.isNaN(s[a][3])) continue;
+      let b = a; while (b + 1 < s.length && !Number.isNaN(s[b + 1][3])) b++;
+      const gaps = s.slice(a, b + 1).map((k) => k[3]), edge = (k) => (k === 0 || k === s.length - 1) && Math.max(Math.abs(s[k][0]), Math.abs(s[k][1])) > rim;
+      const on = [a, b].map((k) => Math.abs(s[k][3]) < LEVEL), fine = [a, b].every((k, i) => on[i] || edge(k));
+      if (Math.max(...gaps) > 0.6) {
+        if (fine && (on[0] || on[1])) for (let k = 0; k < s.length; k++) { if (s[k][2] > s[a][2] - RAMP && s[k][2] < s[b][2] + RAMP) mark[k] = 1; }
+        else for (let k = a; k <= b; k++) if (s[k][3] > 0.6 && s[k][3] < ROOM && !mark[k]) mark[k] = 2;
+      }
+      a = b;
+    }
+    if (!mark.some(Boolean)) { low.push(r); continue; }
+    for (let a = 0; a < s.length - 1;) {
+      const kind = Math.max(mark[a], mark[a + 1]) === 2 && mark[a] !== 1 && mark[a + 1] !== 1 ? 2 : mark[a] === 1 && mark[a + 1] === 1 ? 1 : 0;
+      let b = a + 1;
+      while (b < s.length - 1 && (Math.max(mark[b], mark[b + 1]) === 2 && mark[b] !== 1 && mark[b + 1] !== 1 ? 2 : mark[b] === 1 && mark[b + 1] === 1 ? 1 : 0) === kind) b++;
+      const p = Float32Array.from(s.slice(a, b + 1).filter((k, i) => i === 0 || i === b - a || k[4]).flatMap((k) => [k[0], k[1]]));
+      if (kind === 1) over.push({ ...r, p }); else low.push(kind ? { ...r, p, shut: true } : { ...r, p });
+      a = b;
+    }
+  }
+  return { low, over };
+}
+
 function nearest({ p }, x, z) {
   let best = { d: Infinity }, at = 0;
   for (let q = 0; q + 3 < p.length; q += 2) {

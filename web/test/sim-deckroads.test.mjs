@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deckTops, overDecks, joinDecks } from '../src/sim/deckroads.js';
+import { deckTops, overDecks, joinDecks, liftRoads } from '../src/sim/deckroads.js';
 import { Roads, Traffic } from '../src/sim/traffic.js';
 import { MAJOR } from '../src/sim/roads.js';
 
@@ -73,4 +73,17 @@ test('a bridge of a few metres still joins, one the road never left adds nothing
 test('a road stays on its own deck where another bridge crosses over it', () => {
   const [r, ...more] = overDecks([road(-62, 0, 62, 0)], deckTops([deck(-50, 50, 10), deck(-7, 7, 17)]), () => 10);
   assert.equal(more.length, 0); assert.ok(r.y.every((y) => y === 10));
+});
+
+test('a road the map runs along the ground below a bridge goes over it; none squeezes through under a low deck', () => {
+  const br = [deck(-20, 20, 10)], top = deckTops(br), valley = (x) => 10 - Math.max(0, 6 - Math.abs(x) * 0.3) - (Math.abs(x) >= 20 ? 0 : 0.2);
+  const { low, over } = liftRoads([road(-100, 0, 100, 0)], top, valley, 320);
+  assert.equal(over.length, 1); assert.equal(low.length, 2); assert.ok(low.every((r) => !r.shut));
+  assert.ok(over[0].p[0] <= -24 && over[0].p[over[0].p.length - 2] >= 24);
+  const up = overDecks(over, top, valley), all = joinDecks(low, up);
+  assert.equal(all.length, 1); assert.deepEqual(all[0].on, [true, true]);
+  assert.ok(Math.min(...all[0].y) > 9.5);
+  const under = (y) => liftRoads([road(0, -100, 0, 100)], deckTops([deck(-20, 20, y)]), () => 0, 320);
+  assert.equal(under(7).low.length, 1); assert.equal(under(7).over.length, 0);          // room enough: straight on
+  assert.equal(under(3).low.filter((r) => r.shut).length, 1); assert.equal(under(3).low.length, 3);
 });
