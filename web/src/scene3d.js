@@ -780,6 +780,16 @@ function computeParapetInset(ring, widthM = 0.28) {
 
 // Group consecutive colinear horizontal edges in a closed wall ring into continuous facade spans
 // so a gable end split at its ridge point keeps its full wallWidth and continuous horizontal u.
+const DIP_M = 1.2;
+
+/** The height that all but an eighth of a front's length reaches */
+function mostReach(edges, total) {
+  const cuts = edges.flatMap((e) => Array.from({ length: 8 }, (_, q) => [e.y0 + (e.y1 - e.y0) * (q + 0.5) / 8, e.len / 8])).sort((a, b) => a[0] - b[0]);
+  let gone = 0;
+  for (const [y, len] of cuts) if ((gone += len) > total / 8) return y;
+  return cuts[cuts.length - 1][0];
+}
+
 /** bend: how straight on two edges must run to share one front (cosine) */
 export function buildRingFacadeSpans(ring, bend = 0.995) {
   const m = ring.length / 3;
@@ -813,6 +823,8 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
     let total = 0, low = Infinity, high = -Infinity, at = 0;
     for (let q = k; q < end; q++) { const e = edges[(start + q) % E]; if (e.y0 > high) { high = e.y0; at = total; } total += e.len; if (e.y1 > high) { high = e.y1; at = total; } low = Math.min(low, e.y0, e.y1); }
     const gable = Math.abs(at / total - 0.5) < 0.16 ? high - low : 0;          // the end wall of a pitched roof: how far its point is above the gutter
+    // one corner measured far too low says nothing about the wall: go by what seven eighths of it reach
+    if (high - low > DIP_M) { const usual = mostReach(Array.from({ length: end - k }, (_, q) => edges[(start + k + q) % E]), total); if (usual - low > DIP_M) low = usual; }
     let acc = 0;
     for (let q = k; q < end; q++) {
       const e = edges[(start + q) % E];
@@ -918,6 +930,11 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     const [cr, cg, cb] = srgbTripletToLinear(shiftSrgb(baseSrgb, -0.09));
 
     const lowest = Math.max(0, b.eave - b.base);
+    const fronts = b.w.map((ring) => buildRingFacadeSpans(ring, b.k === 'stadium' ? 0.9 : undefined));
+    // is it as low as its lowest corner says? Not if half of its walls are a storey higher
+    let around = 0, high = 0;
+    for (const edges of fronts) for (const e of edges) { around += e.len; if (e.low - b.base > Math.max(3.2, lowest + 1)) high += e.len; }
+    const dipped = high > around * 0.45, usual = dipped ? Math.max(lowest, 3.7) : lowest;
     let wMode = WIN_MODE.NORMAL;
     if (b.k === 'stadium') wMode = WIN_MODE.STADIUM;
     else if (b.k === 'rock') wMode = WIN_MODE.ROCK;
@@ -925,9 +942,9 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     else if (b.m === 'metal') wMode = WIN_MODE.METAL;
     else if (b.m === 'glass') wMode = WIN_MODE.GLASS;
     else if (b.m === 'ruin') wMode = WIN_MODE.RUIN;
-    else if (CHURCHES.test(b.k || '') && lowest >= 2.2) wMode = WIN_MODE.CHURCH;
-    else if (isShed(b, lowest)) wMode = WIN_MODE.NONE;
-    else if (lowest < 2.2) wMode = WIN_MODE.NONE;
+    else if (CHURCHES.test(b.k || '') && usual >= 2.2) wMode = WIN_MODE.CHURCH;
+    else if (isShed(b, usual)) wMode = WIN_MODE.NONE;
+    else if (usual < 2.2) wMode = WIN_MODE.NONE;
 
     const spacing = wMode === WIN_MODE.METAL ? 5.5 : wMode === WIN_MODE.GLASS ? 2.8 : 2.5 + h0 * 1.0;
     const seed = b.k === 'stadium' ? 7 : Math.floor(h1 * 97) + 1;
@@ -943,7 +960,6 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       if (z > maxZ) maxZ = z;
     };
 
-    const fronts = b.w.map((ring) => buildRingFacadeSpans(ring, wMode === WIN_MODE.STADIUM ? 0.9 : undefined));
     // `eave` is the building's lowest, often a lean-to's: a front that is higher all along has windows up to its own top
     const topOf = (e) => ((wMode === WIN_MODE.NORMAL || wMode === WIN_MODE.CHURCH) && e.low - b.base > lowest + 0.6 ? e.low - b.base : lowest);
     // one height of floor for the whole building, or they'd jump at its corners; told to the shader in the mode's fraction (tenths)
@@ -951,7 +967,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     if (lowest < 4.6) for (const edges of fronts) for (const e of edges) { const h = topOf(e); if (h >= 4.6 && (main < 4.6 || h < main)) main = h; }
     const mode = wMode === WIN_MODE.NORMAL ? storeyHeight(main) / 10
       : wMode === WIN_MODE.METAL && Math.round(lowest * 100) >= 400 && !/tank|silo|tower|chimney|gasometer|cooling/.test(b.k || '') ? wMode + (b.piece ? 0.4 : 0.3)          // doors and a brick foot; no trim down the corners of a piece cut at a square's border
-      : wMode === WIN_MODE.NONE && isShed(b, lowest) ? (/garage|carport/.test(b.k || '') || (b.k !== 'shed' && h0 > 0.55) ? 4.3 : 4.2)          // garage doors, or boards
+      : wMode === WIN_MODE.NONE && isShed(b, usual) ? (/garage|carport/.test(b.k || '') || (b.k !== 'shed' && h0 > 0.55) ? 4.3 : 4.2)          // garage doors, or boards
       : wMode;
 
     const tower = wMode === WIN_MODE.CHURCH && b.t === 'flat' && lowest > 9 && fronts[0].length > 0 && fronts[0].reduce((o, e) => o + e.len, 0) < 48;
@@ -960,7 +976,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       const edges = fronts[ri];
       if (!edges.length) continue;
 
-      const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && lowest >= 2.2 && !isShed(b, lowest);
+      const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && lowest >= 2.2 && !isShed(b, usual);
       const inset = wantParapet ? computeParapetInset(ring, PARAPET_W) : null;
       const topLift = inset ? PARAPET_H : 0;
 
