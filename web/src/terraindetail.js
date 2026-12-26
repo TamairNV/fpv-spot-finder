@@ -210,8 +210,8 @@ export function nearDetail(mat, uDetail, cut = null) {
           float nigh = 1.0 - smoothstep(2.0, 8.0, gd);          // right under your nose its dots would fill several on screen: a finer one takes over
           mat2 t0 = mat2(0.6, 0.8, -0.8, 0.6) * 2.1; vec3 tiny = vec3(0.5);
           if (nigh > 0.0) { tiny = textureGrad(uGrain, t0 * gp, t0 * gdx, t0 * gdy).rgb; a1 = mix(a1, 0.5 + (a1 - 0.5) * 0.35 + (dot(tiny, kind) - 0.5) * 0.8, nigh); }
-          if (gd < 150.0) { mid = textureGrad(uGrain, t2 * gp, t2 * gdx, t2 * gdy).rgb; a2 = dot(mid, kind); }
-          if (gd < 320.0) a3 = dot(textureGrad(uGrain, t3 * gp, t3 * gdx, t3 * gdy).rgb, kind);       // no repeats to be seen from higher up
+          if (gd < 150.0) { mid = textureGrad(uGrain, t2 * gp, t2 * gdx, t2 * gdy).agb; a2 = dot(mid, kind); }          // alpha: grass without blades
+          if (gd < 320.0) a3 = dot(textureGrad(uGrain, t3 * gp, t3 * gdx, t3 * gdy).agb, kind);       // no repeats to be seen from higher up
           float far = (1.0 - smoothstep(90.0, 260.0, gd)) * (1.0 - 0.94 * gMown), tuft = 0.0, lush = (diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.98) / (hi + 0.01), turf = smoothstep(0.03, 0.12, lush);          // green itself, not tarmac that's a shade off grey
           if (lush > -0.04 && far > 0.0) {          // a little past where it shows, so that its shape has no edge there          // tussocks and longer patches: what goes by under you from ten metres up
             float p1 = gNoise(gp * 0.085), p2 = gNoise(gp * 0.27 + 7.3), t1 = gNoise(gp * 0.8 + 3.1), t2 = gNoise(gp * 1.9 + 11.7);
@@ -236,7 +236,7 @@ export function nearDetail(mat, uDetail, cut = null) {
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.060, 0.050, 0.030), show * weed * 0.75);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.58, 0.52), show * shell * 0.7);
           }
-          float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * (0.8 + 0.75 * grassy * smoothstep(6.0, 22.0, gd)) * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * (0.45 + 0.5 * grassy) * (1.0 - smoothstep(150.0, 320.0, gd));
+          float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * (0.8 + 0.25 * grassy * smoothstep(6.0, 22.0, gd)) * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * (0.45 + 0.1 * grassy) * (1.0 - smoothstep(150.0, 320.0, gd));
           n *= 1.0 - 0.55 * gMown;
           diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
           // Bumps: shapes, and apart from them how strong each is. Slopes are only taken of the shapes: strengths come from the colours of the
