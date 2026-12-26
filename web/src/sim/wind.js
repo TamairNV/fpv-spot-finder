@@ -9,7 +9,7 @@ export class Wind {
   constructor({ mean, gust = mean * 1.4, from = 240, groundAt, topAt, seed = 5 }) {
     this.mean = mean;
     this.sd = clamp((gust - mean) / 2.5, mean * 0.08, mean * 0.5);
-    const a = (from * Math.PI) / 180;
+    const a = (from * Math.PI) / 180; this.from = from;
     this.dir = [-Math.sin(a), Math.cos(a)];          // blows towards; x east, z south
     this.groundAt = groundAt;
     this.topAt = topAt;

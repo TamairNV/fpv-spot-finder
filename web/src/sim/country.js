@@ -30,6 +30,7 @@ import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place, probeRoads } from './traffic.js';
 import { Rails, Trains } from './trains.js';
 import { TrainMeshes } from './trainbody.js';
+import { Turbines, TurbineMeshes } from './turbines.js';
 import { SHELTER, STOP, stationBoxes } from './stations.js';
 import { StationMeshes, signMaterial } from './stationmesh.js';
 import { Crossings, findCrossings } from './crossings.js';
@@ -149,6 +150,7 @@ export class Country {
     this.pool = new Pool(n, () => new Worker(new URL('./tile.worker.js', import.meta.url), { type: 'module' }));
     this.sentTo = new WeakSet(); this.sent = 0; this.shadowDue = Infinity;
     this.materials();
+    this.mills = new Turbines(); this.millMeshes = new TurbineMeshes(); this.group.add(this.millMeshes.group); this.mills.add(index.wind, a.home, this.drop);
     p.scene.add(this.group);
     this.fogWas = p.scene.fog;
     p.scene.fog = new THREE.FogExp2(p.scene.fog.color.clone(), 2.3e-4);
@@ -183,7 +185,7 @@ export class Country {
 
   join(r, index) {
     if (this.atlas.install(r, index)) {
-      this.ready = false;
+      this.ready = false; this.mills.add(index.wind, this.atlas.home, this.drop);
       this.paintSea(...this.at);
       this.hills(r).catch(() => {});
     }
@@ -1142,6 +1144,9 @@ export class Country {
     return this.levelList;
   }
 
+  /** The wind turbines, turning in the wind of the day (or idling: none) */
+  turnMills(dt, eye, wind) { if (this.mills) { this.mills.blow(wind ? wind.from : 240, wind ? wind.mean : 0); this.mills.step(dt); this.millMeshes.put(this.mills, eye); } }
+
   // Trains on the railways there are, out to where you'd still see one. They run on through a replay
   runTrains(dt, eye) {
     if (!this.trains) {
@@ -1378,7 +1383,7 @@ export class Country {
     }
     if (!this.atlas) return;
     this.sample?.removeFromParent(); this.sample?.userData.own.forEach((x) => x.dispose()); this.sample?.children.forEach((o) => { if (o.isInstancedMesh) o.dispose(); });
-    this.farSea?.geometry.dispose(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.midTex?.dispose(); this.mask?.dispose();
+    this.millMeshes?.dispose(); this.farSea?.geometry.dispose(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.midTex?.dispose(); this.mask?.dispose();
     this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose(); this.seaPic?.dispose(); noCast(); this.casts?.tex.dispose();
     for (const m of Object.values(this.m || {})) m.dispose();
     for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo, this.lampGeo, ...(this.carGeos || [])]) g?.dispose();

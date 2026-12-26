@@ -367,3 +367,18 @@ The third number of an `rd` or `bd` road has bits: 1 it has pavements, 2 it runs
 The page paints edge lines on fast roads and a metre of tarmac outside them where they run one way; cars keep to the direction and go faster there.
 `spotfinder/crashbars.py`, after `roads` and `ramps`, puts a crash barrier (`bar` of kind `crash`, 80 cm) midway between two fast roads that run
 opposite ways 9 to 22 m apart. That there is a barrier is a guess, the map doesn't say; it opens where another road or path comes through.
+
+## Wind turbines
+
+`spotfinder/windfarm.py` (after pitches, before the water at the borders). `index.json` gets `wind`: `[[easting, northing, ground, hub, blade], ...]`, metres,
+ground above sea level: every turbine in the region and up to 9 km beyond it, because you can see them from there. The page draws them as far as you
+can see (`web/src/sim/turbines.js`), whether or not their square is loaded. A turbine two regions list is drawn once.
+
+- Where: the map (OSM). How big: the laser points (the survey calls many of these hits noise). Turbines of a farm share the farm's usual size.
+- Not seen by the laser: the farm's size within 600 m of one that was; published sizes at sea (`KNOWN`); some read off satellite pictures by the
+  width of the tower (`LOOKED`); any other is drawn as a small farm machine (17 m). A big one built since the laser flew and far from a farm
+  is therefore too small: look at a new region's unseen ones on satellite pictures (`sim-check/satsheet.py`).
+- Shape, colour and speed are typical. They face the wind of the day and turn with it.
+- Masts, thin "trees" and blocks that stood in for towers and blades are taken out of squares and spots.
+- Measurements are kept in `$SPOTFINDER_DATA/cache/wind.json`: delete an entry there to have it measured again.
+- Only the simulator draws them. The video link doesn't know about them.

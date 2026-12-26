@@ -62,7 +62,7 @@ const EYE = 1.7;
 const FIELD_MS = 10.5;
 const VIEWS = ['goggles', 'chase', 'pilot'], V3 = new THREE.Vector3();
 const VIEW_LABEL = { goggles: 'Goggles', chase: 'Chase', pilot: 'From the ground' };
-const HIT_NAME = { pilot: 'yourself', car: 'a car', train: 'a train', barrier: 'a barrier', ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
+const HIT_NAME = { turbine: 'a wind turbine', pilot: 'yourself', car: 'a car', train: 'a train', barrier: 'a barrier', ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
 const TEACH = {
   rest: ['Hands off', 'Throttle all the way down, let the other stick sit in the middle.'],
   throttle: ['Throttle up', 'Push the throttle all the way up, hold it a moment, then pull it right down.'],
@@ -1491,6 +1491,16 @@ export class FlySim {
     this.pilotHit = on;
   }
 
+  // Wind turbines: the tower stands, a blade knocks you out of the sky
+  meetTurbine(mills) {
+    const q = this.quad, got = mills.hit(q.p[0], q.p[1], q.p[2], this.spec.arm[0] * 1.2);
+    if (!got) { this.millHit = false; return; }
+    const { n, v, out } = got, rel = [0, 1, 2].map((k) => q.v[k] - v[k]), into = rel[0] * n[0] + rel[1] * n[1] + rel[2] * n[2], hard = got.part === 'blade' ? Math.hypot(...rel) : Math.max(0, -into);
+    for (let k = 0; k < 3; k++) { q.p[k] += n[k] * out; if (into < 0) q.v[k] -= n[k] * into * 1.3; if (got.part === 'blade' && !this.millHit) q.v[k] += v[k] * 0.3; }
+    if (!this.millHit && q.armed && !q.crashed && hard > this.spec.crash) q.crash('turbine', hard);
+    this.millHit = got.part === 'blade';
+  }
+
   // Trains: the same, but nothing gives
   meetTrain(trains) {
     this.meetBarrier();
@@ -1512,7 +1522,7 @@ export class FlySim {
     this.clouds(t);
     if (!this.country) return;
     if (this.set.traffic) this.country.drive(dt, eye);
-    this.country.wildlife(dt, eye, this.quad.p);
+    this.country.wildlife(dt, eye, this.quad.p); this.country.turnMills(dt, eye, this.wind);
     if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = t;
     this.p.skyMesh.position.copy(eye);
     this.haze();
@@ -1796,6 +1806,7 @@ export class FlySim {
     if (this.country) {
       const at = this.roam ? this.roam.p : this.state !== 'menu' ? this.quad.p : this.wish ? [this.wish[0], 0, this.wish[1]] : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
       this.country.update(eye);
+      this.country.turnMills(this.state === 'paused' ? 0 : this.replay ? this.replay.pace * dt : dt, eye, this.wind);
       if (this.set.traffic && !this.loading && this.state !== 'paused') this.country.drive(this.replay ? this.replay.pace * dt : dt, eye);
       if (!this.loading && this.state !== 'paused') this.country.wildlife(this.replay ? this.replay.pace * dt : dt, eye, this.roam || this.state === 'menu' ? null : this.quad.p);
       if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = now / 1000;
@@ -1839,6 +1850,7 @@ export class FlySim {
       this.reel.add(q, STEP);
       if ((this.bookN = (this.bookN + 1 || 0) % 8) === 0) this.stepBook(STEP * 8);
       if (q.armed && (this.meN = (this.meN + 1 || 0) % 4) === 0) this.meetPilot();
+      if (this.country?.mills?.list.length && (this.millN = (this.millN + 1 || 0) % 3) === 0) this.meetTurbine(this.country.mills);
       if (cars && ++this.carN % 4 === 0) this.meetCar(cars);
       if (trains && (trains.n || this.country.crossings?.list.length) && this.carN % 4 === 2) this.meetTrain(trains);
       if (race) this.stepRun(STEP); else if (tour) this.stepTour(STEP); else if (style && (this.styleN = (this.styleN + 1 || 0) % 8) === 0) this.stepStyle(STEP * 8);
