@@ -765,7 +765,9 @@ export class Preview3D {
             sky += vec3(0.8, 0.87, 1.0) * uStars * step(0.86, sr) * (1.0 - smoothstep(wide * 0.3, wide, sd)) * (0.25 + 0.75 * cHash(si + 3.1)) * smoothstep(0.03, 0.3, d.y);
             sky += vec3(0.17, 0.11, 0.06) * uStars * exp(-h * 9.0);
           }
-          sky += uSunColor * smoothstep(0.9991, 0.9997, sdot) * 1.45;
+          // the sun: a small disc too bright to look at, and the glare round it as a lens sees it; the moon keeps to its disc
+          float off = length(d - normalize(uSunDir));
+          sky += uSunColor * mix(smoothstep(0.0135, 0.0085, off) * 1.6 + 0.75 * exp(-off * 62.0) + 0.2 * exp(-off * 15.0), smoothstep(0.02, 0.017, off) * 1.45 + 0.1 * exp(-off * 40.0), step(0.001, uStars));
           if (uClouds > 0.0 && d.y > 0.0) {      // fair-weather clouds, simulator only: something to judge the horizon by
             vec2 q = d.xz / (d.y + 0.16) * 1.15 + uDrift;
             // high thin streaks, stretched along the wind
