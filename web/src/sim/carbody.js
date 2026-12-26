@@ -52,8 +52,8 @@ function shell(b) {
     quad(p, s, r, q, c); quad(other(p), other(q), other(r), other(s), c);
   }
   for (const [s, front] of [[S[0], true], [S.at(-1), false]]) for (let k = 0; k + 1 < s.length; k++) {
-    const mid = [s[0][0], (s[0][1] + s.at(-1)[1]) / 2, 0], c = bare(k, s[0][0]) ? PLASTIC : PAINT;
-    if (front) { tri(mid, s[k], s[k + 1], c); tri(mid, other(s[k + 1]), other(s[k]), c); } else { tri(mid, s[k + 1], s[k], c); tri(mid, other(s[k]), other(s[k + 1]), c); }
+    const c = bare(k, s[0][0]) ? PLASTIC : PAINT, [p, q, r, t] = [other(s[k]), s[k], s[k + 1], other(s[k + 1])];          // straight across, side to side
+    if (front) quad(p, q, r, t, c); else quad(p, t, r, q, c);
   }
   // windows and roof: a rounded box that leans in, going up
   const ring = (t, inset, y) => {          // the points round it at one height, and what lies between one and the next

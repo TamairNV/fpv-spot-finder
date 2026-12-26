@@ -24,7 +24,7 @@ import { streetThings } from './streetthings.js';
 import { readNames } from './streetnames.js';
 import { grassy, hardCourt, pitches, within } from './pitches.js';
 import { forecourts, shopping, squares } from '../shopfronts.js';
-import { strokes, hardCells, greenPark, carRoom, DRIVE, FLOOR, PARK, RAIL, RAILS, WALK } from './roads.js';
+import { behindKerb, strokes, hardCells, greenPark, carRoom, DRIVE, FLOOR, PARK, RAIL, RAILS, WALK } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
 
@@ -194,7 +194,8 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     const spans = bridgeSpans(s, n, RES, half), at = { wet: inWater, under: (x, z) => Boolean(spans?.has(cell(x, z))), low: decks.length ? (x, z) => top(x, z) - groundAt(x, z) < 3.5 : null, room: carRoom(roads, size), ground: groundAt };
     found.cars = found.cars.filter((c) => realCar(c, at) && !(seen && !at.room(c[0], c[1]) && cleared(c[0], c[1], seen, half)));
   }
-  for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; if (seen && cleared(x, z, seen, half)) continue; bushes.push(x, groundAt(x, z), z, h); }
+  const shrubs = []; for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; if (seen && cleared(x, z, seen, half)) continue; shrubs.push([x, z, h]); }
+  behindKerb(roads, shrubs, shut.walls).forEach((at, i) => { if (at) bushes.push(at[0], groundAt(...at), at[1], shrubs[i][2]); });
   for (const [x, z, yaw, l, w, h] of found.cars) { const y = groundAt(x, z), c = Math.cos(yaw), d = Math.sin(yaw), slope = Math.atan2(groundAt(x + c * 1.4, z + d * 1.4) - groundAt(x - c * 1.4, z - d * 1.4), 2.8); cars.push(x, y, z, yaw, l, w, h, slope); carShell([x, z, yaw, l, w, h], y, slope, parked); }
   for (let q = 0; q + 2 < (s.blk?.length || 0); q += 3) {
     const [x, z, h] = [s.blk[q], s.blk[q + 1], s.blk[q + 2]];

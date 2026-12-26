@@ -23,7 +23,7 @@ import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uWide, uWideAt, uShut,
 import { floorAt } from './castshadow.js';
 import { balance, carLumps, fillBays } from './bays.js';
 import { SimWorld } from './world.js';
-import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, WIDE as WIDE_SPAN, MAJOR, MINOR, RAIL, RAILS, WALK } from './roads.js';
+import { behindKerb, carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, WIDE as WIDE_SPAN, MAJOR, MINOR, RAIL, RAILS, WALK } from './roads.js';
 import { comesNear, Walkers, ways } from './walkers.js';
 import { WalkerMeshes } from './walkermesh.js';
 import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
@@ -426,9 +426,12 @@ export class Country {
     this.surf.keep = keep; this.surf.clutter = found.clutter.map((k) => cells[left[k]]);
     const none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;       // nor leaves in the way of the radio
     const was = (this.surf.was ||= { at: bushes.instanceMatrix.array.slice(), soft: soft?.slice() });
+    const kept = [...keep], place = new Map(behindKerb(roads, kept.map((i) => cells[i]), roads.length ? this.homeWalls().walls : []).map((at, q) => [kept[q], at]));
     for (let i = 0; i < cells.length; i++) {
-      bushes.setMatrixAt(i, keep.has(i) ? M.fromArray(was.at, i * 16) : none);
-      if (soft) soft[i * 5 + 3] = keep.has(i) ? was.soft[i * 5 + 3] : 1e-3;
+      const to = keep.has(i) ? place.get(i) : null; if (to) { const e = M.fromArray(was.at, i * 16).elements, [x, z] = cells[i]; if (to[0] !== x || to[1] !== z) { e[12] += to[0] - x; e[14] += to[1] - z; const up = this.world.groundAt(...to) - this.world.groundAt(x, z); if (Number.isFinite(up)) e[13] += up; } }
+      bushes.setMatrixAt(i, to ? M : none);
+      if (soft) for (const [k, v] of [[0, to ? to[0] - cells[i][0] : 0], [2, to ? to[1] - cells[i][1] : 0]]) soft[i * 5 + k] = was.soft[i * 5 + k] + v;
+      if (soft) soft[i * 5 + 3] = to ? was.soft[i * 5 + 3] : 1e-3;
     }
     bushes.instanceMatrix.needsUpdate = true;
     if (this.homeCars?.[0]) { this.homeCars[0].removeFromParent(); this.homeCars[0].dispose(); }

@@ -104,6 +104,25 @@ export function carRoom(list, size, by = 2.5) {
   return (x, z) => { const i = Math.floor((z / size + 0.5) * n), j = Math.floor((x / size + 0.5) * n); return i >= 0 && j >= 0 && i < n && j < n && grid[i * n + j] === 1; };
 }
 
+/** Bushes stay behind the pavement and off paths. That one stands there is measured, how wide the pavement is isn't: one that would hang over the road
+ * steps back, up to 3 m, and goes where there's no room for it. all: [x, z][]; walls: x0, z0, x1, z1, ... (stride 5)
+ * -> for each its place, or null */
+export function behindKerb(list, all, walls = []) {
+  const ways = list.filter((r) => r.kind <= WALK && !r.shut).map(({ p, w, pave, kind, ...r }) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let q = 0; q < p.length; q += 2) { x0 = Math.min(x0, p[q]); x1 = Math.max(x1, p[q]); z0 = Math.min(z0, p[q + 1]); z1 = Math.max(z1, p[q + 1]); } const out = kind === WALK ? w / 2 + 0.7 : tarmac({ w, pave, kind, ...r }) / 2 + (pave ? PAVE + 0.95 : 1.3); return { p, out, x0: x0 - out, x1: x1 + out, z0: z0 - out, z1: z1 + out }; });
+  const to = (x, z, p) => { let d = Infinity, u = 0, v = 0; for (let q = 0; q + 3 < p.length; q += 2) { const dx = p[q + 2] - p[q], dz = p[q + 3] - p[q + 1], t = Math.max(0, Math.min(1, ((x - p[q]) * dx + (z - p[q + 1]) * dz) / (dx * dx + dz * dz || 1))), a = x - p[q] - dx * t, b = z - p[q + 1] - dz * t, e = Math.hypot(a, b); if (e < d) { d = e; u = a; v = b; } } return [d, u, v]; };
+  const worst = (x, z) => { let got = null, most = 0.05; for (const w of ways) if (x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1) { const [d, u, v] = to(x, z, w.p); if (w.out - d > most) { most = w.out - d; got = [d, u, v, w.out]; } } return got; };
+  const taken = new Set(), key = (x, z) => Math.floor(x / 1.3) * 100003 + Math.floor(z / 1.3), moved = [];
+  const at = all.map(([x, z], i) => { if (worst(x, z)) { moved.push(i); return null; } taken.add(key(x, z)); return [x, z]; });
+  for (const i of moved) {
+    let [x, z] = all[i], on = worst(x, z);
+    for (let k = 0; k < 3 && on; k++) { const [d, u, v, out] = on; if (d < 0.2) break; x += (u / d) * (out - d); z += (v / d) * (out - d); on = worst(x, z); }
+    if (on || Math.hypot(x - all[i][0], z - all[i][1]) > 3 || taken.has(key(x, z))) continue;
+    let shut = false; for (let q = 0; q + 4 < walls.length && !shut; q += 5) if (Math.abs(walls[q] - x) < 40 && Math.abs(walls[q + 1] - z) < 40) shut = to(x, z, walls.slice(q, q + 4))[0] < 0.7;
+    if (!shut) { taken.add(key(x, z)); at[i] = [x, z]; }
+  }
+  return at;
+}
+
 /** The map doesn't say which car parks are fields: those that are mostly green in the picture. rgb(x, z) -> [r, g, b] */
 export function greenPark({ p }, size, rgb) {
   let n = 0, green = 0;

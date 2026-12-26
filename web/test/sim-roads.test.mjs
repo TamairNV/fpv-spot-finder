@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beside, strokes, hardCells, greenPark, paint, SPAN, MAJOR, MINOR, PARK, RAIL, corners, giveWays, junctions, tarmac } from '../src/sim/roads.js';
+import { behindKerb, beside, strokes, hardCells, greenPark, paint, SPAN, MAJOR, MINOR, PARK, RAIL, corners, giveWays, junctions, tarmac } from '../src/sim/roads.js';
 
 test('a square\'s roads come out in metres, broken ones are left out', () => {
   const s = strokes([[MAJOR, 73, 1, -1600, 0, 1600, 0], [MINOR, 56, 0, 5], 'x', [MINOR, 56, 0, 0, 0, 1], [MINOR, 56, 0, 0, NaN, 1, 1]], 1000, -50);
@@ -81,4 +81,10 @@ test('a piece of a roundabout has its pavement on the outside only', () => {
   const arc = (a, b, r) => [...Array(7).keys()].flatMap((k) => { const t = a + ((b - a) * k) / 6; return [Math.cos(t) * r * 10, Math.sin(t) * r * 10]; });
   assert.ok(strokes([[1, 56, 3, ...arc(0, 1.5, 15)]])[0].ring, 'clockwise, as everybody drives here'); assert.ok(!strokes([[1, 56, 3, ...arc(1.5, 0, 15)]])[0].ring); assert.ok(!strokes([[1, 56, 1, ...arc(0, 1.5, 15)]])[0].ring, 'a bend both ways use');
   assert.ok(!strokes([[1, 56, 3, ...arc(0, 0.5, 200)]])[0].ring); const at = beside([15, 0, 0, 15], 1); assert.ok(Math.hypot(at[0], at[1]) > 15.5, 'left is outside');
+});
+
+test('bushes step back behind the pavement, or go where there is no room', () => {
+  const road = strokes([[1, 60, 1, -500, 0, 500, 0]]), at = behindKerb(road, [[0, 4], [10, 9], [20, 0], [30, 4.5], [40, 4], [40.2, 6]], [28, 6.2, 32, 6.2, 0]);
+  assert.ok(at[0][0] === 0 && at[0][1] > 5.6 && at[0][1] < 6, 'from the pavement to behind it'); assert.deepEqual(at[1], [10, 9]); assert.equal(at[2], null, 'in the middle of the road'); assert.equal(at[3], null, 'a wall there'); assert.equal(at[4], null, 'another bush there');
+  const bend = strokes([[1, 60, 1, -500, 0, 0, 0], [1, 60, 1, 0, 0, 0, 500]]), q = behindKerb(bend, [[-4.4, 4.4]])[0]; assert.ok(!q || (Math.abs(q[0]) > 5.6 && q[1] > 5.6));
 });
