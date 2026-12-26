@@ -35,13 +35,21 @@ export class WideWorld {
     this.patches.clear(); this.squares.set(key, { x, z, g, gn, size, w, level, paved: quay && quayFloor(quay) });
   }
 
-  /** More things to hit, in the spot's own axes but for the height: [x0, y0, z0, x1, y1, z1, ...], y above the sea */
+  /** More things to hit, wherever they stand, in the spot's own axes but for the height: [x0, y0, z0, x1, y1, z1, ...], y above the sea.
+   *  Those outside the spot get a small world of their own for each patch of 64 m */
   extra(key, boxes) {
-    this.patches.clear();
-    if (!boxes.length) { this.squares.delete(key); return; }
-    const none = new Float32Array(0), w = new SimWorld({ half: this.edge + 4, groundAt: () => -1e9, tris: none, boxes: Float32Array.from(boxes), trees: [], bushes: none, wires: none });
-    w.pool = this.pool;
-    this.squares.set(key, { x: 0, z: 0, w });
+    this.patches.clear(); this.squares.delete(key); for (const k of this.squares.keys()) if (k.startsWith(`${key}@`)) this.squares.delete(k);
+    const home = [], out = new Map(), none = new Float32Array(0);
+    const put = (name, x, z, half, list) => { const w = new SimWorld({ half, groundAt: () => -1e9, tris: none, boxes: Float32Array.from(list), trees: [], bushes: none, wires: none }); w.pool = this.pool; this.squares.set(name, { x, z, w }); };
+    for (let q = 0; q + 5 < boxes.length; q += 6) {
+      const x = (boxes[q] + boxes[q + 3]) / 2, z = (boxes[q + 2] + boxes[q + 5]) / 2;
+      if (Math.max(Math.abs(x), Math.abs(z)) <= this.edge) { for (let k = q; k < q + 6; k++) home.push(boxes[k]); continue; }
+      const i = Math.floor(x / 64), j = Math.floor(z / 64), k = `${key}@${i},${j}`; let o = out.get(k); if (!o) out.set(k, (o = { x: i * 64 + 32, z: j * 64 + 32, half: 33, list: [] }));
+      o.half = Math.max(o.half, Math.abs(x - o.x) + (boxes[q + 3] - boxes[q]) / 2 + 1, Math.abs(z - o.z) + (boxes[q + 5] - boxes[q + 2]) / 2 + 1);
+      o.list.push(boxes[q] - o.x, boxes[q + 1], boxes[q + 2] - o.z, boxes[q + 3] - o.x, boxes[q + 4], boxes[q + 5] - o.z);
+    }
+    if (home.length) put(key, 0, 0, this.edge + 4, home);
+    for (const [k, o] of out) put(k, o.x, o.z, o.half, o.list);
   }
 
   remove(key) { this.patches.clear(); this.squares.delete(key); }

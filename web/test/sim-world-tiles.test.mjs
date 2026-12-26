@@ -80,3 +80,13 @@ test('the quad meets the same world outside the spot', () => {
   const h = w.sweep(370, 13, 50, 370, 11, 50); assert.ok(h && Math.abs(h.t - 0.5) < 1e-6 && h.ny === 1);
   w.remove('1_0'); assert.equal(w.touch(370, 12.05, 50, 0.1), 0);
 });
+
+test('goals are solid wherever they stand, not only in the spot itself, and go when the list changes', () => {
+  const w = new WideWorld(new SimWorld({ half: 160, groundAt: () => 5 }), { edge: 159, drop: -4, keyAt: () => 'none' });
+  const post = (x, z) => [x - 0.1, 9, z - 0.1, x + 0.1, 12, z + 0.1], hit = (x, z) => w.touch(x + 0.2, 7, z, 0.15) > 0;          // 9 m above the sea = 5 here
+  const at = [[10, 20], [158.9, 0], [165, 3], [600, -420], [-703.9, 64], [-2000, 3000]];
+  w.extra('goals', at.flatMap(([x, z]) => post(x, z)));
+  for (const [x, z] of at) { assert.ok(hit(x, z), `${x}, ${z}`); assert.ok(!hit(x + 3, z)); }
+  w.extra('goals', post(600, -420)); assert.ok(hit(600, -420) && !hit(10, 20) && !hit(-2000, 3000));
+  w.extra('goals', []); assert.ok(!hit(600, -420)); assert.equal(w.squares.size, 0);
+});
