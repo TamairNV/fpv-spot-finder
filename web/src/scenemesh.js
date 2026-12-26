@@ -530,12 +530,12 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         varying float vBldId;
         varying vec4 vWallUV;
         varying vec4 vWallStyle;
-        varying vec3 vWPos;`)
+        varying vec3 vWPos, vWNor;`)
       .replace('#include <project_vertex>', `#include <project_vertex>
         vBldId = aBldId;
         vWallUV = aWallUV;
         vWallStyle = aWallStyle;
-        vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+        vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;`);
 
     const fadeCheck = ghost
       ? 'float spotFa = spotBldFade(vBldId); if (spotFa >= 0.995) discard; diffuseColor.a *= spotFa;'
@@ -546,7 +546,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         ${FADE_PARS}
         varying vec4 vWallUV;
         varying vec4 vWallStyle;
-        varying vec3 vWPos;
+        varying vec3 vWPos, vWNor;
         uniform float uRoofNear, uNight; uniform vec3 uGlassLow, uGlassHigh; uniform sampler2D uSigns;
         ${NOISE}${ROCK}
         float spotWinHash(vec2 p) {
@@ -555,7 +555,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
       // a street sees less of the sky at the bottom than at the top
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nif (uRoofNear > 0.5) reflectedLight.indirectDiffuse *= 0.6 + 0.4 * smoothstep(-0.5, 7.0, vWallUV.z);')
       .replace('#include <color_fragment>', `#include <color_fragment>
-        vec3 wallN = cross(dFdx(vWPos), dFdy(vWPos));
+        vec3 wallN = vWNor;          // not from dFdx(vWPos): close up its rounding shows as dots in the glass
         ${fadeCheck}
         float spotWinGlass = 0.0; vec3 spotLamp = vec3(0.0); vec2 spotPane = vec2(0.5);
         {
@@ -935,7 +935,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         roughnessFactor = mix(roughnessFactor, 0.22, spotWinGlass * 0.85);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if (spotWinGlass > 0.01) {          // glass shows the sky, more of it the flatter you look along it
-          vec3 V = normalize(vWPos - cameraPosition), N = wallN / max(1e-9, length(wallN));          // wallN: from before the discard, outside any branch
+          vec3 V = normalize(vWPos - cameraPosition), N = wallN / max(1e-9, length(wallN));
           float near = step(0.5, uRoofNear) * (1.0 - smoothstep(60.0, 220.0, distance(vWPos, cameraPosition))), f = 0.12 + 0.75 * pow(clamp(1.0 - abs(dot(V, N)), 0.0, 1.0), 4.0);
           if (near > 0.0) {          // no two panes hang quite alike, and old glass ripples
             vec2 off = spotPane - 0.5 + (vec2(rfNoise(vWallUV.xz * 2.3 + spotPane * 40.0), rfNoise(vWallUV.xz * 1.9 + 9.0)) - 0.5) * 0.35;
