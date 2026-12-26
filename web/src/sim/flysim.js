@@ -205,7 +205,7 @@ export class FlySim {
     if (!(await c.open().catch((e) => { console.warn('country', e); return false; })) || !this.on) { c.dispose(); return; }
     this.country = c; c.nobody = !this.set.traffic;
     this.world = c.world;
-    this.goggles.split = 60;
+    this.goggles.split = 60; this.goggles.cull = (cam) => this.country?.cull(cam);
     this.goggles.sky = p.skyMesh;
     this.cam.far = 16000;
     this.cam.near = 0.04;
@@ -2038,7 +2038,8 @@ export class FlySim {
     r.setRenderTarget(null);
     r.toneMappingExposure = was * bright;
     if (u) u.uLift.value = 1;
-    try { r.render(scene, cam); } finally { r.toneMappingExposure = was; if (u) u.uLift.value = 0; }
+    this.country?.cull(cam);
+    try { r.render(scene, cam); } finally { this.country?.cull(null); r.toneMappingExposure = was; if (u) u.uLift.value = 0; }
   }
 
   // Behind the menu: walk round the quad on its pad

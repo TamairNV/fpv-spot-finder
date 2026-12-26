@@ -92,6 +92,25 @@ function blob() {
   return new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 }
 
+/** A square never moves: three.js works its place out once, and again when something is added to it, not every frame for each thing in it */
+function stay(g) {
+  let fresh = true;
+  g.addEventListener('childadded', () => { fresh = true; });
+  g.updateMatrixWorld = function () { if (!fresh) return; fresh = false; THREE.Group.prototype.updateMatrixWorld.call(this, true); };
+}
+
+/** The box round everything in a square, in the simulator's metres: what may sway or be hung up later has room in it */
+function extent(g, half) {
+  const box = new THREE.Box3(), s = new THREE.Sphere(), one = new THREE.Box3(), { x, z } = g.position, plot = new THREE.Box3(new THREE.Vector3(x - half, -1e4, z - half), new THREE.Vector3(x + half, 1e4, z + half));
+  g.traverse((o) => {
+    if (!o.geometry) return;
+    if (o.isInstancedMesh) { if (!o.boundingSphere) o.computeBoundingSphere(); s.copy(o.boundingSphere); } else { if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere(); s.copy(o.geometry.boundingSphere); }
+    // a sphere round something flat and square reaches far past it: only cables really do leave their square
+    if (s.radius >= 0) { s.applyMatrix4(o.matrixWorld).getBoundingBox(one); box.union(o.isLineSegments || o.parent !== g ? one : one.intersect(plot)); }
+  });
+  return box.expandByScalar(15);
+}
+
 export class Country {
   /** p: Preview3D; base: its SimWorld; url: the region's world/ folder; small: a machine to go easy on */
   constructor(p, base, { url, small = false, onNews = () => {} }) {
@@ -753,11 +772,11 @@ export class Country {
     step(() => this.park(d.cars, g, t));
     this.plant(t, g, step);
     step(() => {
-      g.updateMatrixWorld(true);
-      const up = [];
+      g.updateMatrixWorld(true);          // its place and that of all in it, before they stop working it out for themselves
+      const up = []; stay(g);
       g.traverse((o) => { o.matrixAutoUpdate = false; if (o.geometry) up.push(() => this.upload(o)); });
       todo.unshift(...up);
-      t.data = null;
+      t.data = null; t.box = extent(g, this.atlas.size / 2);
       this.wear(t);
     });
     // Keep the collision world in step with what the pilot can see.
@@ -1013,7 +1032,10 @@ export class Country {
       f.setWays(ways(this.roadsNear(eye.x, eye.z, 340, 'roads', (r) => r.kind === WALK || r.kind < 2).filter((r) => comesNear(r.p, eye.x, eye.z, 160)), { WALK, MAJOR, MINOR }));
     }
     if (this.folkSta !== this.staAt) { this.folkSta = this.staAt; f.setPlatforms(this.benches || []); }
-    f.few = this.dark; f.step(dt, [eye.x, eye.y, eye.z], quad); this.bodies.put(f.all);
+    f.few = this.dark; f.max = this.small ? 12 : this.light ? 20 : 40; f.step(dt, [eye.x, eye.y, eye.z], quad);
+    // further off nobody sees them move twenty times a second instead of sixty
+    this.folkT = (this.folkT || 0) + 1; if (this.folkT % 3 && !f.all.some((a) => Math.abs(a.x - eye.x) < 45 && Math.abs(a.z - eye.z) < 45 && Math.abs(a.y - eye.y) < 45)) return;
+    this.bodies.put(f.all);
   }
 
   // What stands on the platforms round you, and where trains stop
@@ -1189,6 +1211,13 @@ export class Country {
   }
 
   /** Right before a picture: bushes are thinned out by how far they are from the camera, which may be nowhere near the quad */
+  /** Whole squares the camera can't see are passed over at one go instead of thing by thing. null: all back. Not while the shadows are drawn anew: they fall in from outside the picture */
+  cull(cam) {
+    const all = !cam || this.p.renderer?.shadowMap.needsUpdate;
+    if (!all) { cam.updateMatrixWorld(); (this.sight ||= new THREE.Frustum()).setFromProjectionMatrix((this.sightM ||= new THREE.Matrix4()).multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); }
+    for (const t of this.tiles.values()) if (t.shown && t.box) t.group.visible = all || this.sight.intersectsBox(t.box);
+  }
+
   before({ x, z }) {
     if (!this.thicket.due(x, z, this.light)) return;
     const rows = this.homeBush ? [[this.homeBush, 0, 0, 0]] : [];

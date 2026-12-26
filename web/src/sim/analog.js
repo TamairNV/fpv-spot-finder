@@ -206,12 +206,12 @@ export class Goggles {
     }
     const lens = (a, b) => { cam.near = a; cam.far = b; cam.updateProjectionMatrix(); };
     try {
-      lens(this.split, 16000);
+      lens(this.split, 16000); this.cull?.(cam);
       const grass = this.close?.visible;          // ends long before the split
       if (grass) this.close.visible = false;
       r.setRenderTarget(this.farRT);
       try { r.render(scene, cam); } finally { if (grass) this.close.visible = true; }
-      lens(near, this.split * 1.2);
+      lens(near, this.split * 1.2); this.cull?.(cam);
       if (this.sky) this.sky.visible = false;
       scene.background = this.farRT.texture;
       r.setRenderTarget(rt);
@@ -219,7 +219,7 @@ export class Goggles {
     } finally {
       scene.background = back;
       if (this.sky) this.sky.visible = true;
-      lens(near, far);
+      lens(near, far); this.cull?.(null);
     }
   }
 

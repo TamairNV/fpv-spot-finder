@@ -7,6 +7,8 @@ import { quayFloor } from '../quayfloor.js';
 
 export const COLLAR = 10;
 
+const within = (s, x, z) => Math.abs(x - s.x) < s.w.half && Math.abs(z - s.z) < s.w.half;
+
 export class WideWorld {
   /** base: SimWorld of the spot; edge: metres from the middle to where the spot's drawn ground ends; drop: y of the sea in the sim's axes */
   constructor(base, { edge, drop, keyAt }) {
@@ -15,7 +17,7 @@ export class WideWorld {
     this.edge = edge;
     this.drop = drop;
     this.keyAt = keyAt;
-    this.squares = new Map();
+    this.squares = new Map(); this.patches = new Map();
     this.pool = base.pool;
     this.count = 0;
     this.inner = base.earthAt || base.groundAt;
@@ -30,18 +32,19 @@ export class WideWorld {
 
   add(key, { x, z, g, gn, size, hit, level, quay }) {
     const w = Object.assign(Object.create(SimWorld.prototype), hit, { pool: this.pool, count: 0, pt: [0, 0, 0], groundAt: () => -1e9, waterAt: () => NaN });
-    this.squares.set(key, { x, z, g, gn, size, w, level, paved: quay && quayFloor(quay) });
+    this.patches.clear(); this.squares.set(key, { x, z, g, gn, size, w, level, paved: quay && quayFloor(quay) });
   }
 
   /** More things to hit, in the spot's own axes but for the height: [x0, y0, z0, x1, y1, z1, ...], y above the sea */
   extra(key, boxes) {
+    this.patches.clear();
     if (!boxes.length) { this.squares.delete(key); return; }
     const none = new Float32Array(0), w = new SimWorld({ half: this.edge + 4, groundAt: () => -1e9, tris: none, boxes: Float32Array.from(boxes), trees: [], bushes: none, wires: none });
     w.pool = this.pool;
     this.squares.set(key, { x: 0, z: 0, w });
   }
 
-  remove(key) { this.squares.delete(key); }
+  remove(key) { this.patches.clear(); this.squares.delete(key); }
 
   known(x, z) { return Math.max(Math.abs(x), Math.abs(z)) <= this.edge || this.squares.has(this.keyAt(x, z)); }
 
@@ -73,12 +76,24 @@ export class WideWorld {
     return i < 0 || j < 0 ? NaN : wl[i * n + j] + this.drop;
   }
 
-  *around(x, z, m = 0) { for (const s of this.squares.values()) if (Math.abs(x - s.x) < s.w.half + m && Math.abs(z - s.z) < s.w.half + m) yield s; }
+  /** The squares there may be something of here: asked thousands of times a second, so each patch of 64 m keeps its list until a square comes or goes */
+  around(x, z) {
+    const i = Math.floor(x / 64), j = Math.floor(z / 64), k = i * 65536 + j;
+    let l = this.patches.get(k);
+    if (!l) {
+      l = []; const cx = i * 64 + 32, cz = j * 64 + 32;
+      for (const s of this.squares.values()) if (Math.abs(cx - s.x) < s.w.half + 32 && Math.abs(cz - s.z) < s.w.half + 32) l.push(s);
+      if (this.patches.size > 400) this.patches.clear();
+      this.patches.set(k, l);
+    }
+    return l;
+  }
 
   touch(x, y, z, r) {
     const b = this.base;
     let n = b.touch(x, y, z, r);          // the ground anywhere, and the spot's own things (its edge cells are kept to its edge)
     for (const s of this.around(x, z)) {
+      if (!within(s, x, z)) continue;
       // each world fills the pool from the start: let this one carry on where the last stopped
       const w = s.w, pool = this.pool;
       w.pool = this.spare ||= Array.from({ length: 24 }, () => ({ nx: 0, ny: 1, nz: 0, depth: 0, kind: '' }));
@@ -90,13 +105,14 @@ export class WideWorld {
 
   foliage(x, y, z) {
     let f = this.base.foliage(x, y, z);
-    for (const s of this.around(x, z)) f = Math.max(f, s.w.foliage(x - s.x, y - this.drop, z - s.z));
+    for (const s of this.around(x, z)) if (within(s, x, z)) f = Math.max(f, s.w.foliage(x - s.x, y - this.drop, z - s.z));
     return f;
   }
 
   sweep(ax, ay, az, bx, by, bz) {
     let best = this.base.sweep(ax, ay, az, bx, by, bz);
     for (const s of this.around(bx, bz)) {
+      if (!within(s, bx, bz)) continue;
       const h = s.w.sweep(ax - s.x, ay - this.drop, az - s.z, bx - s.x, by - this.drop, bz - s.z);
       if (h && (!best || h.t < best.t)) best = h;
     }
