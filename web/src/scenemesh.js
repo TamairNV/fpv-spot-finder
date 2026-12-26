@@ -4,6 +4,7 @@
 // - Satellite texture mapping on roofs (shared texture, no copy) + roof-tinted walls
 // - Instanced lattice pylons, wood power poles, fat LineSegments2 wires with hazard glow & dashed est
 // - Ground-following stone walls, post+rail fences, lumpy flat-shaded hedges, and instanced poles
+import { lowWalls } from './lowwalls.js';
 import * as THREE from 'three';
 import { uSat, uSatNear, uLift, uCast, uCastAt, uCastFar, SAT_ROOF } from './satmix.js';
 import { ROAD_TOP, uGlassLow, uGlassHigh, uDeck, uDeckAt, uDeckWide, uDeckWideAt, uGrain, uNear, uNearAt, uRoad, uRoadAt, uWide, uWideAt } from './terraindetail.js';
@@ -1196,7 +1197,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
   let leafy = null;
   // 3. Barriers (walls stone, fences posts+rails, hedges lumpy green strip)
   if (sceneData.hasBarriers && sceneData.bar.length) {
-    const bars = buildBarrierArrays(sceneData.bar, groundAt);
+    const bars = buildBarrierArrays(lowWalls(sceneData.bar, sceneData.br, groundAt), groundAt);
     leafy = bars.leafy;
     const addBarMesh = (data, matOpts, dress = (m) => m) => {
       if (!data.vertexCount) return;

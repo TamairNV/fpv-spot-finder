@@ -187,6 +187,7 @@ test('a road is closed where something stands in it, and only there', async () =
   assert.deepEqual(clearRoads([r, walk], () => false), [r, walk]);
   const cut = clearRoads([r], (x) => Math.abs(x - 20) < 2);
   assert.equal(cut.length, 2); assert.equal(cut[0].p[0], -50); assert.ok(cut[0].p.at(-2) < 18); assert.ok(cut[1].p[0] > 22); assert.equal(cut[1].p.at(-2), 50);
+  assert.equal(clearRoads([r], (x) => Math.abs(x - 20) < 1 || Math.abs(x - 30) < 1).length, 2);          // no lane of a few metres between two obstacles
   const up = clearRoads([{ ...r, up: true, on: [true, true], y: Float32Array.from([1, 5, 1]) }], (x, z, y) => y > 4.7);
   assert.equal(up.length, 2); assert.deepEqual(up[0].on, [true, false]); assert.equal(up[0].y.length, up[0].p.length / 2);
 });

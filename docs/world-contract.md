@@ -301,6 +301,17 @@ on industrial or waste ground, with edges far lower than their tops and no strai
 They keep their measured shape. Found once per region in the squares, then marked in squares and spots. Of 48 groups looked at on satellite
 pictures about 43 were heaps or bare ground, the rest a tank, roofs and a shed.
 
+## Ramps
+
+`python -m spotfinder.ramps <region> <squares> [--scenes <spots' files> --web <web data dir>] --write`, after everything else that touches
+bridges (`onedeck`, `wholelines`); safe to run again, it replaces its own pieces. A deck's height is measured and the ground beside it comes
+from a coarser model, so nearly every deck began with a step of 25 cm to 2 m across the road. Where a road leaves a deck 12 cm to 3 m above
+the ground, a piece of `deck` with `ramp: 1` goes down to the ground, as wide as the bridge, at 6% where there's room (at most 20%, 30 m),
+stopping short of the road it meets. Cracks of up to 2 m between two pieces of one bridge that a road crosses are closed the same way.
+Slope and length are typical, not measured. Not done: steps of over 3 m, and places with no room before the next road.
+
+On the page `lowWalls()` (`web/src/lowwalls.js`) stops walls and fences below a deck: a retaining wall came up through the road.
+
 ## Floors, windows and doors (page only)
 
 `buildWallArrays` in `web/src/scene3d.js`: floors are counted from the ground along a building's walls (`footing()`), not from `base`, which

@@ -58,7 +58,8 @@ export function overDecks(list, top, ground) {
       const x = r.p[q], z = r.p[q + 1], l = q ? Math.hypot(x - r.p[q - 2], z - r.p[q - 1]) : 0, n = Math.max(1, Math.ceil(l / STEP));
       for (let i = q ? 1 : n; i <= n; i++) {
         const was = s[s.length - 1]?.[2], u = q ? r.p[q - 2] + ((x - r.p[q - 2]) * i) / n : x, w = q ? r.p[q - 1] + ((z - r.p[q - 1]) * i) / n : z, y = top(u, w, Number.isFinite(was) ? was : undefined);          // a road stays on its own deck where another crosses over it
-        s.push([u, w, Number.isFinite(y) ? y : ground(u, w), at + (l * i) / n, Number.isFinite(y)]);
+        const g = ground(u, w);
+        s.push([u, w, Number.isFinite(y) ? (y > g - 1 && y < g ? g : y) : g, at + (l * i) / n, Number.isFinite(y)]);          // a ramp's foot runs into the ground
       }
       at += l;
     }
@@ -87,9 +88,10 @@ const LEVEL = 2, ROOM = 3.4, RAMP = 6;          // metres: a road this close to 
 
 /** The map doesn't know every bridge: a road that is level with a deck where that begins and ends runs over it, not along the ground below.
  * list: ground strokes of a square `size` metres wide; top: deckTops(); ground(x, z) -> height. -> { low, over }: the strokes cut up, those that
- * belong on a deck in `over`; `shut` on the ones left with too little room for a car under a deck */
+ * belong on a deck in `over`; `shut` on the ones left with too little room for a car under a deck; feet: the ends of `over`, to be painted on the
+ * ground too, as far as the ground still shows beside a low deck */
 export function liftRoads(list, top, ground, size) {
-  const low = [], over = [], rim = size / 2 - 1.5;
+  const low = [], over = [], feet = [], rim = size / 2 - 1.5;
   for (const r of list) {
     const s = [];                                  // x, z, along, how high the deck is above the ground (NaN without one), a corner of the stroke's own?
     let at = 0;
@@ -105,7 +107,7 @@ export function liftRoads(list, top, ground, size) {
       const gaps = s.slice(a, b + 1).map((k) => k[3]), edge = (k) => (k === 0 || k === s.length - 1) && Math.max(Math.abs(s[k][0]), Math.abs(s[k][1])) > rim;
       const on = [a, b].map((k) => Math.abs(s[k][3]) < LEVEL), fine = [a, b].every((k, i) => on[i] || edge(k));
       const middle = a === 0 && b === s.length - 1 && fine && at > size * 0.7;          // under the deck from one side of the square to the other: it's the bridge's own road, and its ends are next door
-      if (Math.max(...gaps) > 0.6) {
+      if (Math.max(...gaps) > 0.1) {          // any higher and the road's paint on the ground is under the deck
         if (fine && (on[0] || on[1] || middle)) for (let k = 0; k < s.length; k++) { if (s[k][2] > s[a][2] - RAMP && s[k][2] < s[b][2] + RAMP) mark[k] = 1; }
         else for (let k = a; k <= b; k++) if (s[k][3] > 0.6 && s[k][3] < ROOM && !mark[k]) mark[k] = 2;
       }
@@ -117,11 +119,16 @@ export function liftRoads(list, top, ground, size) {
       let b = a + 1;
       while (b < s.length - 1 && (Math.max(mark[b], mark[b + 1]) === 2 && mark[b] !== 1 && mark[b + 1] !== 1 ? 2 : mark[b] === 1 && mark[b + 1] === 1 ? 1 : 0) === kind) b++;
       const p = Float32Array.from(s.slice(a, b + 1).filter((k, i) => i === 0 || i === b - a || k[4]).flatMap((k) => [k[0], k[1]]));
-      if (kind === 1) over.push({ ...r, p }); else low.push(kind ? { ...r, p, shut: true } : { ...r, p });
+      if (kind === 1) {
+        const flat = (k) => !(s[k][3] > 0.6);
+        let c = a, d = b; while (c < b && flat(c + 1)) c++; while (d > a && flat(d - 1)) d--;
+        for (const [i, j] of c >= b ? [[a, b]] : [[a, c], [d, b]]) if (j > i) feet.push({ ...r, p: Float32Array.from(s.slice(i, j + 1).flatMap((k) => [k[0], k[1]])) });
+        over.push({ ...r, p });
+      } else low.push(kind ? { ...r, p, shut: true } : { ...r, p });
       a = b;
     }
   }
-  return { low, over };
+  return { low, over, feet };
 }
 
 function nearest({ p }, x, z) {

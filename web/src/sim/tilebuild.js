@@ -17,6 +17,7 @@ import { flat } from './flat.js';
 import { outside, facesOutside, cablesOutside } from './cutout.js';
 import { balance, carLumps, fillBays, layBays } from './bays.js';
 import { drives, markDrives } from './drives.js';
+import { lowWalls } from '../lowwalls.js';
 import { offRails, deckTops, overDecks, liftRoads } from './deckroads.js';
 import { lampsAlong, withRoom } from './lamps.js';
 import { readNames } from './streetnames.js';
@@ -141,7 +142,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   }
   const cars = [];
   const top = deckTops(s.br.some((r) => r.k === 'deck') ? s.br : null), all = strokes(raw.rd).filter((r) => r.kind !== PARK || !rgb || !greenPark(r, size, (x, z) => rgb(U(x, z), V(x, z))));
-  const drive = (r) => r.kind < 3, lift = s.br.some((r) => r.k === 'deck') ? liftRoads(all.filter(drive), top, groundAt, size) : { low: all.filter(drive), over: [] }, roads = [...lift.low, ...all.filter((r) => !drive(r))], hard = hardCells(roads, n, size), fields = pitches(raw.pt).filter((p) => !hardCourt(p) || !rgb || !grassy(p, size, (x, z) => rgb(U(x, z), V(x, z))));
+  const drive = (r) => r.kind < 3, lift = s.br.some((r) => r.k === 'deck') ? liftRoads(all.filter(drive), top, groundAt, size) : { low: all.filter(drive), over: [], feet: [] }, roads = [...lift.low, ...all.filter((r) => !drive(r))], hard = hardCells(roads, n, size), fields = pitches(raw.pt).filter((p) => !hardCourt(p) || !rgb || !grassy(p, size, (x, z) => rgb(U(x, z), V(x, z))));
   const courts = fields.filter(hardCourt);
   if (courts.length) for (let k = 0; k < n * n; k++) if (!hard[k]) { const x = (k % n + 0.5) * RES - half, z = (Math.floor(k / n) + 0.5) * RES - half; if (courts.some((p) => within(p, x, z))) hard[k] = 1; }
   // the picture, with the tarmac in it made grey
@@ -159,7 +160,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   }
   const shut = blockers(s), left = [...lumps.keys()].filter((k) => !done.has(own[k]) && !fields.some((f) => within(f, lumps[k][0], lumps[k][1], 1.5))), mapped = roads.some((r) => r.kind !== DRIVE) && carPlace({ room: carRoom(roads, size), near: carRoom(roads, size, 5), reach: carRoom(roads, size, 25), walls: shut.walls, bars: s.bar, paths: roads.filter((r) => r.kind === RAIL || r.kind === WALK) }), found = shade ? findCars(left.map((k) => lumps[k]), RES, shade, mapped || null) : { cars: [], rest: left.keys(), walls: [] };
   found.rest = [...found.rest].map((k) => left[k]);
-  const bars = buildBarrierArrays([...bar, ...found.walls.map((w) => ({ k: 'wall', ...w }))], groundAt);          // with the walls the map doesn't have
+  const bars = buildBarrierArrays([...lowWalls(bar, s.br, groundAt), ...found.walls.map((w) => ({ k: 'wall', ...w }))], groundAt);          // with the walls the map doesn't have
   found.cars = [...found.cars, ...stood].filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
   if (s.bar.length) found.cars = found.cars.filter((c) => !astride(c, s.bar));
   const cell = (x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1; };
@@ -195,7 +196,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const lamps = withRoom(lampsAlong(roads, size), { walls: shut.walls, trees: s.trees, bad: (x, z) => { const k = cell(x, z); return k < 0 || hard[k] === RAILS || inWater(x, z); } }).map((l) => ({ ...l, y: groundAt(l.x, l.z), home: inHole(l.x, l.z) ? 1 : 0 }));
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: sorted(roofs, { position: 3, normal: 3, color: 3, uv: 2, aRoofKind: 1, aRibCoord: 1 }), walls: sorted(walls, { position: 3, normal: 3, color: 3, aWallUV: 4, aWallStyle: 4 }),
     bars: { ...bars, ...Object.fromEntries(['stone', 'fence', 'panel'].filter((k) => bars[k]?.vertexCount).map((k) => [k, sorted(bars[k], { position: 3, normal: 3, color: 3 })])) }, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles, lamps, names: readNames(raw.nm),
-    radio, roads: [...roads, ...yards], fields, decks, over, sta, hard, shut,
+    radio, roads: [...roads, ...yards], feet: lift.feet, fields, decks, over, sta, hard, shut,
     hit: solids({ roofs, walls, bars, bridges, power, poles: poles.concat(lamps.filter((l) => !l.home)), hits, bushes, boxes: boxes.concat(parked), more: stationBoxes(sta.filter(out3)), half }), level: level ? { n, wl: level } : null };
 }
 

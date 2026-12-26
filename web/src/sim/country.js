@@ -683,7 +683,7 @@ export class Country {
       t.job = this.ask({ job: 'tile', url: t.source.url + t.key + '.json' + t.source.rev, box: t.uv.box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead || t.bad) return;
-      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.fields = data.fields; if (data.fields?.length) this.goalNew = true; t.lampAt = data.lamps; t.names = data.names; t.decks = data.decks; t.over = data.over; t.sta = data.sta; if (data.sta?.length) this.staNew = true; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
+      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.feet = data.feet; t.fields = data.fields; if (data.fields?.length) this.goalNew = true; t.lampAt = data.lamps; t.names = data.names; t.decks = data.decks; t.over = data.over; t.sta = data.sta; if (data.sta?.length) this.staNew = true; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
       this.casts.add(t.tx, t.ty, data.cast); if (this.casts.paint(this.tiles.values(), this.atlas.keyAt(...(this.at || [0, 0])).split('_').map(Number))) this.p.sim?.grass?.again();          // the grass is coloured again with them
       if (this.homeDrives && this.atHome(t.x, t.z, this.atlas.size / 2 + 25)) this.layDrives(this.homeStay);          // it came late: they may reach a road now
       this.queue.push(() => this.stand(t));
@@ -1180,7 +1180,7 @@ export class Country {
     this.paving = true;
     if (this.roadsNew) this.p.sim?.grass?.again();
     this.roadsNew = false; this.roadRound = (this.roadRound || 0) + 1;
-    const x = eye.x, z = eye.z, reach = ROAD_SPAN / 2 + this.atlas.size / 2 + 8, list = this.roadsNear(x, z, reach), decks = this.roadsNear(x, z, reach, 'decks').filter(({ p, w }) => overlaps(p, x, z, ROAD_SPAN / 2 + w));
+    const x = eye.x, z = eye.z, reach = ROAD_SPAN / 2 + this.atlas.size / 2 + 8, list = [...this.roadsNear(x, z, reach), ...this.roadsNear(x, z, reach, 'feet')], decks = this.roadsNear(x, z, reach, 'decks').filter(({ p, w }) => overlaps(p, x, z, ROAD_SPAN / 2 + w));
     const wide = SHUT_SPAN / 2 + this.atlas.size / 2, shut = this.atHome(x, z, SHUT_SPAN / 2 + 10) ? [this.homeWalls()] : [];          // the squares leave out what's in the spot
     for (const t of this.tiles.values()) if (t.shut && Math.abs(t.x - x) < wide && Math.abs(t.z - z) < wide) shut.push({ x: t.x, z: t.z, ...t.shut });
     try {
@@ -1215,7 +1215,7 @@ export class Country {
     this.widening = true; this.wideDue = false; this.wideAt = { x, z, n, t: now };
     const reach = WIDE_SPAN / 2 + this.atlas.size / 2, decks = this.roadsNear(x, z, reach, 'decks');
     try {
-      const { im } = await this.ask({ job: 'near', up: false, list: this.roadsNear(x, z, reach), fields: this.fieldsNear(x, z, WIDE_SPAN * 0.6), x, z, span: WIDE_SPAN, px: this.small ? 1024 : 2048, wide: true });
+      const { im } = await this.ask({ job: 'near', up: false, list: [...this.roadsNear(x, z, reach), ...this.roadsNear(x, z, reach, 'feet')], fields: this.fieldsNear(x, z, WIDE_SPAN * 0.6), x, z, span: WIDE_SPAN, px: this.small ? 1024 : 2048, wide: true });
       if (this.dead) { im.close(); return; }
       const tex = this.texture(im); tex.colorSpace = THREE.NoColorSpace; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
       this.queue.push(() => {
@@ -1246,7 +1246,7 @@ export class Country {
     const high = floor > g + 2.5;
     if (was && was.high === high && was.round === this.roadRound && Math.hypot(x - was.x, z - was.z) < 7) return;
     let up = high, list = up ? near('decks') : null;
-    if (!list?.length) { up = false; list = near('roads'); }          // a roof, then
+    if (!list?.length) { up = false; list = [...near('roads'), ...near('feet')]; }          // a roof, then
     const mine = this.nearAt = { x, z, high, t: now, round: this.roadRound };
     const fields = up ? [] : this.fieldsNear(x, z, NEAR_SPAN * 0.75);
     if (!list.length && !fields.length) { noNear(); this.nearTex?.dispose(); this.nearTex = null; return; }

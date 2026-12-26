@@ -116,7 +116,7 @@ export function clearRoads(list, hit) { const w = probeRoads(list, hit); for (;;
 
 /** The same a little at a time: it stops after every few metres, so that a whole neighbourhood can be spread over many pictures */
 export function* probeRoads(list, hit) {
-  const out = [], STEP = 0.8;          // closer together than what's looked for is wide
+  const out = [], STEP = 0.8, CRUMB = 12;          // closer together than what's looked for is wide; what's left between two obstacles must be longer than this
   for (const r of list) {
     if ((r.kind !== MAJOR && r.kind !== MINOR) || r.w < 4.5) { out.push(r); continue; }
     const side = besides(r), s = [];
@@ -135,7 +135,8 @@ export function* probeRoads(list, hit) {
       if (s[a][4]) continue;
       let b = a; while (b + 1 < s.length && !s[b + 1][4]) b++;
       const run = s.slice(a, b + 1).filter((k, i) => k[3] || i === 0 || i === b - a);
-      if (run.length > 1) out.push({ ...r, p: Float32Array.from(run.flatMap((k) => [k[0], k[1]])), ...(r.y ? { y: Float32Array.from(run, (k) => k[2]), on: [a === 0 && r.on?.[0], b === s.length - 1 && r.on?.[1]] } : {}) });
+      let long = 0; for (let k = 1; k < run.length; k++) long += Math.hypot(run[k][0] - run[k - 1][0], run[k][1] - run[k - 1][1]);
+      if (run.length > 1 && long > CRUMB) out.push({ ...r, p: Float32Array.from(run.flatMap((k) => [k[0], k[1]])), ...(r.y ? { y: Float32Array.from(run, (k) => k[2]), on: [a === 0 && r.on?.[0], b === s.length - 1 && r.on?.[1]] } : {}) });
       a = b;
     }
   }
