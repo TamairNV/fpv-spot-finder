@@ -1036,7 +1036,8 @@ export class Preview3D {
     const budgetedTrees = Number.isFinite(triangleBudget);
     const useSceneTrees = Boolean(scData?.hasTrees);
     const keepObject = previewObjectFilter(scData, n, res, half, this.cls);
-    const lumpH = sceneLumpCells(scData, n, res, half, this.cls);
+    const lumpH = sceneLumpCells(scData, n, res, half, this.cls), lowH = sceneLumpCells(scData, n, res, half, this.cls, 'low');
+    for (const k of lumpH.keys()) lowH.delete(k);
 
     const rawBoxCells = [];
     const peakTrees = [];
@@ -1088,9 +1089,9 @@ export class Preview3D {
     // Low unclassified clutter on open ground (hedges, shrubs, walls, parked cars) used to be 2 m grey cubes
     // that read as rocks. Under 5 m it becomes bushes (lines of them read as hedges); taller stays a slim box.
     const isClutter = (k) => (this.cls[k] === 0 || this.cls[k] === 3);
-    const bushCells = boxCells.filter((k) => !lumpH.has(k) && isClutter(k) && this.h[k] < 5);
+    const bushCells = boxCells.filter((k) => !lumpH.has(k) && !lowH.has(k) && isClutter(k) && this.h[k] < 5).concat([...lowH.keys()]);
     boxCells = boxCells.filter((k) => !(isClutter(k) && this.h[k] < 5));
-    boxCells = boxCells.filter((k) => !lumpH.has(k)).concat([...lumpH.keys()]);
+    boxCells = boxCells.filter((k) => !lumpH.has(k) && !lowH.has(k)).concat([...lumpH.keys()]);
     if (bushCells.length) {
       const MAX_BUSH = COARSE.matches ? 900 : 1800;
       const stride = Math.max(1, Math.ceil(bushCells.length / MAX_BUSH));
@@ -1109,7 +1110,7 @@ export class Preview3D {
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
       const eul = new THREE.Euler(), c = new THREE.Color();
       cells.forEach((k, idx) => {
-        const i = Math.floor(k / n), j = k % n, h = Math.max(0.9, this.h[k]);
+        const i = Math.floor(k / n), j = k % n, h = Math.max(0.9, lowH.get(k) ?? this.h[k]);
         const rnd = ((k * 2654435761) % 1000) / 1000;
         const w = res * (0.62 + rnd * 0.25) * (stride > 1 ? 1.25 : 1);
         eul.set(0, rnd * 6.28, 0);

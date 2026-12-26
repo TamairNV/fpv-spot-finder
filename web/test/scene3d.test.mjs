@@ -17,6 +17,7 @@ import { lowerCrowns, outdoors,
   rayHitsBuildings,
   WIN_MODE,
   ROOF_KIND,
+  lowBlocks,
 } from '../src/scene3d.js';
 
 // Helper: simple 10x10m square flat building centred at (cx, cz), base=10m, eave=16m
@@ -465,4 +466,9 @@ test('roofs: the way a building lies and "flat but for a few bits" travel in the
   assert.equal(mostlyFlat(flat), true); assert.equal(mostlyFlat(pitched), false);
   const r = buildRoofArrays([flat, pitched], { n: 160, res: 2, half: 160 }), a = r.aRoofKind[0], b = r.aRoofKind[r.vertexCount - 1];
   assert.ok(Math.abs(a - (0.2 + 40 / 1250)) < 1e-6, String(a)); assert.equal(b, 0);
+});
+
+test('one to three low blocks are the top of a bush or a van, bigger groups and high ones stay blocks', () => {
+  const [solid, low] = lowBlocks([[1, 1, 2.7], [3, 1, 2.9], [21, 1, 2.6], [23, 1, 3.4], [41, 1, 2.6], [43, 1, 2.6], [45, 1, 2.6], [47, 3, 2.6], [-59, -59, 2.5], [-59, -59, 2.8], [61, 61, 5]]);
+  assert.deepEqual(low.map((b) => b[0]).sort((a, b) => a - b), [-59, -59, 1, 3]); assert.equal(solid.length, 7); assert.ok(solid.some((b) => b[2] === 2.6 && b[0] === 47));
 });

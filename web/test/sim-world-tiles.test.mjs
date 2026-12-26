@@ -114,3 +114,8 @@ test('a parked car is solid in its own shape, whichever way it stands, and a lam
   for (const a of [0.2, 0.5, 0.8, 1.1, 1.45]) assert.ok(w.touch(5 + a * 0.6, 1 + 8.05, -3 + a * 0.8, 0.1) > 0, `${a} m out`);
   assert.equal(w.touch(5 + 0.6, 1 + 7.5, -3 + 0.8, 0.15), 0, 'room under the arm'); assert.equal(w.touch(5 - 0.4, 9, -3 - 0.5, 0.15), 0); assert.ok(w.touch(5.1, 3, -3, 0.1) > 0);
 });
+
+test('a lone low block is sorted like any other lump, a high one stays a block', () => {
+  const t = buildTile(raw({ blk: [700, 9100, 270, 3100, 9100, 420] }), { uv: UV }), near = (l, w, x) => { for (let q = 0; q < l.length; q += w) if (Math.abs(l[q] - x) < 0.1 && Math.abs(l[q + 2] - 91) < 0.1) return true; return false; };
+  assert.ok(near(t.bushes, 4, 7) && !near(t.boxes, 4, 7)); assert.ok(near(t.boxes, 4, 31) && !near(t.bushes, 4, 31));
+});

@@ -5,6 +5,22 @@
 import { SHOP_H, drawShop, shopping, shopsAlong } from './shopfronts.js';
 import { calmRoof } from './calmroof.js';
 
+const LOW_BLOCK_M = 3, FEW_BLOCKS = 3;
+
+/** Blocks (2 m columns the laser saw and nobody could name, [x, z, height]) -> [real ones, low ones]. One to three together, all under 3 m, are the
+ *  tallest bit of a bush, a hedge, a van or a garden's clutter: of 56 such places looked at on satellite pictures hardly one was a block, and most
+ *  stand beside a lower lump. They're sorted like the lumps under 2.5 m. In bigger groups about one in four is a container, a shed or the like. */
+export function lowBlocks(list) {
+  const key = (i, j) => i * 100003 + j, at = new Map(), seen = new Set(), out = [[], []];
+  for (const b of list) { const k = key(Math.floor(b[0] / 2), Math.floor(b[1] / 2)); at.set(k, [...(at.get(k) || []), b]); }
+  for (const k of at.keys()) if (!seen.has(k)) {
+    const todo = [k], group = []; seen.add(k);
+    while (todo.length) { const q = todo.pop(); group.push(q); for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) { const o = q + key(i, j); if (at.has(o) && !seen.has(o)) { seen.add(o); todo.push(o); } } }
+    const all = group.flatMap((q) => at.get(q)); out[group.length <= FEW_BLOCKS && all.every((b) => b[2] < LOW_BLOCK_M) ? 1 : 0].push(...all);
+  }
+  return out;
+}
+
 const CM = 0.01;
 
 export const ROOF_KIND = { NORMAL: 0, METAL: 1, RUIN: 2, ROCK: 3 };
@@ -269,18 +285,20 @@ export function parseScene(raw) {
     scene.hasTrees = raw.trees.length === 0 || scene.trees.length > 0;
   } else if (raw.trees !== undefined) warn('trees');
 
-  // Solid lumps
+  // Solid lumps; the small low ones apart, in scene.low
   if (Array.isArray(raw.blk)) {
-    const lumps = [];
+    const all = [];
     for (let i = 0; i < raw.blk.length; i += 3) {
       const record = raw.blk.slice(i, i + 3);
       if (!checkNumArray(record, 3, 3) || record[2] <= 0) {
         warn('blk', i / 3);
         continue;
       }
-      for (const v of record) lumps.push(v * CM);
+      all.push(record.map((v) => v * CM));
     }
-    if (raw.blk.length === 0 || lumps.length) scene.blk = Float32Array.from(lumps);
+    const [lumps, low] = lowBlocks(all);
+    if (low.length) scene.low = Float32Array.from(low.flat());
+    if (raw.blk.length === 0 || all.length) scene.blk = Float32Array.from(lumps.flat());
   } else if (raw.blk !== undefined) warn('blk');
 
   // The map's whole water, also under decks and crowns (previewcls.js fillWater)

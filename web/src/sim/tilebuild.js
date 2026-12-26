@@ -155,6 +155,13 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     if (!inHole(x, z)) { lumps.push([x, z, raw.bush[q + 2] / 10]); own.push(spots.length); }
     spots.push([x, z, raw.bush[q + 2] / 10]);          // with the ones in the hole: the bays of a car park on its edge must fit them too
   }
+  const low = new Set();
+  for (let q = 0; q + 2 < (s.low?.length || 0); q += 3) {
+    const j = Math.floor((s.low[q] + half) / RES), i = Math.floor((s.low[q + 1] + half) / RES), x = (j + 0.5) * RES - half, z = (i + 0.5) * RES - half;
+    if (low.has(i * n + j)) continue; low.add(i * n + j);
+    if (!inHole(x, z)) { lumps.push([x, z, s.low[q + 2]]); own.push(spots.length); }
+    spots.push([x, z, s.low[q + 2]]);
+  }
   const cars = [];
   const top = deckTops(s.br.some((r) => r.k === 'deck') ? s.br : null), all = strokes(raw.rd).filter((r) => r.kind !== PARK || !rgb || !greenPark(r, size, (x, z) => rgb(U(x, z), V(x, z))));
   const drive = (r) => r.kind < 3, lift = s.br.some((r) => r.k === 'deck') ? liftRoads(all.filter(drive), top, groundAt, size) : { low: all.filter(drive), over: [], feet: [] }, roads = [...lift.low, ...all.filter((r) => !drive(r))], hard = hardCells(roads, n, size), fields = pitches(raw.pt).filter((p) => !hardCourt(p) || !rgb || !grassy(p, size, (x, z) => rgb(U(x, z), V(x, z))));

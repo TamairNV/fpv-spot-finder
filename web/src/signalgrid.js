@@ -59,7 +59,7 @@ export function buildSignalGrid(pngGrid, scene, { res = 1 } = {}) {
   };
 
   // Match the preview's 2 m columns, including when rasterising onto a finer grid.
-  for (const [k, height] of sceneLumpCells(scene, pngN, pngRes, half, pngGrid.cls)) {
+  for (const [k, height] of ['blk', 'low'].flatMap((which) => [...sceneLumpCells(scene, pngN, pngRes, half, pngGrid.cls, which)])) {
     const x = (k % pngN + 0.5) * pngRes, z = (Math.floor(k / pngN) + 0.5) * pngRes;
     const r = SCENE_LUMP_WIDTH / 2;
     const j0 = Math.max(0, Math.floor((x - r) / res)), j1 = Math.min(w, Math.ceil((x + r) / res));

@@ -70,14 +70,15 @@ export function fillWater(cls, scene, n, spans) {
   return out;
 }
 
-export function sceneLumpCells(scene, n, res, half, cls) {
-  const lumps = new Map();
-  for (let q = 0; scene?.blk && q < scene.blk.length; q += 3) {
-    const j = Math.floor((scene.blk[q] + half) / res);
-    const i = Math.floor((scene.blk[q + 1] + half) / res);
+/** Cell -> height of the scene's solid lumps; which = 'low': of those that aren't really blocks (scene3d.js) */
+export function sceneLumpCells(scene, n, res, half, cls, which = 'blk') {
+  const lumps = new Map(), list = scene?.[which];
+  for (let q = 0; list && q < list.length; q += 3) {
+    const j = Math.floor((list[q] + half) / res);
+    const i = Math.floor((list[q + 1] + half) / res);
     const k = i * n + j;
     if (i >= 0 && j >= 0 && i < n && j < n && cls[k] !== 6 && (cls[k] !== 5 || scene.hasBuildings)) {
-      lumps.set(k, Math.max(lumps.get(k) || 0, scene.blk[q + 2]));
+      lumps.set(k, Math.max(lumps.get(k) || 0, list[q + 2]));
     }
   }
   return lumps;
