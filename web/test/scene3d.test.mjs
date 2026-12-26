@@ -18,6 +18,7 @@ import { lowerCrowns, outdoors,
   WIN_MODE,
   ROOF_KIND,
   lowBlocks,
+  offPylons,
 } from '../src/scene3d.js';
 
 // Helper: simple 10x10m square flat building centred at (cx, cz), base=10m, eave=16m
@@ -112,7 +113,7 @@ test('parseScene warns once per bad record and keeps the valid records in every 
   const good = makeFlatBuilding();
   const badIdx = { ...good, f: [0, 1, 99] };
   const badRing = { ...good, w: [[0, 0, 100, 100, 0, 100]] };
-  const tower = { k: 'tower', x: 0, z: 0, y: 0, h: 1500, a: 0 };
+  const tower = { k: 'tower', x: 5000, z: 0, y: 0, h: 1500, a: 0 };
   const wire = { k: 'line', p: [0, 1500, 0, 500, 1400, 0] };
   const { ok, scene } = parseScene({
     v: 1, size: 32000, b: [badIdx, good, badRing],
@@ -471,4 +472,10 @@ test('roofs: the way a building lies and "flat but for a few bits" travel in the
 test('one to three low blocks are the top of a bush or a van, bigger groups and high ones stay blocks', () => {
   const [solid, low] = lowBlocks([[1, 1, 2.7], [3, 1, 2.9], [21, 1, 2.6], [23, 1, 3.4], [41, 1, 2.6], [43, 1, 2.6], [45, 1, 2.6], [47, 3, 2.6], [-59, -59, 2.5], [-59, -59, 2.8], [61, 61, 5]]);
   assert.deepEqual(low.map((b) => b[0]).sort((a, b) => a - b), [-59, -59, 1, 3]); assert.equal(solid.length, 7); assert.ok(solid.some((b) => b[2] === 2.6 && b[0] === 47));
+});
+
+test('no tree grows inside a pylon, nor right beside it at its own height', () => {
+  const t = (x, h) => ({ x, z: 0, h, r: 2, c: 1 }), pylon = [{ k: 'tower', x: 0, z: 0, h: 21 }];
+  assert.deepEqual(offPylons([t(1, 6), t(3.5, 20), t(3.5, 9), t(9, 21)], pylon).map((q) => [q.x, q.h]), [[3.5, 9], [9, 21]]);
+  assert.equal(offPylons([t(1, 9)], [{ k: 'pole', x: 0, z: 0, h: 9 }]).length, 1);
 });

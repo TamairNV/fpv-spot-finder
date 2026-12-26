@@ -5,6 +5,16 @@
 import { SHOP_H, drawShop, shopping, shopsAlong } from './shopfronts.js';
 import { calmRoof } from './calmroof.js';
 
+/** Trees the laser made of a pylon's own steel: no trunk stands between its legs, and none beside it is just as tall as it is.
+ *  Within 2 m of a pylon there were three times as many tall trees as further off (three regions, 3,000 pylons). Wooden poles showed little of it. */
+export function offPylons(trees, towers) {
+  const big = towers.filter((t) => t.k === 'tower'); if (!big.length) return trees;
+  return trees.filter((t) => !big.some((p) => {
+    const d = Math.hypot(t.x - p.x, t.z - p.z), k = t.h / p.h;
+    return d < Math.max(2.5, 0.11 * p.h) || (d < Math.max(4, 0.2 * p.h) && k > 0.85 && k < 1.12);
+  }));
+}
+
 const LOW_BLOCK_M = 3, FEW_BLOCKS = 3;
 
 /** Blocks (2 m columns the laser saw and nobody could name, [x, z, height]) -> [real ones, low ones]. One to three together, all under 3 m, are the
@@ -280,7 +290,7 @@ export function parseScene(raw) {
         c: Math.min(c, Math.max(0, h - 0.3)),
       });
     }
-    scene.trees = outdoors(scene.trees, scene.b);
+    scene.trees = offPylons(outdoors(scene.trees, scene.b), scene.power.towers);
     lowerCrowns(scene.trees, (raw.size * CM) / 2 || undefined);
     scene.hasTrees = raw.trees.length === 0 || scene.trees.length > 0;
   } else if (raw.trees !== undefined) warn('trees');
