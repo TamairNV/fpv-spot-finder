@@ -1113,7 +1113,8 @@ export class Country {
       p.d = Math.hypot(p.x - eye.x, p.z - eye.z); if (p.d < (o.street ? (o.what === SHELTER ? 550 : 350) : 700)) near.push(p);
     }
     this.stops = stops; this.benches = near; this.world.extra('stations at home', stationBoxes(home));
-    if (!this.platforms) { if (!near.length) return; this.platforms = new StationMeshes(this.m.body, this.m.sign); this.group.add(this.platforms.group); }
+    // made even where there is nothing yet, or its glass would be a new shader in the air
+    if (!this.platforms) { this.platforms = new StationMeshes(this.m.body, this.m.sign); this.group.add(this.platforms.group); }
     this.platforms.put(near.sort((a, b) => a.d - b.d)); this.p.markShadowsDirty();
   }
 

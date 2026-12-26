@@ -6,11 +6,13 @@ import { BENCH, BIN, BOARD, BUS, LAMP, PHONE, PLANTER, POST, SHELTER, SIZE } fro
 const DARK = [0.05, 0.06, 0.075], GREY = [0.4, 0.42, 0.44], PALE = [0.72, 0.73, 0.73], WOOD = [0.2, 0.12, 0.07], GLASS = [0.05, 0.07, 0.08], LIT = [0.75, 0.74, 0.68];
 const RED = [0.42, 0.012, 0.015], BLACK = [0.02, 0.021, 0.024], GOLD = [0.5, 0.33, 0.06], CREAM = [0.7, 0.66, 0.52], STONE = [0.36, 0.35, 0.33], SOIL = [0.05, 0.035, 0.02], LEAF = [0.05, 0.13, 0.03], LEAF2 = [0.09, 0.19, 0.045], PINK = [0.55, 0.07, 0.2], YELLOW = [0.65, 0.42, 0.04];
 const [W, H, D] = SIZE.shelter, [BW, BH, BY] = SIZE.board;
-const PANES = [-1.5, -0.5, 0.5, 1.5].map((k) => [k * (W / 4), 1.32, -D / 2 + 0.05, W / 4 - 0.07, 1.6, 0.03, GLASS, 2]);
+// a shelter's glass: you see through it, so it is drawn by itself; the pale strip that keeps people from walking into it is solid
+const PANE = [0.62, 0.72, 0.7], SIDES = [...[-1.5, -0.5, 0.5, 1.5].map((k) => [k * (W / 4), -D / 2 + 0.05, W / 4 - 0.07, 0.02]), ...[-1, 1].map((e) => [e * (W / 2 - 0.04), -0.15, 0.02, D - 0.4])];
+const PANES = SIDES.map(([x, z, w, d]) => [x, 1.32, z, w, 1.6, d, PANE]), STRIPS = SIDES.map(([x, z, w, d]) => [x, 1.42, z, w + 0.006, 0.07, d + 0.006, PALE]);
 const SHAPES = {
   [SHELTER]: [
-    ...PANES, ...[-2, -1, 0, 1, 2].map((k) => [k * (W / 4) * 0.985, H / 2, -D / 2 + 0.05, 0.07, H, 0.07, DARK]), [0, 0.3, -D / 2 + 0.05, W, 0.42, 0.05, GREY], [0, H - 0.16, -D / 2 + 0.05, W, 0.12, 0.07, DARK],
-    ...[-1, 1].flatMap((e) => [[e * (W / 2 - 0.04), 1.32, -0.15, 0.03, 1.6, D - 0.4, GLASS, 2], [e * (W / 2 - 0.04), H / 2, D / 2 - 0.3, 0.07, H, 0.07, DARK], [e * (W / 2 - 0.04), 0.3, -0.15, 0.05, 0.42, D - 0.4, GREY]]),
+    ...STRIPS, ...[-2, -1, 0, 1, 2].map((k) => [k * (W / 4) * 0.985, H / 2, -D / 2 + 0.05, 0.07, H, 0.07, DARK]), [0, 0.3, -D / 2 + 0.05, W, 0.42, 0.05, GREY], [0, H - 0.16, -D / 2 + 0.05, W, 0.12, 0.07, DARK],
+    ...[-1, 1].flatMap((e) => [[e * (W / 2 - 0.04), H / 2, D / 2 - 0.3, 0.07, H, 0.07, DARK], [e * (W / 2 - 0.04), 0.3, -0.15, 0.05, 0.42, D - 0.4, GREY]]),
     [0, H - 0.04, 0.02, W + 0.3, 0.1, D + 0.3, DARK], [0, H - 0.11, 0, W - 0.5, 0.04, 0.12, LIT, 4], [0, 0.48, -D / 2 + 0.36, W - 0.7, 0.05, 0.36, WOOD], ...[-1, 0, 1].map((k) => [k * 1.5, 0.23, -D / 2 + 0.36, 0.06, 0.46, 0.3, DARK]),
   ],
   [LAMP]: [[0, 0.35, 0, 0.17, 0.7, 0.17, DARK], [0, SIZE.lamp / 2, 0, 0.09, SIZE.lamp, 0.09, DARK], [0, SIZE.lamp - 0.05, 0.4, 0.07, 0.07, 0.8, DARK], [0, SIZE.lamp - 0.06, 0.85, 0.24, 0.09, 0.5, DARK], [0, SIZE.lamp - 0.115, 0.85, 0.18, 0.02, 0.42, LIT, 4]],
@@ -26,13 +28,15 @@ const SHAPES = {
 };
 const ROWS = 16, PX = [1024, 64];
 
-/** Shelters, lamps, benches and name boards round you: five draws */
+/** Shelters, lamps, benches and name boards round you: a draw for each sort, one for the shelters' glass */
 export class StationMeshes {
   constructor(mat, sign, max = 320) {
     this.group = new THREE.Group(); this.group.name = 'stations'; this.max = max; this.sign = sign;
     this.of = Object.entries(SHAPES).map(([k, list]) => {
       const o = new THREE.InstancedMesh(boxes(list), mat, max); o.count = 0; o.frustumCulled = false; o.castShadow = o.receiveShadow = true; o.setColorAt(0, new THREE.Color(1, 1, 1)); this.group.add(o); return [Number(k), o];
     });
+    this.clear = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.12, metalness: 0 });
+    this.glass = new THREE.InstancedMesh(boxes(PANES), this.clear, max); this.glass.count = 0; this.glass.frustumCulled = false; this.glass.receiveShadow = true; this.group.add(this.glass);
     this.names = new THREE.Mesh(new THREE.BufferGeometry(), sign); this.names.receiveShadow = true; this.names.frustumCulled = false; this.names.visible = false; this.group.add(this.names);
   }
 
@@ -43,6 +47,7 @@ export class StationMeshes {
       let n = 0;
       for (const t of things) if (t.what === k && n < this.max) o.setMatrixAt(n++, M.compose(v.set(t.x, t.y, t.z), q.setFromAxisAngle(up, Math.PI / 2 - t.a), one));
       o.count = n; o.instanceMatrix.needsUpdate = true;
+      if (k === SHELTER) { this.glass.instanceMatrix.array.set(o.instanceMatrix.array); this.glass.count = n; this.glass.instanceMatrix.needsUpdate = true; }
     }
     const rows = new Map(), pos = [], nor = [], uv = [], index = [];
     let boards = 0;
@@ -65,7 +70,7 @@ export class StationMeshes {
     if (all && all !== this.painted) { this.painted = all; paint(this.sign.map, [...rows.keys()]); }
   }
 
-  dispose() { for (const [, o] of this.of) { o.geometry.dispose(); o.dispose(); } this.names.geometry.dispose(); }
+  dispose() { this.glass.geometry.dispose(); this.glass.dispose(); this.clear.dispose(); for (const [, o] of this.of) { o.geometry.dispose(); o.dispose(); } this.names.geometry.dispose(); }
 }
 
 /** The boards' own material: one picture with a line for each name */
