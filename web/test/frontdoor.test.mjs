@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRingFacadeSpans, buildWallArrays, doorsAlong, frontSide } from '../src/scene3d.js';
+import { buildRingFacadeSpans, buildWallArrays, doorsAlong, frontSide, WIN_MODE } from '../src/scene3d.js';
 import { streets } from '../src/sim/tilebuild.js';
 
 const ring = (x, z) => [x, z + 8, 5, x + 12, z + 8, 5, x + 12, z, 5, x, z, 5];
@@ -54,4 +54,11 @@ test('a bungalow with a low gutter has windows, and a door from 2.15 m; a low wo
   assert.ok(windows(at(2.3, 'house'))); assert.deepEqual(facing(at(2.3, 'house')), ['0,1']);
   assert.ok(windows(at(1.8, 'house'))); assert.deepEqual(facing(at(1.8, 'house')), [], 'no door that low');
   assert.ok(!windows(at(1.5, 'house'))); assert.ok(!windows(at(1.8, 'warehouse')));
+});
+
+test('a house nobody named has two floors like a named one, and a lean-to\'s low edge does not take its windows', () => {
+  const at = (k, ...y) => { const r = ring(0, 0).map((q, i) => (i % 3 === 2 ? y[(i - 2) / 3] : q)); return build(house(0, 0, { k, eave: Math.min(...y), ridge: 8, w: [r] })).aWallStyle; };
+  const floor = (a) => Math.min(...Array.from(a).filter((_, i) => i % 4 === 0));
+  assert.equal(floor(at('', 4.3, 4.3, 4.3, 4.3)).toFixed(3), floor(at('house', 4.3, 4.3, 4.3, 4.3)).toFixed(3)); assert.ok(floor(at('office', 4.3, 4.3, 4.3, 4.3)) > 0.27);
+  assert.ok(floor(at('', 3.1, 3.1, 1.4, 1.4)) < 0.5); assert.ok(floor(at('', 1.4, 1.4, 1.4, 1.4)) >= WIN_MODE.NONE);
 });

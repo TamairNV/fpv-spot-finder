@@ -906,7 +906,7 @@ export function broughtIn(t, edges) {
 
 const PORCH = [[0.62, 0.62, 0.59], [0.20, 0.21, 0.22], [0.10, 0.055, 0.035]], DISH = [0.574, 0.819];          // satellites stand to the south-south-east
 /** What a British house has on its outside: a small roof and a step at the front door, a satellite dish, an aerial on the chimney. All typical, nobody measured them */
-function homely(b, { doors, sides, seed, foot, eaveH, bi, spacing, pushQuad, growBox }) {
+function dressUp(b, { doors, sides, seed, foot, eaveH, bi, spacing, pushQuad, growBox }) {
   const plain = (P, n, c) => { const l = Math.hypot(...n) || 1; pushQuad(...P, n[0] / l, n[1] / l, n[2] / l, ...c, 0, 0, 0, foot, eaveH, WIN_MODE.METAL, spacing, seed, bi); };
   const sort = (seed * 0.437) % 1, trim = PORCH[(seed * 7) % 3], tile = srgbTripletToLinear((seed * 0.151) % 1 < 0.5 ? [0.36, 0.37, 0.39] : [0.47, 0.30, 0.24]), stone = [0.30, 0.29, 0.27];
   let dish = (seed * 0.829) % 1 < 0.32;
@@ -1027,8 +1027,10 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half, street =
     const lowest = Math.max(0, b.eave - b.base);
     const fronts = b.w.map((ring) => buildRingFacadeSpans(ring, b.k === 'stadium' ? 0.9 : undefined));
     // is it as low as its lowest corner says? Not if half of its walls are a storey higher
-    let around = 0, high = 0;
-    for (const edges of fronts) for (const e of edges) { around += e.len; if (e.low - b.base > Math.max(3.2, lowest + 1)) high += e.len; }
+    let around = 0, high = 0, fair = 0;
+    for (const edges of fronts) for (const e of edges) { around += e.len; if (e.low - b.base > Math.max(3.2, lowest + 1)) high += e.len; if (e.low - b.base > 2.3) fair += e.len; }
+    // nobody says what most houses are: without a name one of that size is taken for a home
+    const homely = HOUSE.test(b.k || '') || (!b.k && around < 64);
     const dipped = high > around * 0.45, usual = dipped ? Math.max(lowest, 3.7) : lowest;
     let wMode = WIN_MODE.NORMAL;
     if (b.k === 'stadium') wMode = WIN_MODE.STADIUM;
@@ -1039,7 +1041,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half, street =
     else if (b.m === 'ruin') wMode = WIN_MODE.RUIN;
     else if (CHURCHES.test(b.k || '') && usual >= 2.2) wMode = WIN_MODE.CHURCH;
     else if (isShed(b, usual)) wMode = WIN_MODE.NONE;
-    else if (usual < (!b.k || HOUSE.test(b.k) ? WINDOWS_HOME : 2.2)) wMode = WIN_MODE.NONE;
+    else if (usual < (!b.k || HOUSE.test(b.k) ? WINDOWS_HOME : 2.2) && !((homely || !b.k) && around > 24 && fair > around * 0.2)) wMode = WIN_MODE.NONE;          // a lean-to's low edge says nothing about the rest
 
     const spacing = wMode === WIN_MODE.METAL ? 5.5 : wMode === WIN_MODE.GLASS ? 2.8 : 2.5 + h0 * 1.0;
     const seed = b.k === 'stadium' ? 7 : Math.floor(h1 * 97) + 1;
@@ -1062,7 +1064,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half, street =
     const topOf = (e) => ((wMode === WIN_MODE.NORMAL || wMode === WIN_MODE.CHURCH) && e.low - foot > least + 0.6 ? e.low - foot : least);
     // one height of floor for the whole building, or they'd jump at its corners; told to the shader in the mode's fraction (tenths)
     let main = least;
-    const two = HOUSE.test(b.k || '') ? TWO_FLOORS_HOUSE : TWO_FLOORS;
+    const two = HOUSE.test(b.k || '') || (homely && !b.piece) ? TWO_FLOORS_HOUSE : TWO_FLOORS;
     if (least < two) for (const edges of fronts) for (const e of edges) { const h = topOf(e); if (h >= two && (main < two || h < main)) main = h; }
     const mode = wMode === WIN_MODE.NORMAL ? storeyHeight(main, two) / 10
       : wMode === WIN_MODE.METAL && Math.round(lowest * 100) >= 400 && !/tank|silo|tower|chimney|gasometer|cooling/.test(b.k || '') ? wMode + (b.piece ? 0.4 : 0.3)          // doors and a brick foot; no trim down the corners of a piece cut at a square's border
@@ -1083,7 +1085,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half, street =
       }
 
       // homes: a door every third window (terraces: every other), on one side; bigger places: one in five. Told to the shader by tens on the spacing: 0 third, 1 none, 2 fifth, 3 second
-      const home = wMode === WIN_MODE.NORMAL && least < 7.5 && (HOUSE.test(b.k || '') || (!b.k && around < 48)), row = /terrace/.test(b.k || ''), every = !home ? 5 : row ? 2 : 3, side1 = wMode === WIN_MODE.NORMAL ? frontSide(edges, spacing, (seed * 0.917) % 1, b.piece, street) : null;
+      const home = wMode === WIN_MODE.NORMAL && least < 7.5 && homely, row = /terrace/.test(b.k || ''), every = !home ? 5 : row ? 2 : 3, side1 = wMode === WIN_MODE.NORMAL ? frontSide(edges, spacing, (seed * 0.917) % 1, b.piece, street) : null;
       const tens = (e) => (off.has(e.front) || topOf(e) < DOOR_HOME || (side1 && !side1.has(e.front)) ? 10 : !home ? 20 : row ? 30 : 0);
 
       const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && lowest >= 2.2 && !isShed(b, usual);
@@ -1173,7 +1175,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half, street =
         plain(P(t - w, 0, lo), P(t - w, 0.09, lo), P(t - w, 0.09, hi), P(t - w, 0, hi), [-dx, 0, -dz]); plain(P(t + w, 0.09, lo), P(t + w, 0, lo), P(t + w, 0, hi), P(t + w, 0.09, hi), [dx, 0, dz]);
       }
     }
-    if (doors.length) homely(b, { doors, sides, seed, foot, eaveH, bi, spacing, pushQuad, growBox });
+    if (doors.length) dressUp(b, { doors, sides, seed, foot, eaveH, bi, spacing, pushQuad, growBox });
     const side = (P, y0, y1, c, seedAt) => {        // a prism with a lid; P runs so that the outside is to its right
       let u = 0;
       for (let q = 0; q < P.length; q++) {

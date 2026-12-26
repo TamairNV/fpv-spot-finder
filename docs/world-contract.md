@@ -324,7 +324,7 @@ regions, most measure 2.2 to 2.8 m or 4.6 to 5.8 m and fewest about 3.6 m.
 Front doors stand on one side of a building only: the one from which you come to a road first (`frontSide()` in scene3d.js; without a
 road its longest side or the one across from it, and for a piece cut at a square's border always the same way). Which windows are doors
 is worked out twice and must stay equal: `doorsAlong()` in scene3d.js and `door` in `patchWallMaterial`. The tens on the wall's spacing
-tell the shader how many there are. `homely()` adds a step, often a small roof over the door, a satellite dish and an aerial: all typical,
+tell the shader how many there are. `dressUp()` adds a step, often a small roof over the door, a satellite dish and an aerial: all typical,
 nobody measured them, and you can't hit them. Homes have windows from 1.7 m of wall and a door from 2.15 m, because the gutter of a
 bungalow is often measured that low.
 
