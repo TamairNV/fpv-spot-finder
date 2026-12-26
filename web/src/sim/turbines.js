@@ -73,15 +73,21 @@ export class Turbines {
       const wide = tower(h / t.hub) * t.hub;
       if (h < t.hub && d < wide + r) return { t, part: 'tower', n: d > 1e-3 ? [dx / d, 0, dz / d] : [1, 0, 0], out: wide + r - d, v: [0, 0, 0] };
       const ahead = dx * fx + dz * fz, side = -dx * fz + dz * fx, up = h - t.hub, R = t.blade;          // side: to the right as you look into the wind
-      if (Math.abs(side) < 0.04 * R + r && Math.abs(up) < 0.042 * R + r && ahead < 0.062 * R + r && ahead > -0.168 * R - r) return { t, part: 'tower', n: up > 0.02 * R ? [0, 1, 0] : [-fz * Math.sign(side || 1), 0, fx * Math.sign(side || 1)], out: 0, v: [0, 0, 0] };
+      if (Math.abs(side) < 0.04 * R + r && Math.abs(up) < 0.042 * R + r && ahead < 0.062 * R + r && ahead > -0.168 * R - r) {
+        // out through its nearest face
+        const lie = [[0.04 * R + r - Math.abs(side), [-fz * Math.sign(side || 1), 0, fx * Math.sign(side || 1)]], [0.042 * R + r - Math.abs(up), [0, Math.sign(up || 1), 0]], [0.062 * R + r - ahead, [fx, 0, fz]], [ahead + 0.168 * R + r, [-fx, 0, -fz]]].reduce((a, b) => (b[0] < a[0] ? b : a));
+        return { t, part: 'tower', n: lie[1], out: lie[0], v: [0, 0, 0] };
+      }
       const q = Math.hypot(side, up), w = spin(aloft(this.wind, t.hub), R);
       if (q < 0.036 * R + r && Math.abs(ahead - HUB_OUT * R) < 0.032 * R + r) return { t, part: 'blade', n: [fx, 0, fz], out: 0, v: [0, 0, 0] };          // the cone
       if (Math.abs(ahead - HUB_OUT * R - 0.025 * R * (q / R) ** 2) > (0.006 + 0.02 * (1 - Math.min(1, q / R)) ** 2) * R + r || q > R + r) continue;
       const at = Math.atan2(side, up), third = TAU / 3, u = Math.min(1, q / R), c = chord(u) * R;
       let off = (((at + t.a) % third) + third) % third; if (off > third / 2) off -= third;          // from the nearest blade's axis, + behind it
-      if (Math.abs(off * q - 0.35 * c * clamp((u - 0.04) / 0.12, 0, 1)) > c + r + w * q * dt * 0.5) continue;
+      const been = w * q * Math.min(dt, 0.1) / 2;          // what it went through since the last picture lies behind it
+      if (Math.abs(off * q - 0.35 * c * clamp((u - 0.04) / 0.12, 0, 1) - been) > c + r + been) continue;
+      const front = Math.sign(ahead - HUB_OUT * R - 0.025 * R * (q / R) ** 2 || 1);          // of the bent blade, not of the flat disc
       const v = w * q, cu = Math.cos(at), su = Math.sin(at);          // clockwise seen from the front, so up and to the left from behind
-      return { t, part: 'blade', n: [fx * Math.sign(ahead - HUB_OUT * R || 1), 0, fz * Math.sign(ahead - HUB_OUT * R || 1)], out: 0, v: [fz * cu * v, su * v, -fx * cu * v] };
+      return { t, part: 'blade', n: [fx * front, 0, fz * front], out: 0, v: [fz * cu * v, su * v, -fx * cu * v] };
     }
     return null;
   }

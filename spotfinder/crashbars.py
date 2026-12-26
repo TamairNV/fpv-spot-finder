@@ -32,7 +32,7 @@ def barriers(net) -> list:
     if not lines:
         return []
     tree = shapely.STRtree([g for _, g in lines])
-    cross = np.flatnonzero((net["kind"].to_numpy() <= roads.WALK) & ~((f & both == both) & ~deck))
+    cross = np.flatnonzero((net["kind"].to_numpy() <= roads.WALK) & ~(f & both == both) & ~deck)          # what is on a bridge goes over it
     others = shapely.STRtree(shapely.buffer(geo[cross], net["width"].to_numpy(float)[cross] / 2 + CLEAR, cap_style="flat"))
     out = []
     for a, (_, g) in enumerate(lines):
@@ -83,7 +83,7 @@ def put(scene: dict, lines: list, tree: shapely.STRtree, cx: float, cy: float, s
     box, bar = shapely.box(cx - h, cy - h, cx + h, cy + h), [b for b in was if b.get("k") != "crash"]
     for k in np.sort(tree.query(box, predicate="intersects")):
         for p in shapely.get_parts(shapely.intersection(lines[k], box)):
-            if p.geom_type == "LineString" and p.length > 1:
+            if p.geom_type == "LineString" and p.length > 0.05:          # a scrap here goes on in the next square
                 bar.append({"k": "crash", "h": HEIGHT, "p": np.round((shapely.get_coordinates(p) - [cx, cy]) * [100, -100]).astype(int).ravel().tolist()})
     if bar == was:
         return False
@@ -118,7 +118,7 @@ def main(argv=None) -> None:
         for k, sp in sorted(discover_previews(a.web).items()):
             if (f := a.scenes / f"{k}.json").exists():
                 s = json.loads(f.read_text())
-                if put(s, lines, tree, sp.cx, sp.cy, 320.0):
+                if put(s, lines, tree, sp.cx, sp.cy, s["size"] / 100):
                     n += 1
                     if a.write:
                         _save(f, s)

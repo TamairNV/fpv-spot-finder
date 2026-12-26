@@ -53,6 +53,10 @@ export class WideWorld {
     for (const [k, o] of out) put(k, o.x, o.z, o.half, o.list);
   }
 
+  /** The take-off platform, { x, z, r, y: its top, low: its foot }: wherever it stands, the spot's own world keeps it */
+  set pad(o) { this.base.pad = o; }
+  get pad() { return this.base.pad; }
+
   remove(key) { this.patches.clear(); this.squares.delete(key); }
 
   known(x, z) { return Math.max(Math.abs(x), Math.abs(z)) <= this.edge || this.squares.has(this.keyAt(x, z)); }

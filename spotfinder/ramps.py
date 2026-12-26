@@ -150,7 +150,7 @@ def ramp(c: np.ndarray, width: float, was: float, decks: Tops, ground: Ground, o
     top, g, out = decks.at(p), ground.at(p), []
     on = ~np.isnan(top)
     for k in np.flatnonzero(on[:-1] & ~on[1:]):
-        if k * STEP > was + 0.5 or (on[k + 1:k + 1 + int(NEXT / STEP)].any() and not rail) or k < 2:
+        if k * STEP > was + 0.5 or (on[k + 1:k + 1 + int(NEXT / STEP)].any() and not rail and mapped is None) or k < 2:
             continue
         rise = top[k] - g[min(len(g) - 1, k + 2)]
         if not LEAST < rise:
@@ -167,7 +167,7 @@ def ramp(c: np.ndarray, width: float, was: float, decks: Tops, ground: Ground, o
             # the map's bridge goes on where ours stops: a deck of its own up to the next one, or to the bank at its end
             m = mapped(p[k + 1:k + 1 + int(SPAN / STEP)])
             run = int(np.argmin(m)) if not m.all() else len(m)
-            next_ = np.flatnonzero(on[k + 1:k + 1 + run + 8] & (np.abs(top[k + 1:k + 1 + run + 8] - top[k]) < 1 + 0.04 * STEP * np.arange(1, len(on[k + 1:k + 1 + run + 8]) + 1)))
+            next_ = np.flatnonzero(on[k + 1:k + 1 + run + 8] & (np.abs(top[k + 1:k + 1 + run + 8] - top[k]) < (0.3 if rail else 1) + 0.04 * STEP * np.arange(1, len(on[k + 1:k + 1 + run + 8]) + 1)))
             if len(next_):
                 over = int(next_[0]) + 1
                 bank, open_, most = over * STEP, over, np.inf
@@ -177,6 +177,8 @@ def ramp(c: np.ndarray, width: float, was: float, decks: Tops, ground: Ground, o
                 met = np.flatnonzero(top[k] - g[e:far_ + 1] <= max(0.4, slope_ * STEP * run) + slope_ * STEP * np.arange(0, far_ - e + 1))
                 if len(met) and top[k] - g[e] <= BANK:
                     bank, open_, most = (run + float(met[0])) * STEP, run, np.inf
+        if not open_ and not rail and on[k + 1:k + 1 + int(NEXT / STEP)].any():          # a gap no map calls a bridge: the page goes over it
+            continue
         if np.isnan(rise) or rise > most or (k - a) * STEP < 3:          # a deck that the road only passes the corner of, or under
             why["too high" if rise > most else "beside it"] += 1
             continue
@@ -207,7 +209,7 @@ def ramp(c: np.ndarray, width: float, was: float, decks: Tops, ground: Ground, o
                 far = min(far, float(((x - p[k]) @ d[k]).min()) - 0.3)
                 if far < SHORT:
                     break
-        if (far < SHORT and not open_) or (over is None and (top[k] - g[min(len(g) - 1, k + int(far / STEP))]) / far > STEEPEST) or (rail and far < bank - 1):
+        if (far < SHORT and not open_) or (over is None and np.isnan(g[k + 1:min(len(g) - 1, k + int(far / STEP)) + 1]).any()) or (over is None and (top[k] - g[min(len(g) - 1, k + int(far / STEP))]) / far > STEEPEST) or (rail and far < bank - 1):
             why["no room"] += 1
             continue
         b = k + int(far / STEP)

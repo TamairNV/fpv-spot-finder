@@ -10,7 +10,8 @@ import { savedSignalSettings } from '../signal3d.js';
 import { QUADS, QUAD_KEYS, quadForProfile } from './quads.js';
 import { ratesTab } from './ratestab.js';
 import { Quad, STEP } from './physics.js';
-import { worldFrom, clearPad, outlook } from './simworld.js';
+import { PadMesh } from './padmesh.js';
+import { worldFrom, clearPad, outlook, platform, shutIn } from './simworld.js';
 import { Country } from './country.js';
 import { host as places, cards, famousCards, KINDS, satTiles } from '../simplaces.js';
 import { Pace } from './pace.js';
@@ -158,7 +159,7 @@ export class FlySim {
       this.rival = unpackRun(places.dare.race); this.sadly = !this.rival;
       if (this.rival) { Object.assign(this.set, { fly: 'line', quad: this.rival.quad, ghost: true }); const { line } = this.rival; if (line !== p.activeLineIdx && p.orderedLineEntries().some((l) => l.idx === line)) p.selectLine(line); }
     }
-    places.dare = null;
+    places.dare = null; if (this.rival) this.findPad();          // their line may start somewhere else
     this.lessonBox = el('div', { class: 'sim-lesson', role: 'status', hidden: true }, el('i'), el('b'), el('span'), el('div', {}, el('i')));
     this.styleBox = el('div', { class: 'sim-style', hidden: true }, el('i'), el('b'), el('span'), el('div', { class: 'sim-pop', role: 'status' }), el('p', { role: 'status' }));
     this.makePilot();
@@ -224,7 +225,7 @@ export class FlySim {
       await new Promise((ok) => setTimeout(ok, 60));
     }
     c.rush = false;
-    if (this.on) { this.easeOff(); if (this.wish) this.comeDown(); }
+    if (this.on) { this.easeOff(); if (this.wish) this.comeDown(); else if (this.state === 'menu') { this.movePad(); this.respawn(); } }
     this.drawCard();
   }
 
@@ -447,7 +448,9 @@ export class FlySim {
     simPicture(false);
     this.root?.remove();
     p.wrap.classList.remove('simming', 'sim-flying');
-    if (p.padMesh && p.takeoff) { p.padMesh.scale.set(1, 1, 1); p.padMesh.quaternion.identity(); p.placeTakeoffPad(p.takeoff.x, p.takeoff.z); }
+    this.board?.dispose(); this.board = null;
+    if (p.padMesh) p.padMesh.visible = true;
+    if (p.padMesh && p.takeoff) p.placeTakeoffPad(p.takeoff.x, p.takeoff.z);
     p.sim = null;
     if (p.disposed || !p.renderer) return;
     p.renderer.setRenderTarget(null);
@@ -571,7 +574,7 @@ export class FlySim {
   }
 
   stepTour(dt) {
-    const q = this.quad, r = this.tourRun, off = q.armed && q.p[1] - this.world.groundAt(q.p[0], q.p[2]) > this.rest + 0.25, at = r.target, got = r.step(q.p, off, dt);
+    const q = this.quad, r = this.tourRun, off = q.armed && q.p[1] - this.floor(q.p) > this.rest + 0.25, at = r.target, got = r.step(q.p, off, dt);
     if (!got) return;
     this.sound?.ping(got === 'done' ? 3 : 2);
     if (got === 'there') { const n = r.target; this.say(`${about(at)}. Next: ${n.home ? 'back to take-off' : `${n.name}, ${Math.round(Math.hypot(n.c[0] - q.p[0], n.c[2] - q.p[2]))} m away`}.`); this.sayFor = 4; return; }
@@ -595,7 +598,7 @@ export class FlySim {
     if (p.stand?.on) p.stand.close();      // its answers were for the other line
     p.selectLine(idx);
     this.dropCourse();
-    this.country?.homeLamps();
+    if (this.country) { this.country.homeLamps(); this.country.goalNew = this.country.staNew = true; }          // what stood in the way of the other line, or not
     this.rings = null;
     this.makeCourse();
     this.movePad();
@@ -673,7 +676,7 @@ export class FlySim {
   stepStyle(dt) {
     const q = this.quad, r = this.style;
     if (r.done) return;
-    const h = q.p[1] - this.world.groundAt(q.p[0], q.p[2]);
+    const h = q.p[1] - this.floor(q.p);
     this.roomN = (this.roomN + 1 || 0) % 2;
     if (!this.roomN || !this.room3) this.room3 = q.armed && !q.crashed ? roomRound(this.world, q) : {};
     r.step(q, q.armed && h > this.rest + 0.25, this.room3, dt);
@@ -710,7 +713,7 @@ export class FlySim {
   // ---------- the logbook (logbook.js)
 
   stepBook(dt) {
-    const q = this.quad, home = this.country?.atlas?.home, h = q.p[1] - this.world.groundAt(q.p[0], q.p[2]);
+    const q = this.quad, home = this.country?.atlas?.home, h = q.p[1] - this.floor(q.p);
     this.famous ||= home ? this.country.famous.map((f) => ({ n: f.n, x: f.e - home[0], z: home[1] - f.y })) : null;
     this.bookAt = Object.assign(this.bookAt || {}, { spot: this.p.spot?.id || '', quad: this.key, light: this.set.light, home: this.home, famous: this.famous || [], down: h < this.rest + 0.12, room: this.styling ? this.room3 : null, train: (this.set.traffic && this.country?.trains?.near(...q.p)) || null });
     this.book.step(q, q.armed && h > this.rest + 0.25, this.bookAt, dt);
@@ -792,7 +795,7 @@ export class FlySim {
   }
 
   stepLesson(dt) {
-    const q = this.quad, h = q.p[1] - this.world.groundAt(q.p[0], q.p[2]) - this.rest, f = q.toWorld([0, 0, -1]);
+    const q = this.quad, h = q.p[1] - this.floor(q.p) - this.rest, f = q.toWorld([0, 0, -1]);
     if (q.crashed) { this.lesson.again(); return; }          // falling on the pad isn't landing
     const got = this.lesson.tick({ h, speed: q.speed, yaw: Math.atan2(f[0], -f[2]), off: this.lessonFar(), down: h < 0.12 && q.speed < 0.5 }, dt);
     if (!got) return;
@@ -867,7 +870,7 @@ export class FlySim {
   // With every step of the physics, so the clock is as fine as the flying
   stepRun(dt) {
     const q = this.quad, r = this.run;
-    const off = !r.going && q.armed && (q.p[1] - this.world.groundAt(q.p[0], q.p[2]) > this.rest + 0.25 || Math.hypot(q.p[0] - this.home[0], q.p[2] - this.home[2]) > 1.5);
+    const off = !r.going && q.armed && (q.p[1] - this.floor(q.p) > this.rest + 0.25 || Math.hypot(q.p[0] - this.home[0], q.p[2] - this.home[2]) > 1.5);
     const got = r.step(q.p, off, dt);
     if (r.going && !r.done) this.tape.add(q, dt);
     if (got) { this.sound?.ping(got === 'done' ? 3 : got === 'gap' ? 2 : 1); this.showCourse(); }
@@ -1163,8 +1166,8 @@ export class FlySim {
       mark.map = await flyMap({ holder: this.root, at: here(q[0], q[2]), turned: (Math.atan2(f[0], -f[1]) * 180) / Math.PI, trail: this.reel.way().map(([x, z]) => here(x, z)), worlds: worlds || { regions: [] },
         toLonLat: (x, y) => atlas.toLonLat(x, y), toBng: (a, b) => atlas.toBng(a, b), style: places.style,
         ...(roam && { verb: 'Look around here' }),
-        go: (x) => { if (roam) { if (this.roam === roam) roam.jump(Math.round(x.bng[0]) - e, n - Math.round(x.bng[1])); return; } places.jumped = true; this.close(); places.land(x); }, closed: () => { this.mapOpen = null; } });
-      if (!this.on || this.state === 'fly') mark.map.close();
+        go: (x) => { if (roam) { if (this.roam === roam) roam.jump(Math.round(x.bng[0]) - e, n - Math.round(x.bng[1])); return; } places.jumped = true; this.close(); places.land(x); }, closed: () => { if (this.mapOpen === mark) this.mapOpen = null; } });
+      if (!this.on || this.state === 'fly' || this.mapOpen !== mark) mark.map.close();
     } catch (err) { console.warn('map:', err); this.mapOpen = null; }
   }
 
@@ -1199,7 +1202,7 @@ export class FlySim {
     if (this.country?.famous?.length && !this.askedMore) { this.askedMore = true; places.more?.().then(() => { if (grid.isConnected) draw(); }, () => { this.askedMore = false; }); }
     setTimeout(draw);            // once the card holds it: the pictures load as they scroll into view
     // one line a day, the same for everybody who flies this drone
-    const daily = lineOfTheDay(features, today()), day = daily && el('button', { class: 'sim-day', onclick: () => { this.set.fly = 'line'; this.save(); if (daily.id === now) { this.tab = 'flight'; this.setWind(); this.startRun(); this.drawCard(); } else go(daily); } }, this.satPic(daily.at), el('span', {}, el('i', {}, 'Line of the day'), el('b', {}, daily.title), daily.where && el('small', {}, daily.where)));
+    const daily = lineOfTheDay(features, today()), day = daily && el('button', { class: 'sim-day', onclick: () => { this.set.fly = 'line'; this.save(); if (daily.id === now) { this.tab = 'flight'; this.restart = true; this.setWind(); this.startRun(); this.drawCard(); } else go(daily); } }, this.satPic(daily.at), el('span', {}, el('i', {}, 'Line of the day'), el('b', {}, daily.title), daily.where && el('small', {}, daily.where)));
     return [
       day,
       el('div', { class: 'sim-find' },
@@ -1403,7 +1406,7 @@ export class FlySim {
   keyTrick(axis, dir) {
     const q = this.quad;
     if (this.trick || !q.armed || q.crashed) return;
-    if (q.p[1] - this.world.groundAt(q.p[0], q.p[2]) < ROOM_M) { this.say('Climb a little first: a flip needs room'); this.sayFor = 1.6; return; }
+    if (q.p[1] - this.floor(q.p) < ROOM_M) { this.say('Climb a little first: a flip needs room'); this.sayFor = 1.6; return; }
     this.trick = new KeyTrick(axis, dir);
   }
 
@@ -1492,8 +1495,8 @@ export class FlySim {
   }
 
   // Wind turbines: the tower stands, a blade knocks you out of the sky
-  meetTurbine(mills) {
-    const q = this.quad, got = mills.hit(q.p[0], q.p[1], q.p[2], this.spec.arm[0] * 1.2);
+  meetTurbine(mills, dt) {
+    const q = this.quad, got = mills.hit(q.p[0], q.p[1], q.p[2], this.spec.arm[0] * 1.2, dt);
     if (!got) { this.millHit = false; return; }
     const { n, v, out } = got, rel = [0, 1, 2].map((k) => q.v[k] - v[k]), into = rel[0] * n[0] + rel[1] * n[1] + rel[2] * n[2], hard = got.part === 'blade' ? Math.hypot(...rel) : Math.max(0, -into);
     for (let k = 0; k < 3; k++) { q.p[k] += n[k] * out; if (into < 0) q.v[k] -= n[k] * into * 1.3; if (got.part === 'blade' && !this.millHit) q.v[k] += v[k] * 0.3; }
@@ -1537,23 +1540,28 @@ export class FlySim {
     } catch { /* the frame loop notices */ }
   }
 
-  // The page's take-off mark is a thick disc a quad would stand inside: here it's a mat on the ground
+  // Level whatever the slope, and solid. The page's own take-off mark is out of the way meanwhile
   layPad() {
-    const m = this.p.padMesh; if (!m) return;
-    const x = this.padX, z = this.padZ, g = (a, b) => this.world.groundAt(x + a, z + b), n = new THREE.Vector3(g(-0.7, 0) - g(0.7, 0), 1.4, g(0, -0.7) - g(0, 0.7)).normalize();
-    m.scale.set(0.4, 0.1, 0.4);
-    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
-    m.position.set(x, g(0, 0) + 0.004, z);
+    this.world.pad = platform(this.world, this.padX, this.padZ);
+    if (this.p.padMesh) this.p.padMesh.visible = false;
+    if (this.eyes) return;                       // only looking round
+    if (!this.board) { this.board = new PadMesh(); this.p.scene.add(this.board.mesh); }
+    this.board.lay(this.world.pad, this.padHeading);
   }
+
+  /** The ground under a point, or the platform */
+  floor(p) { const g = this.world.groundAt(p[0], p[2]), o = this.world.pad; return o && Math.hypot(p[0] - o.x, p[2] - o.z) < o.r ? Math.max(g, o.y) : g; }
+
+  // Did it end up inside a building when it hit it? Asked once a crash: from in there you can't fly on
+  inside() { const q = this.quad; if (this.insideOf !== q.crashed) { this.insideOf = q.crashed; this.isInside = shutIn(this.world, q.p[0], q.p[1] + 0.3, q.p[2]); } return this.isInside; }
 
   respawn() {
     this.trick = null;
     this.reel.cut();
-    const g = this.world.groundAt(this.padX, this.padZ);
     this.layPad();
     this.link.forget();
     this.quad.wind.fill(0);                                           // settle in still air
-    this.quad.reset(this.padX, g + 0.1, this.padZ, this.padHeading);
+    this.quad.reset(this.padX, this.world.pad.y + 0.1, this.padZ, this.padHeading);
     for (let i = 0; i < 700; i++) this.quad.step(this.world);        // settle on its feet
     this.quad.hit = null;
     this.quad.flightT = 0;
@@ -1563,7 +1571,7 @@ export class FlySim {
     this.lowFor = this.downFor = 0;
     this.chase = this.off = null;
     this.home = [...this.quad.p];
-    this.rest = this.quad.p[1] - this.world.groundAt(this.quad.p[0], this.quad.p[2]);
+    this.rest = this.quad.p[1] - this.floor(this.quad.p);
     this.wind?.calm();
     this.book.start();
     this.startRun();
@@ -1666,7 +1674,7 @@ export class FlySim {
     this.endRoam();
     this.keepBook();
     if (this.country) { const { atlas } = this.country, [e, n] = atlas.home, bng = [Math.round(e + x), Math.round(n - z)]; this.from = { bng, at: atlas.toLonLat(...bng), name: this.country.called(x, z).street || '' }; }
-    if (this.set.fly !== 'style') this.set.fly = 'free';
+    if (this.set.fly !== 'style') { this.set.fly = 'free'; this.setWind(); }          // the first flight has none
     this.restart = false; this.lost = false;
     this.wish = [x, z];
     this.comeDown();
@@ -1717,7 +1725,7 @@ export class FlySim {
       this.lowFor = low ? (this.lowFor || 0) + dt : 0;
       if (q.crashed) {
         this.downFor = (this.downFor || 0) + dt;
-        const goOn = this.set.flip && q.canGoOn, or = sw.reset ? ', or flip your reset switch' : '';
+        const goOn = this.set.flip && q.canGoOn && !this.inside(), or = sw.reset ? ', or flip your reset switch' : '';
         if (!low) this.down(goOn ? `Throttle right down to carry on from here${or}` : sw.reset ? 'Flip your reset switch to start again' : 'Throttle right down to start again');
         else if (!goOn) { if (sw.reset) this.down('Flip your reset switch to start again'); else if (this.downFor > 1.6 && this.lowFor > 0.35) this.respawn(); else this.down('Back to take-off\u2026'); }
         else if (this.downFor > 0.7 && this.lowFor > 0.35) {
@@ -1753,7 +1761,7 @@ export class FlySim {
       if (this.trick?.step(q, c, dt)) this.trick = null;
       if (q.crashed) {
         this.downFor = (this.downFor || 0) + dt;
-        const goOn = this.set.flip && q.canGoOn;
+        const goOn = this.set.flip && q.canGoOn && !this.inside();
         this.down(goOn ? 'Setting it back on its feet\u2026' : 'Back to take-off\u2026');
         if (this.downFor > 2.2) { if (goOn) { q.standUp(this.world); this.crashSaid = null; this.downFor = 0; this.sound?.ready(); } else this.respawn(); }
       } else if (!q.armed) {
@@ -1850,7 +1858,7 @@ export class FlySim {
       this.reel.add(q, STEP);
       if ((this.bookN = (this.bookN + 1 || 0) % 8) === 0) this.stepBook(STEP * 8);
       if (q.armed && (this.meN = (this.meN + 1 || 0) % 4) === 0) this.meetPilot();
-      if (this.country?.mills?.list.length && (this.millN = (this.millN + 1 || 0) % 3) === 0) this.meetTurbine(this.country.mills);
+      if (this.country?.mills?.list.length && (this.millN = (this.millN + 1 || 0) % 3) === 0) this.meetTurbine(this.country.mills, dt);
       if (cars && ++this.carN % 4 === 0) this.meetCar(cars);
       if (trains && (trains.n || this.country.crossings?.list.length) && this.carN % 4 === 2) this.meetTrain(trains);
       if (race) this.stepRun(STEP); else if (tour) this.stepTour(STEP); else if (style && (this.styleN = (this.styleN + 1 || 0) % 8) === 0) this.stepStyle(STEP * 8);
@@ -1864,7 +1872,7 @@ export class FlySim {
       this.crashSaid = q.crashed;
       const c = q.crashed;
       this.ready = false;
-      this.wreck = c.how === 'empty' ? 'The battery is empty' : c.how === 'stuck' ? (this.quad.p[1] - this.world.groundAt(this.quad.p[0], this.quad.p[2]) < 1.5 ? 'Stuck in the bushes' : 'Stuck in a tree') : `Hit ${HIT_NAME[c.kind]} at ${Math.round(c.speed * 3.6)} km/h`;
+      this.wreck = c.how === 'empty' ? 'The battery is empty' : c.how === 'stuck' ? (this.quad.p[1] - this.floor(this.quad.p) < 1.5 ? 'Stuck in the bushes' : 'Stuck in a tree') : `Hit ${HIT_NAME[c.kind]} at ${Math.round(c.speed * 3.6)} km/h`;
       this.down('');
     }
 
@@ -1963,7 +1971,7 @@ export class FlySim {
       throttle: q.cmd.climb == null ? q.cmd.throttle : (q.n[0] + q.n[1] + q.n[2] + q.n[3]) / 4,
       speed: q.speed, alt: q.p[1] - this.home[1], homeDist: Math.hypot(dx, dz), homeDir: Math.atan2(dx, -dz) - Math.atan2(-q.back[0], q.back[2]),
       mode: q.mode, armed: q.armed, bars: link ? Math.max(0, Math.min(1, (link.margin + 6) / 26)) : 1,
-      warn: q.crashed || !q.armed ? 'DISARMED' : q.p[1] - this.world.groundAt(q.p[0], q.p[2]) > 120 ? 'OVER 120M' : '',
+      warn: q.crashed || !q.armed ? 'DISARMED' : q.p[1] - this.floor(q.p) > 120 ? 'OVER 120M' : '',
     }, t) : null;
     p.sceneMeshes?.setResolution(1000, 750);
     this.followLine(cam);

@@ -104,8 +104,8 @@ export function goalBoxes({ bars, net }) {
     for (let k = 0; k < n; k++) { const a = p.map((v, i) => v + ((q[i] - v) * k) / n), b = p.map((v, i) => v + ((q[i] - v) * (k + 1)) / n); out.push(...[0, 1, 2].map((i) => Math.min(a[i], b[i]) - t), ...[0, 1, 2].map((i) => Math.max(a[i], b[i]) + t)); }
   };
   for (const b of bars) run(b.slice(0, 3), b.slice(3, 6), b[6]);
-  // a net stops you: along its four sides and the middle of each face is as good as all of it for a quad
-  for (const [a, b, c, d] of net) for (const t of [0.25, 0.5, 0.75]) run(a.map((v, i) => v + (d[i] - v) * t), b.map((v, i) => v + (c[i] - v) * t), 0.03);
+  // a net stops you anywhere: rows of boxes no further apart than they are thick
+  for (const [a, b, c, d] of net) for (let k = 1, n = Math.max(2, Math.ceil(Math.max(Math.hypot(...a.map((v, i) => v - d[i])), Math.hypot(...b.map((v, i) => v - c[i]))) / 0.16)), t = 1 / n; k < n; t = ++k / n) run(a.map((v, i) => v + (d[i] - v) * t), b.map((v, i) => v + (c[i] - v) * t), 0.03);
   return out;
 }
 

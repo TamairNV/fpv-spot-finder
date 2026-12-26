@@ -30,9 +30,11 @@ test('wherever you are between two looks, a tree that has begun to change is dra
 });
 
 test('too many: the nearest ones, crown and trunk alike', () => {
-  const g = new THREE.BufferGeometry(), N = new NearTrees([g, g, g, g], new THREE.Material(), g, new THREE.Material(), 8), a = lot(100, 1), b = lot(100, 1), t = lot(100, 1);
+  const g = new THREE.BufferGeometry(), N = new NearTrees([g, g, g, g], new THREE.Material(), g, new THREE.Material(), 60), a = lot(100, 1), b = lot(100, 1), t = lot(100, 1);
   N.gather([[a, 0, 0, 0, 0], [b, 2, 0, 0, 0.3], [t, TRUNK, 0, 0, 0]], 0, 0, 60);
-  assert.equal(N.meshes[0].count + N.meshes[2].count, 8); assert.deepEqual(xs(N.meshes[TRUNK]), xs(N.meshes[0]));
+  assert.equal(N.meshes[0].count + N.meshes[2].count, 60); assert.deepEqual(xs(N.meshes[TRUNK]), xs(N.meshes[0]));
+  // so thick a wood that melt() shows only the light ones: none may be taken out of them
+  const M = new NearTrees([g, g, g, g], new THREE.Material(), g, new THREE.Material(), 8), c = lot(100, 1); M.gather([[c, 0, 0, 0, 0], [t, TRUNK, 0, 0, 0]], 0, 0, 60); assert.equal(c.count, 100); assert.equal(M.meshes[0].count, 0);
   assert.equal(within([1, 1, 1], 9, 2), 0); assert.equal(within([1, 2], 9, 2), 9);
 });
 

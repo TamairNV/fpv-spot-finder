@@ -35,6 +35,8 @@ def openings(line, roads: shapely.STRtree, widths, box) -> list[tuple[float, flo
             if shapely.distance(part, road) > 0.01 and not (shapely.distance(part, b) < EDGE_M and shapely.distance(part, road) < wide / 2 - 0.2):
                 continue
             a, z = sorted(shapely.line_locate_point(line, [shapely.Point(part.coords[0]), shapely.Point(part.coords[-1])]))
+            if line.is_ring and z - a > part.length + 0.5:          # one that ends where it began: that point is at both ends
+                a, z = (z, line.length) if a < 0.01 else (a, z)
             out.append((float(a), float(z)))
     merged: list[tuple[float, float]] = []
     for a, z in sorted(out):

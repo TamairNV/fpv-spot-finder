@@ -454,7 +454,7 @@ export class Preview3D {
     this.half = half;
     this.h = px.h;
     this.g = px.g;
-    this.sceneData = loaded?.scene ?? null;
+    this.sceneData = loaded?.scene ? { ...loaded.scene, trees: loaded.scene.trees?.map((t) => ({ ...t })) } : null;          // our own: the loaded one is kept for the next time
     this.cls = dryBeach(px.cls, this.sceneData, n);
     this.paved = quayFloor(quayTops(this.sceneData?.br));
     if (this.sceneData) rooted(this.sceneData.trees, (x, z) => { const i = Math.floor((x + half) / res), j = Math.floor((z + half) / res), k = j * n + i; return i >= 0 && j >= 0 && i < n && j < n && (this.cls[k] === 0 || this.cls[k] === 3) && this.h[k] > 0.6 && this.h[k] < 5; }, this.sceneData.bar, this.spot.lines?.length ? this.spot.lines : [this.spot.line]);

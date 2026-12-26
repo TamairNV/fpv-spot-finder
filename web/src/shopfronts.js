@@ -2,6 +2,8 @@
 // The map says which buildings are shops, not what they look like: windows, doors, sign boards and awnings are typical ones, and the names
 // are trades picked by chance. Painted by `wMode > 7.5` in patchWallMaterial (scenemesh.js). docs/world-contract.md "Shops"
 
+import { isCut } from './scene3d.js';
+
 const SHOPS = /^(retail|commercial|shop|supermarket|kiosk|mall|department_store)$/, BETWEEN = /^(|apartments|hotel|office|public|bank|pub)$/;
 export const SHOP_H = 3.25, BOARD_H = 0.62;
 const OUT = 0.18, BOARD_OUT = 0.32, CELL = 40;
@@ -11,7 +13,7 @@ const OUT = 0.18, BOARD_OUT = 0.32, CELL = 40;
 export function shopping(buildings) {
   const shops = new Map(), blocks = new Map(), key = (x, z) => Math.floor(x / CELL) * 65536 + Math.floor(z / CELL), add = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   for (const b of buildings) if (b.v.length) { const k = key(b.v[0], b.v[2]); if (SHOPS.test(b.k || '')) add(shops, k); if (b.eave - b.base > 12 && BETWEEN.test(b.k || '')) add(blocks, k); }
-  if (!shops.size && blocks.size < 3) return () => false;
+  if (!shops.size && [...blocks.values()].reduce((a, b) => a + b, 0) < 12) return () => false;
   return (x, z, height = 20) => {
     let n = 0, tall = 0; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const k = key(x + i * CELL, z + j * CELL); n += shops.get(k) || 0; tall += blocks.get(k) || 0; }
     return n >= 8 || (height > 9 && tall >= 12) || (height < 20 && height > 9 && n >= 2);
@@ -66,7 +68,7 @@ export function forecourts(buildings, street, busy = shopping(buildings)) {
     if (!b.w.length || !b.v.length || b.m === 'ruin') continue;
     const town = busy(b.v[0], b.v[2], Math.min(19.9, b.eave - b.base)); if (!town && !SHOPS.test(b.k || '')) continue;
     for (const r of b.w) for (let q = 0, m = r.length / 3; q < m; q++) {
-      const j = (q + 1) % m, [x0, z0, x1, z1] = [r[q * 3], r[q * 3 + 1], r[j * 3], r[j * 3 + 1]], len = Math.hypot(x1 - x0, z1 - z0); if (len < 1.5) continue;
+      const j = (q + 1) % m, [x0, z0, x1, z1] = [r[q * 3], r[q * 3 + 1], r[j * 3], r[j * 3 + 1]], len = Math.hypot(x1 - x0, z1 - z0); if (len < 1.5 || isCut(b.cut, x0, z0, x1, z1)) continue;
       const dx = (x1 - x0) / len, dz = (z1 - z0) / len, n = Math.max(1, Math.round(len / 7)), at = (l, d) => [x0 + dx * l - dz * d, z0 + dz * l + dx * d];
       for (let k = 0; k < n; k++) {
         let far = 0; for (let d = 2.5; d < 17 && !far; d += 1.5) if (street(...at((k + 0.5) * len / n, d), town && d < 11)) far = d;

@@ -60,7 +60,7 @@ export class Turf {
           float away = distance(vec3(root.x, ground, root.y), uEye);
           float some = smoothstep(0.35, 0.8, c.a) * (1.0 - smoothstep(${(REACH * ring.full).toFixed(2)}, ${(REACH * 0.93).toFixed(2)}, away)) * (1.0 - smoothstep(0.7, 0.95, length(max(abs(iHigh.yz - iHigh.xx), abs(iHigh.ww - iHigh.zy))) / ${SQ.toFixed(2)}));      // none on rock faces
           float lush = tNoise(root * 0.9) * 0.6 + tNoise(root * 3.1 + 7.0) * 0.4;
-          float tall = step(r2, some) * (0.028 + 0.075 * lush * (0.45 + r1 * r1)) * (0.7 + 0.3 * some) * ${ring.tall.toFixed(2)} * mix(0.5, 1.0, smoothstep(0.3, 1.3, distance(root, uMown)));          // kept short where you take off
+          float tall = step(r2, some) * (0.028 + 0.075 * lush * (0.45 + r1 * r1)) * (0.7 + 0.3 * some) * ${ring.tall.toFixed(2)} * step(0.82, distance(root, uMown)) * mix(0.5, 1.0, smoothstep(0.8, 1.7, distance(root, uMown)));          // none under the platform, kept short round it
           vec2 lean = vec2(cos(turn), sin(turn)) * (0.35 + 0.75 * r1);
           vec3 objectNormal = normalize(vec3(lean.x * 0.35, 1.0, lean.y * 0.35));`)
         .replace('#include <begin_vertex>', `

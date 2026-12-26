@@ -36,6 +36,8 @@ export function onTarmac(roads, x, z) {
   return false;
 }
 
+const placeOf = (t) => `${t.what} ${Math.round(t.x)} ${Math.round(t.z)}`;
+
 export class Walkers {
   /** world: { ground(x, z) -> height or NaN, wet(x, z), free(x, y, z, r) }; cars() -> { n, pos, dir, speed } as Traffic has them */
   constructor({ world, cars = () => null, most = 36, seed = 5 }) {
@@ -65,7 +67,10 @@ export class Walkers {
   }
 
   /** things: what stands on the platforms (stations.js), in the simulator's metres */
-  setPlatforms(things) { this.stands = things.filter((t) => t.what === BENCH || t.what === SHELTER); }
+  setPlatforms(things) {          // the same bench may come again as a new object: known by its place
+    const was = new Map((this.stands || []).map((s) => [placeOf(s), s]));
+    this.stands = things.filter((t) => t.what === BENCH || t.what === SHELTER).map((t) => { const s = was.get(placeOf(t)); return s ? Object.assign(s, t) : t; });
+  }
 
   person(x, y, z, yaw) {
     const child = this.random() < 0.08, tall = child ? 0.62 + this.random() * 0.16 : 0.92 + this.random() * 0.13;
@@ -152,7 +157,7 @@ export class Walkers {
     if ((a.check = (a.check || 0) - dt) < 0) { a.check = 0.25; const m = o.x + d * s + c * 0.5, n = o.z - c * s + d * 0.5; a.behind = this.ok(m, n, o.y) === null; }          // no room for two: one goes behind the other
     const tx = o.x + (a.behind ? -c * 0.95 : d * s), tz = o.z - (a.behind ? d * 0.95 : c * s), x = near(a.x, tx, dt * 4), z = near(a.z, tz, dt * 4), y = this.world.ground(x, z);
     a.v = o.v; a.go = near(a.go, o.go, dt * 8); a.phase += (o.phase - a.phase) * 0; a.held = o.held;
-    if (Number.isFinite(y) && Math.abs(y - a.y) < 1) { a.x = x; a.z = z; a.y = near(a.y, y, dt * 10); }
+    if (Number.isFinite(y) && Math.abs(y - a.y) < 1 && !this.world.wet(x, z) && this.world.free(x, y + 0.9, z, 0.2)) { a.x = x; a.z = z; a.y = near(a.y, y, dt * 10); }
     if (a.seen < 0.5) a.yaw = wrap(a.yaw + wrap(o.yaw - a.yaw) * Math.min(1, dt * 6));
   }
 

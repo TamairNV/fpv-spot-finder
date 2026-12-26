@@ -157,3 +157,12 @@ def test_a_river_at_sea_level_stays_with_its_bridge_and_quays():
     older = np.full((60, 60), 5.0, "float32")
     older[:, 20:40] = 0
     assert not holes(older, z).any()
+
+
+def test_no_file_that_is_read_is_written_over(tmp_path):
+    from spotfinder.underdecks import clash
+    a, b, old = (tmp_path / n for n in ("a.tif", "b.tif", "old.tif"))
+    for f in (a, b, old):
+        f.write_text("x")
+    assert clash([a, b, old], [tmp_path / "new.tif", old]) and clash([a, b], [b, tmp_path / "new.tif"]) and clash([a], [tmp_path / "n.tif", tmp_path / "n.tif"])
+    assert not clash([a, b, old], [tmp_path / "n1.tif", tmp_path / "n2.tif"])

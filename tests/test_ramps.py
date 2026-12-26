@@ -132,3 +132,15 @@ def test_the_underside_of_an_open_deck_faces_down():
     flat_ = np.abs(n[:, 1]) > 0.9 * np.linalg.norm(n, axis=1)
     up, y = n[flat_, 1] > 0, t[flat_, :, 1].mean(1)
     assert up.any() and (~up).any() and y[up].min() > 580 and y[~up].max() < 560
+
+
+def test_no_ramp_runs_off_the_known_ground():
+    why = Counter()
+    got = ramps.region_ramps(net([(200, 100), (420, 100)]), tops(deck(250, 312, 96, 104, 1.0)), flat(), why)
+    assert all(np.isfinite(v).all() for v, _ in got) and why["no room"] >= 1
+
+
+def test_a_gap_in_a_mapped_bridge_is_closed_however_short():
+    d = tops(deck(100, 150, 96, 104, 6.0), deck(160, 220, 96, 104, 6.0))
+    got = ramps.region_ramps(net([(20, 100), (300, 100)]), d, flat(), Counter(), ramps.on_the_map([(0, 0, [[1, 60, 0, 1000, -1000, 2200, -1000]])]))
+    assert abs(heights(got, [(155, 100)])[0] - 6) < 0.1

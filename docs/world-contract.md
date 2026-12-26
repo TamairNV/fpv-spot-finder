@@ -336,7 +336,7 @@ Front doors stand on one side of a building only: the one from which you come to
 road its longest side or the one across from it, and for a piece cut at a square's border always the same way). Which windows are doors
 is worked out twice and must stay equal: `doorsAlong()` in scene3d.js and `door` in `patchWallMaterial`. The tens on the wall's spacing
 tell the shader how many there are. `dressUp()` adds a step, often a small roof over the door, a satellite dish and an aerial: all typical,
-nobody measured them, and you can't hit them. Homes have windows from 1.7 m of wall and a door from 2.15 m, because the gutter of a
+nobody measured them. You can hit them like everything that is drawn. Homes have windows from 1.7 m of wall and a door from 2.15 m, because the gutter of a
 bungalow is often measured that low.
 
 ## Shops (drawn by the page, no data of their own)

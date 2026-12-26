@@ -38,7 +38,7 @@ export function stationBoxes(things) {
     else if (t.what === POST) box(t.x, t.z, 0.24, t.y, t.y + 1.6);
     else if (t.what === PHONE) box(t.x, t.z, 0.45, t.y, t.y + 2.45);
     else if (t.what === PLANTER) { row(1.5, 0, 0.34, t.y, t.y + 0.55); row(1.3, 0, 0.25, t.y + 0.55, t.y + 0.95); }
-    else if (t.what === BUS) { box(t.x, t.z, 0.06, t.y, t.y + 2.75); box(t.x + f[0] * 0.22, t.z + f[1] * 0.22, 0.2, t.y + 2.2, t.y + 2.75); }
+    else if (t.what === BUS) { box(t.x, t.z, 0.06, t.y, t.y + 2.75); box(t.x + f[0] * 0.22, t.z + f[1] * 0.22, 0.2, t.y + 2.2, t.y + 2.75); row(0.32, 0.06, 0.015, t.y + 1.2, t.y + 1.7); }
     else if (t.what === BENCH) { row(1.6, 0, 0.24, t.y, t.y + 0.48); row(1.6, -0.25, 0.05, t.y + 0.48, t.y + 0.9); }
   }
   return out;

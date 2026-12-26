@@ -81,7 +81,8 @@ export class NearTrees {
       if (kind !== TRUNK) for (let i = 0; i < w.n; i++) { const d = Math.hypot(w.m[i * 16 + 12] + ox - x, w.m[i * 16 + 14] + oz - z); if (d < reach) all.push(d); }
     }
     for (const o of this.was.keys()) if (!seen.has(o)) this.whole(o);
-    const r = this.r = within(all, reach, this.most), wide = this.wide = reach > 50 ? MELT : MELT_SLOW, both = r > STEP + wide ? r - 2 * STEP - wide : r, count = this.meshes.map(() => 0);
+    // too thick a wood to swap them within what's allowed: they all stay the light ones (melt() shows no others then)
+    const wide = this.wide = reach > 50 ? MELT : MELT_SLOW, got = within(all, reach, this.most), r = this.r = got > STEP + wide ? got : 0, both = r > STEP + wide ? r - 2 * STEP - wide : r, count = this.meshes.map(() => 0);
     for (const [o, kind, ox, oy, oz, w] of here) {
       const M = o.instanceMatrix.array, C = o.instanceColor?.array, to = this.meshes[kind], tm = to.instanceMatrix.array, tc = to.instanceColor.array; let k = 0;
       for (let i = 0; i < w.n; i++) {

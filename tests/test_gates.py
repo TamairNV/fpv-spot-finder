@@ -52,3 +52,9 @@ def test_vehicles_in_a_road_go_and_buildings_stay():
     porch, lorries = box(70, 0.0, 3, 1.8, 3), [box(-80, 0, 8, 2.5, 3.5), box(-71.8, 0, 8, 2.5, 3.5)]          # an extension reaching into a road drawn too wide
     s = {"b": [bus, mapped, beside, van, gatehouse, hall, house, corner, porch, *lorries]}
     assert gates.parked(s, F, tree, widths, kinds) == 4 and s["b"] == [mapped, beside, gatehouse, hall, house, corner, porch]
+
+
+def test_a_gate_by_the_corner_a_ring_ends_in_opens_only_itself():
+    ring = [(0, 0), (40, 0), (40, -40), (0, -40), (0, 0)]
+    n, parts, *_ = run(ring, ([(-20, -1), (20, -1)], 5.0))
+    assert n >= 1 and sum(p.length for p in parts) > 140

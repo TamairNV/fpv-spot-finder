@@ -74,7 +74,12 @@ export function coarser(g, gn, errs) {
   };
   for (let i = all - 1; i >= 0; i--) {
     const [ax, ay, bx, by] = ends(i), mx = (ax + bx) >> 1, my = (ay + by) >> 1, cx = mx + my - ay, cy = my + ax - mx, k = my * gn + mx;
-    let e = Math.max(E[k], Math.abs((H(ax, ay) + H(bx, by)) / 2 - H(mx, my)));
+    // how far out this triangle is anywhere in it, not just at its middle: errors of several steps add up
+    let e = E[k]; const d = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay), ha = H(ax, ay), hb = H(bx, by), hc = H(cx, cy);
+    for (let y = Math.min(ay, by, cy); y <= Math.max(ay, by, cy); y++) for (let x = Math.min(ax, bx, cx); x <= Math.max(ax, bx, cx); x++) {
+      const u = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / d, v = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / d;
+      if (u >= 0 && v >= 0 && u + v <= 1) e = Math.max(e, Math.abs(ha + u * (hb - ha) + v * (hc - ha) - H(x, y)));
+    }
     if (i < all - N * N) e = Math.max(e, E[((ay + cy) >> 1) * gn + ((ax + cx) >> 1)], E[((by + cy) >> 1) * gn + ((bx + cx) >> 1)]);
     E[k] = e;
   }

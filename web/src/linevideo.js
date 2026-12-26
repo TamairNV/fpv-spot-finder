@@ -35,11 +35,12 @@ async function mp4Writer(config, signal) {
   // Some browsers say yes to everything and then never hand over a frame (seen in a WebKit test build): without a limit
   // that is a bar that stands still for ever. Time behind another app doesn't count.
   const until = async (ready) => {
-    heard = performance.now();
+    let last = heard = performance.now();
     while (!ready() && !failed && !signal.aborted) {
       await wait(4);
-      if (document.hidden) heard = performance.now();
-      else if (performance.now() - heard > SILENT_MS) { mute = true; throw new Error('the encoder gives nothing back'); }
+      const now = performance.now(), slept = now - last > 1000; last = now;          // the browser stops our clock too while you're elsewhere
+      if (document.hidden || slept) heard = now;
+      else if (now - heard > SILENT_MS) { mute = true; throw new Error('the encoder gives nothing back'); }
     }
   };
   return {

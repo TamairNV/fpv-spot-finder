@@ -79,7 +79,7 @@ export class Grass {
   }
 
   /** What's known of the ground has changed: look at every blade's place again */
-  trodden(x, z) { return Math.hypot(x - this.clear[0], z - this.clear[1]) < 0.55; }
+  trodden(x, z) { return Math.hypot(x - this.clear[0], z - this.clear[1]) < 1; }
 
   /** A thick patch round the quad at `at` (null: none) */
   around(at) {

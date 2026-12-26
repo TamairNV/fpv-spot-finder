@@ -72,6 +72,8 @@ def clear(scene: dict, frame, tracks) -> int:
         n += int((~stay).sum())
         if n:
             scene["trees"] = t[stay].astype(int).ravel().tolist()
+            if len(scene.get("tk") or []) == len(t):          # which of them are firs, in the same order
+                scene["tk"] = [k for k, s in zip(scene["tk"], stay) if s]
     b = np.asarray(scene.get("bush") or [], int).reshape(-1, 3)          # cells of 2 m, counted from the north-west corner; lumps on a track are trains and boxes
     if len(b) and len(tracks.geometries):
         half = scene["size"] / 200

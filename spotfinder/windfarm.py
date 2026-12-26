@@ -32,6 +32,7 @@ KNOWN = [
     ((455500, 526000, 461500, 531500), 80.0, 46.5, 0.7),            # Teesside offshore, 27 machines of 93 m across
     ((437000, 579500, 439500, 584500), 109.5, 82.0, 0.7),           # Blyth offshore, 5 machines of 164 m across, tips at 191.5 m
 ]
+ROUND_M = 100.0            # the longest blades and their masts reach this far into the next square
 NEXT_M = 600.0             # not seen by the laser, but this close to one that was: built later on the same farm
 SMALL = (17.0, 6.5)        # any other the laser missed: a farm's own machine on a thin pole. On satellite pictures of 45 of them 33 were
 # hub heights read off satellite pictures by the width of the tower's foot, good to a quarter or so. 0: nothing stands there
@@ -132,7 +133,7 @@ def measure(p: np.ndarray) -> dict | None:
         off = X * v[0, 0] + Y * v[1, 0]
         ok = np.abs(off - np.median(off)) < 4.5
         far = np.sort(np.hypot((X * v[0, 1] + Y * v[1, 1])[ok], H[ok] - hub))
-        reach = float(far[-max(1, len(far) // 60)])
+        reach = float(far[-max(1, len(far) // 60)]) if len(far) else 0.0
     return {**out, "dx": a, "dy": b, "hub": hub, "reach": reach, "sure": float(n[k] / max(1.0, np.median(n[n > 0])))}
 
 
@@ -187,7 +188,7 @@ def clear(s: dict, frame, wind: np.ndarray) -> int:
         return 0
     x0, y0, x1, y1 = frame.bounds
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    near = wind[(np.abs(wind[:, 0] - cx) < (x1 - x0) / 2 + 60) & (np.abs(wind[:, 1] - cy) < (y1 - y0) / 2 + 60)]
+    near = wind[(np.abs(wind[:, 0] - cx) < (x1 - x0) / 2 + ROUND_M) & (np.abs(wind[:, 1] - cy) < (y1 - y0) / 2 + ROUND_M)]
     if not len(near):
         return 0
     wx, wz, hub, blade = (near[:, 0] - cx) * 100, (cy - near[:, 1]) * 100, near[:, 3] * 100, near[:, 4] * 100
@@ -266,7 +267,7 @@ def main(argv=None) -> None:
         frames += [(a.scenes / f"{k}.json", Frame.from_preview(p.png, p.preview, p.cx, p.cy)) for k, p in discover_previews(a.web).items()]
     for f, frame in frames:
         b = frame.bounds
-        if not f.exists() or not ((W[:, 0] > b[0] - 60) & (W[:, 0] < b[2] + 60) & (W[:, 1] > b[1] - 60) & (W[:, 1] < b[3] + 60)).any():
+        if not f.exists() or not ((W[:, 0] > b[0] - ROUND_M) & (W[:, 0] < b[2] + ROUND_M) & (W[:, 1] > b[1] - ROUND_M) & (W[:, 1] < b[3] + ROUND_M)).any():
             continue
         s = json.loads(f.read_text())
         if n := clear(s, frame, W):

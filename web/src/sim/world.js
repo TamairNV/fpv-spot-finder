@@ -65,10 +65,7 @@ export class SimWorld {
         const t = trees[i];
         b[0] = t.x - t.r; b[1] = t.x + t.r; b[2] = t.z - t.r; b[3] = t.z + t.r;
       }),
-      bushes: this.index(bushes.length / 5, (i, b) => {
-        const k = i * 5, r = bushes[k + 3];
-        b[0] = bushes[k] - r; b[1] = bushes[k] + r; b[2] = bushes[k + 2] - r; b[3] = bushes[k + 2] + r;
-      }),
+      bushes: this.whereBushes(),
       wires: this.index(wires.length / 6, (i, b) => {
         const k = i * 6;
         b[0] = Math.min(wires[k], wires[k + 3]); b[1] = Math.max(wires[k], wires[k + 3]);
@@ -79,6 +76,13 @@ export class SimWorld {
     this.count = 0;
     this.pt = [0, 0, 0];
   }
+
+  /** Is there anything here to stand on: everywhere but at the very edge */
+  known(x, z) { return Math.max(Math.abs(x), Math.abs(z)) < this.half - 8; }
+
+  whereBushes() { const { bushes } = this; return this.index(bushes.length / 5, (i, b) => { const k = i * 5, r = bushes[k + 3]; b[0] = bushes[k] - r; b[1] = bushes[k] + r; b[2] = bushes[k + 2] - r; b[3] = bushes[k + 2] + r; }); }
+  /** After some of them were moved */
+  bushesMoved() { this.lists.bushes = this.whereBushes(); }
 
   cellOf(v) { return clamp(Math.floor((v + this.half) / CELL) + 1, 0, this.nc - 1); }
 
@@ -128,6 +132,11 @@ export class SimWorld {
       nx /= l; ny /= l; nz /= l;
       const depth = (g - y) * ny + r;
       if (depth > 0) this.add(nx, ny, nz, depth, 'ground');
+    }
+    if (this.pad) {                                // a round slab, level, its sides down into the slope
+      const o = this.pad, dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz);
+      if (d < o.r) { if (y - r < o.y && y > o.low) { const side = o.r - d, up = o.y - y; if (up <= side || d < 1e-6) this.add(0, 1, 0, up + r, 'ground'); else this.add(dx / d, 0, dz / d, side + r, 'ground'); } }
+      else if (d < o.r + r && y > o.low - r) this.addFromPoint(x, y, z, r, o.x + (dx / d) * o.r, clamp(y, o.low, o.y), o.z + (dz / d) * o.r, 'ground');
     }
     const c = this.cellOf(z) * this.nc + this.cellOf(x), L = this.lists, pt = this.pt;
     for (let q = L.tris.start[c]; q < L.tris.start[c + 1]; q++) {
@@ -190,6 +199,7 @@ export class SimWorld {
     const dx = bx - ax, dy = by - ay, dz = bz - az;
     const c = this.cellOf(bz) * this.nc + this.cellOf(bx), L = this.lists.tris, t = this.tris;
     let best = null;
+    if (this.pad && ay > this.pad.y && by <= this.pad.y) { const o = this.pad, u = (ay - o.y) / (ay - by); if (Math.hypot(ax + dx * u - o.x, az + dz * u - o.z) < o.r) best = { t: u, nx: 0, ny: 1, nz: 0 }; }
     for (let q = L.start[c]; q < L.start[c + 1]; q++) {
       const i = L.items[q] * 9;
       const e1x = t[i + 3] - t[i], e1y = t[i + 4] - t[i + 1], e1z = t[i + 5] - t[i + 2];

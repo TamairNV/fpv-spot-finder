@@ -69,7 +69,6 @@ export function ratesTab(sim) {
   const said = el('p', { class: 'sim-said', role: 'status' }, sim.ratesSaid || ''); sim.ratesSaid = '';
   paste.addEventListener('input', () => {
     if (!paste.value.trim()) { said.textContent = ''; return; }
-    if (paste.value === sim.ratesOut) return;
     const got = parseBetaflight(paste.value);
     if (!got || got.error) { said.textContent = got?.error || 'No rates in that text yet.'; return; }
     keep();

@@ -217,6 +217,11 @@ def higher(ndsm: np.ndarray, by: np.ndarray) -> np.ndarray:
     return np.where(ndsm == 255, 255, np.minimum(254, ndsm.astype("float32") + up)).astype(ndsm.dtype)
 
 
+def clash(read: list[Path], write: list[Path]) -> bool:
+    """Would writing one of these destroy one that is read, or another that is written?"""
+    return len({p.resolve() for p in write}) < len(write) or any(b.exists() and os.path.samefile(a, b) for a in read for b in write)
+
+
 def main(argv=None) -> None:
     import rasterio
     import rasterio.transform
@@ -228,11 +233,10 @@ def main(argv=None) -> None:
     if "--ndsm" in argv:
         i = argv.index("--ndsm")
         jobs.append((Path(argv[i + 1]), Path(argv[i + 2])))
-    for a, b in jobs:
-        if b.exists() and os.path.samefile(a, b):
-            raise SystemExit("the same file: write a new one")
-    todo = lines(region)
     old = Path(argv[argv.index("--older") + 1]) if "--older" in argv else None
+    if clash([a for a, _ in jobs] + ([old] if old else []), [b for _, b in jobs]):
+        raise SystemExit("the same file: write a new one")
+    todo = lines(region)
     a, b = jobs[0]
     with rasterio.open(a) as src:
         z, meta, t = src.read(1), src.profile, src.transform
@@ -241,7 +245,7 @@ def main(argv=None) -> None:
         with rasterio.open(old) as src:
             if src.shape != z.shape or src.transform != t:
                 raise SystemExit("the older heights are on another grid")
-            was = src.read(1)
+            was = src.read(1, masked=True).astype("float32").filled(np.nan)
         was[holes(was, z)] = np.nan
     new = cut(z, lambda x, y: ((t.f - y) / -t.e, (x - t.c) / t.a), todo, was, lines(region, True) if old else ())
     if old:

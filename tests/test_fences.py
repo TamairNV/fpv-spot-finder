@@ -122,3 +122,9 @@ class Fences(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_house_on_a_hill_is_as_much_a_home_as_one_by_the_sea():
+    from spotfinder.fences import maybe_home
+    assert maybe_home({"m": "brick", "base": 5000, "eave": 5500}) and maybe_home({"m": "brick", "base": 0, "eave": 500})
+    assert not maybe_home({"m": "brick", "base": 5000, "eave": 6500})

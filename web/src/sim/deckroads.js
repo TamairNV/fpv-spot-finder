@@ -53,6 +53,8 @@ export function offRails(list, rail) {
   });
 }
 
+const along = (p, m) => { let q = 2; for (let at = 0; q + 1 < p.length; q += 2) { const l = Math.hypot(p[q] - p[q - 2], p[q + 1] - p[q - 1]); if (at + l >= m) { const t = (m - at) / (l || 1); return [p[q - 2] + (p[q] - p[q - 2]) * t, p[q - 1] + (p[q + 1] - p[q - 1]) * t]; } at += l; } return [p[p.length - 2], p[p.length - 1]]; };          // m metres along a stroke, or its end
+
 /** Strokes with a height at every point, y; broken where the bridge isn't there to carry a car. ground: NaN over water */
 export function overDecks(list, top, ground, half = Infinity) {
   const out = [];
@@ -60,6 +62,7 @@ export function overDecks(list, top, ground, half = Infinity) {
     const s = [], step = r.kind === RAIL ? STEP / 3 : STEP;                                  // x, z, height, along, on a deck? Sleepers lie flat on it: a track needs to know it more closely
     let at = 0, first;                             // of two floors the upper one, even where that stops just short of the square's edge
     for (let q = 2, d = 0; q + 1 < r.p.length && d < 6; q += 2) { const [a, b, c, e] = r.p.slice(q - 2, q + 2), l = Math.hypot(c - a, e - b); for (let k = d ? 0 : 2; k <= l && d + k <= 6; k += 2) { const h = top(a + ((c - a) * k) / l, b + ((e - b) * k) / l); if (Number.isFinite(h) && !(first >= h)) first = h; } d += l || 0.01; }
+    if (Number.isFinite(top(r.p[0], r.p[1])) && first > top(r.p[0], r.p[1]) + 3 && !(Math.abs(top(...along(r.p, 20), first) - first) < 3)) first = top(r.p[0], r.p[1]);          // only another bridge crossing over it
     for (let q = 0; q + 1 < r.p.length; q += 2) {
       const x = r.p[q], z = r.p[q + 1], l = q ? Math.hypot(x - r.p[q - 2], z - r.p[q - 1]) : 0, n = Math.max(1, Math.ceil(l / step));
       for (let i = q ? 1 : n; i <= n; i++) {
@@ -112,9 +115,9 @@ export function liftRoads(list, top, ground, size, level = LEVEL) {
     for (let a = 0; a < s.length; a++) {
       if (Number.isNaN(s[a][3])) continue;
       let b = a; while (b + 1 < s.length && !Number.isNaN(s[b + 1][3])) b++;
-      const gaps = s.slice(a, b + 1).map((k) => k[3]), edge = (k) => (k === 0 || k === s.length - 1) && Math.max(Math.abs(s[k][0]), Math.abs(s[k][1])) > rim;
+      const gaps = s.slice(a, b + 1).map((k) => k[3]), out = (k) => !s[k] || Math.max(Math.abs(s[k][0]), Math.abs(s[k][1])) > size / 2, edge = (k) => (out(k - 1) || out(k + 1)) && Math.max(Math.abs(s[k][0]), Math.abs(s[k][1])) > rim - 1;          // strokes reach half a metre out of the square, decks don't
       const on = [a, b].map((k) => Math.abs(s[k][3]) < level), fine = [a, b].every((k, i) => on[i] || edge(k));
-      const middle = a === 0 && b === s.length - 1 && fine && at > size * 0.7;          // under the deck from one side of the square to the other: it's the bridge's own road, and its ends are next door
+      const middle = out(a - 1) && out(b + 1) && fine && at > size * 0.7;          // under the deck from one side of the square to the other: it's the bridge's own road, and its ends are next door
       if (Math.max(...gaps) > 0.1) {          // any higher and the road's paint on the ground is under the deck
         if (fine && (on[0] || on[1] || middle)) for (let k = 0; k < s.length; k++) { if (s[k][2] > s[a][2] - RAMP && s[k][2] < s[b][2] + RAMP) mark[k] = 1; }
         else for (let k = a; k <= b; k++) if (s[k][3] > 0.6 && s[k][3] < ROOM && !mark[k]) mark[k] = 2;
@@ -146,19 +149,19 @@ export function stayUp(list, high, top, ground) {
   const tips = [], over = [], feet = [];
   // the deck's height where a stroke begins at (x, z) going (dx, dz), if it begins on a deck road: at its end, or running along it (the map's two often overlap). NaN if not
   const meets = (x, z, dx, dz) => {
-    for (const t of tips) if (Math.hypot(t[0] - x, t[1] - z) < JOIN) { const h = top(x, z, t[2]); if (Math.abs(h - t[2]) < 1) return h; }
-    for (const r of high) { const m = nearest(r, x, z); if (m.d < JOIN && Math.abs(m.dx * dx + m.dz * dz) > ALONG) return top(x, z); }
-    return NaN;
+    for (const t of tips) if (Math.hypot(t[0] - x, t[1] - z) < JOIN && (Math.abs(t[3] * dx + t[4] * dz) > 0.6 || t[2] - ground(x, z) < 1.5)) { const h = top(x, z, t[2]); if (Math.abs(h - t[2]) < 1) return [h]; }          // turning off is for the ground
+    for (const r of high) { const m = nearest(r, x, z); if (m.d < JOIN && Math.abs(m.dx * dx + m.dz * dz) > ALONG && Number.isFinite(top(x, z))) return [top(x, z), r]; }
+    return [NaN];
   };
-  const tip = (x, z, y = top(x, z)) => { if (Number.isFinite(y)) tips.push([x, z, y]); };
-  for (const { p } of high) { tip(p[0], p[1]); tip(p[p.length - 2], p[p.length - 1]); }
+  const tip = (x, z, u, w, y = top(x, z)) => { const l = Math.hypot(u - x, w - z) || 1; if (Number.isFinite(y)) tips.push([x, z, y, (u - x) / l, (w - z) / l]); };          // (u, w): the point before it
+  for (const { p } of high) { const n = p.length; tip(p[0], p[1], p[2], p[3]); tip(p[n - 2], p[n - 1], p[n - 4], p[n - 3]); }
   let low = [...list];
   for (let more = high.length > 0, turn = 0; more && turn < 8; turn++) {
     more = false;
     low = low.flatMap((r) => {
       const n = r.p.length; if (n < 4) return [r];
       const way_ = (a, b) => { const x = r.p[b] - r.p[a], z = r.p[b + 1] - r.p[a + 1], l = Math.hypot(x, z) || 1; return [r.p[a], r.p[a + 1], x / l, z / l]; };
-      let y = meets(...way_(0, 2)); const back = Number.isNaN(y); if (back) y = meets(...way_(n - 2, n - 4)); if (Number.isNaN(y)) return [r];
+      let [y, twin] = meets(...way_(0, 2)); const back = Number.isNaN(y); if (back) [y, twin] = meets(...way_(n - 2, n - 4)); if (Number.isNaN(y)) return [r];
       const s = [], q = []; for (let i = 0; i < n; i += 2) { const j = back ? n - 2 - i : i; q.push([r.p[j], r.p[j + 1]]); }
       for (let i = 1; i < q.length; i++) { const [a, b] = [q[i - 1], q[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(l / 2)); for (let k = i > 1 ? 1 : 0; k <= m; k++) s.push([a[0] + ((b[0] - a[0]) * k) / m, a[1] + ((b[1] - a[1]) * k) / m, k === m || k === 0]); }
       let end = 0, high_ = 0;
@@ -166,8 +169,9 @@ export function stayUp(list, high, top, ground) {
       if (!end || high_ < 0.25) return [r];                    // lies on the ground anyway
       more = true;
       const all = end === s.length - 1, cut = all ? end : Math.min(s.length - 1, end + RAMP / 2), way = (from, to) => { const w = s.slice(from, to + 1).filter((k, i, a) => k[2] || i === 0 || i === a.length - 1).map((k) => [k[0], k[1]]); return Float32Array.from((back ? w.reverse() : w).flat()); };
-      if (all) tip(s[end][0], s[end][1], y);
-      over.push({ ...r, p: way(0, cut) });
+      if (all) tip(s[end][0], s[end][1], s[end - 1][0], s[end - 1][1], y);
+      let from = 0; if (twin) { const l = twin.p.length, tail = (x, z) => Math.min(Math.hypot(x - twin.p[0], z - twin.p[1]), Math.hypot(x - twin.p[l - 2], z - twin.p[l - 1])); while (from < cut && nearest(twin, s[from][0], s[from][1]).d < JOIN && !(from && tail(s[from][0], s[from][1]) < 1.2)) from++; }          // as far as the deck road runs along it, it's there already
+      if (from < cut) over.push({ ...r, p: way(from, cut) });
       for (let k = 0; k < cut; k++) {
         const flat = (i) => !(top(s[i][0], s[i][1]) - ground(s[i][0], s[i][1]) > 0.6); if (!flat(k)) continue;
         let j = k; while (j < cut && flat(j + 1)) j++;
@@ -180,12 +184,12 @@ export function stayUp(list, high, top, ground) {
 }
 
 const ROOF = 4.9, SINK = 1.2;
-/** Where a railway has too little room under a deck for a train: [[x, z, how much], ...] */
+/** Where a railway has too little room under a deck for a train: [[x, z, how much, the track's height], ...] */
 export function lowDecks(rails, top, ground) {
   const out = [];
   for (const { p } of rails) for (let q = 2; q + 1 < p.length; q += 2) {
     const [a, b, c, d] = p.slice(q - 2, q + 2), n = Math.max(1, Math.ceil(Math.hypot(c - a, d - b) / 3));
-    for (let i = 0; i < n; i++) { const x = a + ((c - a) * i) / n, z = b + ((d - b) * i) / n, g = ground(x, z), room = top(x, z, g + 3) - g; if (room > 2 && room < ROOF) out.push([x, z, Math.min(SINK, ROOF - room)]); }
+    for (let i = 0; i < n; i++) { const x = a + ((c - a) * i) / n, z = b + ((d - b) * i) / n, g = ground(x, z), room = top(x, z, g + 3) - g; if (room > 2 && room < ROOF) out.push([x, z, Math.min(SINK, ROOF - room), g]); }
   }
   return out;
 }
@@ -244,7 +248,7 @@ export function joinDecks(low, high, ground = null) {
       if (b.s - a.s < (a.x !== undefined && b.x !== undefined ? 0.3 : 4)) return;
       const { p, y } = part(r, a.s, b.s), n = p.length;
       const m = part(r, (a.s + b.s) / 2, b.s + 0.01).p;
-      if (m.length && low.some((g, i) => { const w = boxes[i]; if (m[0] < w[0] || m[0] > w[1] || m[1] < w[2] || m[1] > w[3]) return false; const e = nearest(g, m[0], m[1]), c = nearest(r, m[0], m[1]); return e.d < 0.8 && Math.abs(e.dx * c.dx + e.dz * c.dz) > ALONG; })) return;          // so short a bridge that the road never left the ground
+      if (m.length && low.some((g, i) => { const w = boxes[i]; if (m[0] < w[0] || m[0] > w[1] || m[1] < w[2] || m[1] > w[3]) return false; const e = nearest(g, m[0], m[1]), c = nearest(r, m[0], m[1]); return e.d < 0.8 && !(ground && Math.abs(ground(m[0], m[1]) - heightAt(r, c.s)) > APART) && Math.abs(e.dx * c.dx + e.dz * c.dz) > ALONG; })) return;          // so short a bridge that the road never left the ground
       if (a.x !== undefined) { p[0] = a.x; p[1] = a.z; }
       if (b.x !== undefined) { p[n - 2] = b.x; p[n - 1] = b.z; }
       out.push({ ...r, up: true, p, y, on: [a.x !== undefined, b.x !== undefined] });

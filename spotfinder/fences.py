@@ -217,7 +217,7 @@ def low_points(pts, houses, homes, away=None):
 
 def maybe_home(b: dict) -> bool:
     """By its type, or like one: then the land it stands on decides"""
-    return b.get("k") in HOMES or (not b.get("k") and b.get("m") in ("brick", "render", "stone") and HOME_EAVE[0] < (b.get("eave") or 0) / 100 < HOME_EAVE[1])
+    return b.get("k") in HOMES or (not b.get("k") and b.get("m") in ("brick", "render", "stone") and HOME_EAVE[0] < ((b.get("eave") or 0) - (b.get("base") or 0)) / 100 < HOME_EAVE[1])
 
 
 def outlines(scene: dict, frame: Frame, housing=None):

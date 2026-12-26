@@ -290,9 +290,10 @@ export function parseScene(raw) {
         c: Math.min(c, Math.max(0, h - 0.3)),
       });
     }
+    const some = scene.trees.length > 0;
     scene.trees = offPylons(outdoors(scene.trees, scene.b), scene.power.towers);
     lowerCrowns(scene.trees, (raw.size * CM) / 2 || undefined);
-    scene.hasTrees = raw.trees.length === 0 || scene.trees.length > 0;
+    scene.hasTrees = raw.trees.length === 0 || some;          // none left is an answer too
   } else if (raw.trees !== undefined) warn('trees');
 
   // Solid lumps; the small low ones apart, in scene.low
@@ -1546,7 +1547,7 @@ export function buildBarrierArrays(barriers, groundAt) {
     const M = pts.length;
     const gs = new Float64Array(M);
     for (let i = 0; i < M; i++) gs[i] = groundAt(pts[i][0], pts[i][1]);
-    const ts = yard ? gs : overDips(gs);          // what its top follows
+    const ts = yard || br.tight ? gs : overDips(gs);          // what its top follows
     const { nx, nz } = polylineNormals(pts);
     const h = Math.max(0.4, br.h);
 

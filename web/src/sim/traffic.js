@@ -248,7 +248,7 @@ export class Traffic {
   }
 
   setRoads(list) {
-    const { lanes } = new Roads(list);
+    const { lanes } = new Roads(list), up = (l, s) => l.y0 + (l.y1 - l.y0) * (s / (l.len || 1));
     const grid = this.n ? laneGrid(lanes) : null;
     this.lanes = lanes; this.pool = new Array(lanes.length); this.refresh = 0; this.setGates(this.gates || []);
     for (let i = 0; i < this.n; i++) {
@@ -256,11 +256,12 @@ export class Traffic {
       const x = old.x + c.s * old.dx, z = old.z + c.s * old.dz;
       let best = 4, found = null, along = c.s;
       for (const l of grid.get(key(cell(x), cell(z))) || []) {
-        if (l.x === old.x && l.z === old.z && l.len === old.len && l.dx === old.dx && l.dz === old.dz && l.up === old.up) {
+        if (l.x === old.x && l.z === old.z && l.len === old.len && l.dx === old.dx && l.dz === old.dz && l.up === old.up && !(l.up && Math.abs(l.y0 - old.y0) > 1.2)) {
           found = l; along = c.s; break;
         }
         if (l.no || dot(old, l) < 0.9 || old.up !== l.up) continue;
         const s = Math.max(0, Math.min(l.len, (x - l.x) * l.dx + (z - l.z) * l.dz));
+        if (l.up && Math.abs(up(l, s) - up(old, c.s)) > 1.2) continue;          // another bridge, over or under it
         const d = (x - l.x - s * l.dx) ** 2 + (z - l.z - s * l.dz) ** 2;
         if (d < best) { found = l; best = d; along = s; }
       }

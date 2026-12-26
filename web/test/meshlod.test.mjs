@@ -39,7 +39,7 @@ test('coarser ground: covers the square once, faces up, and stays within its lim
       }
     }
     assert.equal(area, 32 * 32); assert.ok(seen.every((e) => e >= 0));
-    assert.ok(Math.max(...seen) <= errs[k] * 3 + 1e-4, `${errs[k]}: ${Math.max(...seen)}`);
+    assert.ok(Math.max(...seen) <= errs[k] + 1e-4, `${errs[k]}: ${Math.max(...seen)}`);
   });
   assert.ok(got[0].length > 2 * got[1].length && got[1].length > got[2].length);
   assert.equal(coarser(new Float32Array(100), 10, [1]), null);

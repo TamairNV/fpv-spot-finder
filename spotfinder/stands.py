@@ -477,6 +477,10 @@ def lend(folder, web, world, write: bool) -> None:
         near = [(tx * step + step / 2, ty * step + step / 2, json.loads(t.read_text()))
                 for tx in range(int((e - half) // step), int((e + half) // step) + 1) for ty in range(int((n - half) // step), int((n + half) // step) + 1)
                 if (t := world / f"{tx}_{ty}.json").exists()]
+        want = len(range(int((e - half) // step), int((e + half) // step) + 1)) * len(range(int((n - half) // step), int((n + half) // step) + 1))
+        if len(near) < want:          # a square is missing: half a stadium is worse than its own
+            print(k, "left as it was: a square is missing", flush=True)
+            continue
         got = lent(s, e, n, round(sp.preview["ground_min"] * 100), round(half * 100), near)
         print(k, got, "parts from the squares" if got else "left as it was", flush=True)
         done += bool(got)

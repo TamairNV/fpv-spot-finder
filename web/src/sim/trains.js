@@ -13,7 +13,7 @@ const key = (i, j) => i * 100003 + j, cell = (v) => Math.floor(v / CELL);
 
 /** The lines, [{ p: [x, z, ...], y? }], and a way along them */
 export class Rails {
-  /** tight: [[x, z, metres]], where a train has too little room under a deck */
+  /** tight: [[x, z, metres, height]], where a train has too little room under a deck */
   constructor(list, tight = []) {
     this.lines = []; this.grid = new Map(); this.tight = tight;
     for (const r of list) {
@@ -83,7 +83,7 @@ export class Rails {
   ride(k, at, ground) {
     const y = this.height(k, at, ground); if (!this.tight.length) return y;
     const [x, z] = this.spot(k, at); let low = 0;
-    for (const [a, b, m] of this.tight) { const u = Math.abs(a - x), w = Math.abs(b - z); if (u < 40 && w < 40) low = Math.max(low, m * Math.min(1, (40 - Math.hypot(u, w)) / 30)); }
+    for (const [a, b, m, h] of this.tight) { if (Math.abs(y - h) > 2) continue; const u = Math.abs(a - x), w = Math.abs(b - z); if (u < 40 && w < 40) low = Math.max(low, m * Math.min(1, (40 - Math.hypot(u, w)) / 30)); }
     return y - low;
   }
 
@@ -177,6 +177,7 @@ export class Route {
         if (!next) { this.end = true; return false; }
         if (next.over > 0) {                                   // straight across, evenly up or down, still a point every STEP metres
           const a = this.rails.spot(w.k, w.at), b = this.rails.spot(next.k, next.at), y1 = this.rails.ride(next.k, next.at, this.ground), y0 = this.y[this.y.length - 1];
+          if (Math.abs(y1 - y0) > WALL * Math.max(1, next.over / STEP / 3)) { this.w = from; this.end = true; return false; }
           for (; need <= next.over; need += STEP) { const t = need / next.over; this.put(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, Number.isFinite(y1) ? y0 + (y1 - y0) * t : NaN, 1); }
           need -= next.over;
         }

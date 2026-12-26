@@ -430,12 +430,12 @@ export class Country {
     const was = (this.surf.was ||= { at: bushes.instanceMatrix.array.slice(), soft: soft?.slice() });
     const kept = [...keep], place = new Map(behindKerb(roads, kept.map((i) => cells[i]), roads.length ? this.homeWalls().walls : []).map((at, q) => [kept[q], at]));
     for (let i = 0; i < cells.length; i++) {
-      const to = keep.has(i) ? place.get(i) : null; if (to) { const e = M.fromArray(was.at, i * 16).elements, [x, z] = cells[i]; if (to[0] !== x || to[1] !== z) { e[12] += to[0] - x; e[14] += to[1] - z; const up = this.world.groundAt(...to) - this.world.groundAt(x, z); if (Number.isFinite(up)) e[13] += up; } }
+      const to = keep.has(i) ? place.get(i) : null; let lift = 0; if (to) { const e = M.fromArray(was.at, i * 16).elements, [x, z] = cells[i]; if (to[0] !== x || to[1] !== z) { e[12] += to[0] - x; e[14] += to[1] - z; const up = this.world.groundAt(...to) - this.world.groundAt(x, z); if (Number.isFinite(up)) e[13] += lift = up; } }
       bushes.setMatrixAt(i, to ? M : none);
-      if (soft) for (const [k, v] of [[0, to ? to[0] - cells[i][0] : 0], [2, to ? to[1] - cells[i][1] : 0]]) soft[i * 5 + k] = was.soft[i * 5 + k] + v;
+      if (soft) for (const [k, v] of [[0, to ? to[0] - cells[i][0] : 0], [1, lift], [2, to ? to[1] - cells[i][1] : 0]]) soft[i * 5 + k] = was.soft[i * 5 + k] + v;
       if (soft) soft[i * 5 + 3] = to ? was.soft[i * 5 + 3] : 1e-3;
     }
-    bushes.instanceMatrix.needsUpdate = true;
+    bushes.instanceMatrix.needsUpdate = true; if (soft) this.world.base.bushesMoved();
     if (this.homeCars?.[0]) { this.homeCars[0].removeFromParent(); this.homeCars[0].dispose(); }
     const g = (a, b) => this.world.groundAt(a, b);
     this.homeStone?.removeFromParent(); this.homeStone?.geometry.dispose(); this.homeStone = null;
@@ -813,6 +813,7 @@ export class Country {
     // Keep the collision world in step with what the pilot can see.
     step(() => {
       this.world.add(t.key, { x: t.x, z: t.z, ...d });
+      if (t.fields?.length) this.goalNew = true;          // and for a goal to stand on
       if (t.d < 360) { this.lanesNew = true; this.lanesN = (this.lanesN || 0) + 1; }          // only now is there something for a road to be blocked by
       if ([...(t.roads || []), ...(t.over || [])].some((r) => r.kind === RAIL)) this.railsNew = true;          // the tracks wait for this too: now there's ground for them to lie on
       this.show(t);
@@ -1176,7 +1177,7 @@ export class Country {
 
   noCars(off) { this.nobody = off; if (this.bodies) this.bodies.group.visible = !off; if (this.coaches) { this.coaches.group.visible = !off; if (this.barriers) this.barriers.group.visible = !off; if (this.night?.trainLights) this.night.trainLights.visible = !off && this.dark; } if (this.moving) this.moving.visible = this.under.visible = !off; if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = !off && this.dark; }
 
-  tightNear(x, z, reach) { return [...this.tiles.values()].filter((t) => t.tight?.length && Math.abs(t.x - x) < reach && Math.abs(t.z - z) < reach).flatMap((t) => t.tight.map(([a, b, m]) => [a + t.x, b + t.z, m])); }
+  tightNear(x, z, reach) { return [...this.tiles.values()].filter((t) => t.tight?.length && Math.abs(t.x - x) < reach && Math.abs(t.z - z) < reach).flatMap((t) => t.tight.map(([a, b, m, h]) => [a + t.x, b + t.z, m, h + this.drop])); }
 
   roadsNear(x, z, reach, kind = 'roads', want = null) {
     const list = [];
@@ -1345,7 +1346,7 @@ export class Country {
     this.nearTrees.melt(eye.x, eye.z);
     if (!this.nearTrees.due(eye.x, eye.z, reach)) return;
     const lots = this.small ? [] : [...(this.own || []).map(([o, shape]) => [o, shape, 0, 0, 0]), ...(this.p.trunkInsts || []).map((o) => [o, TRUNK, 0, 0, 0])];
-    for (const t of this.tiles.values()) if (t.shown && t.d < reach && !this.small) { for (const o of t.crowns) lots.push([o, o.userData.shape, t.x, this.drop, t.z]); if (t.trunks) lots.push([t.trunks, TRUNK, t.x, this.drop, t.z]); }
+    for (const t of this.tiles.values()) if (t.shown && t.d < reach + 25 && !this.small) { for (const o of t.crowns) lots.push([o, o.userData.shape, t.x, this.drop, t.z]); if (t.trunks) lots.push([t.trunks, TRUNK, t.x, this.drop, t.z]); }
     this.nearTrees.gather(lots, eye.x, eye.z, reach); this.nearTrees.melt(eye.x, eye.z);
   }
 
