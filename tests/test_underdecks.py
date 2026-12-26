@@ -1,7 +1,7 @@
 import numpy as np
 import shapely
 
-from spotfinder.underdecks import PIECE_M, SPAN_M, cut, higher, lifted, pieces
+from spotfinder.underdecks import PIECE_M, SPAN_M, cut, higher, holes, lifted, pieces
 
 
 def at(x, y):
@@ -139,3 +139,21 @@ def test_a_filled_quarry_with_a_pond_in_it_is_no_hill_of_water():
     pond[90:100, 60:70] = True
     new[50:150, 20:120] = older[50:150, 20:120] + 15
     assert np.array_equal(lifted(new, older, pond), new)
+
+
+def test_nothing_measured_is_not_sea_level():
+    z = np.full((60, 60), 150.0, "float32")
+    older = z - 0.2
+    older[20:24, 30:36] = 0
+    older[19, 30:36] = 70          # the rim
+    bad = holes(older, z)
+    assert bad[19:24, 30:36].all() and bad.sum() < 100
+
+
+def test_a_river_at_sea_level_stays_with_its_bridge_and_quays():
+    z = np.full((60, 60), 5.0, "float32")
+    z[:, 20:40] = 0.4
+    z[28:32, 20:40] = 9          # the deck, taken for ground
+    older = np.full((60, 60), 5.0, "float32")
+    older[:, 20:40] = 0
+    assert not holes(older, z).any()

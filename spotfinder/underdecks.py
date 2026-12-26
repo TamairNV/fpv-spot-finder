@@ -28,6 +28,7 @@ WALL_M, SHEER = 4, 0.8
 NEAR = 4             # steps along the bridge
 DECK_M, ROUND_M, AGREE = 26.0, 50.0, 0.8          # opened(): how far from the line a gap may reach, where the two surveys are compared, how much of it must match
 HILL_M, HILL_CELLS, HILL_ROUND = 7.0, 30, 100          # lifted(): water this much higher than it was, in cells: the smallest hill, how far round it to look
+HOLE_M = 3.0         # the sea's own level is nobody's ground from here up
 PIECE_M, SPAN_M = 300.0, 60.0          # roads that may have a bridge: looked at in pieces, a gap is no longer than this along the road
 
 
@@ -148,6 +149,21 @@ def opened(z: np.ndarray, older: np.ndarray, at, line, maybe=False):
     return (r + a.start, c + b.start) if len(r) else None
 
 
+def holes(older: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """Where the older survey has nothing and says 0.0 for it, on land well above the sea: true cells. Taken for ground, a bridge in the
+    Pennines had a pit of 150 m under it. A river that really lies at 0.0 is as low in the newer survey, off its bridges."""
+    lab, _ = ndimage.label(older == 0, np.ones((3, 3)))
+    bad = np.zeros(z.shape, bool)
+    for k, at in enumerate(ndimage.find_objects(lab), 1):
+        a, b = (slice(max(0, q.start - 5), q.stop + 5) for q in at)
+        m = lab[a, b] == k
+        ring = older[a, b][ndimage.binary_dilation(m, np.ones((3, 3)), 5) & (older[a, b] != 0) & np.isfinite(older[a, b])]
+        now = z[a, b][m & np.isfinite(z[a, b])]
+        if len(ring) and len(now) and np.median(ring) > HOLE_M and np.median(now) > HOLE_M:
+            bad[a, b] |= ndimage.binary_dilation(m, np.ones((3, 3)), 2)          # its rim is a mix of both
+    return bad
+
+
 def cut(z: np.ndarray, at, bridges: list, older: np.ndarray | None = None, maybe: list = ()) -> np.ndarray:
     """The heights without the decks in them. older: heights of the same cells that never had them, NaN where unknown.
     maybe: roads that may have a bridge somewhere, only looked at together with older"""
@@ -226,6 +242,7 @@ def main(argv=None) -> None:
             if src.shape != z.shape or src.transform != t:
                 raise SystemExit("the older heights are on another grid")
             was = src.read(1)
+        was[holes(was, z)] = np.nan
     new = cut(z, lambda x, y: ((t.f - y) / -t.e, (x - t.c) / t.a), todo, was, lines(region, True) if old else ())
     if old:
         from rasterio.enums import Resampling
