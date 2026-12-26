@@ -243,7 +243,7 @@ export function parseScene(raw) {
       }
       const p = new Float32Array(br.p.length);
       for (let q = 0; q < br.p.length; q++) p[q] = br.p[q] * CM;
-      const k = br.k === 'fence' || br.k === 'hedge' ? br.k : 'wall';
+      const k = br.k === 'fence' || br.k === 'hedge' || br.k === 'crash' ? br.k : 'wall';
       scene.bar.push({ k, h: br.h * CM, p });
     }
   } else if (raw.bar !== undefined) warn('bar');
@@ -1498,7 +1498,7 @@ export function buildBarrierArrays(barriers, groundAt) {
 
   for (let bi = 0; bi < (barriers?.length || 0); bi++) {
     const br = barriers[bi];
-    const yard = br.k === 'board' || br.k === 'brick', pts = samplePolyline2D(br.p, yard ? 3.0 : 2.0);
+    const yard = br.k === 'board' || br.k === 'brick' || br.k === 'crash', pts = samplePolyline2D(br.p, yard ? 3.2 : 2.0);
     if (pts.length < 2) continue;
     const M = pts.length;
     const gs = new Float64Array(M);
@@ -1507,7 +1507,17 @@ export function buildBarrierArrays(barriers, groundAt) {
     const { nx, nz } = polylineNormals(pts);
     const h = Math.max(0.4, br.h);
 
-    if (br.k === 'wall' || yard) {
+    if (br.k === 'crash') {          // steel posts with a beam on either side
+      const lin = srgbTripletToLinear(hexToSrgb(0xa3a8aa)), post = srgbTripletToLinear(hexToSrgb(0x7d8385));
+      for (let i = 0; i < M; i++) addPostBox(fence.pos, fence.norm, fence.col, pts[i][0], gs[i] - 0.3, gs[i] + h - 0.06, pts[i][1], 0.06, post);
+      for (let i = 0; i < M - 1; i++) for (const s of [1, -1]) {
+        const [x0, z0, x1, z1] = [...pts[i], ...pts[i + 1]], at = (k, out, up) => (k ? [x1 + nx[i + 1] * out * s, gs[i + 1] + h * up, z1 + nz[i + 1] * out * s] : [x0 + nx[i] * out * s, gs[i] + h * up, z0 + nz[i] * out * s]);
+        // outside in the shape of a flat W, top, back
+        for (const [a, b] of [[[0.2, 0.6], [0.27, 0.68]], [[0.27, 0.68], [0.2, 0.8]], [[0.2, 0.8], [0.27, 0.92]], [[0.27, 0.92], [0.2, 1]], [[0.2, 1], [0.13, 1]], [[0.13, 1], [0.13, 0.6]], [[0.13, 0.6], [0.2, 0.6]]]) {
+          const q = [at(0, ...a), at(1, ...a), at(1, ...b), at(0, ...b)]; if (s < 0) q.reverse(); pushBoxPrism(fence.pos, fence.norm, fence.col, ...q, lin);
+        }
+      }
+    } else if (br.k === 'wall' || yard) {
       const hw = br.k === 'wall' ? 0.2 : br.k === 'brick' ? 0.11 : 0.035, one = yard && (br.k === 'board' ? BOARDS : GARDEN_BRICK), own = one && hexToSrgb(one[Math.floor(hash2(Math.round(pts[0][0]), Math.round(pts[0][1])) * one.length) % one.length]);
       const hVar = hash2(pts[0][0], pts[0][1]);
       for (let i = 0; i < M - 1; i++) {

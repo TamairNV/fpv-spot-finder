@@ -196,3 +196,22 @@ test('a narrow pier beside the middle of a road is seen', async () => {
   const { clearRoads } = await import('../src/sim/traffic.js'), { MINOR } = await import('../src/sim/roads.js');
   assert.notEqual(clearRoads([{ kind: MINOR, w: 8, p: Float32Array.from([0, 0, 12, 0]) }], (x, z) => Math.hypot(x - 4.5, z - 2) < 0.8).length, 1);
 });
+
+test('on one-way roads everything runs the way they are drawn, round a roundabout too, and leaves where they end', () => {
+  const ring = Float32Array.from([...Array(17).keys()].flatMap((k) => { const a = (k / 16) * 2 * Math.PI; return [Math.cos(a) * 22, Math.sin(a) * 22]; }));          // clockwise seen from above: x east, z south
+  const one = (...p) => ({ kind: MAJOR, w: 7.3, one: true, fast: true, p: Float32Array.from(p) });
+  const list = [{ kind: MAJOR, w: 7.3, one: true, p: ring }, one(-240, -4, -22, 0), one(22, 0, 240, 4)], { lanes } = new Roads(list);
+  assert.equal(lanes.filter((l) => l.no).length * 2, lanes.length); const t = new Traffic({ groundAt: () => 0, seed: 3 }); t.setRoads(list);
+  let seen = 0, fast = 0;
+  for (let i = 0; i < 60 * 60; i++) {
+    t.step(1 / 60, 0, 0); if (i === 1800) t.setRoads(list);
+    for (let k = 0; k < t.n; k++) { const c = t.cars[k]; seen++; assert.ok(!c.l.no); fast = Math.max(fast, c.v); if (Math.abs(c.x) > 60) assert.ok(Math.cos(c.yaw) > 0.9, `${c.x} ${c.yaw}`); }
+  }
+  assert.ok(seen > 1000 && fast > 14, `${seen} ${fast}`);
+});
+
+test('two lanes one way: cars keep left, and nobody waits where a slip road leaves', () => {
+  const list = [{ kind: MAJOR, w: 7.3, one: true, fast: true, p: Float32Array.of(-200, 0, 0, 0) }, { kind: MAJOR, w: 7.3, one: true, fast: true, p: Float32Array.of(0, 0, 200, 0) }, { kind: MAJOR, w: 5, one: true, p: Float32Array.of(0, 0, 150, -60) }];
+  const { lanes } = new Roads(list), l = lanes.find((q) => !q.no); assert.ok(l.z < -1.5, 'left of someone who drives east is north'); assert.ok(!l.b.meet); assert.equal(l.wait, 0);
+  const merge = new Roads([...list.slice(0, 2), { kind: MAJOR, w: 5, one: true, p: Float32Array.of(-150, -60, 0, 0) }]).lanes.find((q) => !q.no); assert.ok(merge.b.meet, 'they take turns where one joins');
+});

@@ -28,6 +28,8 @@ ROADS = {
 TOWN = {"primary", "secondary", "tertiary", "residential", "unclassified", "living_street"}      # may have pavements
 HOUSE_M = 28.0         # a house this near the middle of the road, along
 HOUSE_SHARE = 0.4      # this much of it: it has pavements
+PAVE, ONE_WAY, FAST = 1, 2, 4      # the bits of a road's third number. One way: the way it's drawn. Fast: edge lines, and hard strips if one way
+FAST_MPH, LINK_M = 50.0, 5.0      # a slip road has one lane
 PARK_MIN_M2 = 60.0
 ON_M = 2.0             # the road on the ground goes on this far under the end of a deck ...
 OVER_M = 12.0          # ... and the one on the deck this far past it: the map's bridge and the measured one don't end in the same place
@@ -92,9 +94,16 @@ def load(region) -> gpd.GeoDataFrame:
         share = np.bincount(i, hit, len(road)) / np.maximum(1, np.bincount(i, minlength=len(road)))
     off = overture.load_off_ground(region)
     kind, width = zip(*(ROADS[c] for c in road["class"])) if len(road) else ((), ())
+    kind, width, whole = np.array(kind, int), np.array(width, float), road.geometry.values
+    rule = overture.load_rules(region).set_index("id").reindex(road["id"])
+    way, mph, link = rule["way"].fillna(0).to_numpy(int), rule["mph"].fillna(0).to_numpy(float), rule["link"].fillna(False).to_numpy(bool)
+    mph = np.where((mph == 0) & road["class"].isin(["motorway", "trunk"]), 60.0, mph)          # the map often leaves out the usual one
+    width = np.where(link & (way != 0) & (kind == MAJOR), LINK_M, width)
+    flags = ONE_WAY * ((way != 0) & (kind <= SERVICE)) + FAST * ((mph >= FAST_MPH) & (kind == MAJOR) & ~link)
+    along = [shapely.reverse(g) if w < 0 else g if w else None for g, w in zip(whole, way)]          # the way it runs, for square()
     road = road.set_geometry(on_ground(road, off), crs=road.crs)
     low, high = on_decks(road, up)
-    out = [gpd.GeoDataFrame({"kind": kind, "width": width, "pave": p, "deck": d}, geometry=g, crs=road.crs)
+    out = [gpd.GeoDataFrame({"kind": kind, "width": width, "pave": np.asarray(p, bool), "flags": flags, "along": along, "deck": d}, geometry=g, crs=road.crs)
            for g, d, p in ((low, False, share >= HOUSE_SHARE), (high, True, town))]
     rail = seg[(seg["subtype"] == "rail") & seg["class"].isin(["standard_gauge", "light_rail", "tram"])]
     for g, d in ((on_ground(rail, off), False), (on_decks(rail, up)[1], True)):
@@ -128,8 +137,15 @@ def solid(g) -> list:
     return [q for half in (shapely.box(x0 - 1, y0 - 1, x, y1 + 1), shapely.box(x, y0 - 1, x1 + 1, y1 + 1)) for q in solid(shapely.intersection(g, half))]
 
 
+def with_traffic(part, along):
+    """A piece cut from a one-way road, drawn the way it runs (`along`: the whole of it): cutting may turn a line round."""
+    a, b = part.length * 0.5, min(part.length * 0.5 + 2, part.length)
+    s, t = (along.project(part.interpolate(q)) for q in (a, b))
+    return shapely.reverse(part) if t < s else part
+
+
 def square(net: gpd.GeoDataFrame, tree: shapely.STRtree, tx: int, ty: int, size: float, deck: bool = False) -> list[list[int]]:
-    """On the ground, or on bridges: [kind, width dm, pavement 0/1, x, z, x, z, ...] in decimetres from the square's middle, z south."""
+    """On the ground, or on bridges: [kind, width dm, PAVE | ONE_WAY | FAST, x, z, x, z, ...] in decimetres from the square's middle, z south."""
     x0, y0 = tx * size, ty * size
     box = shapely.box(x0 - 0.5, y0 - 0.5, x0 + size + 0.5, y0 + size + 0.5)
     k = np.sort(tree.query(box, predicate="intersects"))
@@ -139,15 +155,19 @@ def square(net: gpd.GeoDataFrame, tree: shapely.STRtree, tx: int, ty: int, size:
         return []
     cx, cy, out = x0 + size / 2, y0 + size / 2, []
     kinds, widths, paves = (net[c].to_numpy() for c in ("kind", "width", "pave"))
+    flags, along = (net[c].to_numpy() if c in net else None for c in ("flags", "along"))
     for q, g in zip(k, shapely.intersection(net.geometry.values[k], box)):
         area = kinds[q] == PARK
         g = shapely.simplify(g, 0.25)
         for part in solid(g) if area else shapely.get_parts(g):
             if part.geom_type != ("Polygon" if area else "LineString") or (part.length if not area else part.area) < 1:
                 continue
+            f = 0 if flags is None or flags[q] != flags[q] else int(flags[q])
+            if f & ONE_WAY:
+                part = with_traffic(part, along[q])
             c = shapely.get_coordinates(part.exterior if area else part)
             p = np.round((c - [cx, cy]) * [10, -10]).astype(int)
-            out.append([int(kinds[q]), int(round(widths[q] * 10)), int(paves[q]), *p.ravel().tolist()])
+            out.append([int(kinds[q]), int(round(widths[q] * 10)), int(paves[q]) | f, *p.ravel().tolist()])
     return out
 
 

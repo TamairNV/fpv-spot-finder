@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { strokes, hardCells, greenPark, paint, SPAN, MAJOR, MINOR, PARK, RAIL, corners, giveWays, junctions } from '../src/sim/roads.js';
+import { strokes, hardCells, greenPark, paint, SPAN, MAJOR, MINOR, PARK, RAIL, corners, giveWays, junctions, tarmac } from '../src/sim/roads.js';
 
 test('a square\'s roads come out in metres, broken ones are left out', () => {
   const s = strokes([[MAJOR, 73, 1, -1600, 0, 1600, 0], [MINOR, 56, 0, 5], 'x', [MINOR, 56, 0, 0, 0, 1], [MINOR, 56, 0, 0, NaN, 1, 1]], 1000, -50);
@@ -68,4 +68,11 @@ test('kerbs run round the corners where roads meet', () => {
   }
   assert.ok(corners(n, 1.9).every(([, m]) => Math.abs(Math.abs(m[0]) - 4.9) < 1e-6 && Math.abs(m[1] - 5.9) < 1e-6), 'the back of the pavement');
   assert.equal(junctions([road(MAJOR, 8, -50, 0, 0, 0), road(MAJOR, 8, 0, 0, 50, 5)], 0, 0, 30).length, 0, 'a road in two pieces is no junction');
+});
+
+test('what the third number of a road says, and who gives way on one-way roads', () => {
+  const [a, b, c] = strokes([[0, 73, 6, 0, 0, 100, 0], [1, 56, 1, 0, 0, 100, 0], [0, 73, 0, 0, 0, 100, 0]]);
+  assert.ok(a.one && a.fast && !a.pave && b.pave && !b.one && !c.one && !c.fast); assert.equal(tarmac(a), 9.3); assert.equal(tarmac(b), 5.6);
+  const S = (kind, ...p) => ({ kind, w: 7.3, one: true, p: Float32Array.from(p) }), ring = [S(MAJOR, -30, 0, 0, 0), S(MAJOR, 0, 0, 30, 0)];
+  assert.equal(giveWays(junctions([...ring, S(MAJOR, 0, 30, 0, 0)], 0, 0, 40)).length, 1, 'onto it'); assert.equal(giveWays(junctions([...ring, S(MAJOR, 0, 0, 0, 30)], 0, 0, 40)).length, 0, 'off it');
 });

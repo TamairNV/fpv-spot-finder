@@ -12,12 +12,14 @@ function node(x, z) {
   return { x, z, out: [], owner: null, until: 0 };
 }
 
-const besides = (road) => Math.max(0.95, road.w * (road.w < 6.5 ? 0.18 : 0.25));          // clear of what's parked along the kerb
+// clear of what's parked along the kerb; one way: in the middle, or in the left lane where there are two or three
+const besides = (road) => (road.one ? (road.w > 10 ? road.w / 3 : road.w > 6.5 ? road.w / 4 : 0) : Math.max(0.95, road.w * (road.w < 6.5 ? 0.18 : 0.25)));
 
-function lane(a, b, road, len) {
+// no: against the traffic of a one-way road. It's there so that every lane has one beside it, but nothing drives on it
+function lane(a, b, road, len, no = false) {
   const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len, side = besides(road);
   const l = { a, b, dx, dz, len, side, x: a.x + dz * side, z: a.z - dx * side,
-    major: road.kind === MAJOR, back: null, through: null, wait: 0, lead: null, loose: false, weight: 0, lo: 0, hi: 0, up: false, y0: 0, y1: 0 };
+    major: road.kind === MAJOR, top: road.fast ? (road.one ? 24 : 18) : road.kind === MAJOR ? 13 : 8.5, no, back: null, through: null, wait: 0, lead: null, loose: false, weight: 0, lo: 0, hi: 0, up: false, y0: 0, y1: 0 };
   a.out.push(l);
   return l;
 }
@@ -84,27 +86,27 @@ export class Roads {
           const n = j === cuts.length ? b : cuts[j].n, len = Math.sqrt((n.x - a.x) ** 2 + (n.z - a.z) ** 2);
           if (len < 0.01) continue;
           if (a.out.some(l => l.b === n)) { a = n; continue; }
-          const f = lane(a, n, s, len), r = lane(n, a, s, len);
+          const f = lane(a, n, s, len), r = lane(n, a, s, len, Boolean(s.one));
           if (s.up) { f.up = r.up = true; f.y0 = r.y1 = ya + (yb - ya) * from; f.y1 = r.y0 = ya + (yb - ya) * at; }
           f.back = r; r.back = f; lanes.push(f, r); a = n;
         }
       }
     }
     for (const l of lanes) {
-      const out = l.b.out;
-      if (out.length > 2) {
+      const out = l.b.out; if (l.b.meet === undefined) l.b.meet = out.length > 2 && out.reduce((k, n) => k + !n.back.no, 0) > 1;          // more than one way in: they have to take turns
+      if (l.b.meet) {
         l.wait = Math.min(4, Math.max(0, l.len - 10));
         for (const n of out) if (n !== l.back && dot(n, l.back) > 0.85) l.wait = 6;
       }
-      if (out.length === 2) l.through = out[0] === l.back ? out[1] : out[0];
+      if (out.length === 2) { l.through = out[0] === l.back ? out[1] : out[0]; if (l.through.no) l.through = null; }
     }
     // A cul-de-sac can have several bends before the end.
-    for (const l of lanes) if (l.b.out.length === 1) {
+    for (const l of lanes) if (l.b.out.every((n) => n === l.back || n.no)) {
       let p = l;
       while (p) {
         p.loose = true;
         const out = p.a.out;
-        p = out.length === 2 ? (out[0] === p ? out[1] : out[0]).back : null;
+        p = out.length === 2 ? (out[0] === p ? out[1] : out[0]).back : null; if (p?.loose) break;
       }
     }
   }
@@ -119,14 +121,14 @@ export function* probeRoads(list, hit) {
   const out = [], STEP = 0.8, CRUMB = 12;          // closer together than what's looked for is wide; what's left between two obstacles must be longer than this
   for (const r of list) {
     if ((r.kind !== MAJOR && r.kind !== MINOR) || r.w < 4.5) { out.push(r); continue; }
-    const side = besides(r), s = [];
+    const side = besides(r), only = r.one, s = [];
     for (let q = 0; q + 3 < r.p.length; q += 2) {
       const x = r.p[q], z = r.p[q + 1], dx = r.p[q + 2] - x, dz = r.p[q + 3] - z, l = Math.hypot(dx, dz), n = Math.max(1, Math.ceil(l / STEP)), last = q + 5 >= r.p.length;
       if (!l) continue;
       for (let i = 0; i < n + (last ? 1 : 0); i++) {
         const u = x + (dx * i) / n, w = z + (dz * i) / n, y = r.y ? r.y[q / 2] + ((r.y[q / 2 + 1] - r.y[q / 2]) * i) / n : undefined, ox = (dz / l) * side, oz = (-dx / l) * side;
         if (i % 16 === 15) yield;
-        s.push([u, w, y, i === 0 || i === n, hit(u + ox, w + oz, y) || hit(u - ox, w - oz, y)]);
+        s.push([u, w, y, i === 0 || i === n, hit(u + ox, w + oz, y) || (!only && hit(u - ox, w - oz, y))]);
       }
     }
     yield;
@@ -149,7 +151,7 @@ function choose(l, random) {
   let pick = null, total = 0, loose = true;
   for (let i = 0; i < out.length; i++) {
     const n = out[i];
-    if (n === l.back || (!loose && n.loose)) continue;
+    if (n === l.back || n.no || (!loose && n.loose)) continue;
     if (loose && !n.loose) { loose = false; total = 0; }
     const w = 0.05 + (1 + dot(l, n)) ** 2;
     total += w;
@@ -158,11 +160,19 @@ function choose(l, random) {
   return pick || l.back;
 }
 
+// A lane that leads to this one
+function before(l, random) {
+  const from = l.a.out.filter((n) => n !== l && !n.back.no);
+  return from.length ? from[Math.floor(random() * from.length)].back : l.back;
+}
+
 function trim(l, n) {
+  if (n.no) return 0;          // straight on to the end, no turning back
   return Math.min(l.len * 0.48, n.len * 0.48, n === l.back ? Math.max(1, l.side * Math.PI / 2) : 6);
 }
 
 function corner(l, n) {
+  if (n.no) return Infinity;
   if (n === l.back) return 1.8;
   const bend = Math.sqrt(Math.max(0, (1 - dot(l, n)) / 2));
   return Math.max(1, Math.sqrt(2.5 * trim(l, n) * (1 - bend * bend) / Math.max(0.001, bend)));
@@ -191,7 +201,7 @@ function pose(c, dt, ground) {
   const delta = yaw - c.yaw;
   c.yaw = dt ? c.yaw + clamp(Math.atan2(Math.sin(delta), Math.cos(delta)), dt * 2.4) : yaw;
   // A newly loaded square can move a join or turn a dead end into a through road.
-  const travel = dt * 18, dist = Math.sqrt((x - c.x) ** 2 + (z - c.z) ** 2);
+  const travel = dt * Math.max(18, c.v * 1.4), dist = Math.sqrt((x - c.x) ** 2 + (z - c.z) ** 2);
   if (dt && dist > travel) { x = c.x + (x - c.x) * travel / dist; z = c.z + (z - c.z) * travel / dist; }
   c.x = x; c.z = z;
   const dx = Math.cos(c.yaw) * 1.4, dz = Math.sin(c.yaw) * 1.4;
@@ -242,7 +252,7 @@ export class Traffic {
         if (l.x === old.x && l.z === old.z && l.len === old.len && l.dx === old.dx && l.dz === old.dz && l.up === old.up) {
           found = l; along = c.s; break;
         }
-        if (dot(old, l) < 0.9 || old.up !== l.up) continue;
+        if (l.no || dot(old, l) < 0.9 || old.up !== l.up) continue;
         const s = Math.max(0, Math.min(l.len, (x - l.x) * l.dx + (z - l.z) * l.dz));
         const d = (x - l.x - s * l.dx) ** 2 + (z - l.z - s * l.dz) ** 2;
         if (d < best) { found = l; best = d; along = s; }
@@ -252,8 +262,8 @@ export class Traffic {
       if (!found) continue;
       c.l = found; c.s = along;
       const next = found.b.out.find(l => l.b.x === c.next.b.x && l.b.z === c.next.b.z);
-      c.next = next && next !== found.back && (!next.loose || found.b.out.every(l => l === found.back || l.loose)) ? next : choose(found, this.random);
-      c.prev = found.a.out.find(l => l.b.x === c.prev.a.x && l.b.z === c.prev.a.z)?.back || choose(found.back, this.random).back;
+      c.next = next && !next.no && next !== found.back && (!next.loose || found.b.out.every(l => l === found.back || l.loose)) ? next : choose(found, this.random);
+      c.prev = found.a.out.find(l => l.b.x === c.prev.a.x && l.b.z === c.prev.a.z)?.back || before(found, this.random); if (c.prev.no) c.prev = before(found, this.random);
       if (c.junction) {
         let approach = found, d = found.len - c.s;
         while (approach.through && d < 36) { approach = approach.through; d += approach.len; }
@@ -289,6 +299,7 @@ export class Traffic {
       const r = Math.sqrt(260 ** 2 - (dx * l.dz - dz * l.dx) ** 2);
       l.lo = Math.max(0, t - r); l.hi = Math.min(l.len, t + r);
       if (!(l.hi > l.lo)) continue;
+      if (l.no) continue;
       total += (l.hi - l.lo) / (l.major ? 140 : 360);
       l.weight = total; this.pool[count++] = l;
     }
@@ -305,7 +316,7 @@ export class Traffic {
       const c = this.cars[this.n], l = this.pool[a];
       c.s = l.lo + random() * (l.hi - l.lo);
       if ((l.a.out.length !== 2 && c.s < 7) || (l.b.out.length !== 2 && l.len - c.s < 7)) continue;
-      c.l = l; c.next = choose(l, random); c.prev = choose(l.back, random).back;
+      c.l = l; c.next = choose(l, random); c.prev = before(l, random);
       c.pitch = c.y = 0;
       pose(c, 0, this.ground);
       const d = (c.x - x) ** 2 + (c.z - z) ** 2;
@@ -320,7 +331,7 @@ export class Traffic {
       c.colour = Math.floor(random() ** 1.3 * PAINT.length);
       c.pace = 0.9 + random() * 0.2;
       c.v = Math.min(5 * c.pace, corner(l, c.next), corner(c.prev, l));
-      c.ticket = Infinity; c.junction = null; c.withdrawn = false;
+      c.ticket = Infinity; c.junction = null; c.withdrawn = c.gone = false;
       this.write(this.n++);
     }
     if (this.n) this.first = false;
@@ -346,14 +357,15 @@ export class Traffic {
     // Chain cars on each occupied lane. Look through short pieces of road to the next junction.
     for (let i = 0; i < this.n; i++) {
       const c = this.cars[i], l = c.l;
-      if ((c.x - x) ** 2 + (c.z - z) ** 2 > (c.withdrawn ? 200 : 260) ** 2) {
+      if (c.gone || (c.x - x) ** 2 + (c.z - z) ** 2 > (c.withdrawn ? 200 : 260) ** 2) {
         if (c.junction?.owner === c) c.junction.owner = null;
         this.cars[i] = this.cars[--this.n]; this.cars[this.n] = c; i--; continue;
       }
       c.behind = l.lead; l.lead = c;
       let p = l, d = l.len - c.s;
-      while (p.through && d < 36) { p = p.through; d += p.len; }
-      const junction = d < 36 && p.b.out.length > 2 ? p.b : null;
+      const far = c.v > 14 ? 75 : 36;          // from where a car can still stop
+      while (p.through && d < far) { p = p.through; d += p.len; }
+      const junction = d < far && p.b.meet ? p.b : null;
       if (junction !== c.junction) {
         c.junction = junction; c.ticket = junction ? this.time : Infinity;
         c.exit = !junction ? null : p === l ? c.next : choose(p, this.random);
@@ -362,10 +374,11 @@ export class Traffic {
     }
     for (let i = 0; i < this.n; i++) {
       const c = this.cars[i], l = c.l, n = c.next, end = c.junction;
-      let gap = Infinity, free = Infinity, held = null, target = c.pace * (l.major ? 13 : 8.5);
+      let gap = Infinity, free = Infinity, held = null, target = c.pace * l.top;
       if (c.s < trim(c.prev, l)) target = Math.min(target, corner(c.prev, l));
       let p = l, next = n, d = -c.s;
-      while (d < 40) {
+      const see = c.v > 14 ? 85 : 40;
+      while (d < see) {
         for (let b = p.lead; b; b = b.behind) {
           if (b !== c && b.s + d > 0) { gap = Math.min(gap, b.s + d); free = Math.min(free, b.s + d + b.v * 1.5); }
         }
@@ -373,7 +386,7 @@ export class Traffic {
         if (p.gates) for (const { g, s, over } of p.gates) if (s + d - 6.5 > (c.v * c.v) / 7.5 - 0.4) { if (g.shut) { gap = Math.min(gap, s + d); free = Math.min(free, s + d); } if (!held) held = [s + d, over + d]; }
         d += p.len;
         if (!next) break;
-        const limit = Math.min(corner(p, next), c.pace * (next.major ? 13 : 8.5));
+        const limit = Math.min(corner(p, next), c.pace * next.top);
         target = Math.min(target, Math.sqrt(limit ** 2 + 6 * Math.max(0, d - trim(p, next))));
         p = next; next = p.through || (p.b === end ? c.exit : null);
       }
@@ -410,8 +423,9 @@ export class Traffic {
       c.l.lead = null;
       c.s += c.advance;
       while (c.s >= c.l.len) {
+        if (c.next.no) { c.s = c.l.len; c.gone = true; break; }          // the end of a one-way road, as far as it is known
         c.s -= c.l.len; c.prev = c.l; c.l = c.next;
-        c.next = c.l.b === c.junction ? c.exit : choose(c.l, this.random);
+        c.next = c.l.b === c.junction && !c.exit.no ? c.exit : choose(c.l, this.random);
       }
       if (dt) pose(c, dt, this.ground);
       this.write(i);

@@ -357,3 +357,11 @@ be run again.
 every few hundred metres along main roads. The map has none of them: where they stand is a guess that keeps clear of roads, walls, fences, trees,
 lamps, parked cars and bushes. They join the station things (`sta`, kinds 5 to 9, marked `street`) in the worker, so they are drawn, hit and waited
 beside like those; inside the spot they stand on the spot's own ground and keep off the line flown. More people walk where there are shops (`busy`).
+
+## Dual carriageways, one-way roads
+
+The third number of an `rd` or `bd` road has bits: 1 it has pavements, 2 it runs one way and is drawn that way, 4 its limit is 50 mph or more
+(`PAVE`, `ONE_WAY`, `FAST` in `spotfinder/roads.py`; from Overture's access rules and speed limits, `overture.load_rules`). A slip road is 5 m wide.
+The page paints edge lines on fast roads and a metre of tarmac outside them where they run one way; cars keep to the direction and go faster there.
+`spotfinder/crashbars.py`, after `roads` and `ramps`, puts a crash barrier (`bar` of kind `crash`, 80 cm) midway between two fast roads that run
+opposite ways 9 to 22 m apart. That there is a barrier is a guess, the map doesn't say; it opens where another road or path comes through.

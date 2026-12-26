@@ -176,8 +176,45 @@ def load_bridges(region: Region, refresh: bool = False) -> gpd.GeoDataFrame:
     return out
 
 
+def one_way(rules) -> int:
+    """1: only the way the line is drawn, -1: only against it, 0: both. rules: a segment's `access_restrictions`."""
+    for r in ([] if rules is None else rules):
+        w, b = r.get("when") or {}, r.get("between")
+        whole = b is None or b[1] - b[0] > 0.5
+        if r.get("access_type") == "denied" and w.get("heading") and w.get("mode") is None and w.get("during") is None and w.get("vehicle") is None and whole:
+            return 1 if w["heading"] == "backward" else -1
+    return 0
+
+
+def speed(limits) -> float:
+    """Miles an hour over most of a segment, 0 where the map doesn't say. limits: its `speed_limits`."""
+    share: dict[float, float] = {}
+    for r in ([] if limits is None else limits):
+        m, b = r.get("max_speed"), r.get("between")
+        if m and m.get("value"):
+            v = m["value"] * (1 if m.get("unit") == "mph" else 0.6214)
+            share[v] = share.get(v, 0) + (1 if b is None else b[1] - b[0])
+    return float(max(share, key=share.get)) if share else 0.0
+
+
+def load_rules(region: Region, refresh: bool = False) -> pd.DataFrame:
+    """id, way (one_way), mph, link (a slip road) of every road that has any of them. Cached like a layer."""
+    cache = region.cache_dir / "overture_rules.parquet"
+    if cache.exists() and not refresh:
+        return pd.read_parquet(cache)
+    df = _read(region, "transportation", "segment", ["subtype", "access_restrictions", "speed_limits", "road_flags"])
+    df = df[df["subtype"] == "road"]
+    link = [any("is_link" in r["values"] for r in ([] if f is None else f)) for f in df["road_flags"]]
+    out = pd.DataFrame({"id": df["id"].to_numpy(), "way": [one_way(r) for r in df["access_restrictions"]], "mph": [speed(r) for r in df["speed_limits"]], "link": link})
+    out = out[(out["way"] != 0) | (out["mph"] > 0) | out["link"]].reset_index(drop=True)
+    out.to_parquet(cache)
+    log.info("Overture: %d roads with rules, %d one way", len(out), (out["way"] != 0).sum())
+    return out
+
+
 def fetch_all(region: Region, refresh: bool = False) -> None:
     for layer in LAYERS:
         fetch_layer(region, layer, refresh=refresh)
     load_off_ground(region, refresh=refresh)
     load_bridges(region, refresh=refresh)
+    load_rules(region, refresh=refresh)

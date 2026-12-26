@@ -9,6 +9,8 @@ export const SPAN = 256;                    // metres the picture covers
 export const WIDE = 900;                    // the coarse one for all that's further off
 export const NEAR = 60;                     // the sharper one right under you
 const PAVE = 1.9, KERB = 0.16;
+/** Metres of tarmac: a fast road that runs one way has a metre-wide strip outside each edge line */
+export const tarmac = (s) => (s.one && s.fast ? s.w + 2 : s.fast ? s.w + 0.5 : s.w);
 
 /** A square's `rd` -> strokes in the simulator's metres: { kind, w, pave, p: [x, z, ...] } */
 export function strokes(rd, x0 = 0, z0 = 0) {
@@ -17,7 +19,7 @@ export function strokes(rd, x0 = 0, z0 = 0) {
     if (!Array.isArray(r) || r.length < 7 || r.length % 2 === 0 || !r.every(Number.isFinite)) continue;
     const p = new Float32Array(r.length - 3);
     for (let q = 0; q < p.length; q += 2) { p[q] = r[q + 3] / 10 + x0; p[q + 1] = r[q + 4] / 10 + z0; }
-    out.push({ kind: r[0], w: r[1] / 10, pave: !!r[2], p });
+    const f = r[2] | 0; out.push({ kind: r[0], w: r[1] / 10, pave: !!(f & 1), ...(f & 2 ? { one: true } : null), ...(f & 4 ? { fast: true } : null), p });          // one: one way, as drawn; fast: 50 mph or more
   }
   return out;
 }
@@ -25,7 +27,8 @@ export function strokes(rd, x0 = 0, z0 = 0) {
 /** Which 2 m cells of a square are hard ground, where no grass grows: 1, on a railway 2. n x n, row 0 north */
 export function hardCells(list, n, size) {
   const out = new Uint8Array(n * n), res = size / n, half = size / 2;
-  for (const { kind, w, pave, p } of list) {
+  for (const road of list) {
+    const { kind, pave, p } = road, w = tarmac(road);
     if (kind === PARK || kind === FLOOR) {
       let z0 = Infinity, z1 = -Infinity; for (let q = 1; q < p.length; q += 2) { z0 = Math.min(z0, p[q]); z1 = Math.max(z1, p[q]); }
       for (let i = Math.max(0, Math.floor((z0 + half) / res)); i < Math.min(n, (z1 + half) / res); i++) {
@@ -104,8 +107,9 @@ export function junctions(list, x, z, reach) {
       for (let i = q; i >= 0 && i < o.p.length && l < 4; i += step) { dx = o.p[i] - px; dz = o.p[i + 1] - pz; l = Math.hypot(dx, dz); }
       if (l < 2) return;
       dx /= l; dz /= l;
+      const flow = o.one ? step / 2 : 0;          // 1: traffic leaves this way, -1: it arrives, 0: both
       const same = node.arms.find((a) => a.dx * dx + a.dz * dz > 0.99);          // the same road from the next square, or drawn twice
-      if (same) { same.w = Math.max(same.w, o.w); same.kind = Math.min(same.kind, o.kind); same.run ||= run; same.pave ||= o.pave; } else node.arms.push({ dx, dz, w: o.w, kind: o.kind, pave: o.pave, run });
+      if (same) { same.w = Math.max(same.w, o.w); same.kind = Math.min(same.kind, o.kind); same.run ||= run; same.pave ||= o.pave; if (same.flow !== flow) same.flow = 0; } else node.arms.push({ dx, dz, flow, w: o.w, kind: o.kind, pave: o.pave, run });
     };
     for (const o of roads) for (let q = 0; q + 3 < o.p.length; q += 2) {
       const ax = o.p[q], az = o.p[q + 1], ux = o.p[q + 2] - ax, uz = o.p[q + 3] - az, u2 = ux * ux + uz * uz;
@@ -126,19 +130,22 @@ export function junctions(list, x, z, reach) {
 export function giveWays(nodes) {
   const out = [];
   for (const { x, z, arms } of nodes) for (const s of arms) {
-    if (s.kind !== MINOR || s.w < 3.5) continue;
+    if (s.flow === 1 || s.w < 3.5) continue;
+    // onto a roundabout or another one-way road that runs straight on, whatever sort of road this is
+    const ring = s.kind <= MINOR && arms.some((a) => a !== s && a.flow === -1 && arms.some((b) => b !== s && b.flow === 1 && a.dx * b.dx + a.dz * b.dz < -0.85));
+    if (s.kind !== MINOR && !ring) continue;
     const on = arms.some((o) => o !== s && o.kind === MINOR && o.dx * s.dx + o.dz * s.dz < -0.85);          // it runs on itself
     let wide = 0, u = null;
     for (const a of arms) for (const b of arms) {
       if (a === b || a === s || b === s || a.kind > MINOR || b.kind > MINOR || (a.kind === MINOR && a.w < 3.5)) continue;
       if ([a, b].some((o) => Math.abs(o.dx * s.dx + o.dz * s.dz) > 0.8)) continue;
       const main = a.kind === MAJOR && b.kind === MAJOR, line = a.kind === b.kind && a.dx * b.dx + a.dz * b.dz < -0.85;
-      if (main || (a.run && b.run) || (line && !on)) if (Math.max(a.w, b.w) > wide) { wide = Math.max(a.w, b.w); u = a; }
+      if (main || (a.run && b.run) || (line && !on) || (ring && a.flow * b.flow === -1 && a.dx * b.dx + a.dz * b.dz < -0.85)) if (Math.max(a.w, b.w) > wide) { wide = Math.max(a.w, b.w); u = a; }
     }
     if (!wide) continue;
     // along the edge of the main road, whatever the angle: how far back from it at the middle of the road, and at its left kerb
     const dx = -s.dx, dz = -s.dz, sin = u.dx * s.dz - u.dz * s.dx, h = s.w / 2 - 0.1, off = (wide / 2 + 0.15) * Math.sign(sin), at = (k) => { const b = (off - k * (u.dx * -dx - u.dz * dz)) / sin; return [x + dz * k - dx * b, z - dx * k - dz * b]; };
-    out.push([...at(0), ...at(h), dx, dz]);
+    out.push([...at(s.flow ? -h : 0), ...at(h), dx, dz]);
   }
   return out;
 }
@@ -202,8 +209,12 @@ export function paint(g, list, x, z, px, span = SPAN, onDeck = false, fields = [
   g.strokeStyle = EDGE; g.lineWidth = KERB * 2; for (const { kerb: k, 0: a, 1: c, 2: b } of kerb) if (k) { g.beginPath(); g.moveTo(...a); g.quadraticCurveTo(...c, ...b); g.stroke(); }
   g.fillStyle = TAR; for (const c of kerb) { round(c); g.fill(); }
   run([SERVICE], TAR, (s) => s.w);
-  run(ROAD, TAR, (s) => s.w);
-  run([MAJOR], '#f0f', () => 0.13, { cap: 'butt', dash: [4, 2] });
+  run(ROAD, TAR, tarmac);
+  // edge lines, then the lanes again over all of them, so that where roads run into each other only the outer ones stay
+  if (list.some((s) => s.fast)) { run([MAJOR], '#f0f', (s) => s.fast && s.w + 0.15, { cap: 'butt' }); run(ROAD, TAR, (s) => s.w - 0.15); }
+  run([MAJOR], '#f0f', (s) => s.one && s.w > 10 && s.w / 3 + 0.13, { cap: 'butt', dash: [2, 7] });          // three lanes: two rows
+  run([MAJOR], TAR, (s) => s.one && s.w > 10 && s.w / 3 - 0.13, { cap: 'butt' });
+  run([MAJOR], '#f0f', (s) => (s.one ? s.w > 6.5 && s.w <= 10 : true) && 0.13, { cap: 'butt', dash: [4, 2] });
   g.strokeStyle = '#f0f'; g.lineCap = 'butt'; g.lineWidth = 0.2; g.setLineDash([0.6, 0.3]); g.lineDashOffset = 0;
   for (const [ax, az, bx, bz, dx, dz] of giveWays(nodes)) for (const o of [0, 0.4]) { g.beginPath(); g.moveTo(ax - dx * o, az - dz * o); g.lineTo(bx - dx * o, bz - dz * o); g.stroke(); }
   // parking bays: a line down each side
