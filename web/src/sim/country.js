@@ -52,6 +52,7 @@ const FAR_SEA = -0.3;      // what far.png holds for the open sea: a metre under
 const TIDE = 2.9;          // metres above sea level that a spring tide reaches
 const REACH = 1150, NEAR = 650, KEEP = 350;   // metres to a square's nearest edge: fetched (all of it, a slow machine), and let go of this much further out
 const FAR_SPAN = 14080, FAR_DROP = 2;         // the hills
+const MID = { span: 5400, px: 2048, step: 700 }, MID_SMALL = { span: 2700, px: 1024, step: 400 };          // a sharper picture of them round you (2.6 m a dot, theirs has 7), and how far you go before the next
 // The flat pictures of all sorts of tree in one draw: which sort is in the red of a tree's own colour, in steps of four
 function oneForAll(mat, sorts) {
   const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey();
@@ -202,6 +203,7 @@ export class Country {
   materials() {
     const std = (o) => new THREE.MeshStandardMaterial(o), box = this.edge + COLLAR, none = { uFadeIds: { value: new Float32Array(8).fill(-1) }, uFadeAlphas: { value: new Float32Array(8).fill(1) }, uHasFades: { value: 0 }, uSatMode: { value: 1 } };
     this.uHole = { value: box };
+    this.mid = { uMid: { value: null }, uMidAt: { value: new THREE.Vector4(0, 0, 1, 0) }, uMidU: { value: new THREE.Vector3() }, uMidV: { value: new THREE.Vector3() } };
     this.uDetail = this.p.detailU || { value: 1 };
     this.fades = none;
     this.uClose = { value: new THREE.Vector3(0, 0, 0) };          // the cars in here are drawn by carbody.js
@@ -246,7 +248,7 @@ export class Country {
   // One small thing of every material and make, kept out of sight, so that every shader is ready before take-off and none is
   // made in mid-air when the first bridge or river comes along
   swatch() {
-    const g = (this.sample = new THREE.Group()), { m } = this, px = new THREE.DataTexture(new Uint8Array([90, 100, 80, 255]), 1, 1); this.plain = px; px.needsUpdate = true; px.colorSpace = THREE.SRGBColorSpace;
+    const g = (this.sample = new THREE.Group()), { m } = this, px = new THREE.DataTexture(new Uint8Array([90, 100, 80, 255]), 1, 1); this.plain = this.mid.uMid.value = px; px.needsUpdate = true; px.colorSpace = THREE.SRGBColorSpace;
     const bits = [], bit = (names) => { const o = new THREE.BufferGeometry(); bits.push(o); const size = { uv: 2, aRoofKind: 1, aRibCoord: 1, aWallUV: 4, aWallStyle: 4 }; for (const k of ['position', 'normal', ...names]) o.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * (size[k] || 3)), size[k] || 3)); return o; };
     const put = (names, mat) => { const o = new THREE.Mesh(bit(names), mat); o.receiveShadow = true; g.add(o); }, many = (geo, mat, tint) => { const o = new THREE.InstancedMesh(geo, mat, 1); if (tint) o.setColorAt(0, new THREE.Color(1, 1, 1)); o.receiveShadow = true; g.add(o); };
     const roof = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, map: px }), deck = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...BRIDGE_LOOK.deck, side: THREE.DoubleSide, map: px })), land = this.ground(false), cut = this.ground();
@@ -547,7 +549,7 @@ export class Country {
 
   hillMaterial(mask, at) {
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, map: this.plain });
-    nearDetail(mat, { value: 0 }, { uHole: this.uHole, uMask: { value: mask }, uMaskAt: { value: at } });
+    nearDetail(mat, { value: 0 }, { uHole: this.uHole, uMask: { value: mask }, uMaskAt: { value: at }, ...this.mid });
     return mat;
   }
 
@@ -613,6 +615,19 @@ export class Country {
     this.farTex?.dispose(); this.farBox = box;
     const current = this.far.material;
     current.map = this.farTex = this.texture(got.im);
+  }
+
+  /** The sharper picture of the hills. The first one waits until all that's near has its own, or it would hold that up */
+  async midPicture(x, z) {
+    const { span, px, step } = this.small ? MID_SMALL : MID;
+    if (this.midBusy || !this.farTex || (this.midAt ? Math.hypot(x - this.midAt[0], z - this.midAt[1]) < step : !this.allHere(x, z, this.reach))) return;
+    this.midBusy = true;
+    const { box, uv } = this.atlas.picture(x, z, span), got = await this.ask({ job: 'picture', box, z: 15, px, py: px }).catch(() => null);
+    this.midBusy = false;
+    if (this.dead || !got?.whole) { got?.im.close(); this.midDue = performance.now() + 12000; return; }
+    this.midTex?.dispose(); this.midAt = [x, z];
+    this.mid.uMid.value = this.midTex = this.texture(got.im); this.mid.uMidAt.value.set(x, z, span / 2, 1);
+    this.mid.uMidU.value.set(uv[0], uv[1], uv[2]); this.mid.uMidV.value.set(uv[3], uv[4], uv[5]);
   }
 
   cover(t, on) { if (!this.mask) return; const x = t.tx - this.maskAt[0], y = t.ty - this.maskAt[1]; if (x < 0 || y < 0 || x >= MASK || y >= MASK) return; this.mask.image.data[y * MASK + x] = on ? 255 : 0; this.mask.needsUpdate = true; }
@@ -1248,6 +1263,7 @@ export class Country {
       this.hedges.gather(rows, eye.x, eye.z, this.light);
     }
     this.shade(eye);
+    if (performance.now() > (this.midDue || 0)) { this.midDue = performance.now() + 500; this.midPicture(eye.x, eye.z).catch(() => {}); }
     this.pave(eye);
     this.paveNear(eye);
   }
@@ -1322,7 +1338,7 @@ export class Country {
     }
     if (!this.atlas) return;
     this.sample?.removeFromParent(); this.sample?.userData.own.forEach((x) => x.dispose()); this.sample?.children.forEach((o) => { if (o.isInstancedMesh) o.dispose(); });
-    this.farSea?.geometry.dispose(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.mask?.dispose();
+    this.farSea?.geometry.dispose(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.midTex?.dispose(); this.mask?.dispose();
     this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose(); this.seaPic?.dispose(); noCast(); this.casts?.tex.dispose();
     for (const m of Object.values(this.m || {})) m.dispose();
     for (const g of [...(this.crowns || []).flat(), ...(this.trunks || []), ...(this.bushGeo || []), this.blockGeo, this.poleGeo, this.lampGeo, ...(this.carGeos || [])]) g?.dispose();

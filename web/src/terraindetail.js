@@ -78,13 +78,17 @@ export function nearDetail(mat, uDetail, cut = null) {
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos; varying vec3 vGN;
         uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uYard; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; float gMown = 0.0; vec3 gFine = vec3(0.5), gFineK = vec3(0.0), gWide = vec3(0.0), gWideK = vec3(0.0); float gSand = 0.0, gWet = 0.0; uniform vec3 uGlassLow, uGlassHigh;${ROAD_TOP}
-        ${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
+        ${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt; uniform sampler2D uMid; uniform vec4 uMidAt; uniform vec3 uMidU; uniform vec3 uMidV;' : ''}
         ${SAT_GROUND}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + 1.0), f.x), f.y); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec2 gdx = dFdx(vGPos.xz), gdy = dFdy(vGPos.xz);
+        ${/* the hills: a sharper picture of the few km round you */ cut?.uMask ? `if (uMidAt.w > 0.0) {
+          vec3 mp = vec3(1.0, vGPos.xz - uMidAt.xy); float me = max(abs(mp.y), abs(mp.z)) / uMidAt.z;
+          diffuseColor.rgb = mix(texture2D(uMid, vec2(dot(uMidU, mp), dot(uMidV, mp))).rgb, diffuseColor.rgb, smoothstep(0.8, 0.98, me));
+        }` : ''}
         vec3 pic = diffuseColor.rgb;          // before anything is painted over it
         #ifdef USE_MAP
           vec2 mdx = dFdx(vMapUv) * 32.0, mdy = dFdy(vMapUv) * 32.0;
