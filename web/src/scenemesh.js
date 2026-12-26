@@ -21,6 +21,7 @@ import {
   rayHitsBuildings,
   srgbToLinear,
 } from './scene3d.js';
+import { signPicture } from './shopfronts.js';
 import { occluderFadeStep } from './linemotion.js';
 
 // Warning amber from Spotter design tokens (--partly dark: #f0a830)
@@ -87,6 +88,15 @@ export const uRoofNear = { value: 0 };
 export { uGlassLow, uGlassHigh };
 /** 0 by day, 1 at night: lights in the windows (simulator only) */
 export const uNight = { value: 0 };
+// the names over the shops: one picture for every wall there is, made when the first is drawn, never thrown away
+const uSigns = { value: null };
+function signs() {
+  if (!uSigns.value) {
+    const c = signPicture(), t = c ? new THREE.CanvasTexture(c) : new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat);
+    t.format = THREE.RedFormat; t.generateMipmaps = !!c; t.minFilter = c ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; uSigns.value = t;
+  }
+  return uSigns;
+}
 const NOISE = /* glsl */`
 float rfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float rfNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -511,7 +521,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
     sh.uniforms.uFadeIds = uniforms.uFadeIds;
     sh.uniforms.uFadeAlphas = uniforms.uFadeAlphas;
     sh.uniforms.uHasFades = uniforms.uHasFades;
-    sh.uniforms.uRoofNear = uRoofNear; sh.uniforms.uNight = uNight; sh.uniforms.uGlassLow = uGlassLow; sh.uniforms.uGlassHigh = uGlassHigh;
+    sh.uniforms.uSigns = signs(); sh.uniforms.uRoofNear = uRoofNear; sh.uniforms.uNight = uNight; sh.uniforms.uGlassLow = uGlassLow; sh.uniforms.uGlassHigh = uGlassHigh;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute float aBldId;
@@ -537,7 +547,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         varying vec4 vWallUV;
         varying vec4 vWallStyle;
         varying vec3 vWPos;
-        uniform float uRoofNear, uNight; uniform vec3 uGlassLow, uGlassHigh;
+        uniform float uRoofNear, uNight; uniform vec3 uGlassLow, uGlassHigh; uniform sampler2D uSigns;
         ${NOISE}${ROCK}
         float spotWinHash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -565,6 +575,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           vec3 wT = vec3(-wN.z, 0.0, wN.x) / max(1e-4, length(wN.xz)); if (dFdx(u) * dot(dFdx(vWPos), wT) + dFdy(u) * dot(dFdy(vWPos), wT) < 0.0) wT = -wT;
           vec2 into = clamp(vec2(dot(wV, wT), wV.y) / max(1e-3, -dot(wV, wN)), -5.0, 5.0) * 0.1 * step(0.5, uRoofNear) * (1.0 - smoothstep(0.014, 0.04, max(fwU, fwH)));
 
+          vec2 signX = vec2(dFdx(u) / 7.4, dFdx(h) / 7.4), signY = vec2(dFdy(u) / 7.4, dFdy(h) / 7.4);
           // Subtle ground contact AO & eave shadow
           float gAo = mix(0.84, 1.0, smoothstep(-0.1, 0.65, h));
           float eaveAo = 1.0 - 0.11 * smoothstep(eaveH - 0.5, eaveH, h) * step(h, eaveH + 0.06);
@@ -580,7 +591,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           // What the wall is made of, close to: brick courses where it's brick-coloured, blocks and stains elsewhere
           float wallNear = 1.0 - smoothstep(0.012, 0.045, max(fwU, fwH));
           float reddish = smoothstep(1.2, 1.34, diffuseColor.r / max(diffuseColor.g, 0.001));          // buff brick is 1.33 at the least, stone 1.18 at the most
-          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5) || wMode > 6.5) {
+          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5) || (wMode > 6.5 && wMode < 7.5)) {
             float isBrick = step(0.5, reddish); vec2 bs = mix(vec2(0.45, 0.225), vec2(0.225, 0.075), isBrick);
             // rows and uprights go out of sight each at its own distance: along a wall you still see the rows
             float rows = 1.0 - smoothstep(0.16, 0.6, fwH / bs.y), ups = rows * (1.0 - smoothstep(0.16, 0.6, fwU / bs.x));
@@ -632,7 +643,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
               }
             }
           }
-          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5) || wMode > 6.5) {          // no wall is one colour: patches of other bricks, streaks down from the top. Seen from further off than the bricks
+          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5) || (wMode > 6.5 && wMode < 7.5)) {          // no wall is one colour: patches of other bricks, streaks down from the top. Seen from further off than the bricks
             float patchy = rfNoise(vec2(u * 0.55 + seed, h * 0.8)) * 0.6 + rfNoise(vec2(u * 2.1, h * 2.9 + seed)) * 0.4, streak = rfNoise(vec2(u * 3.3 + seed * 1.7, h * 0.22));
             diffuseColor.rgb *= 1.0 + (mix(0.13, 0.24, reddish) * (patchy - 0.5) - 0.10 * streak * smoothstep(0.3, 1.0, h / max(eaveH, 1.0))) * (1.0 - smoothstep(0.35, 1.2, max(fwU, fwH)));
           }
@@ -659,7 +670,41 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             diffuseColor.rgb = mix(diffuseColor.rgb, garage > 0.5 ? vec3(0.36) : diffuseColor.rgb * 0.45, frame * inside * front);
             diffuseColor.rgb = mix(diffuseColor.rgb, door * gAo, leaf * inside * front);
           }
-          if (wMode > 6.5) {          // a church: tall pointed windows between buttresses, one row for every nine metres of wall, louvres at the top of a tower. Typical ones, nobody measured them
+          if (wMode > 7.5) {          // a shop (shopfronts.js): h from its floor, u from its left edge, painted in the wall's colour
+            vec3 paint = diffuseColor.rgb / (gAo * eaveAo); float px = max(fwU, fwH), clear = 1.0 - smoothstep(0.03, 0.12, px), board = step(eaveH - 0.62, h), pale = step(0.2, dot(paint, vec3(0.33)));
+            float side = fract(seed * 0.619), dW = 1.0, dAt = wallW < 4.4 || side < 0.4 ? 0.26 : side < 0.8 ? wallW - 0.26 - dW : 0.5 * (wallW - dW);
+            // the sign: one of 32 names (shopfronts.js), looked up outside any branch
+            float name = floor(fract(seed * 0.271) * 31.99); vec2 sg = vec2((u - 0.5 * wallW) / 3.7 + 0.5, (h - (eaveH - 0.56)) / 0.4625), so = clamp(sg, vec2(0.01, 0.03), vec2(0.99, 0.97)), sq = vec2((floor(name / 16.0) + so.x) * 0.5, 1.0 - (mod(name, 16.0) + 1.0 - so.y) / 16.0);
+            float ink = textureGrad(uSigns, sq, signX, signY).r * step(abs(sg.x - 0.5), 0.5) * step(abs(sg.y - 0.5), 0.5);
+            if (board > 0.5) {
+              vec3 letters = pale > 0.5 ? vec3(0.02, 0.022, 0.03) : side < 0.3 ? vec3(0.62, 0.45, 0.16) : vec3(0.74, 0.73, 0.69);
+              float rim = clear * (1.0 - smoothstep(0.03, 0.03 + fwH, min(h - eaveH + 0.62, eaveH - h)));
+              diffuseColor.rgb = mix(paint * (1.0 - 0.25 * rim), letters, ink * 0.95);
+              if (uNight > 0.0) { spotLamp = letters * 0.9 * step(0.35, fract(seed * 0.83)); spotWinGlass = ink * uNight * 0.6; }
+            } else {
+              vec3 frameCol = mix(paint * 1.1 + 0.012, vec3(0.6, 0.59, 0.56), step(0.75, fract(seed * 0.457)));
+              float post = 1.0 - smoothstep(0.2, 0.2 + fwU, min(u, wallW - u)), du = u - dAt, inDoor = step(0.0, du) * step(du, dW), foot = mix(0.44, 0.09, inDoor), head = eaveH - 0.7;
+              // panes: the door's own, the rest shared out between the door and the ends
+              float l0 = du > dW ? dAt + dW : 0.2, l1 = du < 0.0 ? dAt : wallW - 0.2, n = max(1.0, floor((l1 - l0) / 1.75 + 0.5)), pw = (l1 - l0) / n, pu = inDoor > 0.5 ? min(du, dW - du) : min(mod(u - l0, pw), pw - mod(u - l0, pw)), pane = inDoor > 0.5 ? 50.0 : floor((u - l0) / pw) + (du > dW ? 20.0 : 0.0);
+              float bar = max(1.0 - smoothstep(0.045, 0.045 + fwU, pu), max(1.0 - smoothstep(foot, foot + fwH, h), smoothstep(head - fwH, head, h)));
+              bar = max(bar, (1.0 - smoothstep(0.03, 0.03 + fwH, abs(h - 2.12))) * step(0.3, fract(seed * 0.721) + inDoor));
+              float glass = (1.0 - max(post, bar)), shut = step(0.9, fract(seed * 0.941));          // about one in ten is closed, its shutter down
+              vec3 wood = frameCol * mix(1.0, 0.72, clear * step(h, foot - 0.08) * step(0.09, h) * step(0.14, pu) * (1.0 - inDoor)) * (0.72 + 0.28 * smoothstep(0.0, 0.5, h));
+              // behind the glass, half a metre further in: things on show, shelves, lamps in rows on the ceiling
+              vec2 q = vec2(u, h) + into * 5.0; float r3 = spotWinHash(vec2(floor(q.x / 0.23) + seed * 3.0, floor(q.y / 0.3))), low = (1.0 - smoothstep(0.55, 1.5, q.y)), depth = clear;
+              vec3 room = mix(vec3(0.085, 0.075, 0.06), vec3(0.13, 0.13, 0.125), fract(seed * 0.377)) * (0.55 + 0.45 * smoothstep(0.4, 2.4, q.y));
+              vec3 goods = 0.02 + 0.24 * r3 * r3 + 0.13 * vec3(fract(r3 * 7.7), fract(r3 * 13.1), fract(r3 * 5.9)) * fract(r3 * 3.7);
+              float thing = low * step(0.35, fract(r3 * 5.3)) * smoothstep(0.02, 0.06, min(fract(q.x / 0.23), 1.0 - fract(q.x / 0.23))) * step(fract(q.y / 0.3), 0.5 + 0.45 * fract(r3 * 3.1));
+              room = mix(room, goods, mix(low * 0.5, thing, depth) * (1.0 - inDoor));
+              room += vec3(0.5, 0.47, 0.4) * depth * step(abs(q.y - 2.32), 0.035) * step(0.55, fract(q.x / 1.3));
+              float poster = step(0.8, spotWinHash(vec2(pane, seed + 3.0))) * (1.0 - inDoor) * step(abs(h - 1.35), 0.42) * step(0.42, pu); room = mix(room, mix(vec3(0.55, 0.54, 0.5), paint * 0.9 + 0.02, step(abs(h - 1.5), 0.17)), poster * 0.85);
+              diffuseColor.rgb = mix(wood, room, glass) * mix(1.0, gAo, 0.5);
+              if (shut > 0.5) { float slat = 0.86 + 0.14 * sin(h * 62.0) * (1.0 - smoothstep(0.01, 0.04, fwH)); diffuseColor.rgb = mix(wood, vec3(0.25, 0.26, 0.26) * slat, 1.0 - post); glass = 0.0; }
+              diffuseColor.rgb *= 1.0 - 0.35 * smoothstep(eaveH - 1.1, eaveH - 0.62, h);          // the board's shade
+              spotPane = vec2(fract(pane * 0.37 + side), fract(pane * 0.71)); spotWinGlass = glass * (1.0 - 0.7 * poster);
+              if (uNight > 0.0) spotLamp = (room * 3.2 + vec3(0.10, 0.085, 0.06)) * step(0.3, fract(seed * 0.557));
+            }
+          } else if (wMode > 6.5) {          // a church: tall pointed windows between buttresses, one row for every nine metres of wall, louvres at the top of a tower. Typical ones, nobody measured them
             float px = max(fwU, fwH), tiers = max(1.0, floor((eaveH + 2.0) / 9.0)), th = eaveH / tiers, tier = clamp(floor(h / th), 0.0, tiers - 1.0), y = h - tier * th, under = step(h, eaveH);
             float thin = 1.0 - smoothstep(0.1, 0.5, px);
             diffuseColor.rgb *= 1.0 + 0.10 * (1.0 - smoothstep(0.7 - fwH, 0.7 + fwH, h)) * thin;          // the foot of the wall stands out a little

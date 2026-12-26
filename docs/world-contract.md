@@ -328,6 +328,14 @@ tell the shader how many there are. `dressUp()` adds a step, often a small roof 
 nobody measured them, and you can't hit them. Homes have windows from 1.7 m of wall and a door from 2.15 m, because the gutter of a
 bungalow is often measured that low.
 
+## Shops (drawn by the page, no data of their own)
+
+`web/src/shopfronts.js`. Buildings the map calls retail or commercial have shops along the walls that face a road or path; so do unnamed ones, flats,
+hotels and offices in a shopping street: eight parts of shop buildings within some 60 m, two for a wall over 9 m, or a dozen parts of buildings over 12 m
+(the middle of a city, where the map names few). Each shop is a thin panel before the wall with its own floor, so that a row steps down a hill;
+`wMode > 7.5` in `patchWallMaterial` paints it. Windows, doors, awnings, colours and names are typical ones picked by chance: trades only, never a
+real firm. `forecourts()` paves the ground before them and `squares()` the rest of such a street, but for what is leaf green in the satellite picture.
+
 ## Gardens
 
 `gd` (squares and spots): `[[kind, height cm, x, z, x, z], ...]`, positions in dm. Kind 0 = timber fence, 1 = low brick wall, 2 = hedge.

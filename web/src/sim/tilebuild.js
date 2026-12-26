@@ -22,6 +22,7 @@ import { offRails, deckTops, overDecks, liftRoads } from './deckroads.js';
 import { lampsAlong, withRoom } from './lamps.js';
 import { readNames } from './streetnames.js';
 import { grassy, hardCourt, pitches, within } from './pitches.js';
+import { forecourts, shopping, squares } from '../shopfronts.js';
 import { strokes, hardCells, greenPark, carRoom, DRIVE, FLOOR, PARK, RAIL, RAILS, WALK } from './roads.js';
 
 const RES = 2, HIGH_DECK_M = 10, LUMP_W = 1.8;
@@ -50,14 +51,14 @@ export function dipped(g, gn, size, water) {
 // parts that aren't cut into small faces: cut along the spot's edge instead of face by face
 const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'blue', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge', 'cover']);
 
-/** Is there a road for cars here? To the nearest 3 m or so, for the side of a house that has the front door */
+/** Is there a road for cars here (walk: or a path)? To the nearest 3 m or so, for the side of a house that has the front door, and for shops */
 export function streets(rd) {
-  const on = new Set(), cell = (x, z) => Math.floor(x / 3) * 4096 + Math.floor(z / 3);
-  for (const [kind, , , ...p] of rd || []) if (kind === 0 || kind === 1) for (let q = 0; q + 3 < p.length; q += 2) {
+  const on = new Set(), paths = new Set(), cell = (x, z) => Math.floor(x / 3) * 4096 + Math.floor(z / 3);
+  for (const [kind, , , ...p] of rd || []) if (kind === 0 || kind === 1 || kind === 3) for (let q = 0; q + 3 < p.length; q += 2) {
     const [x0, z0, x1, z1] = [p[q] / 10, p[q + 1] / 10, p[q + 2] / 10, p[q + 3] / 10], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2));
-    for (let k = 0; k <= n; k++) on.add(cell(x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n));
+    for (let k = 0; k <= n; k++) (kind === 3 ? paths : on).add(cell(x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n));
   }
-  return on.size ? (x, z) => on.has(cell(x, z)) : null;
+  return on.size + paths.size ? (x, z, walk) => on.has(cell(x, z)) || (walk === true && paths.has(cell(x, z))) : null;
 }
 
 export function buildTile(raw, { uv, hole = null, rgb = null }) {
@@ -109,10 +110,11 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
 
   // buildings: the spot draws what stands in its square, this one the rest
   const reaches = (b) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let q = 0; q < b.v.length; q += 3) { x0 = Math.min(x0, b.v[q]); x1 = Math.max(x1, b.v[q]); z0 = Math.min(z0, b.v[q + 2]); z1 = Math.max(z1, b.v[q + 2]); } return x1 > hole[0] && x0 < hole[2] && z1 > hole[1] && z0 < hole[3]; };
+  const street = streets(raw.rd), town = shopping(s.b), paving = forecourts(s.b, street, town);          // before the spot's own go: it has no ground pictures of its own
   if (hole) { const all = buildingAnchors(s.b).map((a) => [...a]); s.b.forEach((b, k) => { b.seed = all[k]; }); }      // what's cut off keeps its colours
   for (const b of s.b) if (b.piece) b.cut = { x: [-half, half], z: [-half, half] };       // the neighbours have the other pieces
   if (hole) s.b = s.b.flatMap((b) => (reaches(b) ? outside(b, hole) : [b]));
-  const at = { n, res: RES, half }, roofs = buildRoofArrays(s.b, at), walls = buildWallArrays(s.b, lowAlong, { ...at, street: streets(raw.rd) });
+  const at = { n, res: RES, half }, roofs = buildRoofArrays(s.b, at), walls = buildWallArrays(s.b, lowAlong, { ...at, street });
   for (let k = 0; k < roofs.vertexCount; k++) { const x = roofs.position[k * 3], z = roofs.position[k * 3 + 2]; roofs.uv[k * 2] = U(x, z); roofs.uv[k * 2 + 1] = V(x, z); }
 
   // fences and walls, broken where they run into the spot's square
@@ -159,7 +161,8 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   if (courts.length) for (let k = 0; k < n * n; k++) if (!hard[k]) { const x = (k % n + 0.5) * RES - half, z = (Math.floor(k / n) + 0.5) * RES - half; if (courts.some((p) => within(p, x, z))) hard[k] = 1; }
   // the picture, with the tarmac in it made grey
   const lit = new Set(spots.map(([x, z]) => Math.floor((z + half) / RES) * n + Math.floor((x + half) / RES))), tar = [];
-  if (rgb && spots.length) for (let k = 0; k < n * n; k += 3) if (hard[k] === 1 && !lit.has(k)) tar.push([(k % n + 0.5) * RES - half, (Math.floor(k / n) + 0.5) * RES - half]);
+  const central = rgb && s.b.length > 30 && [-120, -40, 40, 120].some((x) => [-120, -40, 40, 120].some((z) => town(x, z) || town(x + 39, z) || town(x, z + 39) || town(x + 39, z + 39)));
+  if (rgb && (spots.length || central)) for (let k = 0; k < n * n; k += 3) if (hard[k] === 1 && !lit.has(k)) tar.push([(k % n + 0.5) * RES - half, (Math.floor(k / n) + 0.5) * RES - half]);
   const shade = rgb && balance((x, z) => rgb(U(x, z), V(x, z)), tar);
   const done = new Set(), stood = [];
   for (const r of roads) if (r.kind === PARK) {
@@ -204,6 +207,8 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
   const yards = drives(found.cars, shut.walls, (x, z) => { const k = cell(x, z); return k >= 0 ? hard[k] : 0; });
   for (const r of Array.isArray(raw.fl) ? raw.fl : []) if (Array.isArray(r) && r.length > 5 && r.every(Number.isFinite)) yards.push({ kind: FLOOR, w: 0, pave: false, p: Float32Array.from(r, (v) => v / 10) });
+  if (central) paving.push(...squares(town, shade, half));
+  for (const p of paving) yards.push({ kind: FLOOR, w: 0, pave: false, p: Float32Array.from(p) });
   markDrives(hard, yards, size);
   const lamps = withRoom(lampsAlong(roads, size), { walls: shut.walls, trees: s.trees, bad: (x, z) => { const k = cell(x, z); return k < 0 || hard[k] === RAILS || inWater(x, z); } }).map((l) => ({ ...l, y: groundAt(l.x, l.z), home: inHole(l.x, l.z) ? 1 : 0 }));
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: sorted(roofs, { position: 3, normal: 3, color: 3, uv: 2, aRoofKind: 1, aRibCoord: 1 }), walls: sorted(walls, { position: 3, normal: 3, color: 3, aWallUV: 4, aWallStyle: 4 }),

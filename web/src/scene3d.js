@@ -2,12 +2,13 @@
 // and building raycaster (no THREE.js import, unit-testable in Node).
 // Contract: docs/scene3d-contract.md. Coordinates in metres after decode: x east, z south, y up.
 
+import { SHOP_H, drawShop, shopping, shopsAlong } from './shopfronts.js';
 import { calmRoof } from './calmroof.js';
 
 const CM = 0.01;
 
 export const ROOF_KIND = { NORMAL: 0, METAL: 1, RUIN: 2, ROCK: 3 };
-export const WIN_MODE = { NORMAL: 0, METAL: 1, GLASS: 2, RUIN: 3, NONE: 4, STADIUM: 5, ROCK: 6, CHURCH: 7 };
+export const WIN_MODE = { NORMAL: 0, METAL: 1, GLASS: 2, RUIN: 3, NONE: 4, STADIUM: 5, ROCK: 6, CHURCH: 7, SHOP: 8 };
 const RIDGED = new Set(['brick', 'stone', 'render', 'concrete']);          // walls of buildings whose sloping roofs are of slates or tiles
 const CHURCHES = /^(church|cathedral|chapel|abbey|priory|minster|monastery)$/;
 
@@ -974,7 +975,7 @@ export function frontSide(edges, spacing, luck, piece, street = null) {
   return new Set([...wide].filter(([, [x, z]]) => x * nx + z * nz > (piece ? 0 : 0.8)).map(([k]) => k));
 }
 
-/** street(x, z): whether there's a road, for the side with the front door */
+/** street(x, z, walk): whether there's a road (walk: or a path), for the side with the front door and for shops */
 export function buildWallArrays(buildings, groundMinAt, { n, res, half, street = null }) {
   const pos = [];
   const norm = [];
@@ -1010,12 +1011,12 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half, street =
   const PARAPET_H = 0.32;
   const PARAPET_W = 0.28;
 
-  const anchors = buildingAnchors(buildings);
+  const anchors = buildingAnchors(buildings), busy = shopping(buildings);
   for (let bi = 0; bi < buildings.length; bi++) {
     const b = buildings[bi];
     const startVert = pos.length / 3;
     const startTri = startVert / 3;
-    const gutters = [], sides = [], doors = [];
+    const gutters = [], sides = [], doors = [], shops = [];
     const [cx, cz, tall] = anchors[bi];
     const h0 = hash2(cx + 3.7, cz - 5.1);
     const h1 = hash2(cz - 11.2, cx + 8.4);
@@ -1086,7 +1087,8 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half, street =
 
       // homes: a door every third window (terraces: every other), on one side; bigger places: one in five. Told to the shader by tens on the spacing: 0 third, 1 none, 2 fifth, 3 second
       const home = wMode === WIN_MODE.NORMAL && least < 7.5 && homely, row = /terrace/.test(b.k || ''), every = !home ? 5 : row ? 2 : 3, side1 = wMode === WIN_MODE.NORMAL ? frontSide(edges, spacing, (seed * 0.917) % 1, b.piece, street) : null;
-      const tens = (e) => (off.has(e.front) || topOf(e) < DOOR_HOME || (side1 && !side1.has(e.front)) ? 10 : !home ? 20 : row ? 30 : 0);
+      const own = wMode === WIN_MODE.NORMAL ? shopsAlong(b, edges.filter((e) => !isCut(b.cut, e.x0, e.z0, e.x1, e.z1)), { street, busy: busy(cx, cz, Math.min(19.9, lowest)), ground: groundMinAt, top: (e) => b.base + (e.low - b.base), seed }) : [], trade = new Set(own.map((s) => s.e.front)); shops.push(...own);
+      const tens = (e) => (trade.has(e.front) || off.has(e.front) || topOf(e) < DOOR_HOME || (side1 && !side1.has(e.front)) ? 10 : !home ? 20 : row ? 30 : 0);
 
       const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && lowest >= 2.2 && !isShed(b, usual);
       const inset = wantParapet ? computeParapetInset(ring, PARAPET_W) : null;
@@ -1175,6 +1177,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half, street =
         plain(P(t - w, 0, lo), P(t - w, 0.09, lo), P(t - w, 0.09, hi), P(t - w, 0, hi), [-dx, 0, -dz]); plain(P(t + w, 0.09, lo), P(t + w, 0, lo), P(t + w, 0, hi), P(t + w, 0.09, hi), [dx, 0, dz]);
       }
     }
+    for (const s of shops) drawShop(s, (P, n, c, [u0, u1], y, shop) => { const l = Math.hypot(...n); pushQuad(...P, n[0] / l, n[1] / l, n[2] / l, ...c, u0, u1, shop ? s.to - s.from : 0, y, shop ? SHOP_H : eaveH, shop ? WIN_MODE.SHOP : WIN_MODE.METAL, spacing, shop ? shop.seed : seed, bi); });
     if (doors.length) dressUp(b, { doors, sides, seed, foot, eaveH, bi, spacing, pushQuad, growBox });
     const side = (P, y0, y1, c, seedAt) => {        // a prism with a lid; P runs so that the outside is to its right
       let u = 0;
