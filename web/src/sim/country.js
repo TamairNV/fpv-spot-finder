@@ -215,7 +215,7 @@ export class Country {
       hedge: patchBarrierMaterial(std({ vertexColors: true, roughness: 0.9, flatShading: true }), true),
       water: std({ forceSinglePass: true, vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
       trunk: bark(std({ roughness: 0.95, side: THREE.DoubleSide })),
-      leaf: seasoned(tufted(leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })))),
+      leaf: seasoned(tufted(leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })), 0.8, false, [0.02, 0.09])),
       block: std({ roughness: 0.8, color: 0x8f8678 }),
       car: leaveOut(std({ vertexColors: true, roughness: 0.32, metalness: 0.25 }), this.uClose, 'spotter-car-far'),
       carDepth: leaveOut(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), this.uClose, 'spotter-car-far-depth'),
@@ -228,7 +228,9 @@ export class Country {
     patchWallMaterial(this.m.wall, none, false);
     shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }), { sky: this.p.skyUniforms, sea: this.seaMap() });
     this.crowns = SHAPES.map((_, s) => [boughGeometry(s), this.small ? lightCrownGeometry(s) : crownGeometry(s, { cards: 26, rings: 4, segs: 6, cardScale: 1.02, coreScale: 0.94 })]);
-    if (!this.small) { this.crowns[CONIFER][1].dispose(); this.crowns[CONIFER][1] = thinned(this.crowns[CONIFER][0], 1 / 3); }          // a solid middle makes a fir a dark cone
+    // a tree keeps its size when it changes from one way of drawing to the next: sim-check/treelods.mjs measures it
+    if (!this.small) this.crowns.forEach((c, s) => { if (s !== CONIFER) c[1].scale(1.12, 1, 1.12); });
+    if (!this.small) { this.crowns[CONIFER][1].dispose(); this.crowns[CONIFER][1] = thinned(this.crowns[CONIFER][0], 1 / 3, 0.74); }          // a solid middle makes a fir a dark cone
     this.spray = sprayTexture(this.small ? 512 : 1024);
     this.m.bough = seasoned(tufted(boughMaterial(this.spray), 1, true)); this.m.bush = seasoned(boughMaterial(this.spray, { bush: true }), 0.45);
     this.trunks = [trunkGeometry({ round: 10 }), trunkGeometry({ cheap: true })];
@@ -452,13 +454,13 @@ export class Country {
     this.flatRT = rt;
     this.m.flat = new THREE.MeshStandardMaterial({ map: rt.texture, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9 });
     rt.texture.image = { width: S * SHAPES.length, height: S };
-    seasoned(oneForAll(tufted(leafLight(this.m.flat)), SHAPES.length));
+    seasoned(oneForAll(tufted(leafLight(this.m.flat), 0.77), SHAPES.length));
     SHAPES.forEach((_, s) => {
-      const pos = [], nor = [], uv = [], ix = [];
+      const pos = [], nor = [], uv = [], ix = [], wide = s === CONIFER ? 0.84 : 1.07;
       for (let k = 0; k < 3; k++) {
         const a = (k * Math.PI) / 3, c = Math.cos(a), d = Math.sin(a), o = k * 4;
         for (const [x, y] of [[-1.12, -0.04], [1.12, -0.04], [1.12, 1.04], [-1.12, 1.04]]) {
-          pos.push(x * c, y, x * d);
+          pos.push(x * c * wide, y, x * d * wide);
           const n = new THREE.Vector3(x * c, (y - 0.35) * 1.5 + 0.35, x * d).normalize();
           nor.push(n.x, n.y, n.z);
           uv.push((s + (x + 1.12) / 2.24) / SHAPES.length, (y + 0.04) / 1.08);

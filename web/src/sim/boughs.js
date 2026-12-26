@@ -13,6 +13,9 @@ const OUTLINE = [
   (t) => (1 - t) * 0.94 + 0.04,
 ];
 
+// Broad leaves: how far in the middles of the sprays are, so that their tips and not their twigs end where the crown was measured to
+const IN = 0.86;
+
 // Fills the same unit space as crownGeometry (y 0..1, radius 1). aLean: a corner's offset from the middle of its spray,
 // which boughMaterial() un-stretches.
 export function boughGeometry(shape, { sprays = 150, seed = 3 } = {}) {
@@ -25,7 +28,7 @@ export function boughGeometry(shape, { sprays = 150, seed = 3 } = {}) {
   for (let i = 0; i < sprays; i++) {
     const f = (i + 0.5) / sprays, inside = !cone && i % 4 === 3;                      // one in four fills the middle
     const t = cone ? 1 - Math.pow(1 - f, 0.6) : 0.05 + 0.9 * f, a = i * 2.39996 + R() * 0.6, r = radius(a, t) * (inside ? 0.25 + R() * 0.35 : cone ? 0.6 : 0.8 + R() * 0.12);
-    const x = Math.cos(a) * r, z = Math.sin(a) * r, y = 0.03 + t * 0.93;
+    const x = Math.cos(a) * r * (cone ? 1 : IN), z = Math.sin(a) * r * (cone ? 1 : IN), y = cone ? 0.03 + t * 0.93 : 0.11 + t * 0.8;
     n.set(Math.cos(a) * (0.3 + r), cone ? 0.9 : (t - 0.4) * 1.6, Math.sin(a) * (0.3 + r)).normalize();
     const ox = n.x, oy = n.y, oz = n.z, w = cone ? 0.35 : 1.5;
     n.x += (R() - 0.5) * w; n.y += (R() - 0.5) * w; n.z += (R() - 0.5) * w; n.normalize();
@@ -47,11 +50,12 @@ export function boughGeometry(shape, { sprays = 150, seed = 3 } = {}) {
   return g;
 }
 
-/** The same crown from fewer sprays, each as much larger: for further off, with the outline it has close to */
-export function thinned(g, share) {
+/** The same crown from fewer sprays, each as much larger: for further off, with the outline it has close to.
+ *  pull: how far in the sprays' middles go, so that the larger ones end where the small ones did */
+export function thinned(g, share, pull = 1) {
   const every = Math.max(1, Math.round(1 / share)), k = Math.sqrt(every), n = g.attributes.position.count / 4, keep = Array.from({ length: n }, (_, i) => i).filter((i) => i % every === 0), out = new THREE.BufferGeometry();
   for (const [name, a] of Object.entries(g.attributes)) { const w = a.itemSize * 4, to = new Float32Array(keep.length * w); keep.forEach((i, j) => to.set(a.array.subarray(i * w, i * w + w), j * w)); out.setAttribute(name, new THREE.BufferAttribute(to, a.itemSize)); }
-  const p = out.attributes.position.array, l = out.attributes.aLean.array; for (let q = 0; q < p.length; q++) { p[q] += l[q] * (k - 1); l[q] *= k; }
+  const p = out.attributes.position.array, l = out.attributes.aLean.array; for (let q = 0; q < p.length; q++) { const mid = p[q] - l[q], up = q % 3 === 1; l[q] *= k; p[q] = (up ? 0.5 + (mid - 0.5) * (1 + pull) / 2 : mid * pull) + l[q]; }
   out.setIndex(keep.flatMap((_, j) => Array.from(g.index.array.slice(0, 6), (v) => v + j * 4))); out.computeBoundingSphere();
   return out;
 }
@@ -127,8 +131,9 @@ export function sprayTexture(size = 1024) {
 
 /** Crowns too far off for single leaves, on top of leafLight(): clumps lit and gaps dark by where they are, or their big cards read
  *  as folded paper, and the near trees' depth of green. tint: how light the picture itself is against a spray's.
- *  blurred: only where the leaves in the picture have run together */
-export function tufted(mat, tint = 0.8, blurred = false) {
+ *  blurred: only where the leaves in the picture have run together. through: sun coming through the leaves, as it does close up
+ *  (boughMaterial), or a tree in the light turns black when you get further off: [always, against the sun] */
+export function tufted(mat, tint = 0.8, blurred = false, through = null) {
   const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey?.() ?? '';
   mat.onBeforeCompile = (sh, r) => {
     prev?.call(mat, sh, r);
@@ -149,8 +154,12 @@ export function tufted(mat, tint = 0.8, blurred = false) {
           if (fine > 0.0) mid = mix(mid, mid * 0.45 + 0.55 * tfNoise(vTuft * 6.5 + 40.0), fine);
           float clumps = (0.6 + 0.8 * big) * mix(0.3 + 1.35 * mid, 1.0, smoothstep(0.7, 2.2, fw));
           diffuseColor.rgb *= ${tint.toFixed(2)} * ${blurred ? 'mix(1.0, clumps, smoothstep(0.05, 0.2, fw))' : 'clumps'}; }`);
+    if (through) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `#if NUM_DIR_LIGHTS > 0
+          outgoingLight += diffuseColor.rgb * vec3(1.0, 1.0, 0.15) * directionalLights[0].color * (${through[0].toFixed(3)} + ${through[1].toFixed(3)} * (0.5 - 0.5 * dot(normalize(vViewPosition), directionalLights[0].direction)));
+        #endif
+        #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => `${key}|tufted${tint}${blurred}`;
+  mat.customProgramCacheKey = () => `${key}|tufted${tint}${blurred}${through || ''}`;
   mat.needsUpdate = true;
   return mat;
 }
