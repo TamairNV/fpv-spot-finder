@@ -28,7 +28,7 @@ export const ROAD_TOP = `
   float rtHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   // g: the place, d: metres from the camera
   vec3 roadTop(vec3 rd, float hard, float age, float worn, vec2 g, float d) {
-    vec3 tar = vec3(0.128, 0.130, 0.136) * age * (0.86 + 0.28 * worn), slab = vec3(0.285, 0.275, 0.255) * age * (0.9 + 0.2 * worn), stone = vec3(0.158, 0.143, 0.126) * (0.75 + 0.5 * worn);
+    vec3 tar = vec3(0.132, 0.134, 0.126) * age * (0.86 + 0.28 * worn), slab = vec3(0.285, 0.275, 0.255) * age * (0.9 + 0.2 * worn), stone = vec3(0.158, 0.143, 0.126) * (0.75 + 0.5 * worn);
     float both = min(rd.r, rd.g);
     if (both > 0.05 && d < 45.0) {          // ballast: broken stone, each one its own shade
       float shade = 0.0, near = 1.0 - smoothstep(10.0, 24.0, d);
