@@ -50,7 +50,6 @@ export function withRoom(lamps, { walls = [], trees = [], bad = null }) {
   return lamps.filter((l) => !l.no);
 }
 
-/** Is there a stretch of this path within `reach` of a lamp? path: [{ x, z }] */
 /** What there is to hit of a lamp post: its pole, the arm over the road and the head at its end (lampPost() in nightfall.js). y: its foot */
 export function lampBoxes(l, y) {
   const k = l.h / 8, out = [l.x - 0.12, y, l.z - 0.12, l.x + 0.12, y + l.h, l.z + 0.12];
@@ -60,4 +59,5 @@ export function lampBoxes(l, y) {
   return out;
 }
 
+/** Is there a stretch of this path within `reach` of a lamp? path: [{ x, z }] */
 export const inTheWay = (l, path, reach = 2.2) => path.some(({ x, z }) => Math.hypot(x - l.x, z - l.z) < reach);
