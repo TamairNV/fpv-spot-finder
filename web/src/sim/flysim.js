@@ -203,7 +203,7 @@ export class FlySim {
     const c = new Country(p, this.world, { url: p.worldUrl, small: this.eyes || (navigator.deviceMemory || 8) < 4 });
     this.leaving = () => c.dispose();
     if (!(await c.open().catch((e) => { console.warn('country', e); return false; })) || !this.on) { c.dispose(); return; }
-    this.country = c;
+    this.country = c; c.nobody = !this.set.traffic;
     this.world = c.world;
     this.goggles.split = 60;
     this.goggles.sky = p.skyMesh;
@@ -1349,7 +1349,7 @@ export class FlySim {
       el('p', { class: 'sim-note' }, 'All of it is the photo, none of it is a painted version. The [ and ] keys change it while you fly.'),
       this.toggle('Paint the ground close to you', 'nearPaint', () => simPicture(true, s.nearPaint)),
       ...(this.country ? [this.toggle('Street names', 'streets')] : []),
-      ...(this.country ? [this.toggle('Moving cars and trains', 'traffic', () => this.country?.noCars(!s.traffic))] : []),
+      ...(this.country ? [this.toggle('Cars, trains and people', 'traffic', () => this.country?.noCars(!s.traffic))] : []),
       this.toggle('Grass close to the ground', 'grass', () => { this.lite = false; this.pace.giveBack('grass'); }),
       this.toggle('Numbers on screen (OSD)', 'osd'),
       this.toggle('Full screen when flying', 'fullscreen'),
@@ -1541,7 +1541,7 @@ export class FlySim {
     this.clouds(t);
     if (!this.country) return;
     if (this.set.traffic) this.country.drive(dt, eye);
-    this.country.wildlife(dt, eye);
+    this.country.wildlife(dt, eye, this.quad.p);
     if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = t;
     this.p.skyMesh.position.copy(eye);
     this.haze();
@@ -1826,7 +1826,7 @@ export class FlySim {
       const at = this.roam ? this.roam.p : this.state !== 'menu' ? this.quad.p : this.wish ? [this.wish[0], 0, this.wish[1]] : [this.padX, 0, this.padZ], eye = (this.eyeAt ||= new THREE.Vector3()).set(...at);
       this.country.update(eye);
       if (this.set.traffic && !this.loading && this.state !== 'paused') this.country.drive(this.replay ? this.replay.pace * dt : dt, eye);
-      if (!this.loading && this.state !== 'paused') this.country.wildlife(this.replay ? this.replay.pace * dt : dt, eye);
+      if (!this.loading && this.state !== 'paused') this.country.wildlife(this.replay ? this.replay.pace * dt : dt, eye, this.roam || this.state === 'menu' ? null : this.quad.p);
       if (this.country.waterU !== this.p.waterU) this.country.waterU.uTime.value = now / 1000;
       this.p.skyMesh.position.copy(eye);
       this.haze();

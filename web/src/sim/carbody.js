@@ -131,7 +131,7 @@ export function bodyMaterial(env) {
       .replace('#include <color_vertex>', '#include <color_vertex>\nvKind = aKind; if (abs(aKind - 1.0) > 0.5) vColor.rgb = color.rgb;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vKind; uniform float uNight;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (vKind > 3.5) totalEmissiveRadiance += vec3(1.0, 0.86, 0.62) * 0.55 * uNight;')
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vKind < 0.5 ? 0.85 : vKind < 1.5 ? 0.3 : vKind < 2.5 || vKind > 3.5 ? 0.04 : 0.2;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vKind < 0.5 || (vKind > 1.2 && vKind < 1.5) ? 0.85 : vKind < 1.5 ? 0.3 : vKind < 2.5 || vKind > 3.5 ? 0.04 : 0.2;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vKind > 2.5 && vKind < 3.5 ? 0.35 : 0.0;')
       // the sky and the sun light it already: from the reflections only what shines
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)\niblIrradiance = vec3(0.0);\n#endif');

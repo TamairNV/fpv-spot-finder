@@ -21,7 +21,9 @@ import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uYard,
 import { floorAt } from './castshadow.js';
 import { balance, carLumps, fillBays } from './bays.js';
 import { SimWorld } from './world.js';
-import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, RAIL, RAILS, WALK } from './roads.js';
+import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, MAJOR, MINOR, RAIL, RAILS, WALK } from './roads.js';
+import { comesNear, Walkers, ways } from './walkers.js';
+import { WalkerMeshes } from './walkermesh.js';
 import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place, probeRoads } from './traffic.js';
 import { Rails, Trains } from './trains.js';
@@ -981,10 +983,10 @@ export class Country {
     this.runTrains(dt, eye);
   }
 
-  /** What there is besides cars and trains: rails and sleepers, and birds by day */
-  wildlife(dt, eye) {
+  /** What there is besides cars and trains: rails and sleepers, people, and birds by day. quad: where it is, if it's in the air or on the ground out there */
+  wildlife(dt, eye, quad = null) {
     if (!this.settled) return;
-    this.stations(eye);
+    this.stations(eye); this.people(dt, eye, quad);
     const net = this.railways(eye);
     if (!this.tracks) { this.tracks = new Tracks(this.m.body, this.small); this.group.add(this.tracks.group); }
     this.tracks.step(net, eye.x, eye.y, eye.z, (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), this.levels(eye, net));
@@ -995,6 +997,23 @@ export class Country {
     }
     this.flock.group.visible = !this.dark; if (this.dark) return;
     this.birds.step(dt, [eye.x, eye.y, eye.z]); this.flock.put(this.birds.flocks);
+  }
+
+  // People on the pavements, footpaths and platforms round you, fewer at night
+  people(dt, eye, quad) {
+    if (this.nobody) return;
+    if (!this.folk) {
+      const W = this.world;
+      this.folk = new Walkers({ most: this.small ? 12 : 40, cars: () => this.traffic, world: { ground: (x, z) => (W.known(x, z) ? W.groundAt(x, z) : NaN), wet: (x, z) => !Number.isNaN(W.water(x, z)), free: (x, y, z, r) => !W.touch(x, y, z, r) } });
+      this.bodies = new WalkerMeshes(this.m.body, this.m.shade, this.folk.max); this.group.add(this.bodies.group);
+    }
+    const now = performance.now(), f = this.folk;
+    if (!this.folkAt || Math.hypot(eye.x - this.folkAt[0], eye.z - this.folkAt[1]) > 40 || (this.folkN !== this.lanesN && now - this.folkAt[2] > 1000)) {
+      this.folkAt = [eye.x, eye.z, now]; this.folkN = this.lanesN;
+      f.setWays(ways(this.roadsNear(eye.x, eye.z, 340, 'roads', (r) => r.kind === WALK || r.kind < 2).filter((r) => comesNear(r.p, eye.x, eye.z, 160)), { WALK, MAJOR, MINOR }));
+    }
+    if (this.folkSta !== this.staAt) { this.folkSta = this.staAt; f.setPlatforms(this.benches || []); }
+    f.few = this.dark; f.step(dt, [eye.x, eye.y, eye.z], quad); this.bodies.put(f.all);
   }
 
   // What stands on the platforms round you, and where trains stop
@@ -1008,7 +1027,7 @@ export class Country {
       if (Math.abs(p.x) < E && Math.abs(p.z) < E) home.push({ ...p, y: o.y });
       p.d = Math.hypot(p.x - eye.x, p.z - eye.z); if (p.d < 700) near.push(p);
     }
-    this.stops = stops; this.world.extra('stations at home', stationBoxes(home));
+    this.stops = stops; this.benches = near; this.world.extra('stations at home', stationBoxes(home));
     if (!this.platforms) { if (!near.length) return; this.platforms = new StationMeshes(this.m.body, this.m.sign); this.group.add(this.platforms.group); }
     this.platforms.put(near.sort((a, b) => a.d - b.d)); this.p.markShadowsDirty();
   }
@@ -1061,7 +1080,7 @@ export class Country {
     if (this.traffic && this.moving) this.drive(0, eye);
   }
 
-  noCars(off) { if (this.coaches) { this.coaches.group.visible = !off; if (this.barriers) this.barriers.group.visible = !off; if (this.night?.trainLights) this.night.trainLights.visible = !off && this.dark; } if (this.moving) this.moving.visible = this.under.visible = !off; if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = !off && this.dark; }
+  noCars(off) { this.nobody = off; if (this.bodies) this.bodies.group.visible = !off; if (this.coaches) { this.coaches.group.visible = !off; if (this.barriers) this.barriers.group.visible = !off; if (this.night?.trainLights) this.night.trainLights.visible = !off && this.dark; } if (this.moving) this.moving.visible = this.under.visible = !off; if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = !off && this.dark; }
 
   roadsNear(x, z, reach, kind = 'roads', want = null) {
     const list = [];
@@ -1222,7 +1241,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.platforms?.dispose(); this.m?.sign.map.dispose(); this.flock?.dispose(); this.tracks?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.platforms?.dispose(); this.m?.sign.map.dispose(); this.flock?.dispose(); this.bodies?.dispose(); this.tracks?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     this.nearTrees?.dispose();

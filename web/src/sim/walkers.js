@@ -6,6 +6,7 @@ const FAR = 165, SEE = 17, DUCK = 5;                    // metres: gone from the
 const PAVED = 42, PATH = 95, WAIT_R = 130;              // metres of pavement or footpath to each person; platforms this near have people
 const TAU = Math.PI * 2, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), near = (a, b, k) => a + (b - a) * Math.min(1, k);
 const COATS = [0x23304a, 0x1c1d20, 0x5b2024, 0x3b4a35, 0x6b6e72, 0x8a5a2b, 0x2f5d73, 0xb9b2a4, 0x7c3b52, 0xc2602a, 0x33363c, 0x44587c], LEGS = [0x20242e, 0x2a3550, 0x18191b, 0x4a4238, 0x3c4046, 0x6a604e];
+const DOGS = [0x1a1512, 0x7a5128, 0xb8925c, 0xd8d0c0, 0x4a2e1a, 0x55524e];
 const SKINS = [0xe0b093, 0xd19b7a, 0xe8bfa4, 0xa8714e, 0x7a4c33, 0x55331f], HAIR = [0x2a1c12, 0x15100d, 0x5a3d22, 0x8a6a3c, 0x7d7a76, 0x3a2416, 0x7b2f1b];
 
 /** A line moved sideways by `by` metres (left of the way it runs when positive): [x, z, ...] */
@@ -18,12 +19,18 @@ export function beside(p, by) {
   return out;
 }
 
+/** Does a line come within r metres of here? */
+export function comesNear(p, x, z, r) {
+  for (let i = 2; i < p.length; i += 2) { const dx = p[i] - p[i - 2], dz = p[i + 1] - p[i - 1], l = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - p[i - 2]) * dx + (z - p[i - 1]) * dz) / l)); if (Math.hypot(p[i - 2] + dx * t - x, p[i - 1] + dz * t - z) < r) return true; }
+  return false;
+}
+
 /** Where people walk: { p, wide: how far off the line, long, share: metres to each person }. roads: strokes of roads.js. kinds: { WALK, MAJOR, MINOR } */
 export function ways(roads, { WALK, MAJOR, MINOR }) {
-  const out = [], add = (p, wide, share) => { let long = 0; for (let i = 2; i < p.length; i += 2) long += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]); if (long > 3) out.push({ p, wide, long, share }); };
+  const out = [], add = (p, wide, share, path = false) => { let long = 0; for (let i = 2; i < p.length; i += 2) long += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]); if (long > 3) out.push({ p, wide, long, share, path }); };
   for (const r of roads) {
     if (r.shut || r.p.length < 4) continue;
-    if (r.kind === WALK) add([...r.p], Math.min(0.9, r.w * 0.3), PATH);
+    if (r.kind === WALK) add([...r.p], Math.min(0.9, r.w * 0.3), PATH, true);
     else if ((r.kind === MAJOR || r.kind === MINOR) && r.pave) for (const s of [1, -1]) add(beside(r.p, s * (r.w / 2 + 1)), 0.45, PAVED);
   }
   return out;
@@ -66,7 +73,8 @@ export class Walkers {
     if (d < from || d > to) return false;
     const y = this.ok(x, z); if (y === null || this.all.some((o) => Math.hypot(o.x - x, o.z - z) < 1.4)) return false;
     const a = Object.assign(this.person(x, y, z, Math.atan2(dz * dir, dx * dir)), { way, at: dir > 0 ? i : i - 2, dir, off, check: this.random() * 0.4, go: 1 }); this.all.push(a);
-    if (this.random() < 0.28 && this.all.length < this.max) this.all.push(Object.assign(this.person(x, y, z, a.yaw), { with: a, side: this.random() < 0.5 ? 0.72 : -0.72, pace: a.pace, go: 1 }));
+    if (way.path && this.random() < 0.3) a.dog = { colour: this.pick(DOGS), size: 0.4 + this.random() * 0.42, x: x - Math.cos(a.yaw), z: z - Math.sin(a.yaw), y, yaw: a.yaw, v: 0, phase: 0, roam: this.random() * 9 };
+    else if (this.random() < 0.28 && this.all.length < this.max) this.all.push(Object.assign(this.person(x, y, z, a.yaw), { with: a, side: this.random() < 0.5 ? 0.72 : -0.72, pace: a.pace, go: 1 }));
     return true;
   }
 
@@ -95,6 +103,7 @@ export class Walkers {
       this.watch(a, dt, quad);
       if (a.with) this.follow(a, dt); else if (a.way) this.walk(a, dt, cars); else { a.go = near(a.go, 0, dt * 6); a.idle += dt; }
       a.phase += (TAU * a.v * dt) / (1.42 * a.tall);
+      if (a.dog) this.heel(a, a.dog, dt);
     }
   }
 
@@ -108,6 +117,16 @@ export class Walkers {
     } else a.seen = Math.max(0, a.seen - dt);
     a.look = near(a.look, Math.max(-1.25, Math.min(1.25, look)), dt * 7); a.tip = near(a.tip, Math.max(-0.5, Math.min(0.95, tip)), dt * 7);
     a.duck = near(a.duck, duck, dt * (duck > a.duck ? 14 : 3)); a.arm = near(a.arm, a.points && a.seen > 1.2 && duck < 0.1 ? 1 : 0, dt * 5);
+  }
+
+  // A dog trots about near its person: a bit ahead, a bit behind, from one side to the other
+  heel(a, g, dt) {
+    g.roam += dt * 0.35; const f = 0.9 + 1.5 * Math.sin(g.roam * 1.7), s = 1.3 * Math.sin(g.roam), c = Math.cos(a.yaw), d = Math.sin(a.yaw), dx = a.x + c * f - d * s - g.x, dz = a.z + d * f + c * s - g.z, far = Math.hypot(dx, dz);
+    g.v = near(g.v, far < 0.35 ? 0 : Math.min(3.4, a.v * 0.7 + far * 0.9), dt * 4);
+    if (g.v > 0.05) g.yaw = wrap(g.yaw + Math.max(-6 * dt, Math.min(6 * dt, wrap(Math.atan2(dz, dx) - g.yaw))));
+    const x = g.x + Math.cos(g.yaw) * g.v * dt, z = g.z + Math.sin(g.yaw) * g.v * dt, y = this.world.ground(x, z);
+    if (Number.isFinite(y) && Math.abs(y - g.y) < 0.8 && !this.world.wet(x, z) && this.world.free(x, y + 0.6, z, 0.2)) { g.x = x; g.z = z; g.y = near(g.y, y, dt * 12); } else { g.v = 0; g.roam += dt; if (far > 5) { g.x = a.x; g.z = a.z; g.y = a.y; } }
+    g.phase += (TAU * g.v * dt) / (0.95 * g.size + 0.25);
   }
 
   follow(a, dt) {
