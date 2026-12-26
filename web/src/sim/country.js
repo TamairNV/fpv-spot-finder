@@ -1210,7 +1210,6 @@ export class Country {
     this.paveNear(eye);
   }
 
-  /** Right before a picture: bushes are thinned out by how far they are from the camera, which may be nowhere near the quad */
   /** Whole squares the camera can't see are passed over at one go instead of thing by thing. null: all back. Not while the shadows are drawn anew: they fall in from outside the picture */
   cull(cam) {
     const all = !cam || this.p.renderer?.shadowMap.needsUpdate;
@@ -1218,6 +1217,7 @@ export class Country {
     for (const t of this.tiles.values()) if (t.shown && t.box) t.group.visible = all || this.sight.intersectsBox(t.box);
   }
 
+  /** Right before a picture: bushes are thinned out by how far they are from the camera, which may be nowhere near the quad */
   before({ x, z }) {
     if (!this.thicket.due(x, z, this.light)) return;
     const rows = this.homeBush ? [[this.homeBush, 0, 0, 0]] : [];
