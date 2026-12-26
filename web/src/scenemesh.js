@@ -753,7 +753,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
               // Storey rows (~2.8 m) from base to eave
               // big blocks: taller floors, and one of four sorts of front for the whole building
               float storeyH = wMode < 0.5 ? wMode * 10.0 : 2.8;          // the building's own (storeyHeight in scene3d.js)
-              float tallOne = step(9.0, eaveH) * step(wMode, 0.5) * step(2.94, storeyH), narrow = step(wallW, 3.0), fit = eaveH < 4.6 ? 1.0 : mix(storeyH / 2.8, 1.0, tallOne);          // a low wall has its one row whatever the rest of the building has
+              float tallOne = step(9.0, eaveH) * step(wMode, 0.5) * step(2.94, storeyH), narrow = step(wallW, 3.0), fit = eaveH < 1.9 * storeyH ? 1.0 : mix(storeyH / 2.8, 1.0, tallOne);          // a low wall has its one row whatever the rest of the building has
               float big = tallOne * step(9.0, wallW), sort = fract(seed * 0.377) * 4.0;
               float rowF = (h - 0.15) / storeyH;
               float rowIdx = floor(rowF);

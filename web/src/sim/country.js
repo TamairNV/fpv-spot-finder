@@ -150,8 +150,9 @@ export class Country {
     p.scene.add(this.group);
     this.fogWas = p.scene.fog;
     p.scene.fog = new THREE.FogExp2(p.scene.fog.color.clone(), 2.3e-4);
-    this.sunWas = { size: p.sun.shadow.mapSize.x, bias: p.sun.shadow.normalBias, under: p.hemi.groundColor.clone() };
+    this.sunWas = { size: p.sun.shadow.mapSize.x, bias: p.sun.shadow.normalBias, depth: p.sun.shadow.bias, under: p.hemi.groundColor.clone() };
     p.sun.shadow.normalBias = 0.3;
+    p.sun.shadow.bias = -0.0001;          // a share of the 1.4 km the sun's camera sees: at -0.0006 shadows began 0.8 m away from the wall that threw them
     p.hemi.groundColor.set(0x8b8f78);          // light off the ground: shade you can see into
     this.shadowSize(this.small ? 2048 : 4096);
     this.baseMesh = p.scene.children.filter((o) => o.userData.plinth);
@@ -1329,7 +1330,7 @@ export class Country {
     if (this.fogWas) { this.fogWas.color.copy(p.scene.fog.color); p.scene.fog = this.fogWas; }
     this.baseMesh?.forEach((o) => { o.visible = true; });
     p.sun.target.position.set(0, 0, 0); p.sun.target.updateMatrixWorld();
-    if (this.sunWas) { this.shadowSize(this.sunWas.size); p.sun.shadow.normalBias = this.sunWas.bias; p.hemi.groundColor.copy(this.sunWas.under); }
+    if (this.sunWas) { this.shadowSize(this.sunWas.size); p.sun.shadow.normalBias = this.sunWas.bias; p.sun.shadow.bias = this.sunWas.depth; p.hemi.groundColor.copy(this.sunWas.under); }
     if (!this.landWas) return;
     this.homeTex = null;
     if (p.sat) { p.setSatMode(p.satMode); return; }

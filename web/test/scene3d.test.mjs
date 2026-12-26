@@ -452,6 +452,12 @@ test('floors fill a wall up to its gutter', () => {
   }
 });
 
+test('a house of 3.8 m and up has two floors, another building from 4.6 m', () => {
+  for (let h = 3.8; h < 4.6; h += 0.05) { const s = storeyHeight(h, 3.8); assert.ok(h >= 1.9 * s, 'the shader makes its windows smaller'); assert.ok(s + 2.3 * s / 2.8 <= h - 0.2, `${h}: the upper window fits`); assert.equal(storeyHeight(h), 2.8); }
+  const floor = (k, h) => { const q = [0, 0, h, 0, 9, h, 12, 9, h, 12, 0, h], w = buildWallArrays([{ m: 'brick', k, t: 'hip', base: 0, eave: h, ridge: 8, v: [], f: [], w: [q] }], () => 0, { n: 160, res: 2, half: 160 }); return Math.round(w.aWallStyle[0] * 1000) / 100; };
+  assert.equal(floor('semidetached_house', 4.1), 2); assert.equal(floor('house', 3), 2.8); assert.equal(floor('retail', 4.1), 2.8);
+});
+
 test('roofs: the way a building lies and "flat but for a few bits" travel in the decimals of its kind', () => {
   const box = (y, turn = 0) => [[-10, -4], [10, -4], [10, 4], [-10, 4]].flatMap(([x, z]) => [x * Math.cos(turn) - z * Math.sin(turn), y, x * Math.sin(turn) + z * Math.cos(turn)]);
   const make = (turn, v, f) => ({ k: 'yes', m: 'brick', base: 0, eave: 5, ridge: 5, v, f, w: [box(0, turn).filter((_, i) => i % 3 !== 1).flatMap((e, i) => (i % 2 ? [e, 5] : [e]))] });

@@ -859,9 +859,13 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
 /** Is this stretch of outline a cut through a building (b.cut: lines in x and z), not a wall? */
 export const isCut = (cut, ax, az, bx, bz) => !!cut && (cut.x.some((c) => Math.abs(ax - c) < 1e-4 && Math.abs(bx - c) < 1e-4) || cut.z.some((c) => Math.abs(az - c) < 1e-4 && Math.abs(bz - c) < 1e-4));
 
-/** How high a floor is in a wall of h metres: as many as fit, evenly up to the gutter. Two-storey houses measure 4.6 m and up */
-export function storeyHeight(h) {
-  if (h < 4.6) return 2.8;
+/** Lowest wall with two floors. Of 61,861 fronts of houses in the three regions most measure 2.2 to 2.8 m or 4.6 to 5.8, and fewest 3.6 */
+const TWO_FLOORS = 4.6, TWO_FLOORS_HOUSE = 3.8, HOUSE = /house|terrace|detached|residential/;
+
+/** How high a floor is in a wall of h metres: as many as fit, evenly up to the gutter. two: from what height on there are two */
+export function storeyHeight(h, two = TWO_FLOORS) {
+  if (h < two) return 2.8;
+  if (h < 4.6) return (h - 0.1) / 2;
   return h < 9 ? Math.min(3.2, (h - 0.1) / Math.floor((h + 0.2) / 2.4)) : Math.min(3.5, (h - 0.1) / Math.floor((h + 0.2) / 3.05));
 }
 
@@ -984,8 +988,9 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     const topOf = (e) => ((wMode === WIN_MODE.NORMAL || wMode === WIN_MODE.CHURCH) && e.low - foot > least + 0.6 ? e.low - foot : least);
     // one height of floor for the whole building, or they'd jump at its corners; told to the shader in the mode's fraction (tenths)
     let main = least;
-    if (least < 4.6) for (const edges of fronts) for (const e of edges) { const h = topOf(e); if (h >= 4.6 && (main < 4.6 || h < main)) main = h; }
-    const mode = wMode === WIN_MODE.NORMAL ? storeyHeight(main) / 10
+    const two = HOUSE.test(b.k || '') ? TWO_FLOORS_HOUSE : TWO_FLOORS;
+    if (least < two) for (const edges of fronts) for (const e of edges) { const h = topOf(e); if (h >= two && (main < two || h < main)) main = h; }
+    const mode = wMode === WIN_MODE.NORMAL ? storeyHeight(main, two) / 10
       : wMode === WIN_MODE.METAL && Math.round(lowest * 100) >= 400 && !/tank|silo|tower|chimney|gasometer|cooling/.test(b.k || '') ? wMode + (b.piece ? 0.4 : 0.3)          // doors and a brick foot; no trim down the corners of a piece cut at a square's border
       : wMode === WIN_MODE.NONE && isShed(b, usual) ? (/garage|carport/.test(b.k || '') || (b.k !== 'shed' && h0 > 0.55) ? 4.3 : 4.2)          // garage doors, or boards
       : wMode;

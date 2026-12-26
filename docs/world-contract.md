@@ -300,3 +300,5 @@ road, and clear of every other building. Of 24 looked at on satellite pictures a
 is the lowest ground near it; pieces cut at a square's border keep `base`, so both halves agree. A front is as high as seven eighths of it
 reach, so one corner measured too low doesn't take a house's windows. Front doors only where the ground is within 0.45 m of the floor all
 along the front (told to the shader by 10 on the spacing in `aWallStyle.y`).
+A house has two floors from 3.8 m of wall up, any other building from 4.6 m (`storeyHeight()`): of 61,861 fronts of houses in the three
+regions, most measure 2.2 to 2.8 m or 4.6 to 5.8 m and fewest about 3.6 m.
