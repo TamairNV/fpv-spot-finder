@@ -16,7 +16,7 @@ export function lampsAlong(roads, size) {
   });
   const cell = (x, z) => [Math.floor(x / CLOSE), Math.floor(z / CLOSE)];
   const crowded = (x, z) => { const [a, b] = cell(x, z); for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const o of grid.get(`${a + i},${b + j}`) || []) if (Math.hypot(o.x - x, o.z - z) < CLOSE) return true; return false; };
-  for (const { w, p } of lit) {
+  for (const { w, p, ring } of lit) {
     let next = APART / 2, side = 1, gone = 0;
     for (let q = 0; q + 3 < p.length; q += 2) {
       const dx = p[q + 2] - p[q], dz = p[q + 3] - p[q + 1], l = Math.hypot(dx, dz);
@@ -24,6 +24,7 @@ export function lampsAlong(roads, size) {
       for (; next < gone + l; next += APART) {
         const t = (next - gone) / l, nx = (-dz / l) * side, nz = (dx / l) * side, x = p[q] + dx * t + nx * (w / 2 + 0.75), z = p[q + 1] + dz * t + nz * (w / 2 + 0.75);
         side = -side;
+        if (ring && side < 0) continue;          // that one was on the island
         if (Math.abs(x) > size / 2 || Math.abs(z) > size / 2 || crowded(x, z) || onRoad(x, z)) continue;
         const o = { x, z, dx: -nx, dz: -nz, h: w > 6.5 ? 8 : 6 }, k = cell(x, z).join();
         out.push(o); grid.has(k) ? grid.get(k).push(o) : grid.set(k, [o]);

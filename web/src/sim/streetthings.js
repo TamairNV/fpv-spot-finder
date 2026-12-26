@@ -33,7 +33,7 @@ export function streetThings(roads, size, { town, walls = [], trees = [], lamps 
   };
   // bus shelters first: they need the most room. At the back of the pavement, open to the road
   for (const r of lit) if (r.kind === MAJOR) along(r, 40, 20, (x, z, ux, uz) => {
-    const s = luck(x, z, 1) < 0.5 ? 1 : -1, nx = -uz * s, nz = ux * s, off = r.w / 2 + 2.7, X = x + nx * off, Z = z + nz * off;
+    const s = r.ring || luck(x, z, 1) >= 0.5 ? -1 : 1, nx = -uz * s, nz = ux * s, off = r.w / 2 + 2.7, X = x + nx * off, Z = z + nz * off;
     if (luck(x, z, 2) > 0.3 || things.some((o) => o.what === SHELTER && Math.hypot(o.x - X, o.z - Z) < STOPS) || !free(X, Z, ROOM[SHELTER], r)) return;
     const y = ground(X, Z), corner = (a, b) => [X + ux * a - nx * b, Z + uz * a - nz * b];
     if ([[-2.3, -0.8], [2.3, -0.8], [2.3, 1.9], [-2.3, 1.9]].some(([a, b]) => Math.abs(ground(...corner(a, b)) - y) > 0.22)) return;
@@ -45,7 +45,7 @@ export function streetThings(roads, size, { town, walls = [], trees = [], lamps 
       if (free(bx, bz, 0.4, r, stop)) { things.push({ what: BUS, x: bx, z: bz, y: ground(bx, bz), a: Math.atan2(nz, nx), name: '', long: 0, street: true }); break; }
     }
   });
-  for (const r of lit) for (const s of [1, -1]) along(r, STEP, s > 0 ? 4 : 8, (x, z, ux, uz) => {
+  for (const r of lit) for (const s of r.ring ? [-1] : [1, -1]) along(r, STEP, s > 0 ? 4 : 8, (x, z, ux, uz) => {
     if (!town(x, z)) return;
     let k = luck(x, z, 3 + s), what = -1; for (const [w, share] of MIX) { if (k < share) { what = w; break; } k -= share; }
     if (what < 0) return;

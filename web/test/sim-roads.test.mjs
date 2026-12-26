@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { strokes, hardCells, greenPark, paint, SPAN, MAJOR, MINOR, PARK, RAIL, corners, giveWays, junctions, tarmac } from '../src/sim/roads.js';
+import { beside, strokes, hardCells, greenPark, paint, SPAN, MAJOR, MINOR, PARK, RAIL, corners, giveWays, junctions, tarmac } from '../src/sim/roads.js';
 
 test('a square\'s roads come out in metres, broken ones are left out', () => {
   const s = strokes([[MAJOR, 73, 1, -1600, 0, 1600, 0], [MINOR, 56, 0, 5], 'x', [MINOR, 56, 0, 0, 0, 1], [MINOR, 56, 0, 0, NaN, 1, 1]], 1000, -50);
@@ -75,4 +75,10 @@ test('what the third number of a road says, and who gives way on one-way roads',
   assert.ok(a.one && a.fast && !a.pave && b.pave && !b.one && !c.one && !c.fast); assert.equal(tarmac(a), 9.3); assert.equal(tarmac(b), 5.6);
   const S = (kind, ...p) => ({ kind, w: 7.3, one: true, p: Float32Array.from(p) }), ring = [S(MAJOR, -30, 0, 0, 0), S(MAJOR, 0, 0, 30, 0)];
   assert.equal(giveWays(junctions([...ring, S(MAJOR, 0, 30, 0, 0)], 0, 0, 40)).length, 1, 'onto it'); assert.equal(giveWays(junctions([...ring, S(MAJOR, 0, 0, 0, 30)], 0, 0, 40)).length, 0, 'off it');
+});
+
+test('a piece of a roundabout has its pavement on the outside only', () => {
+  const arc = (a, b, r) => [...Array(7).keys()].flatMap((k) => { const t = a + ((b - a) * k) / 6; return [Math.cos(t) * r * 10, Math.sin(t) * r * 10]; });
+  assert.ok(strokes([[1, 56, 3, ...arc(0, 1.5, 15)]])[0].ring, 'clockwise, as everybody drives here'); assert.ok(!strokes([[1, 56, 3, ...arc(1.5, 0, 15)]])[0].ring); assert.ok(!strokes([[1, 56, 1, ...arc(0, 1.5, 15)]])[0].ring, 'a bend both ways use');
+  assert.ok(!strokes([[1, 56, 3, ...arc(0, 0.5, 200)]])[0].ring); const at = beside([15, 0, 0, 15], 1); assert.ok(Math.hypot(at[0], at[1]) > 15.5, 'left is outside');
 });

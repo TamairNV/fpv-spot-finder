@@ -1,6 +1,7 @@
 // People on the pavements and footpaths, and waiting on platforms. Made up, all of them: the map only has the paths. They stop for cars, look up
 // at a quad that comes near and duck when it is on top of them; you can't hit one. Pure; walkermesh.js draws them.
 import { BENCH, SHELTER } from './stations.js';
+import { beside } from './roads.js';
 
 const FAR = 165, SEE = 17, DUCK = 5;                    // metres: gone from there on; they look at the quad; they duck
 const PAVED = 42, BUSY = 13, PATH = 95, WAIT_R = 130;              // metres of pavement, of pavement by the shops, or of footpath to each person; platforms this near have people
@@ -9,15 +10,7 @@ const COATS = [0x23304a, 0x1c1d20, 0x5b2024, 0x3b4a35, 0x6b6e72, 0x8a5a2b, 0x2f5
 const DOGS = [0x1a1512, 0x7a5128, 0xb8925c, 0xd8d0c0, 0x4a2e1a, 0x55524e];
 const SKINS = [0xe0b093, 0xd19b7a, 0xe8bfa4, 0xa8714e, 0x7a4c33, 0x55331f], HAIR = [0x2a1c12, 0x15100d, 0x5a3d22, 0x8a6a3c, 0x7d7a76, 0x3a2416, 0x7b2f1b];
 
-/** A line moved sideways by `by` metres (left of the way it runs when positive): [x, z, ...] */
-export function beside(p, by) {
-  const out = [], n = p.length / 2;
-  for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 1) * 2, b = Math.min(n - 1, i + 1) * 2, dx = p[b] - p[a], dz = p[b + 1] - p[a + 1], l = Math.hypot(dx, dz) || 1;
-    out.push(p[i * 2] + (dz / l) * by, p[i * 2 + 1] - (dx / l) * by);
-  }
-  return out;
-}
+export { beside };
 
 /** Does a line come within r metres of here? */
 export function comesNear(p, x, z, r) {
@@ -31,7 +24,7 @@ export function ways(roads, { WALK, MAJOR, MINOR }) {
   for (const r of roads) {
     if (r.shut || r.p.length < 4) continue;
     if (r.kind === WALK) add([...r.p], Math.min(0.9, r.w * 0.3), PATH, true);
-    else if ((r.kind === MAJOR || r.kind === MINOR) && r.pave) for (const s of [1, -1]) add(beside(r.p, s * (r.w / 2 + 1.4)), 0.25, r.busy ? BUSY : PAVED);          // past the lamps and bins at the kerb
+    else if ((r.kind === MAJOR || r.kind === MINOR) && r.pave) for (const s of r.ring ? [1] : [1, -1]) add(beside(r.p, s * (r.w / 2 + 1.4)), 0.25, r.busy ? BUSY : PAVED);          // past the lamps and bins at the kerb
   }
   return out;
 }

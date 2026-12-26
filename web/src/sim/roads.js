@@ -9,8 +9,29 @@ export const SPAN = 256;                    // metres the picture covers
 export const WIDE = 900;                    // the coarse one for all that's further off
 export const NEAR = 60;                     // the sharper one right under you
 const PAVE = 1.9, KERB = 0.16;
-/** Metres of tarmac: a fast road that runs one way has a metre-wide strip outside each edge line */
-export const tarmac = (s) => (s.one && s.fast ? s.w + 2 : s.fast ? s.w + 0.5 : s.w);
+const slip = (s) => s.one && s.kind === MAJOR && !s.pave && s.w <= 5, lined = (s) => s.fast || slip(s);
+/** Metres of tarmac: a fast road that runs one way, and a slip road, have a metre-wide strip outside each edge line */
+export const tarmac = (s) => ((s.one && s.fast) || slip(s) ? s.w + 2 : s.fast ? s.w + 0.5 : s.w);
+
+/** A line moved sideways by `by` metres (left of the way it runs when positive): [x, z, ...] */
+export function beside(p, by) {
+  const out = [], n = p.length / 2;
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 1) * 2, b = Math.min(n - 1, i + 1) * 2, dx = p[b] - p[a], dz = p[b + 1] - p[a + 1], l = Math.hypot(dx, dz) || 1;
+    out.push(p[i * 2] + (dz / l) * by, p[i * 2 + 1] - (dx / l) * by);
+  }
+  return out;
+}
+
+/** Part of a roundabout: one way, and always bending to the right. Its right-hand side is the island: no pavement, nobody walks there */
+export function ring(p) {
+  let turn = 0, long = 0, a = null;
+  for (let q = 0; q + 3 < p.length; q += 2) {
+    const dx = p[q + 2] - p[q], dz = p[q + 3] - p[q + 1], l = Math.hypot(dx, dz); if (l < 0.05) continue;
+    const b = Math.atan2(dz, dx); if (a !== null) turn += Math.atan2(Math.sin(b - a), Math.cos(b - a)); a = b; long += l;
+  }
+  return turn > 0.25 && long / turn < 60;
+}
 
 /** A square's `rd` -> strokes in the simulator's metres: { kind, w, pave, p: [x, z, ...] } */
 export function strokes(rd, x0 = 0, z0 = 0) {
@@ -19,7 +40,7 @@ export function strokes(rd, x0 = 0, z0 = 0) {
     if (!Array.isArray(r) || r.length < 7 || r.length % 2 === 0 || !r.every(Number.isFinite)) continue;
     const p = new Float32Array(r.length - 3);
     for (let q = 0; q < p.length; q += 2) { p[q] = r[q + 3] / 10 + x0; p[q + 1] = r[q + 4] / 10 + z0; }
-    const f = r[2] | 0; out.push({ kind: r[0], w: r[1] / 10, pave: !!(f & 1), ...(f & 2 ? { one: true } : null), ...(f & 4 ? { fast: true } : null), p });          // one: one way, as drawn; fast: 50 mph or more
+    const f = r[2] | 0; out.push({ kind: r[0], w: r[1] / 10, pave: !!(f & 1), ...(f & 2 ? { one: true, ...(ring(p) ? { ring: true } : null) } : null), ...(f & 4 ? { fast: true } : null), p });          // one: one way, as drawn; fast: 50 mph or more
   }
   return out;
 }
@@ -191,7 +212,8 @@ export function paint(g, list, x, z, px, span = SPAN, onDeck = false, fields = [
   g.fillStyle = SLAB; for (const s of list) if (s.kind === FLOOR) { g.beginPath(); for (let q = 0; q < s.p.length; q += 2) g.lineTo(s.p[q], s.p[q + 1]); g.closePath(); g.fill(); }
   run([DRIVE], SLAB, (s) => s.w, { cap: 'butt' });
   run([WALK], SLAB, (s) => s.w);
-  run(ROAD, SLAB, (s) => s.pave && s.w + PAVE * 2);
+  run(ROAD, SLAB, (s) => s.pave && !s.ring && s.w + PAVE * 2);
+  for (const s of list) if (s.ring && s.pave && ROAD.includes(s.kind)) { g.lineWidth = s.w + PAVE; g.beginPath(); beside(s.p, PAVE / 2).forEach((v, q, p) => { if (q % 2) (q > 1 ? g.lineTo(p[q - 1], v) : g.moveTo(p[0], v)); }); g.stroke(); }
   const nodes = k < 4 ? [] : junctions(list, x, z, span / 2 + 10), kerb = corners(nodes), round = ([a, c, b]) => { g.beginPath(); g.moveTo(...a); g.lineTo(...c); g.lineTo(...b); g.quadraticCurveTo(...c, ...a); g.closePath(); };
   g.fillStyle = SLAB; for (const c of corners(nodes, PAVE)) { round(c); g.fill(); }
   g.fillStyle = TAR; g.setLineDash([]);
@@ -211,7 +233,7 @@ export function paint(g, list, x, z, px, span = SPAN, onDeck = false, fields = [
   run([SERVICE], TAR, (s) => s.w);
   run(ROAD, TAR, tarmac);
   // edge lines, then the lanes again over all of them, so that where roads run into each other only the outer ones stay
-  if (list.some((s) => s.fast)) { run([MAJOR], '#f0f', (s) => s.fast && s.w + 0.15, { cap: 'butt' }); run(ROAD, TAR, (s) => s.w - 0.15); }
+  if (list.some(lined)) { run([MAJOR], '#f0f', (s) => lined(s) && s.w + 0.15, { cap: 'butt' }); run(ROAD, TAR, (s) => s.w - 0.15); }
   run([MAJOR], '#f0f', (s) => s.one && s.w > 10 && s.w / 3 + 0.13, { cap: 'butt', dash: [2, 7] });          // three lanes: two rows
   run([MAJOR], TAR, (s) => s.one && s.w > 10 && s.w / 3 - 0.13, { cap: 'butt' });
   run([MAJOR], '#f0f', (s) => (s.one ? s.w > 6.5 && s.w <= 10 : true) && 0.13, { cap: 'butt', dash: [4, 2] });
