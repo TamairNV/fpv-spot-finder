@@ -6,6 +6,7 @@ import { paintPitches } from './pitches.js';
 export const MAJOR = 0, MINOR = 1, SERVICE = 2, WALK = 3, PARK = 4, RAIL = 5, DRIVE = 6, FLOOR = 7;          // the last from the cars, not the map (drives.js), and what's under an open roof (`fl` in the square's file)
 export const RAILS = 2;                     // hardCells: a railway
 export const SPAN = 256;                    // metres the picture covers
+export const WIDE = 900;                    // the coarse one for all that's further off
 export const NEAR = 60;                     // the sharper one right under you
 const PAVE = 1.9, KERB = 0.16;
 
@@ -184,7 +185,7 @@ export function paint(g, list, x, z, px, span = SPAN, onDeck = false, fields = [
   run([DRIVE], SLAB, (s) => s.w, { cap: 'butt' });
   run([WALK], SLAB, (s) => s.w);
   run(ROAD, SLAB, (s) => s.pave && s.w + PAVE * 2);
-  const nodes = junctions(list, x, z, span / 2 + 10), kerb = corners(nodes), round = ([a, c, b]) => { g.beginPath(); g.moveTo(...a); g.lineTo(...c); g.lineTo(...b); g.quadraticCurveTo(...c, ...a); g.closePath(); };
+  const nodes = k < 4 ? [] : junctions(list, x, z, span / 2 + 10), kerb = corners(nodes), round = ([a, c, b]) => { g.beginPath(); g.moveTo(...a); g.lineTo(...c); g.lineTo(...b); g.quadraticCurveTo(...c, ...a); g.closePath(); };
   g.fillStyle = SLAB; for (const c of corners(nodes, PAVE)) { round(c); g.fill(); }
   g.fillStyle = TAR; g.setLineDash([]);
   for (const s of list) if (s.kind === PARK) { g.beginPath(); for (let q = 0; q < s.p.length; q += 2) g.lineTo(s.p[q], s.p[q + 1]); g.closePath(); g.fill(); }

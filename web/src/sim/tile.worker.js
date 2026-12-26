@@ -72,11 +72,12 @@ async function roads({ list, fields, decks, shut, x, z, px, span, deckPx }) {
   return [{ im, sh, up, yard }, [im, sh, up, yard.buffer]];
 }
 
-let close = null;
-async function near({ list, fields, x, z, px, span, up }) {
-  if (close?.canvas.width !== px) close = new OffscreenCanvas(px, px).getContext('2d', { alpha: false });
-  paint(close, list, x, z, px, span, up, fields);
-  const im = await createImageBitmap(close.canvas);
+// The sharper one under you, or the wide one
+const sheet = {};
+async function near({ list, fields, x, z, px, span, up, wide = false }) {
+  if (sheet[wide]?.canvas.width !== px) sheet[wide] = new OffscreenCanvas(px, px).getContext('2d', { alpha: false });
+  paint(sheet[wide], list, x, z, px, span, up, fields);
+  const im = await createImageBitmap(sheet[wide].canvas);
   return [{ im }, [im]];
 }
 

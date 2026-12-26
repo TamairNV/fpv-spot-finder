@@ -19,11 +19,11 @@ import { inTheWay } from './lamps.js';
 import { goals, within as onPitch } from './pitches.js';
 import { GoalMeshes, hits } from './goalmesh.js';
 import { streetAt } from './streetnames.js';
-import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uYard, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
+import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uWide, uWideAt, uShut, uShutAt, uYard, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
 import { floorAt } from './castshadow.js';
 import { balance, carLumps, fillBays } from './bays.js';
 import { SimWorld } from './world.js';
-import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, MAJOR, MINOR, RAIL, RAILS, WALK } from './roads.js';
+import { carRoom, dryRoads, NEAR as NEAR_SPAN, SPAN as ROAD_SPAN, WIDE as WIDE_SPAN, MAJOR, MINOR, RAIL, RAILS, WALK } from './roads.js';
 import { comesNear, Walkers, ways } from './walkers.js';
 import { WalkerMeshes } from './walkermesh.js';
 import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
@@ -43,7 +43,7 @@ import { joinDecks } from './deckroads.js';
 import { drives, markDrives } from './drives.js';
 import { NearCars, bodyMaterial, leaveOut, REACH as CARS } from './carbody.js';
 import { levelAt } from './meshlod.js';
-import { NearTrees, TRUNK } from './neartrees.js';
+import { dissolve, NearTrees, TRUNK } from './neartrees.js';
 import { NearHedges, REACH as HEDGES } from './hedgerow.js';
 import { skyReflections } from './dronemodel.js';
 import { shimmer } from '../preview3d.js';
@@ -81,6 +81,7 @@ function overlaps(p, x, z, r) {
   for (let q = 0; q < p.length; q += 2) { x0 = Math.min(x0, p[q]); x1 = Math.max(x1, p[q]); z0 = Math.min(z0, p[q + 1]); z1 = Math.max(z1, p[q + 1]); }
   return x0 < x + r && x1 > x - r && z0 < z + r && z1 > z - r;
 }
+const WIDE_STEP = 90;                         // and the wide picture of them
 const ROAD_STEP = 28;                         // metres flown before the roads are painted anew
 
 // small numbers come padded to four (slim.js)
@@ -215,7 +216,6 @@ export class Country {
       hedge: patchBarrierMaterial(std({ vertexColors: true, roughness: 0.9, flatShading: true }), true),
       water: std({ forceSinglePass: true, vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
       trunk: bark(std({ roughness: 0.95, side: THREE.DoubleSide })),
-      leaf: seasoned(tufted(leafLight(std({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })), 0.8, false, [0.02, 0.09])),
       block: std({ roughness: 0.8, color: 0x8f8678 }),
       car: leaveOut(std({ vertexColors: true, roughness: 0.32, metalness: 0.25 }), this.uClose, 'spotter-car-far'),
       carDepth: leaveOut(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), this.uClose, 'spotter-car-far-depth'),
@@ -233,8 +233,11 @@ export class Country {
     if (!this.small) { this.crowns[CONIFER][1].dispose(); this.crowns[CONIFER][1] = thinned(this.crowns[CONIFER][0], 1 / 3, 0.74); }          // a solid middle makes a fir a dark cone
     this.spray = sprayTexture(this.small ? 512 : 1024);
     this.m.bough = seasoned(tufted(boughMaterial(this.spray), 1, true)); this.m.bush = seasoned(boughMaterial(this.spray, { bush: true }), 0.45);
+    const leaf = () => seasoned(tufted(leafLight(new THREE.MeshStandardMaterial({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 })), 0.8, false, [0.02, 0.09]));
+    this.m.leaf = leaf();
+    if (!this.small) { this.m.tree = dissolve(seasoned(tufted(boughMaterial(this.spray), 1, true)), true); this.m.fir1 = dissolve(seasoned(tufted(boughMaterial(this.spray), 1, true)), false); this.m.tree1 = dissolve(leaf(), false); }
     this.trunks = [trunkGeometry({ round: 10 }), trunkGeometry({ cheap: true })];
-    this.nearTrees = new NearTrees(this.crowns.map((c) => c[0]), this.m.bough, this.trunks[0], this.m.trunk, this.small ? 1 : 420); this.group.add(this.nearTrees.group);
+    this.nearTrees = new NearTrees(this.crowns.map((c) => c[0]), this.m.tree || this.m.bough, this.trunks[0], this.m.trunk, this.small ? 1 : 420); this.group.add(this.nearTrees.group);
     this.thicket = new Thicket(this.m.bush); this.group.add(this.thicket.group);
     this.bushGeo = [this.thicket.geos[0], crownGeometry(0, { cards: 5, seed: 5, rings: 3, segs: 5, cardScale: 1.6, coreScale: 0.9 })];
     this.carGeos = [0, 1, 2].map(carGeometry);
@@ -261,7 +264,7 @@ export class Country {
     put(['uv'], land); put(['uv'], cut); put(['uv', 'aRoofKind', 'aRibCoord'], roof); put(['uv'], deck); put(['color', 'aWallUV', 'aWallStyle'], m.wall);
     for (const k of ['stone', 'fence', 'hedge', 'panel', 'water']) put(['color'], m[k]);
     for (const k of Object.keys(m)) if (k.startsWith('br_')) put([], m[k]);
-    many(this.crowns[0][0], m.bough, true); many(this.bushGeo[0], m.bush, true); many(this.crowns[0][1], m.leaf, true); many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeos[0], m.car, true); for (const o of this.nearCars.meshes) many(o.geometry, m.body, true); many(this.nearCars.under.geometry, m.shade); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
+    many(this.crowns[0][0], m.bough, true); many(this.bushGeo[0], m.bush, true); many(this.crowns[0][1], m.leaf, true); if (m.tree) { many(this.crowns[0][0], m.tree, true); many(this.crowns[CONIFER][1], m.fir1, true); many(this.crowns[0][1], m.tree1, true); } many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeos[0], m.car, true); for (const o of this.nearCars.meshes) many(o.geometry, m.body, true); many(this.nearCars.under.geometry, m.shade); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
     g.add(new THREE.LineSegments(bit([]), m.wire));
     g.visible = false; g.userData.own = [roof, deck, land, cut, px, hills, ...bits];
     this.p.scene.add(g);
@@ -321,7 +324,7 @@ export class Country {
     this.nearTrees.again();
   }
 
-  light1(shape) { return shape === CONIFER && !this.small ? this.m.bough : this.m.leaf; }
+  light1(shape) { return this.small ? this.m.leaf : shape === CONIFER ? this.m.fir1 : this.m.tree1; }
 
   /** On a slow machine: trees 1 = lighter ones, near 1 = less of the country at a time */
   ease({ trees, near, pixels = 0 }) {
@@ -1205,6 +1208,25 @@ export class Country {
     this.roadAt = [x, z]; this.paving = false;
   }
 
+  // The coarse one, to 400 m: roads ahead look like the ones under you. Again when you've moved on, or a while after more squares with roads came in
+  async paveWide(eye) {
+    const now = performance.now(), n = this.roadRound || 0, was = this.wideAt, { x, z } = eye;
+    if (this.widening || !this.roadAt || (was && !(Math.hypot(x - was.x, z - was.z) > WIDE_STEP || (n !== was.n && this.wideDue && now - was.t > 1500)))) return;
+    this.widening = true; this.wideDue = false; this.wideAt = { x, z, n, t: now };
+    const reach = WIDE_SPAN / 2 + this.atlas.size / 2;
+    try {
+      const { im } = await this.ask({ job: 'near', up: false, list: this.roadsNear(x, z, reach), fields: this.fieldsNear(x, z, WIDE_SPAN * 0.6), x, z, span: WIDE_SPAN, px: this.small ? 1024 : 2048, wide: true });
+      if (this.dead) { im.close(); return; }
+      const tex = this.texture(im); tex.colorSpace = THREE.NoColorSpace; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      this.queue.push(() => {
+        if (this.dead) { tex.dispose(); return; }
+        this.p.renderer.initTexture(tex);
+        const old = this.wideTex; this.wideTex = tex; uWide.value = tex; uWideAt.value.set(x, z, WIDE_SPAN, 1); old?.dispose();
+      });
+    } catch { this.wideDue = true; /* the satellite picture is still there */ }
+    this.widening = false;
+  }
+
   // The sharper picture under you, while you're low: of the roads on a bridge if you're over one, otherwise of the ground's
   async paveNear(eye) {
     if (this.small || this.nearing || !this.roadAt) return;
@@ -1266,7 +1288,8 @@ export class Country {
     }
     this.shade(eye);
     if (performance.now() > (this.midDue || 0)) { this.midDue = performance.now() + 500; this.midPicture(eye.x, eye.z).catch(() => {}); }
-    this.pave(eye);
+    if (this.roadsNew) this.wideDue = true;
+    this.pave(eye); this.paveWide(eye);
     this.paveNear(eye);
   }
 
@@ -1298,10 +1321,11 @@ export class Country {
   // The trees round you likewise
   trees(eye) {
     const reach = this.small ? 0 : this.light ? LEAFY_SLOW : LEAFY;
+    this.nearTrees.melt(eye.x, eye.z);
     if (!this.nearTrees.due(eye.x, eye.z, reach)) return;
     const lots = this.small ? [] : [...(this.own || []).map(([o, shape]) => [o, shape, 0, 0, 0]), ...(this.p.trunkInsts || []).map((o) => [o, TRUNK, 0, 0, 0])];
     for (const t of this.tiles.values()) if (t.shown && t.d < reach && !this.small) { for (const o of t.crowns) lots.push([o, o.userData.shape, t.x, this.drop, t.z]); if (t.trunks) lots.push([t.trunks, TRUNK, t.x, this.drop, t.z]); }
-    this.nearTrees.gather(lots, eye.x, eye.z, reach);
+    this.nearTrees.gather(lots, eye.x, eye.z, reach); this.nearTrees.melt(eye.x, eye.z);
   }
 
   shadowSize(px) { const s = this.p.sun.shadow; if (s.mapSize.x === px && s.map) return; s.mapSize.set(px, px); s.map?.dispose(); s.map = null; this.p.markShadowsDirty(); }
@@ -1330,7 +1354,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.platforms?.dispose(); this.posts?.dispose(); this.m?.sign.map.dispose(); this.flock?.dispose(); this.bodies?.dispose(); this.tracks?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); this.wideTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.platforms?.dispose(); this.posts?.dispose(); this.m?.sign.map.dispose(); this.flock?.dispose(); this.bodies?.dispose(); this.tracks?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     this.nearTrees?.dispose();

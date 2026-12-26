@@ -1,22 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { NearTrees, TRUNK, within } from '../src/sim/neartrees.js';
+import { NearTrees, TRUNK, uMelt, within } from '../src/sim/neartrees.js';
 
 const lot = (n, step) => { const o = new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.Material(), n), M = new THREE.Matrix4(); for (let i = 0; i < n; i++) { o.setMatrixAt(i, M.makeTranslation(i * step, 1, 0)); o.setColorAt(i, new THREE.Color(i / 100, 0, 0)); } return o; };
 const xs = (o) => Array.from({ length: o.count }, (_, i) => o.instanceMatrix.array[i * 16 + 12]).sort((a, b) => a - b);
 
-test('every tree is drawn once: near ones by the pool, where they stand, the others by their square', () => {
+test('near trees are drawn by the pool, where they stand, the others by their square, and both only where one kind turns into the other', () => {
   const g = new THREE.BufferGeometry(), N = new NearTrees([g, g, g, g], new THREE.Material(), g, new THREE.Material(), 50), a = lot(30, 10), t = lot(30, 10), was = a.instanceMatrix.array.slice();
   const lots = [[a, 1, 1000, 5, 0], [t, TRUNK, 1000, 5, 0]];
   N.gather(lots, 1100, 0, 45);
   assert.deepEqual(xs(N.meshes[1]), [1060, 1070, 1080, 1090, 1100, 1110, 1120, 1130, 1140]); assert.deepEqual(xs(N.meshes[TRUNK]), xs(N.meshes[1])); assert.equal(N.meshes[1].instanceMatrix.array[13], 6);
-  assert.equal(a.count, 21); assert.ok(xs(a).every((x) => Math.abs(x - 100) > 45));
+  assert.equal(a.count, 25); assert.ok(xs(a).every((x) => Math.abs(x - 100) >= 26)); assert.equal(t.count, 21, 'trunks change at once');
   for (let i = 0; i < a.count; i++) assert.ok(Math.abs(a.instanceColor.array[i * 3] - a.instanceMatrix.array[i * 16 + 12] / 1000) < 1e-6, 'its own colour');
-  N.gather(lots, 1290, 0, 45); assert.equal(a.count + N.meshes[1].count, 30); assert.deepEqual([...xs(a), ...xs(N.meshes[1]).map((x) => x - 1000)], Array.from({ length: 30 }, (_, i) => i * 10));
+  N.gather(lots, 1290, 0, 45); assert.deepEqual([...new Set([...xs(a), ...xs(N.meshes[1]).map((x) => x - 1000)])].sort((p, q) => p - q), Array.from({ length: 30 }, (_, i) => i * 10), 'none missing');
   N.gather(lots, 5000, 0, 45); assert.equal(a.count, 30); assert.equal(N.meshes[1].count, 0); assert.deepEqual(a.instanceMatrix.array, was);
   N.gather(lots, 1100, 0, 45); N.gather(lots, 1100, 0, 0); assert.equal(a.count, 30); assert.equal(N.meshes[TRUNK].count, 0);
   N.gather(lots, 1100, 0, 45); N.dispose(); assert.deepEqual(a.instanceMatrix.array, was); assert.equal(a.count, 30);
+});
+
+test('wherever you are between two looks, a tree that has begun to change is drawn both ways', () => {
+  const g = new THREE.BufferGeometry(), N = new NearTrees([g, g, g, g], new THREE.Material(), g, new THREE.Material(), 500), a = lot(200, 1);
+  N.gather([[a, 1, 0, 0, 0]], 0, 0, 95); const near = new Set(xs(N.meshes[1])), far = new Set(xs(a));
+  for (const x of [-8, -3, 0, 5, 8]) {
+    N.melt(x, 0); const [, , all, none] = uMelt.value.toArray(); assert.ok(none > all && all > 50);
+    for (let i = 0; i < 200; i++) { const d = Math.abs(i - x); if (d < none) assert.ok(near.has(i), `${i} leaf by leaf from ${x}`); if (d > all) assert.ok(far.has(i), `${i} light from ${x}`); }
+  }
+  N.gather([[a, 1, 0, 0, 0]], 0, 0, 0); N.melt(0, 0); assert.ok(uMelt.value.w < 0, 'none near: all light');
 });
 
 test('too many: the nearest ones, crown and trunk alike', () => {

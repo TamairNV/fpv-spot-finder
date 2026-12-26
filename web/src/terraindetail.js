@@ -51,6 +51,8 @@ export const uGlassLow = { value: new THREE.Color(0xaed3ee) }, uGlassHigh = { va
 
 /** The roads round you (sim/roads.js, painted by sim/country.js): the picture, its middle [x, z], its width; how much of it shows */
 export const uRoad = { value: none }, uRoadAt = { value: new THREE.Vector4(0, 0, 1, 0) };
+/** And the wide one, for all that's further off: coarse, but the roads don't turn into a photo as you look ahead */
+export const uWide = { value: none }, uWideAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** The same for the roads on bridges, drawn on their decks (scenemesh.js) */
 export const uDeck = { value: none }, uDeckAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** The sharper one: w is 1 for the ground's roads, 2 for the decks', 0 for none */
@@ -63,13 +65,13 @@ export const uShut = { value: none }, uShutAt = { value: new THREE.Vector4(0, 0,
 export const uSea = { value: none }, uSeaAt = { value: new THREE.Vector4() }, uTide = { value: -1e6 };
 export function noDecks() { uDeck.value = none; uDeckAt.value.w = 0; }
 export function noNear() { uNear.value = none; uNearAt.value.w = 0; }
-export function noRoads() { noNear(); uRoad.value = uDeck.value = uShut.value = uYard.value = uSea.value = none; uDeckAt.value.w = uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
+export function noRoads() { noNear(); uWide.value = none; uWideAt.value.w = 0; uRoad.value = uDeck.value = uShut.value = uYard.value = uSea.value = none; uDeckAt.value.w = uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
 
 export function nearDetail(mat, uDetail, cut = null) {
   mat.customProgramCacheKey = () => `spotter-ground-detail${cut ? (cut.uMask ? '-hills' : '-hole') : ''}`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = uDetail;
-    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uNear = uNear; sh.uniforms.uNearAt = uNearAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt; sh.uniforms.uYard = uYard; sh.uniforms.uSea = uSea; sh.uniforms.uSeaAt = uSeaAt; sh.uniforms.uTide = uTide; sh.uniforms.uGlassLow = uGlassLow; sh.uniforms.uGlassHigh = uGlassHigh;
+    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uWide = uWide; sh.uniforms.uWideAt = uWideAt; sh.uniforms.uNear = uNear; sh.uniforms.uNearAt = uNearAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt; sh.uniforms.uYard = uYard; sh.uniforms.uSea = uSea; sh.uniforms.uSeaAt = uSeaAt; sh.uniforms.uTide = uTide; sh.uniforms.uGlassLow = uGlassLow; sh.uniforms.uGlassHigh = uGlassHigh;
     satUniforms(sh, mat); Object.assign(sh.uniforms, cut);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos; varying vec3 vGN;')
@@ -77,7 +79,7 @@ export function nearDetail(mat, uDetail, cut = null) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos; varying vec3 vGN;
-        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uYard; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; float gMown = 0.0; vec3 gFine = vec3(0.5), gFineK = vec3(0.0), gWide = vec3(0.0), gWideK = vec3(0.0); float gSand = 0.0, gWet = 0.0; uniform vec3 uGlassLow, uGlassHigh;${ROAD_TOP}
+        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; ${cut?.uMask ? '' : 'uniform sampler2D uWide; uniform vec4 uWideAt; '}uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uYard; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; float gMown = 0.0; vec3 gFine = vec3(0.5), gFineK = vec3(0.0), gWide = vec3(0.0), gWideK = vec3(0.0); float gSand = 0.0, gWet = 0.0; uniform vec3 uGlassLow, uGlassHigh;${ROAD_TOP}
         ${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt; uniform sampler2D uMid; uniform vec4 uMidAt; uniform vec3 uMidU; uniform vec3 uMidV;' : ''}
         ${SAT_GROUND}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -143,9 +145,12 @@ export function nearDetail(mat, uDetail, cut = null) {
             bed = gNoise(vec2(dot(gp, vec2(0.11, 0.09)), vGPos.y * 2.6 + crag * 1.6)) * 0.6 + (side.y * gNoise(vGPos.xy * vec2(2.1, 4.3)) + side.x * gNoise(vGPos.zy * vec2(2.1, 4.3))) * 0.4;
             steep = 1.0 - smoothstep(0.6, 0.76, gn.y + (crag - 0.5) * 0.14);
           }
-          float rk = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru))) * smoothstep(0.88, 0.935, gn.y);
+          float kr = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru))), kw = 0.0;
+          ${/* the hills have no roads of their own */ cut?.uMask ? '' : 'vec2 wu = (gp - uWideAt.xy) / uWideAt.z; kw = uWideAt.w * (1.0 - smoothstep(0.34, 0.47, length(wu)));'}
+          float rk = max(kr, kw) * smoothstep(0.88, 0.935, gn.y);
           if (rk > 0.0) {
-            vec3 rd = roadHere(uRoad, uRoadAt, gp, gdx, gdy, gd, uNearAt.w == 1.0 ? 1.0 : 0.0);
+            vec3 rd = kr > 0.0 ? roadHere(uRoad, uRoadAt, gp, gdx, gdy, gd, uNearAt.w == 1.0 ? 1.0 : 0.0) : vec3(0.0);
+            ${cut?.uMask ? '' : 'if (kw > 0.0 && kr < 1.0) rd = mix(textureGrad(uWide, wu + 0.5, gdx / uWideAt.z, gdy / uWideAt.z).rgb, rd, kr);'}
             float hard = min(1.0, rd.r + rd.g), field = smoothstep(0.12, 0.28, rd.b) * (1.0 - smoothstep(0.0, 0.25, hard)) * rk;
             if (field > 0.0) {          // a pitch: mown grass, trodden bare in front of the goals, white lines
               float n1 = gNoise(gp * 0.23), n2 = gNoise(gp * 2.3 + 9.0), n3 = 0.5;
