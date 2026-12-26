@@ -246,6 +246,7 @@ export function parseScene(raw) {
       scene.bar.push({ k, h: br.h * CM, p });
     }
   } else if (raw.bar !== undefined) warn('bar');
+  scene.garden = gardens(raw.gd);
 
   // Trees retain the original tuple index so tk still matches after a skipped tree.
   if (Array.isArray(raw.trees)) {
@@ -1376,6 +1377,30 @@ export function overDips(g, r = 4) {
   return out;
 }
 
+const GARDEN = ['board', 'brick', 'hedge'];
+/** Garden fences (docs/world-contract.md, "Gardens"): [[kind, height cm, x, z, x, z in dm], ...] -> [{ k, h, p }] in metres */
+export function gardens(gd) {
+  if (!Array.isArray(gd)) return [];
+  return gd.filter((r) => Array.isArray(r) && r.length >= 6 && r.length % 2 === 0 && r.every(Number.isFinite) && GARDEN[r[0]] && r[1] > 0).map((r) => ({ k: GARDEN[r[0]], h: r[1] / 100, p: Float32Array.from(r.slice(2), (v) => v / 10) }));
+}
+
+/** Which lumps are part of a garden's fence: the laser's grid saw it as a row of bushes. lumps: [x, z, height][] in metres */
+export function fenceLumps(lumps, garden) {
+  const gone = new Set(), NEAR = 1.3;
+  for (const { p, h } of garden || []) for (let q = 0; q + 3 < p.length; q += 2) {
+    const x = p[q], z = p[q + 1], dx = p[q + 2] - x, dz = p[q + 3] - z, l = dx * dx + dz * dz || 1e-6;
+    for (let i = 0; i < lumps.length; i++) {
+      const a = lumps[i][0] - x, b = lumps[i][1] - z, t = Math.max(0, Math.min(1, (a * dx + b * dz) / l));
+      if (Math.abs(a - t * dx) < NEAR && Math.abs(b - t * dz) < NEAR && lumps[i][2] < h + 0.5 && Math.hypot(a - t * dx, b - t * dz) < NEAR) gone.add(i);
+    }
+  }
+  return gone;
+}
+
+// What a garden's fence is made of is a guess. The shader tells board, brick and stone apart by red against blue (BARRIER in scenemesh.js):
+// stone under 1.8 (linear), board up to 4, brick over that
+export const BOARDS = [0x8a6f50, 0x7f6a4e, 0x8c6f50, 0x766449, 0x86684a], GARDEN_BRICK = [0x84513c, 0x8a5641, 0x764535];
+
 export function buildBarrierArrays(barriers, groundAt) {
   const stone = { pos: [], norm: [], col: [] };
   const fence = { pos: [], norm: [], col: [] };
@@ -1389,21 +1414,21 @@ export function buildBarrierArrays(barriers, groundAt) {
 
   for (let bi = 0; bi < (barriers?.length || 0); bi++) {
     const br = barriers[bi];
-    const pts = samplePolyline2D(br.p, 2.0);
+    const yard = br.k === 'board' || br.k === 'brick', pts = samplePolyline2D(br.p, yard ? 3.0 : 2.0);
     if (pts.length < 2) continue;
     const M = pts.length;
     const gs = new Float64Array(M);
     for (let i = 0; i < M; i++) gs[i] = groundAt(pts[i][0], pts[i][1]);
-    const ts = overDips(gs);          // what its top follows
+    const ts = yard ? gs : overDips(gs);          // what its top follows
     const { nx, nz } = polylineNormals(pts);
     const h = Math.max(0.4, br.h);
 
-    if (br.k === 'wall') {
-      const hw = 0.2;
+    if (br.k === 'wall' || yard) {
+      const hw = br.k === 'wall' ? 0.2 : br.k === 'brick' ? 0.11 : 0.035, one = yard && (br.k === 'board' ? BOARDS : GARDEN_BRICK), own = one && hexToSrgb(one[Math.floor(hash2(Math.round(pts[0][0]), Math.round(pts[0][1])) * one.length) % one.length]);
       const hVar = hash2(pts[0][0], pts[0][1]);
       for (let i = 0; i < M - 1; i++) {
         const shade = (hash2(pts[i][0] * 0.7, pts[i][1] * 0.7) - 0.5) * 0.06 + (hVar - 0.5) * 0.04;
-        const lin = srgbTripletToLinear(shiftSrgb(STONE_BASE, shade));
+        const lin = srgbTripletToLinear(own ? own : shiftSrgb(STONE_BASE, shade));
         const x0 = pts[i][0], z0 = pts[i][1], g0 = gs[i], t0 = ts[i];
         const x1 = pts[i + 1][0], z1 = pts[i + 1][1], g1 = gs[i + 1], t1 = ts[i + 1];
         const r0x = nx[i] * hw, r0z = nz[i] * hw, r1x = nx[i + 1] * hw, r1z = nz[i + 1] * hw;

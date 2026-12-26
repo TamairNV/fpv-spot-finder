@@ -7,7 +7,7 @@ import { Worlds, hill } from './worlds.js';
 import { WideWorld, COLLAR } from './wideworld.js';
 import { WideRadio } from './wideradio.js';
 import { crownGeometry, lightCrownGeometry, trunkGeometry, leafLight, leafTexture, rng, shapeOf, SHAPES, crownColour, BARK, PALE, PINE } from '../trees3d.js';
-import { buildBarrierArrays } from '../scene3d.js';
+import { buildBarrierArrays, fenceLumps } from '../scene3d.js';
 import { patchBridgeMaterial, patchBarrierMaterial, panelMaterial, patchRoofMaterial, patchWallMaterial, buildSceneMeshes, BRIDGE_LOOK } from '../scenemesh.js';
 import { boughGeometry, boughMaterial, sprayTexture, thinned, tufted } from './boughs.js';
 import { bushColour, Thicket } from './bushes.js';
@@ -356,7 +356,7 @@ export class Country {
         under: (x, z) => Boolean(p.spans?.has(Math.floor((z + p.half) / p.res) * p.n + Math.floor((x + p.half) / p.res))) };
       const hit = [], { padX = 1e9, padZ = 1e9 } = p.sim || {};
       cars.forEach((c, i) => {
-        if (Math.hypot(c[0] - padX, c[1] - padZ) < 4 || this.hard(c[0], c[1]) === RAILS || !realCar(c, where) || greens.some((f) => onPitch(f, c[0], c[1])) || astride(c, p.sceneData?.bar || [])) { parked.setMatrixAt(i, none); return; }
+        if (Math.hypot(c[0] - padX, c[1] - padZ) < 4 || this.hard(c[0], c[1]) === RAILS || !realCar(c, where) || greens.some((f) => onPitch(f, c[0], c[1])) || astride(c, p.sceneData?.bar || []) || astride(c, p.sceneData?.garden || [])) { parked.setMatrixAt(i, none); return; }
         if (!where.room(c[0], c[1]) && cleared(c[0], c[1], seen, p.half)) { for (const q of cells) if (Math.hypot(q[0] - c[0], q[1] - c[1]) < c[3] / 2 + 0.5) gone.push(q); parked.setMatrixAt(i, none); return; }
         stay.push(c);
         const [x, z, yaw, l, , h] = c, y = this.world.groundAt(x, z) - this.drop;
@@ -421,7 +421,7 @@ export class Country {
         cars.push(...got.filter((c) => Math.max(Math.abs(c[0]), Math.abs(c[1])) <= E)); for (const k of used) done.add(k);          // the rest are the next square's
       }
     }
-    const left = [...cells.keys()].filter((k) => !done.has(k)), where = roads.length ? carPlace({ room: carRoom(roads, 2 * E), near: carRoom(roads, 2 * E, 5), reach: carRoom(roads, 2 * E, 25), walls: this.homeWalls().walls, bars: p.sceneData?.bar || [], paths: roads.filter((r) => r.kind === RAIL || r.kind === WALK) }) : null, found = findCars(left.map((k) => cells[k]), p.res, rgb, where), keep = new Set([...found.rest].map((k) => left[k]));
+    const fence = fenceLumps(cells, p.sceneData?.garden), left = [...cells.keys()].filter((k) => !done.has(k) && !fence.has(k)), where = roads.length ? carPlace({ room: carRoom(roads, 2 * E), near: carRoom(roads, 2 * E, 5), reach: carRoom(roads, 2 * E, 25), walls: this.homeWalls().walls, bars: p.sceneData?.bar || [], paths: roads.filter((r) => r.kind === RAIL || r.kind === WALK) }) : null, found = findCars(left.map((k) => cells[k]), p.res, rgb, where), keep = new Set([...found.rest].map((k) => left[k]));
     cars.push(...found.cars);
     this.surf.keep = keep; this.surf.clutter = found.clutter.map((k) => cells[left[k]]);
     const none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;       // nor leaves in the way of the radio

@@ -320,3 +320,18 @@ reach, so one corner measured too low doesn't take a house's windows. Front door
 along the front (told to the shader by 10 on the spacing in `aWallStyle.y`).
 A house has two floors from 3.8 m of wall up, any other building from 4.6 m (`storeyHeight()`): of 61,861 fronts of houses in the three
 regions, most measure 2.2 to 2.8 m or 4.6 to 5.8 m and fewest about 3.6 m.
+
+## Gardens
+
+`gd` (squares and spots): `[[kind, height cm, x, z, x, z], ...]`, positions in dm. Kind 0 = timber fence, 1 = low brick wall, 2 = hedge.
+Made by `python -m spotfinder.fences <region> <dir> [--web <web data dir>]`, any time after the buildings are finished; it can
+be run again.
+
+- Position and height are measured: a fence is a single row of laser points in the air with nothing beside it. What it is made of is a
+  guess by height (over 1.25 m = timber).
+- Only within 26 m of a home. Elsewhere such rows are parked cars, boats, goods and undergrowth. Rows in car parks, along kerbs and under
+  trees are left out for the same reason.
+- Ends are joined to a house or to each other within 2.6 m. The fence along the backs of a row of gardens is often not seen by the laser
+  and is filled in where two side fences end beside each other. Fences stop at roads and paths.
+- The page leaves out the bushes along a fence (`fenceLumps` in scene3d.js): the laser's grid had made bushes of it. The video link does
+  not count these fences as walls.

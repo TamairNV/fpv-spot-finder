@@ -5,7 +5,7 @@ import { blockers } from './shadeground.js';
 import { astride, carPlace, cleared, findCars, isSurf, byWater, realCar } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
-import { PYLON_LEVELS, powerArms, parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
+import { PYLON_LEVELS, powerArms, parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, fenceLumps, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
 import { bridgeSpans } from '../spans.js';
 import { quayFloor, quayTops } from '../quayfloor.js';
 import { stationBoxes, stationThings } from './stations.js';
@@ -108,6 +108,8 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   // fences and walls, broken where they run into the spot's square
   const bar = [];
   for (const b of s.bar) { let p = []; const end = () => { if (p.length > 2) bar.push({ ...b, p }); p = []; }; for (let q = 0; q < b.p.length; q += 2) if (inHole(b.p[q], b.p[q + 1])) end(); else p.push(b.p[q], b.p[q + 1]); end(); }
+  // the gardens' fences are long straight pieces: cut to the metre where the spot begins
+  for (const b of s.garden) { let p = []; const end = () => { if (p.length > 2) bar.push({ ...b, p: [...p.slice(0, 2), ...p.slice(-2)] }); p = []; }; for (let q = 0; q + 3 < b.p.length; q += 2) { const [x, z, u, v] = b.p.slice(q, q + 4), l = Math.max(1, Math.ceil(Math.hypot(u - x, v - z))); for (let i = 0; i <= l; i++) { const c = x + ((u - x) * i) / l, d = z + ((v - z) * i) / l; if (inHole(c, d)) end(); else p.push(c, d); } end(); } }
 
   const bridges = {}, kinds = {};
   for (const r of s.br) {
@@ -158,11 +160,11 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     // on the edge of the spot: the side the car's middle is on draws it (homeLumps in country.js), if it can see any of it
     stood.push(...got.filter((c) => !inHole(c[0], c[1]) || !c.from.some((k) => inHole(spots[k][0], spots[k][1])))); for (const k of used) done.add(k);
   }
-  const shut = blockers(s), left = [...lumps.keys()].filter((k) => !done.has(own[k]) && !fields.some((f) => within(f, lumps[k][0], lumps[k][1], 1.5))), mapped = roads.some((r) => r.kind !== DRIVE) && carPlace({ room: carRoom(roads, size), near: carRoom(roads, size, 5), reach: carRoom(roads, size, 25), walls: shut.walls, bars: s.bar, paths: roads.filter((r) => r.kind === RAIL || r.kind === WALK) }), found = shade ? findCars(left.map((k) => lumps[k]), RES, shade, mapped || null) : { cars: [], rest: left.keys(), walls: [] };
+  const shut = blockers(s), fence = fenceLumps(lumps, s.garden), left = [...lumps.keys()].filter((k) => !fence.has(k) && !done.has(own[k]) && !fields.some((f) => within(f, lumps[k][0], lumps[k][1], 1.5))), mapped = roads.some((r) => r.kind !== DRIVE) && carPlace({ room: carRoom(roads, size), near: carRoom(roads, size, 5), reach: carRoom(roads, size, 25), walls: shut.walls, bars: s.bar, paths: roads.filter((r) => r.kind === RAIL || r.kind === WALK) }), found = shade ? findCars(left.map((k) => lumps[k]), RES, shade, mapped || null) : { cars: [], rest: left.keys(), walls: [] };
   found.rest = [...found.rest].map((k) => left[k]);
   const bars = buildBarrierArrays([...lowWalls(bar, s.br, groundAt), ...found.walls.map((w) => ({ k: 'wall', ...w }))], groundAt);          // with the walls the map doesn't have
   found.cars = [...found.cars, ...stood].filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
-  if (s.bar.length) found.cars = found.cars.filter((c) => !astride(c, s.bar));
+  if (s.bar.length || s.garden.length) found.cars = found.cars.filter((c) => !astride(c, s.bar) && !astride(c, s.garden));
   const cell = (x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1; };
   const inWater = (x, z) => { const k = level ? cell(x, z) : -1; return k >= 0 && level[k] === level[k]; }, wet = byWater(inWater);
   const decks = offRails([...strokes(raw.bd), ...lift.over], RAIL), over = decks.length ? overDecks(decks.filter((r) => r.kind < 3 || r.kind === RAIL), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z))) : [];

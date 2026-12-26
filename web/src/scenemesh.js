@@ -309,6 +309,23 @@ vec3 barrier(vec3 c, vec3 p, vec3 n, float fw, out vec3 bump) {
   if (b > 0.0) { vec2 lean; leaf = mix(leaf, max(0.2, hedgeLeaves(q + rfNoise(q * 3.0) * 0.05, 0.075, lean)), b); bump += (t1 * lean.x + t2 * lean.y) * 0.9 * b; }
   return c * mix(vec3(0.86, 0.9, 0.8), vec3(1.16, 1.1, 0.95), clump) * mix(1.0, 0.5 + mid, 0.8 * a) * leaf * 1.15;
 #else
+  float warm = c.r / max(c.b, 1e-4);          // what it's made of travels in its colour: scene3d.js, BOARDS
+  if (warm > 1.8 && warm < 4.0) {          // a garden fence: upright boards lapped over each other, a post every 1.83 m, a rail along the top
+    if (abs(n.y) > 0.8) return c * 0.9;
+    float seen = 1.0 - smoothstep(0.02, 0.09, fw), near = 1.0 - smoothstep(0.004, 0.02, fw), board = q.x / 0.125, lap = fract(board), own = rfHash(vec2(floor(board), 3.0)), bay = fract(q.x / 1.83) * 1.83;
+    float post = 1.0 - smoothstep(0.045, 0.05 + fw, min(bay, 1.83 - bay)), grain = rfNoise(vec2(q.x * 60.0, q.y * 2.5));
+    vec3 o = c * mix(1.0, (0.78 + 0.4 * own) * (1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.10 + fw * 4.0, lap))), seen * (1.0 - post)) * mix(1.0, 0.8 + 0.4 * grain, near);
+    bump = vec3(-h.y, 0.0, h.x) * (lap - 0.5) * 0.5 * seen * (1.0 - post);
+    o = mix(o, vec3(dot(o, vec3(0.33))) * vec3(1.06, 1.0, 0.92), 0.25 + 0.45 * rfNoise(vec2(q.x * 0.45, 9.0)));          // greyed by the weather
+    return mix(o, vec3(dot(c, vec3(0.33))) * vec3(1.25, 1.22, 1.15), post * 0.75 * (1.0 - smoothstep(0.05, 0.3, fw)));
+  }
+  if (warm > 4.0) {          // a low brick wall, with a course on edge along the top
+    float seen = 1.0 - smoothstep(0.015, 0.07, fw); vec2 b = abs(n.y) > 0.8 ? vec2((q.x + q.y) / 0.075, 0.5) : vec2(q.x / 0.225, q.y / 0.075); b.x += 0.5 * mod(floor(b.y), 2.0);
+    vec2 e = min(fract(b), 1.0 - fract(b)) * vec2(0.225, 0.075); float own = rfHash(floor(b));
+    vec3 o = c * mix(1.0, 0.72 + 0.55 * own, seen);
+    o = mix(o, vec3(0.36, 0.33, 0.29), seen * (1.0 - smoothstep(0.003, 0.007 + fw, abs(n.y) > 0.8 ? 1.0 : min(e.x, e.y))));
+    return o * (0.88 + 0.2 * rfNoise(q * 0.9));
+  }
   float show = 1.0 - smoothstep(0.03, 0.16, fw), fine = 1.0 - smoothstep(0.008, 0.05, fw), row, along;
   vec2 f;
   if (abs(n.y) > 0.8) { row = 3.0; along = (q.x + q.y) / 0.3; f = vec2(min(fract(along), 1.0 - fract(along)) * 0.3, 0.1); }          // coping stones
@@ -1196,8 +1213,8 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
 
   let leafy = null;
   // 3. Barriers (walls stone, fences posts+rails, hedges lumpy green strip)
-  if (sceneData.hasBarriers && sceneData.bar.length) {
-    const bars = buildBarrierArrays(lowWalls(sceneData.bar, sceneData.br, groundAt), groundAt);
+  if ((sceneData.hasBarriers && sceneData.bar.length) || sceneData.garden?.length) {
+    const bars = buildBarrierArrays(lowWalls([...sceneData.bar, ...sceneData.garden], sceneData.br, groundAt), groundAt);
     leafy = bars.leafy;
     const addBarMesh = (data, matOpts, dress = (m) => m) => {
       if (!data.vertexCount) return;
