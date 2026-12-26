@@ -215,6 +215,11 @@ def low_points(pts, houses, homes, away=None):
     return p[ok], h[ok], high
 
 
+def maybe_home(b: dict) -> bool:
+    """By its type, or like one: then the land it stands on decides"""
+    return b.get("k") in HOMES or (not b.get("k") and b.get("m") in ("brick", "render", "stone") and HOME_EAVE[0] < (b.get("eave") or 0) / 100 < HOME_EAVE[1])
+
+
 def outlines(scene: dict, frame: Frame, housing=None):
     """(all buildings, the homes among them)"""
     g, home = [], []
@@ -225,7 +230,7 @@ def outlines(scene: dict, frame: Frame, housing=None):
                 continue
             q = shapely.make_valid(shapely.Polygon(np.column_stack(frame.to_bng(v[:, 0], v[:, 1]))))
             g.append(q)
-            like = not b.get("k") and b.get("m") in ("brick", "render", "stone") and HOME_M2[0] < q.area < HOME_M2[1] and HOME_EAVE[0] < (b.get("eave") or 0) / 100 < HOME_EAVE[1]
+            like = maybe_home(b) and HOME_M2[0] < q.area < HOME_M2[1]
             if b.get("k") in HOMES or (like and housing is not None and housing.intersects(q.centroid)):
                 home.append(q)
     out = []
@@ -322,6 +327,14 @@ def _job(region_key: str, files: dict[str, str], frames: dict[str, Frame], laz: 
 
     done = found = 0
     failed = {}
+    for k in list(frames):          # no home, no garden: nothing to read the points for
+        f = Path(files[k])
+        scene = json.loads(f.read_text())
+        if "gd" not in scene and not any(maybe_home(b) for b in scene.get("b") or []):
+            frames.pop(k)
+            done += 1
+    if not frames:
+        return done, found, failed
     for k, pts in iter_spot_points(load_region(region_key), frames, pad_m=PAD_M, **({"laz_root": laz} if laz else {})):
         f = Path(files[k])
         if pts.src != "laz":
