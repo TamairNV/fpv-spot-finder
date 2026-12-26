@@ -53,8 +53,9 @@ export const uGlassLow = { value: new THREE.Color(0xaed3ee) }, uGlassHigh = { va
 export const uRoad = { value: none }, uRoadAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** And the wide one, for all that's further off: coarse, but the roads don't turn into a photo as you look ahead */
 export const uWide = { value: none }, uWideAt = { value: new THREE.Vector4(0, 0, 1, 0) };
-/** The same for the roads on bridges, drawn on their decks (scenemesh.js) */
+/** The same two for the roads on bridges, drawn on their decks (scenemesh.js) */
 export const uDeck = { value: none }, uDeckAt = { value: new THREE.Vector4(0, 0, 1, 0) };
+export const uDeckWide = { value: none }, uDeckWideAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** The sharper one: w is 1 for the ground's roads, 2 for the decks', 0 for none */
 export const uNear = { value: none }, uNearAt = { value: new THREE.Vector4(0, 0, 1, 0) };
 /** What's open to the sky round you (sim/shadeground.js): dark along walls and under trees. Same layout */
@@ -65,7 +66,7 @@ export const uShut = { value: none }, uShutAt = { value: new THREE.Vector4(0, 0,
 export const uSea = { value: none }, uSeaAt = { value: new THREE.Vector4() }, uTide = { value: -1e6 };
 export function noDecks() { uDeck.value = none; uDeckAt.value.w = 0; }
 export function noNear() { uNear.value = none; uNearAt.value.w = 0; }
-export function noRoads() { noNear(); uWide.value = none; uWideAt.value.w = 0; uRoad.value = uDeck.value = uShut.value = uYard.value = uSea.value = none; uDeckAt.value.w = uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
+export function noRoads() { noNear(); uWide.value = uDeckWide.value = none; uWideAt.value.w = uDeckWideAt.value.w = 0; uRoad.value = uDeck.value = uShut.value = uYard.value = uSea.value = none; uDeckAt.value.w = uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
 
 export function nearDetail(mat, uDetail, cut = null) {
   mat.customProgramCacheKey = () => `spotter-ground-detail${cut ? (cut.uMask ? '-hills' : '-hole') : ''}`;

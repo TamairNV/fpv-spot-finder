@@ -19,7 +19,7 @@ import { inTheWay } from './lamps.js';
 import { goals, within as onPitch } from './pitches.js';
 import { GoalMeshes, hits } from './goalmesh.js';
 import { streetAt } from './streetnames.js';
-import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uWide, uWideAt, uShut, uShutAt, uYard, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
+import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uWide, uWideAt, uShut, uShutAt, uYard, uDeck, uDeckAt, uDeckWide, uDeckWideAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
 import { floorAt } from './castshadow.js';
 import { balance, carLumps, fillBays } from './bays.js';
 import { SimWorld } from './world.js';
@@ -1213,7 +1213,7 @@ export class Country {
     const now = performance.now(), n = this.roadRound || 0, was = this.wideAt, { x, z } = eye;
     if (this.widening || !this.roadAt || (was && !(Math.hypot(x - was.x, z - was.z) > WIDE_STEP || (n !== was.n && this.wideDue && now - was.t > 1500)))) return;
     this.widening = true; this.wideDue = false; this.wideAt = { x, z, n, t: now };
-    const reach = WIDE_SPAN / 2 + this.atlas.size / 2;
+    const reach = WIDE_SPAN / 2 + this.atlas.size / 2, decks = this.roadsNear(x, z, reach, 'decks');
     try {
       const { im } = await this.ask({ job: 'near', up: false, list: this.roadsNear(x, z, reach), fields: this.fieldsNear(x, z, WIDE_SPAN * 0.6), x, z, span: WIDE_SPAN, px: this.small ? 1024 : 2048, wide: true });
       if (this.dead) { im.close(); return; }
@@ -1222,6 +1222,14 @@ export class Country {
         if (this.dead) { tex.dispose(); return; }
         this.p.renderer.initTexture(tex);
         const old = this.wideTex; this.wideTex = tex; uWide.value = tex; uWideAt.value.set(x, z, WIDE_SPAN, 1); old?.dispose();
+      });
+      const up = decks.length ? await this.ask({ job: 'near', up: true, list: decks, fields: [], x, z, span: WIDE_SPAN, px: this.small ? 1024 : 2048, wide: true }) : null;
+      if (this.dead) { up?.im.close(); return; }
+      const over = up && this.texture(up.im); if (over) { over.colorSpace = THREE.NoColorSpace; over.wrapS = over.wrapT = THREE.ClampToEdgeWrapping; }
+      this.queue.push(() => {
+        if (this.dead) { over?.dispose(); return; }
+        if (over) this.p.renderer.initTexture(over);
+        const old = this.deckWide; this.deckWide = over; uDeckWide.value = over || this.plain; uDeckWideAt.value.set(x, z, WIDE_SPAN, over ? 1 : 0); old?.dispose();
       });
     } catch { this.wideDue = true; /* the satellite picture is still there */ }
     this.widening = false;
@@ -1354,7 +1362,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); this.wideTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.platforms?.dispose(); this.posts?.dispose(); this.m?.sign.map.dispose(); this.flock?.dispose(); this.bodies?.dispose(); this.tracks?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); this.wideTex?.dispose(); this.deckWide?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.platforms?.dispose(); this.posts?.dispose(); this.m?.sign.map.dispose(); this.flock?.dispose(); this.bodies?.dispose(); this.tracks?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     this.nearTrees?.dispose();

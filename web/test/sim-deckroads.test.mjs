@@ -95,3 +95,12 @@ test('the middle of a long bridge nobody mapped goes over it, a road that only p
   assert.equal(got.over.length, 1); assert.equal(got.over[0].p[0], -160);
   assert.equal(got.low.length, 1); assert.equal(got.low[0].p[1], -160);
 });
+
+test('a road among the rails of one bridge runs on the floor below: not drawn; what crosses or runs beside them is', async () => {
+  const { offRails } = await import('../src/sim/deckroads.js'), rail = { kind: 5, w: 3.4, p: [0, 0, 200, 0] }, road = (p, w = 5.4) => ({ kind: 1, w, p }), len = (r) => r.p.slice(2).reduce((s, v, q) => (q % 2 ? s + Math.hypot(r.p[q + 1] - r.p[q - 1], v - r.p[q]) : s), 0);
+  const over = road([100, -40, 100, 40]), beside = road([0, 9, 200, 9]);
+  assert.deepEqual(offRails([rail, over, beside], 5), [rail, over, beside]); assert.deepEqual(offRails([over], 5), [over]);
+  assert.deepEqual(offRails([rail, road([20, 1, 180, 1])], 5), [rail]);
+  const [, a, b, ...more] = offRails([rail, road([-60, 1, 260, 1])], 5); assert.equal(more.length, 0);          // its two ends are left
+  for (const r of [a, b]) assert.ok(len(r) > 50 && len(r) < 62, `${len(r)}`); assert.equal(a.p[0], -60); assert.equal(b.p[b.p.length - 2], 260);
+});

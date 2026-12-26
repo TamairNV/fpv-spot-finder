@@ -23,6 +23,31 @@ export function deckTops(br) {
   };
 }
 
+/** Roads and paths that share their line with a railway are left out: such a bridge has two floors (Newcastle's High Level Bridge), trains above and
+ *  cars below, and only the upper one is drawn on. What crosses the rails or runs beside them stays. rail: that kind's number */
+export function offRails(list, rail) {
+  const lines = [], N = 4, LONG = 25;
+  for (const r of list) if (r.kind === rail) for (let q = 2; q + 1 < r.p.length; q += 2) { const [a, b, c, d] = r.p.slice(q - 2, q + 2), l = Math.hypot(c - a, d - b); if (l > 0.1) lines.push([a, b, (c - a) / l, (d - b) / l, l, r.w / 2 + 0.8]); }
+  if (!lines.length) return list;
+  const on = (x, z, ux, uz) => lines.some(([a, b, dx, dz, l, near]) => { const t = (x - a) * dx + (z - b) * dz; return t > -1 && t < l + 1 && Math.abs(ux * dx + uz * dz) > 0.96 && Math.abs((x - a) * dz - (z - b) * dx) < near; });
+  return list.flatMap((r) => {
+    if (r.kind === rail || r.p.length < 4) return [r];
+    const s = [];                                  // x, z, along, among the rails?
+    for (let q = 2, at = 0; q + 1 < r.p.length; q += 2) {
+      const [a, b, c, d] = r.p.slice(q - 2, q + 2), l = Math.hypot(c - a, d - b), n = Math.max(1, Math.ceil(l / N)); if (!(l > 0)) continue;
+      const ux = (c - a) / l, uz = (d - b) / l;
+      if (!s.length) s.push([a, b, 0, on(a, b, ux, uz)]);
+      for (let i = 1; i <= n; i++) { const x = a + ((c - a) * i) / n, z = b + ((d - b) * i) / n; s.push([x, z, at + (l * i) / n, on(x, z, ux, uz)]); }
+      at += l;
+    }
+    const all = s.length ? s[s.length - 1][2] : 0, out = []; let cut = false;
+    for (let i = 0; i < s.length;) { let j = i; while (j + 1 < s.length && s[j + 1][3] === s[i][3]) j++; const l = s[j][2] - s[i][2], gone = s[i][3] && l >= Math.min(LONG, all * 0.7); if (gone) cut = true; else out.push([i, j]); i = j + 1; }
+    if (!cut) return [r];
+    const runs = out.reduce((m, [i, j]) => { const k = m[m.length - 1]; if (k && i === k[1] + 1) k[1] = j; else m.push([i, j]); return m; }, []);
+    return runs.filter(([i, j]) => j > i).map(([i, j]) => ({ ...r, p: s.slice(i, j + 1).flatMap(([x, z]) => [x, z]) }));
+  });
+}
+
 /** Strokes with a height at every point, y; broken where the bridge isn't there to carry a car. ground: NaN over water */
 export function overDecks(list, top, ground) {
   const out = [];
