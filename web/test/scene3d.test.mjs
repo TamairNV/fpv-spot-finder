@@ -7,7 +7,7 @@ import { lowerCrowns, outdoors,
   worldToTerrainUv,
   buildFootprintMask,
   buildRoofArrays, mostlyFlat,
-  buildWallArrays,
+  broughtIn, buildWallArrays,
   storeyHeight,
   buildRingFacadeSpans,
   selectTrees,
@@ -405,11 +405,31 @@ test('a front higher than the building’s lean-to has its floors up to its own 
   const ring = [0, 0, 5, 10, 0, 5, 10, 8, 2.5, 0, 8, 2.5];
   const w = buildWallArrays([{ m: 'brick', k: 'house', t: 'complex', base: 0, eave: 2.5, w: [ring], v: [0, 5, 0, 10, 5, 0, 10, 2.5, 8, 0, 2.5, 8], f: [0, 2, 1, 0, 3, 2] }], () => 0, { n: 160, res: 2, half: 160 });
   const top = new Map();
-  for (let i = 0; i < w.position.length / 3; i++) { const n = `${Math.round(w.normal[i * 3])},${Math.round(w.normal[i * 3 + 2])}`; top.set(n, w.aWallUV[i * 4 + 3]); }
+  const wall = (i) => w.aWallUV[i * 4 + 1] > 0;          // not the gutters
+  for (let i = 0; i < w.position.length / 3; i++) if (wall(i)) { const n = `${Math.round(w.normal[i * 3])},${Math.round(w.normal[i * 3 + 2])}`; top.set(n, w.aWallUV[i * 4 + 3]); }
   assert.deepEqual([...top.values()].sort(), [2.5, 2.5, 2.5, 5]);
-  const modes = new Set(Array.from({ length: w.aWallStyle.length / 4 }, (_, i) => w.aWallStyle[i * 4]));
+  const modes = new Set(Array.from({ length: w.aWallStyle.length / 4 }, (_, i) => (wall(i) ? w.aWallStyle[i * 4] : -1)).filter((m) => m >= 0));
   assert.equal(modes.size, 1);          // one height of floor all round
   assert.ok(Math.abs([...modes][0] - storeyHeight(5) / 10) < 1e-6);
+});
+
+test('a house with a level eave has a gutter that stands out from the wall, and one downpipe', () => {
+  const ring = [0, 8, 5, 10, 8, 5, 10, 0, 5, 0, 0, 5], b = { m: 'brick', k: 'house', t: 'hip', base: 0, eave: 5, w: [ring], v: [0, 5, 0, 10, 5, 0, 10, 5, 8, 0, 5, 8], f: [0, 2, 1, 0, 3, 2] };
+  const w = buildWallArrays([b], () => 0, { n: 160, res: 2, half: 160 }), out = [];
+  for (let i = 0; i < w.position.length / 3; i++) if (!(w.aWallUV[i * 4 + 1] > 0)) out.push([w.position[i * 3], w.position[i * 3 + 1], w.position[i * 3 + 2]]);
+  assert.equal(out.length / 3, 4 * (10 + 6));
+  assert.ok(out.every(([x, y, z]) => x > -0.2 && x < 10.2 && z > -0.2 && z < 8.2 && y <= 5));
+  assert.ok(Math.min(...out.map((p) => p[2])) < -0.12);
+  // every face is seen from outside: its corners run the way its normal says
+  for (let t = 0; t < w.position.length / 9; t++) { const p = (k) => Array.from(w.position.slice((t * 3 + k) * 3, (t * 3 + k) * 3 + 3)), [a, c, d] = [p(0), p(1), p(2)], u = c.map((v, i) => v - a[i]), v = d.map((q, i) => q - a[i]), n = w.normal.slice(t * 9, t * 9 + 3); assert.ok((u[1] * v[2] - u[2] * v[1]) * n[0] + (u[2] * v[0] - u[0] * v[2]) * n[1] + (u[0] * v[1] - u[1] * v[0]) * n[2] > 0, `face ${t}`); }
+  assert.equal(buildWallArrays([{ ...b, t: 'flat', k: 'garage', eave: 2 }], () => 0, { n: 160, res: 2, half: 160 }).position.length % 9, 0);
+});
+
+test('a stack that hangs over the edge is brought in, one on the roof stays where it was measured', () => {
+  const sides = [[0, 8, 10, 8, 0, 1], [10, 8, 10, 0, 1, 0], [10, 0, 0, 0, 0, -1], [0, 0, 0, 8, -1, 0]], t = { x: 9.8, z: 4, yaw: 0, l: 1, w: 0.8 };
+  assert.ok(Math.abs(broughtIn(t, sides).x - 9.48) < 1e-9); assert.equal(broughtIn(t, sides).z, 4);
+  const corner = broughtIn({ ...t, z: 0.1, yaw: Math.PI / 4 }, sides); assert.ok(corner.x < 9.5 && corner.z > 0.5);
+  const fine = { ...t, x: 5 }, far = { ...t, x: 14 }; assert.equal(broughtIn(fine, sides), fine); assert.equal(broughtIn(far, sides), far);
 });
 
 test('floors fill a wall up to its gutter', () => {

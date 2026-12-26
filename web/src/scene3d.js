@@ -835,6 +835,18 @@ export function storeyHeight(h) {
   return h < 9 ? Math.min(3.2, (h - 0.1) / Math.floor((h + 0.2) / 2.4)) : Math.min(3.5, (h - 0.1) / Math.floor((h + 0.2) / 3.05));
 }
 
+/** Something on a roof, { x, z, yaw, l, w }, that hangs over the edge by up to 1.2 m, moved in until it is flush with the wall: the laser places it to
+ *  within a foot or two. edges: [[x0, z0, x1, z1, outward x, z], ...] */
+export function broughtIn(t, edges) {
+  const c = Math.cos(t.yaw), d = Math.sin(t.yaw); let { x, z } = t;
+  for (let go = 0; go < 2; go++) for (const [x0, z0, x1, z1, nx, nz] of edges) {
+    const len = Math.hypot(x1 - x0, z1 - z0); let over = 0;
+    for (const [a, e] of [[1, 1], [1, -1], [-1, -1], [-1, 1]]) { const px = x + (a * t.l * c - e * t.w * d) / 2 - x0, pz = z + (a * t.l * d + e * t.w * c) / 2 - z0, s = (px * (x1 - x0) + pz * (z1 - z0)) / len; if (s > -0.05 && s < len + 0.05) over = Math.max(over, px * nx + pz * nz); }
+    if (over > 0 && over < 1.2 && (x - x0) * nx + (z - z0) * nz < 0.6) { x -= nx * (over + 0.02); z -= nz * (over + 0.02); }
+  }
+  return x === t.x && z === t.z ? t : { ...t, x, z };
+}
+
 export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
   const pos = [];
   const norm = [];
@@ -874,6 +886,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     const b = buildings[bi];
     const startVert = pos.length / 3;
     const startTri = startVert / 3;
+    const gutters = [], sides = [];
     const [cx, cz, tall] = anchors[bi];
     const h0 = hash2(cx + 3.7, cz - 5.1);
     const h1 = hash2(cz - 11.2, cx + 8.4);
@@ -953,6 +966,8 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
           lr, lg, lb,
           e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi,
         );
+        sides.push([e.x0, e.z0, e.x1, e.z1, nx, nz]);
+        if (gutter && e.len > 0.8) gutters.push([e, nx, nz, gLow, eaveH]);
 
         if (inset) {
           const ix0 = inset[e.i * 2], iz0 = inset[e.i * 2 + 1];
@@ -983,6 +998,23 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 
     const eaveH = lowest;
     const endVert = pos.length / 3;          // (what follows keeps its own colours: not part of wallMeta)
+    // gutters and downpipes that stand out from the wall, in the colours the shader paints behind them
+    if (gutters.length) {
+      const sort = (seed * 0.613) % 1, white = sort < 0.68 ? [0.62, 0.62, 0.59] : sort < 0.86 ? [0.035, 0.035, 0.035] : [0.10, 0.055, 0.035], c = sort < 0.3 ? white.map((q) => q * 0.75) : [0.03, 0.03, 0.03];
+      const plain = (a, d, e, f, n) => pushQuad(a, d, e, f, ...n, ...c, 0, 0, 0, b.base, eaveH, WIN_MODE.METAL, spacing, seed, bi);
+      for (const [e, nx, nz, foot] of gutters) {
+        const P = (t, out, y) => [e.x0 + (e.x1 - e.x0) * t + nx * out, y, e.z0 + (e.z1 - e.z0) * t + nz * out], y = Math.min(e.y0, e.y1) - 0.02, [dx, dz] = [e.dx, e.dz];
+        plain(P(0, 0.13, y - 0.07), P(1, 0.13, y - 0.07), P(1, 0.13, y), P(0, 0.13, y), [nx, 0, nz]);
+        plain(P(0, 0.04, y - 0.13), P(1, 0.04, y - 0.13), P(1, 0.13, y - 0.07), P(0, 0.13, y - 0.07), [nx * 0.55, -0.835, nz * 0.55]);
+        plain(P(0, 0.13, y - 0.02), P(1, 0.13, y - 0.02), P(1, 0, y - 0.02), P(0, 0, y - 0.02), [0, 1, 0]);
+        plain(P(0, 0, y - 0.13), P(0, 0.13, y - 0.07), P(0, 0.13, y), P(0, 0, y), [-dx, 0, -dz]); plain(P(1, 0.13, y - 0.07), P(1, 0, y - 0.13), P(1, 0, y), P(1, 0.13, y), [dx, 0, dz]);
+        const at = 0.35 + 0.2 * ((seed * 0.71) % 1), t = (at - e.u0) / e.len;          // where the shader has it
+        if (e.spanWidth <= 4 || t < 0.02 || t > 0.98) continue;
+        const w = 0.036 / e.len, lo = foot - 0.1, hi = y - 0.1;
+        plain(P(t - w, 0.09, lo), P(t + w, 0.09, lo), P(t + w, 0.09, hi), P(t - w, 0.09, hi), [nx, 0, nz]);
+        plain(P(t - w, 0, lo), P(t - w, 0.09, lo), P(t - w, 0.09, hi), P(t - w, 0, hi), [-dx, 0, -dz]); plain(P(t + w, 0.09, lo), P(t + w, 0, lo), P(t + w, 0, hi), P(t + w, 0.09, hi), [dx, 0, dz]);
+      }
+    }
     const side = (P, y0, y1, c, seedAt) => {        // a prism with a lid; P runs so that the outside is to its right
       let u = 0;
       for (let q = 0; q < P.length; q++) {
@@ -1005,7 +1037,8 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     }
     if (b.tops?.length) {
       const brick = BRICKS[Math.min(4, Math.floor(hash2(Math.floor(cx / 110) + 0.37, Math.floor(cz / 110) - 0.61) * 5))], stack = srgbTripletToLinear(b.m === 'stone' ? baseSrgb : shiftSrgb(brick[Math.floor(h0 * brick.length)], -0.03));
-      for (const t of b.tops) {
+      for (const raw of b.tops) {
+        const t = broughtIn(raw, sides);
         const c = Math.cos(t.yaw), d = Math.sin(t.yaw), at = (a, e) => [t.x + a * c - e * d, t.z + a * d + e * c];
         const box = (l, w) => [at(-l / 2, w / 2), at(l / 2, w / 2), at(l / 2, -w / 2), at(-l / 2, -w / 2)];
         if (t.kind === TOP.CHIMNEY) {

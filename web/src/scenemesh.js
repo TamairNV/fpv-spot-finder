@@ -528,6 +528,10 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           // Compute screen-space derivatives outside branches so 2x2 quads never artefact
           float fwU = max(fwidth(u), 0.004);
           float fwH = max(fwidth(h), 0.004);
+          // the way you look, along the wall and up it, for every metre into it: what stands back in an opening shifts by that
+          vec3 wV = vWPos - cameraPosition, wN = wallN / max(1e-9, length(wallN)); if (dot(wN, wV) > 0.0) wN = -wN;
+          vec3 wT = vec3(-wN.z, 0.0, wN.x) / max(1e-4, length(wN.xz)); if (dFdx(u) * dot(dFdx(vWPos), wT) + dFdy(u) * dot(dFdy(vWPos), wT) < 0.0) wT = -wT;
+          vec2 into = clamp(vec2(dot(wV, wT), wV.y) / max(1e-3, -dot(wV, wN)), -5.0, 5.0) * 0.1 * step(0.5, uRoofNear) * (1.0 - smoothstep(0.014, 0.04, max(fwU, fwH)));
 
           // Subtle ground contact AO & eave shadow
           float gAo = mix(0.84, 1.0, smoothstep(-0.1, 0.65, h));
@@ -693,7 +697,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.38 * under * (1.0 - smoothstep(0.2, 0.7, fwH))), wood, board * (1.0 - smoothstep(0.25, 0.8, fwH)));
             diffuseColor.rgb = mix(diffuseColor.rgb, sort < 0.3 ? wood * 0.75 : vec3(0.03), pipe * 0.9 * (1.0 - smoothstep(0.08, 0.35, fwH)));
           }
-          float winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0; vec3 winRoom = vec3(0.0);
+          float winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0, winSide = 0.0, winSideLit = 1.0, winClose = step(0.5, uRoofNear) * (1.0 - smoothstep(0.014, 0.04, max(fwU, fwH))); vec3 winRoom = vec3(0.0);
           // Windows: none on walls < 1.7 m wide (a bay's front is about 2), none above the eave (gable triangles stay plain)
           if (wMode < 3.5 && wallW >= (wMode < 0.5 ? 1.7 : 3.0) && eaveH >= 2.2 && h >= 0.65 && h <= eaveH - (eaveH < 9.0 ? 0.3 : 0.1)) {
             float winMask = 0.0;
@@ -765,6 +769,13 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                   float dy = abs(rowM - winCY) - winHH;
                   float mx = 1.0 - smoothstep(-fwU, fwU, dx);
                   float my = 1.0 - smoothstep(-fwH, fwH, dy);
+                  // the window itself stands a brick's width back: its place in there, and the sides of the opening round it
+                  if (wW > spacing * 0.97) into.x = 0.0;          // glass right along has no sides
+                  into *= 1.0 - isRuin; cx += into.x; rowM += into.y; dx = abs(cx) - wW * 0.5; dy = abs(rowM - winCY) - winHH;
+                  if (into.x != 0.0 || into.y != 0.0) {
+                    winSide = 1.0 - (1.0 - smoothstep(-fwU, fwU, dx)) * (1.0 - smoothstep(-fwH, fwH, dy));
+                    winSideLit = dy > dx ? (rowM > winCY ? 0.38 : 1.12) : 0.66;
+                  }
                   float distFade = (1.0 - smoothstep(0.26, 0.72, fwU / spacing)) * (1.0 - smoothstep(0.26, 0.72, fwH / storeyH));
                   float areaFrac = (wW / spacing) * (winHH * 2.0 / storeyH);
                   winMask = mix(areaFrac * 0.42, mx * my, distFade) * keep;
@@ -785,6 +796,8 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                   winPanel = nearBy * door * (step(abs(abs(cx) - 0.19), 0.13) * step(abs(abs(rowM - 0.95) - 0.42), 0.3));
                   winRoom = vec3(fract(wSeed * 31.3), fract(wSeed * 17.9), fract(wSeed * 11.1));
                   winY = (rowM - winCY) / winHH;
+                  cx -= into.x; rowM -= into.y; dx = abs(cx) - wW * 0.5;          // back on the face of the wall
+                  if (door < 0.5 && isGlass < 0.5) diffuseColor.rgb *= 1.0 - 0.45 * nearBy * (1.0 - smoothstep(-fwU, fwU, dx - 0.09)) * smoothstep(-0.26, -0.12, rowM - (winCY - winHH)) * step(rowM, winCY - winHH - 0.11) * step(0.5, uRoofNear);          // the shade under the sill
                   float sill = (1.0 - smoothstep(-fwU, fwU, dx - 0.09)) * (1.0 - smoothstep(-fwH, fwH, abs(rowM - (winCY - winHH - 0.06)) - 0.055));
                   float lintel = (1.0 - smoothstep(-fwU, fwU, dx - 0.13)) * (1.0 - smoothstep(-fwH, fwH, abs(rowM - (winCY + winHH + 0.1)) - 0.09));
                   frameMask = max(sill * (1.0 - door), lintel * step(0.4, seed / 98.0)) * distFade * (1.0 - isRuin) * (1.0 - isGlass) * keep;
@@ -802,12 +815,13 @@ export function patchWallMaterial(mat, uniforms, ghost) {
               glassCol = mix(glassCol, vec3(0.72, 0.72, 0.7) * mix(1.0, 0.28, step(0.86, winRoom.z)), winFrame);
               vec3 paint = winRoom.x < 0.3 ? vec3(0.3, 0.028, 0.03) : winRoom.x < 0.55 ? vec3(0.02, 0.05, 0.11) : winRoom.x < 0.75 ? vec3(0.02, 0.085, 0.05) : vec3(0.62, 0.62, 0.6);
               glassCol = mix(glassCol, paint * (1.0 - 0.3 * winPanel), winDoor);
-              diffuseColor.rgb = mix(diffuseColor.rgb, glassCol, winMask * 0.94);
+              glassCol = mix(glassCol, diffuseColor.rgb * winSideLit, winSide);
+              diffuseColor.rgb = mix(diffuseColor.rgb, glassCol, winMask * mix(0.94, 1.0, winClose));
               if (uNight > 0.0) spotLamp = lampTint * mix(litShare * 1.6, step(1.0 - litShare, fract(wSeed * 47.3)) * (0.45 + 0.8 * fract(wSeed * 71.9)) * (0.75 + 0.25 * winY), seen);
-              spotPane = winRoom.yz; spotWinGlass = winMask * (1.0 - isRuin) * (1.0 - winFrame) * (1.0 - winDoor);
+              spotPane = winRoom.yz; spotWinGlass = winMask * (1.0 - isRuin) * (1.0 - winFrame) * (1.0 - winDoor) * (1.0 - winSide); spotLamp *= 1.0 - winSide;
             }
             if (frameMask > 0.001) {
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.48, 0.43), frameMask * 0.6);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.48, 0.43) * mix(1.0, gAo * eaveAo * (0.88 + 0.24 * rfNoise(vec2(u, h) * 9.0)), winClose), frameMask * mix(0.6, 0.94, winClose));
             }
           }
         }`)
