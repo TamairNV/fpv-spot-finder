@@ -2,7 +2,7 @@
 // flies a well-tuned one. 1 kHz. Pure: no THREE, no DOM.
 // World: x east, y up, z south. Body: +x right, +y up, -z forward. Stick signs: roll right, nose down and
 // yaw right are positive, so body rates are w = (-pitch, -yaw, -roll).
-import { stickRate, throttleCurve } from './rates.js';
+import { stickRate, throttleCurve, throttleLimit } from './rates.js';
 
 export const STEP = 0.001;
 const G = 9.81, RHO = 1.22, RAD = Math.PI / 180;
@@ -127,7 +127,7 @@ export class Quad {
       const want = clamp(G + (c.climb - this.v[1]) * 3.5, 0, 25);
       return clamp((s.mass * want) / Math.max(0.35, this.up[1]) / s.thrust, 0, 1);
     }
-    return throttleCurve(c.throttle, { mid: this.rates.thrMid, expo: this.rates.thrExpo }) ** THROTTLE_POW;
+    return throttleLimit(throttleCurve(c.throttle, { mid: this.rates.thrMid, expo: this.rates.thrExpo }), this.rates) ** THROTTLE_POW;
   }
 
   step(world) {

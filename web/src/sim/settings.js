@@ -1,7 +1,7 @@
 // Everything the sim remembers, in one localStorage entry. Anything missing or broken falls back to a default, so an
 // old or damaged save never stops a flight. Pure.
 import { QUADS } from './quads.js';
-import { RATE_TYPES, BF_DEFAULT } from './rates.js';
+import { RATE_TYPES, RATE_FIELDS, LIMIT_TYPES, BF_DEFAULT } from './rates.js';
 import { validMap } from './radio.js';
 
 export const SIM_KEY = 'fpvspots:sim';
@@ -10,10 +10,20 @@ const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) && v !== null && v !==
 const pick = (v, list, d) => (list.includes(v) ? v : d);
 
 export function cleanRates(r, d = BF_DEFAULT) {
-  if (!r || typeof r !== 'object') return JSON.parse(JSON.stringify(d));
-  const axis = (k) => ({ rc: num(r[k]?.rc, 1, 255, d[k].rc), srate: num(r[k]?.srate, 0, 200, d[k].srate), expo: num(r[k]?.expo, 0, 100, d[k].expo),
-    ...(r[k]?.limit ? { limit: num(r[k].limit, 200, 1998, 1998) } : {}), ...(r[k]?.rcExpo ? { rcExpo: true } : {}) });
-  return { type: pick(r.type, RATE_TYPES, d.type), roll: axis('roll'), pitch: axis('pitch'), yaw: axis('yaw'), thrMid: num(r.thrMid, 0, 100, 50), thrExpo: num(r.thrExpo, 0, 100, 0) };
+  if (!r || typeof r !== 'object') r = d;
+  const type = pick(r.type, RATE_TYPES, d.type), F = RATE_FIELDS[type];
+  const axis = (k) => { const o = type === d.type ? d[k] : F.start, n = (f) => Math.round(num(r[k]?.[f], F[f].lo, F[f].hi, o[f]));
+    return { rc: n('rc'), srate: n('srate'), expo: n('expo'), ...(r[k]?.limit ? { limit: num(r[k].limit, 200, 1998, 1998) } : {}), ...(r[k]?.rcExpo ? { rcExpo: true } : {}) }; };
+  const name = typeof r.name === 'string' ? r.name.replace(/[^\w .-]/g, '').slice(0, 8) : '';
+  return { type, roll: axis('roll'), pitch: axis('pitch'), yaw: axis('yaw'), thrMid: num(r.thrMid, 0, 100, 50), thrExpo: num(r.thrExpo, 0, 100, 0),
+    limit: pick(r.limit, LIMIT_TYPES, 'off'), limitPct: num(r.limitPct, 25, 100, 100), ...(name ? { name } : {}) };
+}
+
+/** Four rate profiles a quad, as in Betaflight; `rates` is the one in use. Saves from before there were any had just that one */
+function cleanProfiles(t, d) {
+  const saved = Array.isArray(t.profiles), profile = saved ? Math.round(num(t.profile, 0, 3, 0)) : 0;
+  const profiles = [0, 1, 2, 3].map((k) => cleanRates(saved ? t.profiles[k] : k === 0 ? t.rates : null, d));
+  return { rates: profiles[profile], profile, profiles };
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -34,7 +44,7 @@ export function cleanSettings(raw = {}, kit = {}) {
   const tune = {};
   for (const [k, q] of Object.entries(QUADS)) {
     const t = s.tune?.[k] || {};
-    tune[k] = { rates: cleanRates(t.rates, q.rates), tilt: num(t.tilt, 0, 60, q.cam.tilt), hfov: num(t.hfov, 80, 128, q.cam.hfov) };
+    tune[k] = { ...cleanProfiles(t, q.rates), tilt: num(t.tilt, 0, 60, q.cam.tilt), hfov: num(t.hfov, 80, 128, q.cam.hfov) };
   }
   const radios = {};
   for (const [k, r] of Object.entries(s.radios || {})) {

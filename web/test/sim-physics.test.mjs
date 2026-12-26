@@ -28,9 +28,9 @@ test('reads a Betaflight dump: selected profile, and says no to unsupported rate
   assert.equal(r.rates.roll.srate, 74);
   assert.equal(r.rates.thrMid, 40);
   assert.equal(parseBetaflight('hello'), null);
-  assert.match(parseBetaflight('set rates_type = KISS').error, /KISS/);
-  const other = parseBetaflight('rateprofile 0\nset roll_srate = 80\nrateprofile 1\nset rates_type = KISS\nrateprofile 0');
-  assert.equal(other.rates.roll.srate, 80, 'an unused KISS profile is no reason to refuse');
+  assert.match(parseBetaflight('set rates_type = WOBBLY').error, /WOBBLY/);
+  const other = parseBetaflight('rateprofile 0\nset roll_srate = 80\nrateprofile 1\nset rates_type = WOBBLY\nrateprofile 0');
+  assert.equal(other.rates.roll.srate, 80, 'an unused odd profile is no reason to refuse');
   assert.equal(parseBetaflight('rateprofile 0\nrateprofile 1\nset roll_srate = 99\nrateprofile 0').rates.roll.srate, 67, 'the untouched profile in use is the default one');
   const lim = parseBetaflight('set roll_rate_limit = 500\nset rates_type = QUICK\nset quickrates_rc_expo = ON\nset roll_expo = 50').rates;
   near(stickRate(lim.type, { ...lim.roll, srate: 90 }, 1), 500, 1e-9);

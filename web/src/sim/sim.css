@@ -87,14 +87,25 @@
 .sim-slide output { font-family: var(--font-mono, monospace); font-weight: 500; }
 .sim-check { display: flex; align-items: center; gap: 10px; min-height: 42px; font-weight: 600; cursor: pointer; }
 .sim-check input { width: 18px; height: 18px; accent-color: var(--signal); }
-.sim-rates { margin-top: 6px; }
-.sim-rates summary { font-weight: 700; min-height: 40px; display: flex; align-items: center; cursor: pointer; }
-.sim-rates summary::before { content: "\25B8"; margin-right: 8px; }
-.sim-rates[open] summary::before { content: "\25BE"; }
 .sim-rates table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 13px; }
 .sim-rates th { text-align: left; font-weight: 600; color: #b9ad9d; padding: 3px 4px 3px 0; }
 .sim-rates td { padding: 3px 6px 3px 0; font-family: var(--font-mono, monospace); white-space: nowrap; }
-.sim-rates input[type="number"] { width: 66px; box-sizing: border-box; }
+.sim-rates input[type="number"] { width: 100%; min-width: 58px; box-sizing: border-box; }
+.sim-rates .max { text-align: right; padding-right: 0; font-weight: 700; }
+.sim-rates tbody th { color: #fbf3e4; }
+.sim-rates tbody th::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: currentColor; }
+.sim :is(.roll) { --axis: #ff8a80; } .sim :is(.pitch) { --axis: #7fe093; } .sim :is(.yaw) { --axis: #86aaff; } .sim .thr { --axis: var(--signal); }
+.sim-rates tbody th::before { background: var(--axis); }
+.sim-curve svg { display: block; width: 100%; margin: 10px 0 6px; background: #14110f; border: 1px solid rgba(251, 243, 228, .2); border-radius: 10px; }
+.sim-curve .grid { fill: none; stroke: rgba(251, 243, 228, .14); }
+.sim-curve .line { fill: none; stroke: var(--axis); stroke-linejoin: round; stroke-width: 2; }
+.sim-curve .line.pitch { stroke-width: 5; } .sim-curve .line.yaw { stroke-width: 8; }
+.sim-curve .dot { fill: var(--axis); stroke: #14110f; stroke-width: 1.5; }
+.sim-curve text { font: 600 11px var(--font-mono, monospace); fill: #b9ad9d; }
+.sim-curve text.now { fill: var(--axis, #d8cdbd); }
+.sim-thr { display: grid; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); gap: 8px; margin: 4px 0 10px; font-size: 13px; }
+.sim-thr span { display: block; margin-bottom: 3px; font-weight: 600; color: #b9ad9d; }
+.sim-thr :is(input, select) { width: 100%; box-sizing: border-box; }
 .sim-said { min-height: 20px; color: var(--signal) !important; }
 .sim :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 .sim-hud { position: absolute; right: 12px; top: 12px; display: flex; gap: 6px; opacity: .28; transition: opacity .15s; }
@@ -224,3 +235,7 @@
 .sim-day span b { font-weight: 700; font-size: 16px; line-height: 1.2; overflow-wrap: anywhere; }
 .sim-day span small { font-size: 12px; color: #b9ad9d; }
 .sim-day:hover, .sim-day:focus-visible { border-color: var(--signal); }
+
+.sim .sim-undo { display: block; margin-bottom: 8px; }
+@media (max-width: 430px) { .sim .sim-tabs { padding-inline: 8px; justify-content: space-between; gap: 0; } .sim .sim-tabs button { padding-inline: 2px; font-size: 13px; letter-spacing: -.01em; } }
+@media (max-width: 375px) { .sim .sim-tabs { padding-inline: 6px; } .sim .sim-tabs button { padding-inline: 1px; font-size: 12px; } }

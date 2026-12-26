@@ -8,7 +8,7 @@ import { svgMarkup } from '../icons.js';
 import { ANTENNAS, POWERS_MW } from '../signal.js';
 import { savedSignalSettings } from '../signal3d.js';
 import { QUADS, QUAD_KEYS, quadForProfile } from './quads.js';
-import { RATE_TYPES, RATE_LABEL, stickRate, parseBetaflight } from './rates.js';
+import { ratesTab } from './ratestab.js';
 import { Quad, STEP } from './physics.js';
 import { worldFrom, clearPad, outlook } from './simworld.js';
 import { Country } from './country.js';
@@ -976,11 +976,11 @@ export class FlySim {
   }
 
   drawCard() {
-    const tabs = [['flight', 'Flight'], ...(places.list ? [['places', 'Places']] : []), ['controls', 'Controls'], ['quad', 'Quad'], ['video', 'Video'], ['log', 'Logbook']];
+    const tabs = [['flight', 'Flight'], ...(places.list ? [['places', 'Places']] : []), ['controls', 'Controls'], ['quad', 'Quad'], ['rates', 'Rates'], ['video', 'Video'], ['log', 'Logbook']];
     const flown = this.quad.flightT > 0 || this.state === 'paused';
-    this.live = null;
+    this.live = null; if (this.tab !== 'rates') this.tryQ = null;
     this.goBtn = el('button', { class: 'sim-go', onclick: () => this.fly() });
-    const body = { flight: () => this.flightTab(), places: () => this.placesTab(), controls: () => this.controlsTab(), quad: () => this.quadTab(), video: () => this.videoTab(), log: () => this.logTab() }[this.tab]();
+    const body = { flight: () => this.flightTab(), places: () => this.placesTab(), controls: () => this.controlsTab(), quad: () => this.quadTab(), rates: () => ratesTab(this), video: () => this.videoTab(), log: () => this.logTab() }[this.tab]();
     this.card.replaceChildren(
       el('div', { class: 'sim-head' },
         el('h2', {}, flown ? 'Paused' : 'Simulator'),
@@ -1283,35 +1283,7 @@ export class FlySim {
   }
 
   quadTab() {
-    const t = this.tune, r = t.rates;
-    const rateRow = (axis, l) => {
-      const max = el('td', {}), show = () => { max.textContent = `${Math.round(stickRate(r.type, r[axis], 1))}\u00b0/s`; };
-      show();
-      const mul = (f) => (r.type === 'actual' && f !== 'expo') || (r.type === 'quick' && f === 'srate') ? 10 : f === 'expo' || r.type !== 'actual' ? 0.01 : 1;
-      const cell = (f) => {
-        const k = mul(f), i = el('input', { type: 'number', step: k === 10 ? 10 : 0.01, min: 0, 'aria-label': `${l} ${f}`, value: Number((r[axis][f] * k).toFixed(2)), onchange: () => {
-          const v = Number(i.value) / k;
-          if (Number.isFinite(v)) r[axis][f] = Math.round(Math.min(f === 'expo' ? 100 : f === 'rc' ? 255 : 200, Math.max(f === 'rc' ? 1 : 0, v)));
-          i.value = Number((r[axis][f] * k).toFixed(2));
-          this.save(); show();
-        } });
-        return el('td', {}, i);
-      };
-      return el('tr', {}, el('th', { scope: 'row' }, l), cell('rc'), cell('srate'), cell('expo'), max);
-    };
-    const head = r.type === 'actual' ? ['Centre', 'Max', 'Expo'] : r.type === 'quick' ? ['RC rate', 'Max', 'Expo'] : ['RC rate', 'Super', 'Expo'];
-    const paste = el('textarea', { rows: 3, placeholder: 'Betaflight > CLI > type diff all > copy it all in here', 'aria-label': 'Betaflight CLI text' });
-    const said = el('p', { class: 'sim-said', role: 'status' });
-    paste.addEventListener('input', () => {
-      if (!paste.value.trim()) { said.textContent = ''; return; }
-      const got = parseBetaflight(paste.value);
-      if (!got || got.error) { said.textContent = got?.error || 'No rates in that text yet.'; return; }
-      t.rates = this.quad.rates = got.rates;
-      this.save();
-      this.ratesOpen = true;
-      this.drawCard();
-      this.card.querySelector('.sim-said').textContent = 'Your rates are in.';
-    });
+    const t = this.tune;
     return [
       el('div', { class: 'sim-quads', role: 'radiogroup', 'aria-label': 'Quad' }, QUAD_KEYS.map((k) => el('button', {
         role: 'radio', 'aria-checked': String(k === this.key), onclick: () => { const was = this.key; this.set.quad = k; this.save(); if (k === was) return; if (this.state !== 'paused') this.state = 'menu'; this.makeQuad(); this.drawCard(); },
@@ -1319,19 +1291,7 @@ export class FlySim {
       this.choice('Flight mode', [['acro', 'Acro'], ['angle', 'Self-level']], this.set.mode, (v) => { this.set.mode = v; this.save(); this.drawCard(); }),
       this.slider('Camera tilt', t.tilt, { min: 0, max: 60, unit: '\u00b0' }, (v) => { t.tilt = v; this.save(); }),
       this.slider('Lens width', t.hfov, { min: 80, max: 128, unit: '\u00b0' }, (v) => { t.hfov = v; this.save(); }),
-      el('details', { class: 'sim-rates', open: Boolean(this.ratesOpen), ontoggle: (e) => { this.ratesOpen = e.target.open; } },
-        el('summary', {}, 'Rates'),
-        el('div', { class: 'sim-row' }, el('span', {}, 'Type'), this.select(RATE_TYPES.map((k) => [k, RATE_LABEL[k]]), r.type, (v) => {
-          // same feel to start from: carry the top speed over
-          const top = Object.fromEntries(['roll', 'pitch', 'yaw'].map((a) => [a, stickRate(r.type, r[a], 1)]));
-          r.type = v;
-          for (const a of ['roll', 'pitch', 'yaw']) r[a] = v === 'betaflight' ? { rc: 100, srate: Math.round(Math.max(0, Math.min(95, 100 * (1 - 200 / Math.max(201, top[a]))))), expo: 0 } : { rc: v === 'quick' ? 35 : 7, srate: Math.round(top[a] / 10), expo: 0 };
-          this.save(); this.drawCard();
-        })),
-        el('table', {}, el('thead', {}, el('tr', {}, el('th', {}), head.map((h) => el('th', { scope: 'col' }, h)), el('th', { scope: 'col' }, 'Full stick'))),
-          el('tbody', {}, rateRow('roll', 'Roll'), rateRow('pitch', 'Pitch'), rateRow('yaw', 'Yaw'))),
-        el('p', {}, 'Same numbers as your real quad? Paste them:'), paste, said,
-        el('button', { class: 'sim-link', onclick: () => { t.rates = this.quad.rates = JSON.parse(JSON.stringify(this.spec.rates)); this.save(); this.drawCard(); } }, 'Back to the default rates')),
+      el('button', { class: 'sim-link', onclick: () => { this.tab = 'rates'; this.drawCard(); } }, 'Change how fast it turns (Rates)'),
     ];
   }
 
@@ -2055,10 +2015,22 @@ export class FlySim {
   }
 
   // Behind the menu: walk round the quad on its pad
+  /** Rates tab, a radio on: the quad behind the menu turns at the rates the sticks ask for, and comes back level once they're let go. deg: degrees a second */
+  tryRates(deg, t) {
+    const dt = Math.min(0.05, Math.max(0, t - (this.tryT ?? t))), b = this.quad.back, R = Math.PI / 180; this.tryT = t;
+    const fresh = !this.tryQ; if (fresh) { this.tryQ = new THREE.Quaternion(); this.tryFrom = Math.atan2(b[0], b[2]); this.tryRest = 9; }
+    const level = (this.tryLevel ||= new THREE.Quaternion()).setFromAxisAngle(this.axY ||= new THREE.Vector3(0, 1, 0), this.tryFrom); if (fresh) this.tryQ.copy(level);
+    const v = [-deg.pitch * R, -deg.yaw * R, -deg.roll * R], n = Math.hypot(...v);
+    this.tryRest = n > 0.05 ? 0 : this.tryRest + dt;
+    if (n > 1e-4) this.tryQ.multiply((this.tryStep ||= new THREE.Quaternion()).setFromAxisAngle((this.tryAxis ||= new THREE.Vector3()).set(v[0] / n, v[1] / n, v[2] / n), n * dt)).normalize();
+    if (this.tryRest > 1.2) this.tryQ.slerp(level, 1 - Math.exp(-dt * 5));
+  }
+
   menuFrame(t) {
     if (this.live && this.pad) this.live(t);
     const { p, cam } = this, v = this.viewSize(), g = this.model.group;
     this.placeModel(0.016);
+    const trying = this.tab === 'rates' && this.radio && this.tryQ; if (trying) { g.position.y += this.spec.arm[0] * 3.4; g.quaternion.copy(this.tryQ); }
     g.visible = true;
     cam.aspect = v.w / v.h;
     const wide = v.w / v.h > 1.1, still = matchMedia('(prefers-reduced-motion: reduce)').matches, dt = Math.min(0.1, Math.max(0, t - (this.menuT ?? t)));
@@ -2074,8 +2046,8 @@ export class FlySim {
       for (let k = 0; k < 8 && this.world.touch(eye.x, eye.y, eye.z, 9); k++) eye.y += 12;         // over a tower, not through it
       if (!sight) look.y += 6;
     } else {
-      const r = this.spec.arm[0] * 6.4;
-      eye.set(at.x + Math.sin(a) * r, at.y + r * 0.42, at.z + Math.cos(a) * r);
+      const r = this.spec.arm[0] * (trying ? 8 : 6.4), from = trying ? this.tryFrom : a;          // trying rates out: from behind, so that right is right
+      eye.set(at.x + Math.sin(from) * r, at.y + r * 0.42, at.z + Math.cos(from) * r);
       eye.y = Math.max(eye.y, this.world.groundAt(eye.x, eye.z) + 0.05);
     }
     const jump = still || !this.menuEye || dt === 0, k = jump ? 1 : 1 - Math.exp(-dt * 2.6);
