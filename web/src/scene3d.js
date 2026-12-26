@@ -780,6 +780,22 @@ function computeParapetInset(ring, widthM = 0.28) {
 
 // Group consecutive colinear horizontal edges in a closed wall ring into continuous facade spans
 // so a gable end split at its ridge point keeps its full wallWidth and continuous horizontal u.
+/** How far above its `base` the ground stands along most of a building's walls (0 where it hardly matters). wall: how high they are */
+export function footing(b, fronts, groundMinAt, wall) {
+  const at = [];
+  let all = 0;
+  for (const edges of fronts) for (const e of edges) {
+    const n = Math.max(1, Math.min(6, Math.round(e.len / 3)));
+    for (let q = 0; q < n; q++) { const x = e.x0 + (e.x1 - e.x0) * (q + 0.5) / n, z = e.z0 + (e.z1 - e.z0) * (q + 0.5) / n; at.push([groundMinAt(x, z, x, z) - b.base, e.len / n]); }
+    all += e.len;
+  }
+  at.sort((a, c) => a[0] - c[0]);
+  let sum = 0, rise = 0;
+  for (const [g, len] of at) if ((sum += len) >= all / 2) { rise = g; break; }
+  rise = Math.min(rise, wall - 2.3);
+  return rise > 0.2 ? rise : 0;
+}
+
 const DIP_M = 1.2;
 
 /** The height that all but an eighth of a front's length reaches */
@@ -831,6 +847,7 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
       e.u0 = acc;
       e.spanWidth = total;
       e.low = low;          // the lowest its top gets, all along this front
+      e.front = k;
       e.gable = gable;
       acc += e.len;
     }
@@ -885,7 +902,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
   const norm = [];
   const col = [];
   const wallUV = [];    // (u, wallWidth, y - base, eave - base)
-  const wallStyle = []; // (winMode, spacing (a church: how far the gable rises here, -1 = a tower), seed, bldId)
+  const wallStyle = []; // (winMode, spacing (+10: no front door here) (a church: how far the gable rises here, -1 = a tower), seed, bldId)
   const bldId = [];
   const bBoxes = new Array(buildings.length);
   const triRanges = new Int32Array(buildings.length * 2);
@@ -960,11 +977,14 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       if (z > maxZ) maxZ = z;
     };
 
+    // floors are counted from the ground along its walls: `base` is the lowest ground anywhere near, and on a slope the ground floor would be buried. Pieces cut at a border must agree, so they keep it
+    const rise = b.piece || ![WIN_MODE.NORMAL, WIN_MODE.GLASS, WIN_MODE.CHURCH].includes(wMode) ? 0 : footing(b, fronts, groundMinAt, dipped ? 3.7 : lowest);
+    const foot = b.base + rise, least = Math.max(0, lowest - rise);
     // `eave` is the building's lowest, often a lean-to's: a front that is higher all along has windows up to its own top
-    const topOf = (e) => ((wMode === WIN_MODE.NORMAL || wMode === WIN_MODE.CHURCH) && e.low - b.base > lowest + 0.6 ? e.low - b.base : lowest);
+    const topOf = (e) => ((wMode === WIN_MODE.NORMAL || wMode === WIN_MODE.CHURCH) && e.low - foot > least + 0.6 ? e.low - foot : least);
     // one height of floor for the whole building, or they'd jump at its corners; told to the shader in the mode's fraction (tenths)
-    let main = lowest;
-    if (lowest < 4.6) for (const edges of fronts) for (const e of edges) { const h = topOf(e); if (h >= 4.6 && (main < 4.6 || h < main)) main = h; }
+    let main = least;
+    if (least < 4.6) for (const edges of fronts) for (const e of edges) { const h = topOf(e); if (h >= 4.6 && (main < 4.6 || h < main)) main = h; }
     const mode = wMode === WIN_MODE.NORMAL ? storeyHeight(main) / 10
       : wMode === WIN_MODE.METAL && Math.round(lowest * 100) >= 400 && !/tank|silo|tower|chimney|gasometer|cooling/.test(b.k || '') ? wMode + (b.piece ? 0.4 : 0.3)          // doors and a brick foot; no trim down the corners of a piece cut at a square's border
       : wMode === WIN_MODE.NONE && isShed(b, usual) ? (/garage|carport/.test(b.k || '') || (b.k !== 'shed' && h0 > 0.55) ? 4.3 : 4.2)          // garage doors, or boards
@@ -975,6 +995,13 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       const ring = b.w[ri];
       const edges = fronts[ri];
       if (!edges.length) continue;
+
+      // a front door only where the ground meets the floor: on a slope it would hang in the air, or be buried. Told to the shader by 10 on the spacing
+      const off = new Set();
+      if (wMode === WIN_MODE.NORMAL) for (const e of edges) for (const t of e.len < 3 ? [0.5] : [0.1, 0.5, 0.9]) {
+        const x = e.x0 + (e.x1 - e.x0) * t, z = e.z0 + (e.z1 - e.z0) * t;
+        if (Math.abs(groundMinAt(x, z, x, z) - foot) > 0.45) off.add(e.front);
+      }
 
       const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && lowest >= 2.2 && !isShed(b, usual);
       const inset = wantParapet ? computeParapetInset(ring, PARAPET_W) : null;
@@ -989,9 +1016,9 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 
         // Outward normal: right of travel (dx, dz) is (-dz, 0, dx)
         const nx = -e.dz, nz = e.dx;
-        const eaveH = wMode === WIN_MODE.STADIUM ? e.y0 - b.base : topOf(e);
+        const eaveH = wMode === WIN_MODE.STADIUM ? e.y0 - foot : topOf(e);
         // a pitched roof ends level along this wall: a gutter runs here (told to the shader in the seed's fraction: 0.25, and 0.3 for each metre it is above the eave)
-        const top = e.y0 - b.base, gutter = wMode === WIN_MODE.NORMAL && b.t !== 'flat' && eaveH < 9.5 && Math.abs(e.y0 - e.y1) < 0.12 && Math.abs(top - eaveH) < 0.4;
+        const top = e.y0 - foot, gutter = wMode === WIN_MODE.NORMAL && b.t !== 'flat' && eaveH < 9.5 && Math.abs(e.y0 - e.y1) < 0.12 && Math.abs(top - eaveH) < 0.4;
         growBox(e.x0, yBot, e.z0); growBox(e.x0, yTop0, e.z0);
         growBox(e.x1, yBot, e.z1); growBox(e.x1, yTop1, e.z1);
 
@@ -1002,7 +1029,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
           [e.x0, yTop0, e.z0],
           nx, 0, nz,
           lr, lg, lb,
-          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi, wMode === WIN_MODE.STADIUM ? e.y1 - b.base : eaveH,
+          e.u0, e.u0 + e.len, e.spanWidth, foot, eaveH, mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : off.has(e.front) ? spacing + 10 : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi, wMode === WIN_MODE.STADIUM ? e.y1 - foot : eaveH,
         );
         sides.push([e.x0, e.z0, e.x1, e.z1, nx, nz]);
         if (gutter && e.len > 0.8) gutters.push([e, nx, nz, gLow, eaveH]);
@@ -1018,7 +1045,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
             [ix0, yTop0, iz0],
             0, 1, 0,
             cr, cg, cb,
-            0, 0, 0, b.base, eaveH, WIN_MODE.NONE, spacing, seed, bi,
+            0, 0, 0, foot, eaveH, WIN_MODE.NONE, spacing, seed, bi,
           );
           // Inner parapet face (inward normal -nx, -nz): from inner roof down to inner top
           pushQuad(
@@ -1028,7 +1055,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
             [ix1, yTop1, iz1],
             -nx, 0, -nz,
             cr, cg, cb,
-            0, 0, 0, b.base, eaveH, WIN_MODE.NONE, spacing, seed, bi,
+            0, 0, 0, foot, eaveH, WIN_MODE.NONE, spacing, seed, bi,
           );
         }
       }
@@ -1042,13 +1069,13 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
         const [sx, sy, sz] = [s[q] * 0.15, s[q + 1] * 0.15, s[q + 2] * 0.15], up = 0.055, lo = 0.02, dx = bx - ax, dy = by - ay, dz = bz - az;
         let n = [sy * dz - sz * dy, sz * dx - sx * dz, sx * dy - sy * dx]; const l = Math.hypot(...n) || 1, turn = n[1] < 0 ? -1 : 1; n = n.map((k) => (k / l) * turn);
         const A = [ax, ay + up, az], B = [bx, by + up, bz], C = [bx + sx, by + sy + lo, bz + sz], D = [ax + sx, ay + sy + lo, az + sz], P = turn > 0 ? [D, C, B, A] : [C, D, A, B];
-        pushQuad(...P, ...n, ...c, 0, 0, 0, b.base, eaveH, WIN_MODE.METAL, spacing, seed, bi);
+        pushQuad(...P, ...n, ...c, 0, 0, 0, foot, eaveH, WIN_MODE.METAL, spacing, seed, bi);
       }
     }
     // gutters and downpipes that stand out from the wall, in the colours the shader paints behind them
     if (gutters.length) {
       const sort = (seed * 0.613) % 1, white = sort < 0.68 ? [0.62, 0.62, 0.59] : sort < 0.86 ? [0.035, 0.035, 0.035] : [0.10, 0.055, 0.035], c = sort < 0.3 ? white.map((q) => q * 0.75) : [0.03, 0.03, 0.03];
-      const plain = (a, d, e, f, n) => pushQuad(a, d, e, f, ...n, ...c, 0, 0, 0, b.base, eaveH, WIN_MODE.METAL, spacing, seed, bi);
+      const plain = (a, d, e, f, n) => pushQuad(a, d, e, f, ...n, ...c, 0, 0, 0, foot, eaveH, WIN_MODE.METAL, spacing, seed, bi);
       for (const [e, nx, nz, foot] of gutters) {
         const P = (t, out, y) => [e.x0 + (e.x1 - e.x0) * t + nx * out, y, e.z0 + (e.z1 - e.z0) * t + nz * out], y = Math.min(e.y0, e.y1) - 0.02, [dx, dz] = [e.dx, e.dz];
         plain(P(0, 0.13, y - 0.07), P(1, 0.13, y - 0.07), P(1, 0.13, y), P(0, 0.13, y), [nx, 0, nz]);
@@ -1066,10 +1093,10 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
       let u = 0;
       for (let q = 0; q < P.length; q++) {
         const [ax, az] = P[q], [bx, bz] = P[(q + 1) % P.length], len = Math.hypot(bx - ax, bz - az) || 1e-6;
-        pushQuad([ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az], -(bz - az) / len, 0, (bx - ax) / len, ...c, u, u + len, 0, b.base, eaveH, WIN_MODE.NONE, spacing, seedAt, bi);
+        pushQuad([ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az], -(bz - az) / len, 0, (bx - ax) / len, ...c, u, u + len, 0, foot, eaveH, WIN_MODE.NONE, spacing, seedAt, bi);
         growBox(ax, y0, az); growBox(ax, y1, az); u += len;
       }
-      for (let q = 1; q + 1 < P.length; q++) for (const [x, z] of [P[0], P[q], P[q + 1]]) pushVert(x, y1, z, 0, 1, 0, ...c, 0, 0, y1 - b.base, eaveH, WIN_MODE.NONE, spacing, seedAt, bi);
+      for (let q = 1; q + 1 < P.length; q++) for (const [x, z] of [P[0], P[q], P[q + 1]]) pushVert(x, y1, z, 0, 1, 0, ...c, 0, 0, y1 - foot, eaveH, WIN_MODE.NONE, spacing, seedAt, bi);
     };
     // battlements on a church's tower: nearly every one here has them, though nobody measured these
     if (tower) {
@@ -1103,7 +1130,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
             const hi = t.y1 - 0.22, lo = Math.max(t.sill + 0.12, hi - 1.25), n = Math.max(1, Math.min(8, Math.round((wide - 0.3) / 1.1))), step = (wide - 0.3) / n;
             if (hi - lo > 0.35) for (let q = 0; q < n; q++) for (const [edge, out, col] of [[0.05, 0.02, [0.82, 0.82, 0.80]], [0.13, 0.035, [0.035, 0.045, 0.055]]]) {
               const m = (q + 0.5 - n / 2) * step, r = step / 2 - edge, p = (s) => [t.x + fx * (deep + out) - fz * (m + s), t.z + fz * (deep + out) + fx * (m + s)], [ax, az] = p(r), [bx, bz] = p(-r);
-              if (r > 0.1) pushQuad([ax, lo + edge, az], [bx, lo + edge, bz], [bx, hi - edge, bz], [ax, hi - edge, az], fx, 0, fz, ...col, 0, 0, 0, b.base, eaveH, WIN_MODE.METAL, spacing, seed, bi);
+              if (r > 0.1) pushQuad([ax, lo + edge, az], [bx, lo + edge, bz], [bx, hi - edge, bz], [ax, hi - edge, az], fx, 0, fz, ...col, 0, 0, 0, foot, eaveH, WIN_MODE.METAL, spacing, seed, bi);
             }
           }
         }

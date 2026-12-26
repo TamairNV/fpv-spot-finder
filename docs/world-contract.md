@@ -293,3 +293,10 @@ each side. Whether the gate is open is a guess. A barrier that runs along a road
 The page also leaves out parked cars that would stand across a barrier (`astride()` in `web/src/sim/cars.js`).
 The same step takes away "buildings" that were vehicles when the laser flew (`parked()`): unmapped, no taller than 4.7 m, 80% or more on a
 road, and clear of every other building. Of 24 looked at on satellite pictures about 21 were open road. Looser rules took real extensions.
+
+## Floors, windows and doors (page only)
+
+`buildWallArrays` in `web/src/scene3d.js`: floors are counted from the ground along a building's walls (`footing()`), not from `base`, which
+is the lowest ground near it; pieces cut at a square's border keep `base`, so both halves agree. A front is as high as seven eighths of it
+reach, so one corner measured too low doesn't take a house's windows. Front doors only where the ground is within 0.45 m of the floor all
+along the front (told to the shader by 10 on the spacing in `aWallStyle.y`).

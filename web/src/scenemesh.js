@@ -541,7 +541,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           float h = vWallUV.z;
           float eaveH = vWallUV.w;
           float wMode = vWallStyle.x;
-          float spacing = max(2.2, vWallStyle.y);
+          float noDoor = step(wMode, 0.5) * step(9.0, vWallStyle.y), spacing = max(2.2, vWallStyle.y - 10.0 * noDoor);
           float seed = floor(vWallStyle.z + 0.5);
 
           // Compute screen-space derivatives outside branches so 2x2 quads never artefact
@@ -727,8 +727,8 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             diffuseColor.rgb = mix(diffuseColor.rgb, sort < 0.3 ? wood * 0.75 : vec3(0.03), pipe * 0.9 * (1.0 - smoothstep(0.08, 0.35, fwH)));
           }
           float winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0, winSide = 0.0, winSideLit = 1.0, winClose = step(0.5, uRoofNear) * (1.0 - smoothstep(0.014, 0.04, max(fwU, fwH))); vec3 winRoom = vec3(0.0);
-          // Windows: none on walls < 1.7 m wide (a bay's front is about 2), none above the eave (gable triangles stay plain)
-          if (wMode < 3.5 && wallW >= (wMode < 0.5 ? 1.7 : 3.0) && eaveH >= 2.2 && h >= 0.65 && h <= eaveH - (eaveH < 9.0 ? 0.3 : 0.1)) {
+          // Front doors reach down to 0.13 m. Windows: none on walls < 1.7 m wide (a bay's front is about 2), none above the eave (gable triangles stay plain)
+          if (wMode < 3.5 && wallW >= (wMode < 0.5 ? 1.7 : 3.0) && eaveH >= 2.2 && h >= (wMode < 0.5 ? 0.1 : 0.65) && h <= eaveH - (eaveH < 9.0 ? 0.3 : 0.1)) {
             float winMask = 0.0;
             float frameMask = 0.0;
             float wSeed = 0.5, litShare = 0.2, seen = 1.0; vec3 lampTint = vec3(0.86, 0.95, 1.0);
@@ -791,7 +791,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                   }
 
                   // a front door in some houses' ground floor, in place of a window
-                  float door = step(rowIdx, 0.5) * step(eaveH, 9.5) * (1.0 - isGlass) * (1.0 - isRuin) * step(0.72, fract(wSeed * 5.7)) * step(1.5, nCols);
+                  float door = step(rowIdx, 0.5) * step(eaveH, 9.5) * (1.0 - isGlass) * (1.0 - isRuin) * step(0.72, fract(wSeed * 5.7)) * step(1.5, nCols) * (1.0 - noDoor);
                   wW = mix(wW, 0.95, door); winCY = mix(winCY, 1.0, door); winHH = mix(winHH, 1.02, door);
                   float cx = colM - spacing * 0.5;
                   float dx = abs(cx) - wW * 0.5;
