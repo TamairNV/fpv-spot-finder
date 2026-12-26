@@ -14,6 +14,8 @@ export const CREDIT = 'Imagery \u00a9 Esri, Maxar, Earthstar Geographics';
 const FRAME_MS = 1000 / FPS;
 const FRAME_US = 1e6 / FPS;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const SILENT_MS = 6000;      // an encoder that gives nothing back for this long never will
+let mute = false;            // this browser's did that: not asked again
 
 // ---------- writers: add(canvas, i) one frame, finish() -> Blob, close() always
 
@@ -22,14 +24,24 @@ async function mp4Writer(config, signal) {
   const { width, height } = config;
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({ target, video: { codec: 'avc', width, height, frameRate: FPS }, fastStart: 'in-memory' });
-  let failed = null;
+  let failed = null, heard = 0;
   const enc = new VideoEncoder({
-    output: (chunk, meta) => { try { muxer.addVideoChunk(chunk, meta); } catch (e) { failed ||= e; } },
+    output: (chunk, meta) => { heard = performance.now(); try { muxer.addVideoChunk(chunk, meta); } catch (e) { failed ||= e; } },
     error: (e) => { failed ||= e; },
   });
   enc.configure(config);
   const close = () => { if (enc.state !== 'closed') enc.close(); };
   signal.addEventListener('abort', close, { once: true });   // also ends a flush that's waiting
+  // Some browsers say yes to everything and then never hand over a frame (seen in a WebKit test build): without a limit
+  // that is a bar that stands still for ever. Time behind another app doesn't count.
+  const until = async (ready) => {
+    heard = performance.now();
+    while (!ready() && !failed && !signal.aborted) {
+      await wait(4);
+      if (document.hidden) heard = performance.now();
+      else if (performance.now() - heard > SILENT_MS) { mute = true; throw new Error('the encoder gives nothing back'); }
+    }
+  };
   return {
     async add(canvas, i) {
       if (failed) throw failed;
@@ -40,10 +52,12 @@ async function mp4Writer(config, signal) {
         frame.close();
       }
       // a few frames ahead at most: each one waiting is 8 MB
-      while (enc.encodeQueueSize > 3 && !failed && !signal.aborted) await wait(4);
+      await until(() => enc.encodeQueueSize <= 3);
     },
     async finish() {
-      await enc.flush();
+      let flushed = false;
+      enc.flush().then(() => { flushed = true; }, (e) => { failed ||= e; });
+      await until(() => flushed);
       if (failed) throw failed;
       muxer.finalize();
       return new Blob([target.buffer], { type: 'video/mp4' });
@@ -282,7 +296,7 @@ export function saveVideo(view, { plan, text, file: nameFor, note = '', wide = f
   const run = async () => {
     const can = await videoSupport();
     const ways = [];
-    if (can?.h264) {
+    if (can?.h264 && !mute) {
       const [width, height] = turn([can.h264.width, can.h264.height]), config = { ...can.h264, width, height };
       ways.push({ width, height, open: () => mp4Writer(config, signal) });
     }
