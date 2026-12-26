@@ -36,7 +36,7 @@ export class SimWorld {
   /**
    * groundAt(x, z) -> y; waterAt(x, z) -> surface y or NaN; half: metres from the middle to the edge
    * tris: Float32Array, 9 per triangle; boxes: Float32Array, 6 per box (min xyz, max xyz)
-   * trees: [{ x, z, y0 (crown bottom), y1 (crown top), r, g (ground), thick }]; bushes: Float32Array x,y,z,r,ry
+   * trees: [{ x, z, y0 (crown bottom), y1 (crown top), r, g (ground), thick, fir }]; bushes: Float32Array x,y,z,r,ry
    * wires: Float32Array, 6 per segment
    */
   constructor({ half, groundAt, earthAt = null, quay = null, waterAt = () => NaN, tris = new Float32Array(0), boxes = new Float32Array(0), trees = [], bushes = new Float32Array(0), wires = new Float32Array(0) }) {
@@ -150,7 +150,7 @@ export class SimWorld {
     }
     for (let q = L.trees.start[c]; q < L.trees.start[c + 1]; q++) {
       const t = this.trees[L.trees.items[q]];
-      if (y > t.y0 + (t.y1 - t.y0) * 0.55 || y < t.g - 1) continue;    // the trunk ends inside the crown
+      if (y > t.y0 + (t.y1 - t.y0) * (t.fir ? 0.8 : 0.55) || y < t.g - 1) continue;    // the trunk ends inside the crown
       const dx = x - t.x, dz = z - t.z, d = Math.hypot(dx, dz), lim = t.thick + r;
       if (d < lim && d > 1e-6) this.add(dx / d, 0, dz / d, lim - d, 'tree');
     }
@@ -171,7 +171,9 @@ export class SimWorld {
       const t = this.trees[L.trees.items[q]];
       if (y < t.y0 || y > t.y1) continue;
       const my = (t.y0 + t.y1) / 2, ry = Math.max(0.3, (t.y1 - t.y0) / 2), rr = t.r * 0.9;    // the outermost leaves are thin
-      const d = 1 - (((x - t.x) / rr) ** 2 + ((z - t.z) / rr) ** 2 + ((y - my) / ry) ** 2);
+      // a fir is a cone, widest at the bottom, as it is drawn (boughs.js); the others are near enough an egg
+      const wide = t.fir ? (1.2 - 0.8 * (y - t.y0) / Math.max(0.6, t.y1 - t.y0)) ** 2 : 1 - ((y - my) / ry) ** 2;
+      const d = wide - ((x - t.x) / rr) ** 2 - ((z - t.z) / rr) ** 2;
       if (d > best) best = d;
     }
     for (let q = L.bushes.start[c]; q < L.bushes.start[c + 1]; q++) {

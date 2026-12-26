@@ -35,7 +35,7 @@ export function worldFrom(p) {
     bushes.push(at.x, at.y + s.y * 0.6, at.z, s.x * 0.9, s.y * 0.7);
   }
   const trees = (p.treeSpecs || []).map((t) => ({
-    x: t.x, z: t.z, g: t.g, r: t.r, y0: t.g + Math.min(t.c, t.h - 1), y1: t.g + t.h, thick: Math.max(0.07, t.h / 56),
+    x: t.x, z: t.z, g: t.g, r: t.r, y0: t.g + Math.min(t.c, t.h - 1), y1: t.g + t.h, thick: Math.max(0.07, t.h / 56), fir: t.kind === 1,
   }));
   const wires = [];
   for (const c of p.sceneData?.power?.cables || []) for (let i = 0; i + 5 < c.p.length; i += 3) wires.push(c.p[i], c.p[i + 1], c.p[i + 2], c.p[i + 3], c.p[i + 4], c.p[i + 5]);

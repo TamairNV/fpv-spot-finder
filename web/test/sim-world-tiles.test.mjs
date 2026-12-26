@@ -90,3 +90,11 @@ test('goals are solid wherever they stand, not only in the spot itself, and go w
   w.extra('goals', post(600, -420)); assert.ok(hit(600, -420) && !hit(10, 20) && !hit(-2000, 3000));
   w.extra('goals', []); assert.ok(!hit(600, -420)); assert.equal(w.squares.size, 0);
 });
+
+test('a fir feels like the cone it is drawn as: wide at the bottom, nothing beside its top', () => {
+  const at = (fir) => new SimWorld({ half: 40, groundAt: () => 0, trees: [{ x: 0, z: 0, g: 0, r: 3, y0: 1, y1: 13, thick: 0.2, fir }] }), fir = at(true), oak = at(false);
+  assert.ok(fir.foliage(2, 1.6, 0) > 0.3 && oak.foliage(2, 1.6, 0) === 0);
+  assert.ok(fir.foliage(2, 10.5, 0) === 0 && oak.foliage(2, 10.5, 0) > 0.2);
+  assert.ok(fir.foliage(0.1, 11, 0) > 0 && fir.foliage(0, 13.2, 0) === 0 && fir.foliage(0, 0.8, 0) === 0);
+  assert.ok(fir.touch(0.3, 9.5, 0, 0.15) > 0 && oak.touch(0.3, 9.5, 0, 0.15) === 0);          // its trunk goes on up
+});

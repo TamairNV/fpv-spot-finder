@@ -893,7 +893,7 @@ export class Country {
     const T = t.data.trees, n = T.length / 7, by = SHAPES.map(() => []), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
     for (let i = 0; i < n; i++) {
       const [x, y, z, h, r, c, kind] = T.subarray(i * 7, i * 7 + 7), R = rng(Math.round(x * 10) * 73856093 ^ Math.round(z * 10) * 19349663);
-      by[shapeOf({ h, r, c }, kind ? 'conifer' : undefined, R())].push({ x, y, z, h, r, c, R });
+      by[shapeOf({ h, r, c }, kind, R())].push({ x, y, z, h, r, c, R });
     }
     t.crowns = []; t.trunks = null;
     const trunks = n ? new THREE.InstancedMesh(this.trunks[1], this.m.trunk, n) : null;

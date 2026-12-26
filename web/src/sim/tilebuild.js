@@ -147,7 +147,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     if (inHole(t.x, t.z)) continue;
     const { h, r, c } = sceneTreeDimensions(t), y = groundAt(t.x, t.z), under = Math.min(c, h - 1);
     trees.push(t.x, y, t.z, h, r, under, t.kind ? 1 : 0);
-    hits.push({ x: t.x, z: t.z, g: y, r, y0: y + under, y1: y + h, thick: Math.max(0.07, h / 56) });
+    hits.push({ x: t.x, z: t.z, g: y, r, y0: y + under, y1: y + h, thick: Math.max(0.07, h / 56), fir: Boolean(t.kind) });
   }
   const bushes = [], boxes = [], lumps = [], parked = [], spots = [], own = [];
   for (let q = 0; q + 2 < (raw.bush?.length || 0); q += 3) {
