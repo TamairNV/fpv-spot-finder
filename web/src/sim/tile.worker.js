@@ -1,4 +1,5 @@
 // Fetches and builds squares of the world, and stitches their satellite pictures, away from the page's own thread.
+import { slimTile } from './slim.js';
 import { within, json } from './stream.js';
 import { castOf } from './cast.js';
 import { buildTile, buffersOf } from './tilebuild.js';
@@ -18,6 +19,7 @@ async function tile({ url, uv, hole, box }, signal) {
   const t = buildTile(raw, { uv, hole, rgb });
   if (rgb) { const n = 160, l = (t.land = new Uint8Array(n * n * 3)); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = (j + 0.5) * 2 - 160, z = (i + 0.5) * 2 - 160, c = rgb(uv[0] + uv[1] * x + uv[2] * z, uv[3] + uv[4] * x + uv[5] * z); for (let q = 0; q < 3; q++) l[(i * n + j) * 3 + q] = c[q] * 255; } }
   t.cast = rgb ? castOf(t.land, t.hard) : null;
+  slimTile(t);
   return [t, [...buffersOf(t)]];
 }
 

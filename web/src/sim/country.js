@@ -80,7 +80,8 @@ function overlaps(p, x, z, r) {
 }
 const ROAD_STEP = 28;                         // metres flown before the roads are painted anew
 
-const attr = (geo, name, a, n) => { if (a) geo.setAttribute(name, new THREE.BufferAttribute(a, n)); return geo; };
+// small numbers come padded to four (slim.js)
+const attr = (geo, name, a, n) => { if (a) geo.setAttribute(name, a instanceof Float32Array ? new THREE.BufferAttribute(a, n) : new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(a, 4), n, 0, true)); return geo; };
 const freed = function () { this.array = null; };          // on the card: the page needn't keep its own copy
 
 const ONE = new THREE.Vector3(1, 1, 1);
@@ -738,7 +739,7 @@ export class Country {
       for (const [k, n] of Object.entries(extra.more || {})) attr(geo, k, arrays[k], n);
       if (arrays.index) geo.setIndex(new THREE.BufferAttribute(arrays.index, 1));
       geo.computeBoundingSphere();
-      for (const a of Object.values(geo.attributes)) a.onUpload(freed);
+      for (const a of Object.values(geo.attributes)) (a.data || a).onUpload(freed);
       const o = new THREE.Mesh(geo, mat);
       o.castShadow = cast; o.receiveShadow = true;
       if (arrays.steps) (t.steps ||= []).push([geo, arrays.steps]);

@@ -134,6 +134,20 @@ const SHOW = /* glsl */`
     gl_FragColor = vec4(c, 1.0);
   }`;
 
+/** The big smoothed buffers behind two targets of the same size, 67 MB at full sharpness: `a` draws into those of `b`. Each is done with them
+ *  once its picture is finished. They are three.js's own (0.169): if they aren't where they were, each target keeps its own. */
+function share(r, a, b) {
+  r.initRenderTarget(a); r.initRenderTarget(b);
+  const A = r.properties.get(a), B = r.properties.get(b), gl = r.getContext(), ca = A.__webglColorRenderbuffer, cb = B.__webglColorRenderbuffer;
+  if (!A.__webglMultisampledFramebuffer || ca?.length !== 1 || cb?.length !== 1 || !A.__webglDepthRenderbuffer || !B.__webglDepthRenderbuffer || ca[0] === cb[0]) return;
+  r.state.bindFramebuffer(gl.FRAMEBUFFER, A.__webglMultisampledFramebuffer);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, cb[0]);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, B.__webglDepthRenderbuffer);
+  gl.deleteRenderbuffer(ca[0]); gl.deleteRenderbuffer(A.__webglDepthRenderbuffer);
+  ca[0] = cb[0]; A.__webglDepthRenderbuffer = B.__webglDepthRenderbuffer;
+  r.setRenderTarget(null);
+}
+
 export class Goggles {
   constructor(renderer) {
     this.r = renderer;
@@ -203,7 +217,9 @@ export class Goggles {
     if (this.farRT?.width !== rt.width || this.farRT.height !== rt.height || this.farRT.samples !== rt.samples) {
       this.farRT?.dispose();
       this.farRT = new THREE.WebGLRenderTarget(rt.width, rt.height, { type: THREE.HalfFloatType, samples: rt.samples, resolveDepthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      this.shared = null;
     }
+    if (rt.samples && this.shared !== rt) { this.shared = rt; share(r, this.farRT, rt); }
     const lens = (a, b) => { cam.near = a; cam.far = b; cam.updateProjectionMatrix(); };
     try {
       lens(this.split, 16000); this.cull?.(cam);
