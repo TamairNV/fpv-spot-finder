@@ -747,7 +747,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.38 * under * (1.0 - smoothstep(0.2, 0.7, fwH))), wood, board * (1.0 - smoothstep(0.25, 0.8, fwH)));
             diffuseColor.rgb = mix(diffuseColor.rgb, sort < 0.3 ? wood * 0.75 : vec3(0.03), pipe * 0.9 * (1.0 - smoothstep(0.08, 0.35, fwH)));
           }
-          float winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0, winSide = 0.0, winSideLit = 1.0, winClose = step(0.5, uRoofNear) * (1.0 - smoothstep(0.014, 0.04, max(fwU, fwH))); vec3 winRoom = vec3(0.0);
+          vec3 winTint = vec3(0.0); float winFan = 0.0, winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0, winSide = 0.0, winSideLit = 1.0, winClose = step(0.5, uRoofNear) * (1.0 - smoothstep(0.014, 0.04, max(fwU, fwH))); vec3 winRoom = vec3(0.0);
           // Front doors reach down to 0.13 m. Windows: none on walls < 1.7 m wide (a bay's front is about 2), none above the eave (gable triangles stay plain)
           if (wMode < 3.5 && wallW >= (wMode < 0.5 ? 1.7 : 3.0) && eaveH >= 2.2 && h >= (wMode < 0.5 ? 0.1 : 0.65) && h <= eaveH - (eaveH < 9.0 ? 0.3 : 0.1)) {
             float winMask = 0.0;
@@ -814,6 +814,10 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                   // a front door in some houses' ground floor, in place of a window
                   float door = step(rowIdx, 0.5) * step(eaveH, 9.5) * (1.0 - isGlass) * (1.0 - isRuin) * step(0.72, fract(wSeed * 5.7)) * step(1.5, nCols) * (1.0 - noDoor);
                   wW = mix(wW, 0.95, door); winCY = mix(winCY, 1.0, door); winHH = mix(winHH, 1.02, door);
+                  // homes: each has one sort of window all round (sash, casement, picture window, small panes, modern), a wide one for the living room, small ones for bathrooms
+                  float home = step(wMode, 0.5) * (1.0 - tallOne) * (1.0 - door) * (1.0 - narrow), sortW = floor(fract(seed * 0.713 + 0.11) * 6.0), sash = home * step(sortW, 0.5), panes = home * step(abs(sortW - 1.0), 0.5), picture = home * step(abs(sortW - 2.5), 1.0), modern = home * step(4.5, sortW);
+                  float lounge = home * step(rowIdx, 0.5) * step(1.5, floor(eaveH / storeyH + 0.45)) * (1.0 - sash) * step(0.45, fract(wSeed * 3.3)), bath = home * step(0.5, rowIdx) * step(0.84, fract(wSeed * 9.1));
+                  wW = mix(wW, min(1.95, spacing * 0.64), lounge); wW = mix(wW, 0.98, sash); wW = mix(wW, 0.56, bath); winCY += bath * 0.24 * fit; winHH = mix(winHH, 0.42 * min(1.0, fit), bath); winHH += 0.1 * sash * (1.0 - bath) * step(0.99, fit);
                   float cx = colM - spacing * 0.5;
                   float dx = abs(cx) - wW * 0.5;
                   float dy = abs(rowM - winCY) - winHH;
@@ -837,6 +841,16 @@ export function patchWallMaterial(mat, uniforms, ghost) {
 
                   // frame, glazing bars, the lintel's shade on the top of the glass, sill and lintel
                   float bar = max(1.0 - smoothstep(0.022, 0.022 + fwU * 1.5, abs(cx)) * step(0.85, wW), 1.0 - smoothstep(0.022, 0.022 + fwH * 1.5, abs(rowM - winCY - winHH * 0.34)));
+                  if (home > 0.5) {
+                    float across = abs(rowM - winCY - winHH * (sash > 0.5 ? 0.0 : 0.34)), up = abs(cx);
+                    if (sash > 0.5) up = 9.0;
+                    else if (panes > 0.5) { up = abs(fract(cx / 0.3 + 0.5) - 0.5) * 0.3; across = abs(fract((rowM - winCY) / 0.36) - 0.5) * 0.36; }
+                    else if (picture > 0.5) { float side = wW * 0.5 - (wW > 1.5 ? 0.5 : 0.42); up = abs(abs(cx) - side); if (abs(cx) < side) across = 9.0; }
+                    else if (modern > 0.5) { up = abs(cx - wW * 0.18); across = 9.0; }
+                    if (bath > 0.5) { up = 9.0; across = abs(rowM - winCY - winHH * 0.3); }
+                    float thin = panes > 0.5 && bath < 0.5 ? 0.011 : 0.026;
+                    bar = max(1.0 - smoothstep(thin, thin + fwU * 1.5, up), 1.0 - smoothstep(thin, thin + fwH * 1.5, across)) * (panes > 0.5 ? 1.0 - smoothstep(0.03, 0.09, max(fwU, fwH)) : 1.0);
+                  }
                   float rim = clamp(0.55 * max(fwU, fwH), 0.065, 0.13);          // white frames are what you see of a British window from afar: never thinner than half a dot
                   float frame = max(smoothstep(-rim - fwU, -rim + fwU, dx), smoothstep(-rim - fwH, -rim + fwH, dy));
                   frame = max(frame, bar * (1.0 - isGlass * 0.6));
@@ -845,6 +859,8 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                   winDoor = door * nearBy;
                   winPanel = nearBy * door * (step(abs(abs(cx) - 0.19), 0.13) * step(abs(abs(rowM - 0.95) - 0.42), 0.3));
                   winRoom = vec3(fract(wSeed * 31.3), fract(wSeed * 17.9), fract(wSeed * 11.1));
+                  winTint = home + door < 0.5 ? step(0.86, winRoom.z) * vec3(-0.518, -0.518, -0.504) : modern > 0.5 || sortW > 4.5 ? vec3(-0.66, -0.655, -0.63) : fract(seed * 0.531) > 0.9 ? vec3(-0.56, -0.64, -0.67) : vec3(0.0);          // frames: white, dark grey or brown, the same all round a house
+                  if (door > 0.5) { winRoom.x = fract(seed * 0.619); winFan = nearBy * (1.0 - smoothstep(-fwH, fwH, abs(rowM - winCY - 0.82) - 0.13)) * (1.0 - smoothstep(-fwU, fwU, abs(cx) - 0.34)); }
                   winY = (rowM - winCY) / winHH;
                   cx -= into.x; rowM -= into.y; dx = abs(cx) - wW * 0.5;          // back on the face of the wall
                   if (door < 0.5 && isGlass < 0.5) diffuseColor.rgb *= 1.0 - 0.45 * nearBy * (1.0 - smoothstep(-fwU, fwU, dx - 0.09)) * smoothstep(-0.26, -0.12, rowM - (winCY - winHH)) * step(rowM, winCY - winHH - 0.11) * step(0.5, uRoofNear);          // the shade under the sill
@@ -862,13 +878,13 @@ export function patchWallMaterial(mat, uniforms, ghost) {
               // curtains or a blind in about half of them
               if (isRuin < 0.5) glassCol = mix(glassCol, mix(vec3(0.34, 0.31, 0.27), vec3(0.46, 0.45, 0.42), winRoom.y), step(0.5, winRoom.x) * step(winRoom.z * 1.6 - 0.7, winY) * 0.75);
               glassCol *= 1.0 - 0.55 * winShade;
-              glassCol = mix(glassCol, vec3(0.72, 0.72, 0.7) * mix(1.0, 0.28, step(0.86, winRoom.z)), winFrame);
+              glassCol = mix(glassCol, vec3(0.72, 0.72, 0.7) + winTint, winFrame);
               vec3 paint = winRoom.x < 0.3 ? vec3(0.3, 0.028, 0.03) : winRoom.x < 0.55 ? vec3(0.02, 0.05, 0.11) : winRoom.x < 0.75 ? vec3(0.02, 0.085, 0.05) : vec3(0.62, 0.62, 0.6);
-              glassCol = mix(glassCol, paint * (1.0 - 0.3 * winPanel), winDoor);
+              glassCol = mix(glassCol, mix(paint * (1.0 - 0.3 * winPanel), vec3(0.05, 0.055, 0.06), winFan), winDoor);
               glassCol = mix(glassCol, diffuseColor.rgb * winSideLit, winSide);
               diffuseColor.rgb = mix(diffuseColor.rgb, glassCol, winMask * mix(0.94, 1.0, winClose));
               if (uNight > 0.0) spotLamp = lampTint * mix(litShare * 1.6, step(1.0 - litShare, fract(wSeed * 47.3)) * (0.45 + 0.8 * fract(wSeed * 71.9)) * (0.75 + 0.25 * winY), seen);
-              spotPane = winRoom.yz; spotWinGlass = winMask * (1.0 - isRuin) * (1.0 - winFrame) * (1.0 - winDoor) * (1.0 - winSide); spotLamp *= 1.0 - winSide;
+              spotPane = winRoom.yz; spotWinGlass = winMask * (1.0 - isRuin) * (1.0 - winFrame) * (1.0 - winDoor * (1.0 - winFan)) * (1.0 - winSide); spotLamp *= 1.0 - winSide;
             }
             if (frameMask > 0.001) {
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.48, 0.43) * mix(1.0, gAo * eaveAo * (0.88 + 0.24 * rfNoise(vec2(u, h) * 9.0)), winClose), frameMask * mix(0.6, 0.94, winClose));
