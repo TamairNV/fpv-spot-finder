@@ -50,6 +50,16 @@ export function dipped(g, gn, size, water) {
 // parts that aren't cut into small faces: cut along the spot's edge instead of face by face
 const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'blue', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge', 'cover']);
 
+/** Is there a road for cars here? To the nearest 3 m or so, for the side of a house that has the front door */
+export function streets(rd) {
+  const on = new Set(), cell = (x, z) => Math.floor(x / 3) * 4096 + Math.floor(z / 3);
+  for (const [kind, , , ...p] of rd || []) if (kind === 0 || kind === 1) for (let q = 0; q + 3 < p.length; q += 2) {
+    const [x0, z0, x1, z1] = [p[q] / 10, p[q + 1] / 10, p[q + 2] / 10, p[q + 3] / 10], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2));
+    for (let k = 0; k <= n; k++) on.add(cell(x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n));
+  }
+  return on.size ? (x, z) => on.has(cell(x, z)) : null;
+}
+
 export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const got = parseScene(raw);
   if (!got.ok) throw new Error(got.error);
@@ -102,7 +112,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   if (hole) { const all = buildingAnchors(s.b).map((a) => [...a]); s.b.forEach((b, k) => { b.seed = all[k]; }); }      // what's cut off keeps its colours
   for (const b of s.b) if (b.piece) b.cut = { x: [-half, half], z: [-half, half] };       // the neighbours have the other pieces
   if (hole) s.b = s.b.flatMap((b) => (reaches(b) ? outside(b, hole) : [b]));
-  const at = { n, res: RES, half }, roofs = buildRoofArrays(s.b, at), walls = buildWallArrays(s.b, lowAlong, at);
+  const at = { n, res: RES, half }, roofs = buildRoofArrays(s.b, at), walls = buildWallArrays(s.b, lowAlong, { ...at, street: streets(raw.rd) });
   for (let k = 0; k < roofs.vertexCount; k++) { const x = roofs.position[k * 3], z = roofs.position[k * 3 + 2]; roofs.uv[k * 2] = U(x, z); roofs.uv[k * 2 + 1] = V(x, z); }
 
   // fences and walls, broken where they run into the spot's square

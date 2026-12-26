@@ -321,6 +321,13 @@ along the front (told to the shader by 10 on the spacing in `aWallStyle.y`).
 A house has two floors from 3.8 m of wall up, any other building from 4.6 m (`storeyHeight()`): of 61,861 fronts of houses in the three
 regions, most measure 2.2 to 2.8 m or 4.6 to 5.8 m and fewest about 3.6 m.
 
+Front doors stand on one side of a building only: the one from which you come to a road first (`frontSide()` in scene3d.js; without a
+road its longest side or the one across from it, and for a piece cut at a square's border always the same way). Which windows are doors
+is worked out twice and must stay equal: `doorsAlong()` in scene3d.js and `door` in `patchWallMaterial`. The tens on the wall's spacing
+tell the shader how many there are. `homely()` adds a step, often a small roof over the door, a satellite dish and an aerial: all typical,
+nobody measured them, and you can't hit them. Homes have windows from 1.7 m of wall and a door from 2.15 m, because the gutter of a
+bungalow is often measured that low.
+
 ## Gardens
 
 `gd` (squares and spots): `[[kind, height cm, x, z, x, z], ...]`, positions in dm. Kind 0 = timber fence, 1 = low brick wall, 2 = hedge.

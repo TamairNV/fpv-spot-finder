@@ -554,7 +554,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           float h = vWallUV.z;
           float eaveH = vWallUV.w;
           float wMode = vWallStyle.x;
-          float noDoor = step(wMode, 0.5) * step(9.0, vWallStyle.y), spacing = max(2.2, vWallStyle.y - 10.0 * noDoor);
+          float doors = step(wMode, 0.5) * floor(vWallStyle.y * 0.1 + 0.001), spacing = max(2.2, vWallStyle.y - 10.0 * doors);          // doors: 0 every third window, 1 none, 2 one in five, 3 every other
           float seed = floor(vWallStyle.z + 0.5);
 
           // Compute screen-space derivatives outside branches so 2x2 quads never artefact
@@ -744,7 +744,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           }
           vec3 winTint = vec3(0.0); float winFan = 0.0, winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0, winSide = 0.0, winSideLit = 1.0, winClose = step(0.5, uRoofNear) * (1.0 - smoothstep(0.014, 0.04, max(fwU, fwH))); vec3 winRoom = vec3(0.0);
           // Front doors reach down to 0.13 m. Windows: none on walls < 1.7 m wide (a bay's front is about 2), none above the eave (gable triangles stay plain)
-          if (wMode < 3.5 && wallW >= (wMode < 0.5 ? 1.7 : 3.0) && eaveH >= 2.2 && h >= (wMode < 0.5 ? 0.1 : 0.65) && h <= eaveH - (eaveH < 9.0 ? 0.3 : 0.1)) {
+          if (wMode < 3.5 && wallW >= (wMode < 0.5 ? 1.7 : 3.0) && eaveH >= (wMode < 0.5 ? 1.69 : 2.2) && h >= (wMode < 0.5 ? 0.1 : 0.65) && h <= eaveH - (eaveH < 9.0 ? 0.3 : 0.1)) {
             float winMask = 0.0;
             float frameMask = 0.0;
             float wSeed = 0.5, litShare = 0.2, seen = 1.0; vec3 lampTint = vec3(0.86, 0.95, 1.0);
@@ -769,7 +769,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
               // Storey rows (~2.8 m) from base to eave
               // big blocks: taller floors, and one of four sorts of front for the whole building
               float storeyH = wMode < 0.5 ? wMode * 10.0 : 2.8;          // the building's own (storeyHeight in scene3d.js)
-              float tallOne = step(9.0, eaveH) * step(wMode, 0.5) * step(2.94, storeyH), narrow = step(wallW, 3.0), fit = eaveH < 1.9 * storeyH ? 1.0 : mix(storeyH / 2.8, 1.0, tallOne);          // a low wall has its one row whatever the rest of the building has
+              float tallOne = step(9.0, eaveH) * step(wMode, 0.5) * step(2.94, storeyH), narrow = step(wallW, 3.0), fit = eaveH < 1.9 * storeyH ? min(1.0, (eaveH - 0.21) / 2.30) : mix(storeyH / 2.8, 1.0, tallOne);          // a low wall has its one row whatever the rest of the building has
               float big = tallOne * step(9.0, wallW), sort = fract(seed * 0.377) * 4.0;
               float rowF = (h - 0.15) / storeyH;
               float rowIdx = floor(rowF);
@@ -806,9 +806,9 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                     winCY += (fract(wSeed * 7.1) - 0.5) * 0.14;
                   }
 
-                  // a front door in some houses' ground floor, in place of a window
-                  float door = step(rowIdx, 0.5) * step(eaveH, 9.5) * (1.0 - isGlass) * (1.0 - isRuin) * step(0.72, fract(wSeed * 5.7)) * step(1.5, nCols) * (1.0 - noDoor);
-                  wW = mix(wW, 0.95, door); winCY = mix(winCY, 1.0, door); winHH = mix(winHH, 1.02, door);
+                  // a front door in the ground floor of the front, in place of a window
+                  float door = step(rowIdx, 0.5) * step(eaveH, 9.5) * (1.0 - isGlass) * (1.0 - isRuin) * step(1.5, nCols) * (1.0 - step(abs(doors - 1.0), 0.5)) * step(mod(colIdx + floor(seed), min(nCols, doors > 2.5 ? 2.0 : doors > 1.5 ? 5.0 : 3.0)), 0.5);          // doorsAlong() in scene3d.js: keep them the same
+                  wW = mix(wW, 0.95, door); winHH = mix(winHH, min(1.02, 0.5 * eaveH - 0.16), door); winCY = mix(winCY, winHH - 0.02, door);
                   // homes: each has one sort of window all round (sash, casement, picture window, small panes, modern), a wide one for the living room, small ones for bathrooms
                   float home = step(wMode, 0.5) * (1.0 - tallOne) * (1.0 - door) * (1.0 - narrow), sortW = floor(fract(seed * 0.713 + 0.11) * 6.0), sash = home * step(sortW, 0.5), panes = home * step(abs(sortW - 1.0), 0.5), picture = home * step(abs(sortW - 2.5), 1.0), modern = home * step(4.5, sortW);
                   float lounge = home * step(rowIdx, 0.5) * step(1.5, floor(eaveH / storeyH + 0.45)) * (1.0 - sash) * step(0.45, fract(wSeed * 3.3)), bath = home * step(0.5, rowIdx) * step(0.84, fract(wSeed * 9.1));
@@ -855,7 +855,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
                   winPanel = nearBy * door * (step(abs(abs(cx) - 0.19), 0.13) * step(abs(abs(rowM - 0.95) - 0.42), 0.3));
                   winRoom = vec3(fract(wSeed * 31.3), fract(wSeed * 17.9), fract(wSeed * 11.1));
                   winTint = home + door < 0.5 ? step(0.86, winRoom.z) * vec3(-0.518, -0.518, -0.504) : modern > 0.5 || sortW > 4.5 ? vec3(-0.66, -0.655, -0.63) : fract(seed * 0.531) > 0.9 ? vec3(-0.56, -0.64, -0.67) : vec3(0.0);          // frames: white, dark grey or brown, the same all round a house
-                  if (door > 0.5) { winRoom.x = fract(seed * 0.619); winFan = nearBy * (1.0 - smoothstep(-fwH, fwH, abs(rowM - winCY - 0.82) - 0.13)) * (1.0 - smoothstep(-fwU, fwU, abs(cx) - 0.34)); }
+                  if (door > 0.5) { winRoom.x = fract(seed * 0.619); winFan = nearBy * (1.0 - smoothstep(-fwH, fwH, abs(rowM - winCY - winHH + 0.2) - 0.13)) * (1.0 - smoothstep(-fwU, fwU, abs(cx) - 0.34)); }
                   winY = (rowM - winCY) / winHH;
                   cx -= into.x; rowM -= into.y; dx = abs(cx) - wW * 0.5;          // back on the face of the wall
                   if (door < 0.5 && isGlass < 0.5) diffuseColor.rgb *= 1.0 - 0.45 * nearBy * (1.0 - smoothstep(-fwU, fwU, dx - 0.09)) * smoothstep(-0.26, -0.12, rowM - (winCY - winHH)) * step(rowM, winCY - winHH - 0.11) * step(0.5, uRoofNear);          // the shade under the sill
@@ -1043,7 +1043,7 @@ function makeWoodPoleGeometry(legacy) {
 
 // ---------- main scene mesh builder
 
-export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinAlongWall, resolution }) {
+export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinAlongWall, resolution, street = null }) {
   const group = new THREE.Group();
   const losMeshes = [];
   const fadeUniforms = {
@@ -1061,7 +1061,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
   // 1. Buildings (merged roofs + merged walls + shared-geometry transparent fade ghosts)
   if (sceneData.hasBuildings && sceneData.b.length) {
     const roofData = buildRoofArrays(sceneData.b, { n, res, half });
-    const wallData = buildWallArrays(sceneData.b, groundMinAlongWall, { n, res, half });
+    const wallData = buildWallArrays(sceneData.b, groundMinAlongWall, { n, res, half, street });
     wallMeta = wallData.wallMeta;
     collider = buildBuildingCollider(roofData, wallData, sceneData.b.length);
 

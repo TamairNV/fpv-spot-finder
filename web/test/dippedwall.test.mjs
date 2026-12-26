@@ -10,7 +10,7 @@ test('one corner measured too low leaves a house its windows', () => {
   assert.ok(modes(wall(box(5, 5, 5, 5))).has(WIN_MODE.NORMAL));
   const dip = [0, 0, 5, 0, 8.6, 5, 0, 9, .8, .4, 9, 5, 12, 9, 5, 12, 0, 5];
   assert.ok(modes(wall(dip)).has(WIN_MODE.NORMAL));
-  assert.ok(!modes(wall(box(1.9, 1.9, 1.9, 1.9))).has(WIN_MODE.NORMAL), 'a low one still has none');
+  assert.ok(!modes(wall(box(1.5, 1.5, 1.5, 1.5))).has(WIN_MODE.NORMAL), 'a low one still has none');
 });
 
 test('a gable and a lean-to keep the height they had', () => {
@@ -29,7 +29,7 @@ test('floors are counted from the ground along the walls', () => {
 });
 
 test('no front door where the ground is well below or above the floor', () => {
-  const b = wall([0, 0, 6, 0, 9, 6, 30, 9, 6, 30, 0, 6]), w = buildWallArrays([b], (x0, z0, x1) => ((x0 + x1) / 2 < 25 ? 1 : 3), { n: 160, res: 2, half: 160 });          // a bank at its far end
+  const b = wall([0, 0, 6, 0, 9, 6, 30, 9, 6, 30, 0, 6]), w = buildWallArrays([b], (x0, z0, x1) => ((x0 + x1) / 2 < 25 ? 1 : 3), { n: 160, res: 2, half: 160, street: (x) => x < -5 });          // a bank at its far end
   const seen = {}, y = w.aWallStyle, n = w.normal;
   for (let q = 0; q < y.length / 4; q++) if (y[q * 4] < 0.5) seen[`${Math.round(n[q * 3]) || 0},${Math.round(n[q * 3 + 2]) || 0}`] = y[q * 4 + 1] < 9;
   assert.deepEqual(seen, { '-1,0': true, '0,1': false, '1,0': false, '0,-1': false });

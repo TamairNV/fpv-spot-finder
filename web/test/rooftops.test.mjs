@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseScene, buildWallArrays } from '../src/scene3d.js';
 
-const house = (o) => ({ v: 1, size: 32000, b: [{ t: 'flat', k: '', m: 'brick', base: 0, eave: 600, ridge: 600, v: [-500, 600, -500, 500, 600, -500, 500, 600, 500, -500, 600, 500], f: [0, 2, 1, 0, 3, 2], w: [[-500, -500, 600, -500, 500, 600, 500, 500, 600, 500, -500, 600]], o }] });
+const house = (o) => ({ v: 1, size: 32000, b: [{ t: 'flat', k: 'office', m: 'brick', base: 0, eave: 600, ridge: 600, v: [-500, 600, -500, 500, 600, -500, 500, 600, 500, -500, 600, 500], f: [0, 2, 1, 0, 3, 2], w: [[-500, -500, 600, -500, 500, 600, 500, 500, 600, 500, -500, 600]], o }] });
 const walls = (o) => { const s = parseScene(house(o)).scene; return buildWallArrays(s.b, () => 0, { n: 160, res: 2, half: 160 }); };
 
 test('everything on a roof faces outwards, belongs to its building and keeps its own colour', () => {

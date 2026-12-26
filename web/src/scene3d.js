@@ -861,7 +861,9 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
 export const isCut = (cut, ax, az, bx, bz) => !!cut && (cut.x.some((c) => Math.abs(ax - c) < 1e-4 && Math.abs(bx - c) < 1e-4) || cut.z.some((c) => Math.abs(az - c) < 1e-4 && Math.abs(bz - c) < 1e-4));
 
 /** Lowest wall with two floors. Of 61,861 fronts of houses in the three regions most measure 2.2 to 2.8 m or 4.6 to 5.8, and fewest 3.6 */
-const TWO_FLOORS = 4.6, TWO_FLOORS_HOUSE = 3.8, HOUSE = /house|terrace|detached|residential/;
+/** From what height of wall a home has windows, and a door: a bungalow's gutter is often measured at 2 m or so */
+const WINDOWS_HOME = 1.7, DOOR_HOME = 2.15;
+const TWO_FLOORS = 4.6, TWO_FLOORS_HOUSE = 3.8, HOUSE = /(^|[^a-z])house|terrace|detached|residential|bungalow/;
 
 /** How high a floor is in a wall of h metres: as many as fit, evenly up to the gutter. two: from what height on there are two */
 export function storeyHeight(h, two = TWO_FLOORS) {
@@ -902,7 +904,78 @@ export function broughtIn(t, edges) {
   return x === t.x && z === t.z ? t : { ...t, x, z };
 }
 
-export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
+const PORCH = [[0.62, 0.62, 0.59], [0.20, 0.21, 0.22], [0.10, 0.055, 0.035]], DISH = [0.574, 0.819];          // satellites stand to the south-south-east
+/** What a British house has on its outside: a small roof and a step at the front door, a satellite dish, an aerial on the chimney. All typical, nobody measured them */
+function homely(b, { doors, sides, seed, foot, eaveH, bi, spacing, pushQuad, growBox }) {
+  const plain = (P, n, c) => { const l = Math.hypot(...n) || 1; pushQuad(...P, n[0] / l, n[1] / l, n[2] / l, ...c, 0, 0, 0, foot, eaveH, WIN_MODE.METAL, spacing, seed, bi); };
+  const sort = (seed * 0.437) % 1, trim = PORCH[(seed * 7) % 3], tile = srgbTripletToLinear((seed * 0.151) % 1 < 0.5 ? [0.36, 0.37, 0.39] : [0.47, 0.30, 0.24]), stone = [0.30, 0.29, 0.27];
+  let dish = (seed * 0.829) % 1 < 0.32;
+  for (const [e, nx, nz, high, at] of doors) {
+    const P = (l, out, y) => [e.x0 + e.dx * l + nx * out, foot + y, e.z0 + e.dz * l + nz * out], n = [nx, 0, nz], left = [-e.dx, 0, -e.dz], right = [e.dx, 0, e.dz], up = [0, 1, 0], down = [0, -1, 0];
+    for (const m of at) {
+      const a = m - 0.6, z = m + 0.6;
+      plain([P(a, 0.5, -0.5), P(z, 0.5, -0.5), P(z, 0.5, 0.12), P(a, 0.5, 0.12)], n, stone); plain([P(a, 0, -0.5), P(a, 0.5, -0.5), P(a, 0.5, 0.12), P(a, 0, 0.12)], left, stone);
+      plain([P(z, 0.5, -0.5), P(z, 0, -0.5), P(z, 0, 0.12), P(z, 0.5, 0.12)], right, stone); plain([P(a, 0.5, 0.12), P(z, 0.5, 0.12), P(z, 0, 0.12), P(a, 0, 0.12)], up, stone);
+      if (sort > 0.78 || high < 3.1) continue;
+      const l = m - 0.8, r = m + 0.8, o = 0.8, lo = 2.24, hi = sort < 0.3 ? lo : lo + 0.10, top = sort < 0.3 ? lo + 0.13 : Math.min(high - 0.35, hi + 0.42);
+      plain([P(l, 0, lo), P(r, 0, lo), P(r, o, lo), P(l, o, lo)], down, trim);
+      if (sort < 0.3) {          // a slab
+        plain([P(l, o, lo), P(r, o, lo), P(r, o, top), P(l, o, top)], n, trim); plain([P(l, 0, lo), P(l, o, lo), P(l, o, top), P(l, 0, top)], left, trim); plain([P(r, o, lo), P(r, 0, lo), P(r, 0, top), P(r, o, top)], right, trim);
+        plain([P(l, o, top), P(r, o, top), P(r, 0, top), P(l, 0, top)], up, trim.map((q) => q * 0.8));
+      } else if (sort < 0.56) {          // tiles leaning on the wall
+        const s = (top - hi) / o; plain([P(l, o, lo), P(r, o, lo), P(r, o, hi), P(l, o, hi)], n, trim); plain([P(l, 0, lo), P(l, o, lo), P(l, o, hi), P(l, 0, top)], left, trim); plain([P(r, o, lo), P(r, 0, lo), P(r, 0, top), P(r, o, hi)], right, trim);
+        plain([P(l, o, hi), P(r, o, hi), P(r, 0, top), P(l, 0, top)], [nx * s, 1, nz * s], tile);
+      } else {          // a little gable
+        const s = (top - lo) / 0.8; plain([P(l, o, lo), P(r, o, lo), P(m, o, top), P(m, o, top)], n, trim);
+        plain([P(l, 0, lo), P(l, o, lo), P(m, o, top), P(m, 0, top)], [-e.dx * s, 1, -e.dz * s], tile); plain([P(r, o, lo), P(r, 0, lo), P(m, 0, top), P(m, o, top)], [e.dx * s, 1, e.dz * s], tile);
+      }
+      for (const q of [P(l, o, lo), P(r, o, top)]) growBox(...q);
+    }
+    if (dish && e.len > 2.5 && high > 4.3 && nx * DISH[0] + nz * DISH[1] > 0.35) {
+      dish = false; const [cx, cy, cz] = P(seed % 2 ? 0.55 : e.len - 0.55, 0.42, high - 0.8), d = [DISH[0] * 0.91, 0.42, DISH[1] * 0.91], w = [DISH[1], 0, -DISH[0]], v = [d[1] * w[2] - d[2] * w[1], d[2] * w[0] - d[0] * w[2], d[0] * w[1] - d[1] * w[0]], grey = seed % 3 ? [0.10, 0.10, 0.11] : [0.50, 0.50, 0.49];
+      const rim = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => { const A = Math.cos(k * Math.PI / 4) * 0.27, B = Math.sin(k * Math.PI / 4) * 0.31; return [cx + w[0] * A + v[0] * B, cy + w[1] * A + v[1] * B, cz + w[2] * A + v[2] * B]; });
+      for (const [i, j, k, h] of [[0, 1, 2, 3], [0, 3, 4, 7], [4, 5, 6, 7]]) { plain([rim[i], rim[j], rim[k], rim[h]], d, grey); plain([rim[h], rim[k], rim[j], rim[i]], d.map((q) => -q), grey); }
+      const by = seed % 2 ? 0.55 : e.len - 0.55, y = high - 0.86; plain([P(by - 0.02, 0, y), P(by - 0.02, 0.42, y), P(by - 0.02, 0.42, y + 0.05), P(by - 0.02, 0, y + 0.05)], left, grey); plain([P(by + 0.02, 0.42, y), P(by + 0.02, 0, y), P(by + 0.02, 0, y + 0.05), P(by + 0.02, 0.42, y + 0.05)], right, grey);
+    }
+  }
+  const stack = (seed * 0.291) % 1 < 0.45 && (b.tops || []).find((t) => t.kind === TOP.CHIMNEY && t.y1 - t.y0 > 0.8);
+  if (stack) {          // all pointing the same way, to the transmitter
+    const t = broughtIn(stack, sides), metal = [0.42, 0.43, 0.44], x = t.x + 0.2, z = t.z + t.w / 2 + 0.03, y0 = t.y1 - 0.9, y1 = t.y1 + 1.15, k = [-0.64, 0.77], c = [0.77, 0.64], q = 0.017;
+    const at = (l, w, y) => [x + k[0] * l + c[0] * w, y, z + k[1] * l + c[1] * w], flat = (A, B, C, D) => {          // seen from both sides
+      const [u, v] = [0, 1].map((k) => [0, 1, 2].map((i) => [B, C][k][i] - A[i])), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      plain([A, B, C, D], n, metal); plain([D, C, B, A], n.map((o) => -o), metal);
+    };
+    flat(at(-q, 0, y0), at(q, 0, y0), at(q, 0, y1), at(-q, 0, y1)); flat(at(0, -q, y0), at(0, q, y0), at(0, q, y1), at(0, -q, y1));
+    flat(at(-0.35, 0, y1 - 0.12), at(0.85, 0, y1 - 0.12), at(0.85, 0, y1 - 0.09), at(-0.35, 0, y1 - 0.09)); flat(at(-0.35, -q, y1 - 0.1), at(0.85, -q, y1 - 0.1), at(0.85, q, y1 - 0.1), at(-0.35, q, y1 - 0.1));
+    for (let i = 0; i < 7; i++) { const l = -0.32 + i * 0.19, w = i ? 0.2 - i * 0.012 : 0.3; flat(at(l - 0.01, -w, y1 - 0.09), at(l + 0.01, -w, y1 - 0.09), at(l + 0.01, w, y1 - 0.09), at(l - 0.01, w, y1 - 0.09)); }
+    growBox(x, y1, z);
+  }
+}
+
+/** Where the shader puts a front's doors (patchWallMaterial): metres along it to the middle of each. every: one door in so many windows, and at least one */
+export function doorsAlong(width, spacing, seed, every) {
+  const n = Math.max(1, Math.floor((width - 1.3) / spacing)), out = [];
+  if (n > 1) for (let q = 0; q < n; q++) if ((q + seed) % Math.min(every, n) === 0) out.push(0.5 * (width - n * spacing) + (q + 0.5) * spacing);
+  return out;
+}
+
+/** The one side of a building that has its front doors: where you come to a road first, straight out from it; without one its longest or the one
+ *  across from that. Gives back which fronts are on it. piece: cut at a square's border, where both halves must come to the same. street(x, z): is that road? */
+export function frontSide(edges, spacing, luck, piece, street = null) {
+  const wide = new Map();
+  for (const e of edges) if (e.spanWidth >= 2 * spacing + 1.3 && !(wide.get(e.front)?.[3].len >= e.len)) wide.set(e.front, [-e.dz, e.dx, e.spanWidth, e]);
+  const L = [...wide.values()]; if (!L.length) return new Set();
+  let [nx, nz] = piece ? [0.83, 0.56] : L.reduce((a, b) => (b[2] > a[2] + 0.01 ? b : a));
+  if (!piece) {
+    let best = Infinity, to = null;
+    if (street) for (const [x, z, , e] of L) for (let out = 2; out < Math.min(36, best); out += 2) if (street((e.x0 + e.x1) / 2 + x * out, (e.z0 + e.z1) / 2 + z * out)) { best = out; to = [x, z]; }
+    if (to) [nx, nz] = to; else if (luck < 0.5 && L.some(([x, z]) => x * nx + z * nz < -0.8)) { nx = -nx; nz = -nz; }
+  }
+  return new Set([...wide].filter(([, [x, z]]) => x * nx + z * nz > (piece ? 0 : 0.8)).map(([k]) => k));
+}
+
+/** street(x, z): whether there's a road, for the side with the front door */
+export function buildWallArrays(buildings, groundMinAt, { n, res, half, street = null }) {
   const pos = [];
   const norm = [];
   const col = [];
@@ -942,7 +1015,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     const b = buildings[bi];
     const startVert = pos.length / 3;
     const startTri = startVert / 3;
-    const gutters = [], sides = [];
+    const gutters = [], sides = [], doors = [];
     const [cx, cz, tall] = anchors[bi];
     const h0 = hash2(cx + 3.7, cz - 5.1);
     const h1 = hash2(cz - 11.2, cx + 8.4);
@@ -966,7 +1039,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     else if (b.m === 'ruin') wMode = WIN_MODE.RUIN;
     else if (CHURCHES.test(b.k || '') && usual >= 2.2) wMode = WIN_MODE.CHURCH;
     else if (isShed(b, usual)) wMode = WIN_MODE.NONE;
-    else if (usual < 2.2) wMode = WIN_MODE.NONE;
+    else if (usual < (!b.k || HOUSE.test(b.k) ? WINDOWS_HOME : 2.2)) wMode = WIN_MODE.NONE;
 
     const spacing = wMode === WIN_MODE.METAL ? 5.5 : wMode === WIN_MODE.GLASS ? 2.8 : 2.5 + h0 * 1.0;
     const seed = b.k === 'stadium' ? 7 : Math.floor(h1 * 97) + 1;
@@ -1009,6 +1082,10 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
         if (Math.abs(groundMinAt(x, z, x, z) - foot) > 0.45) off.add(e.front);
       }
 
+      // homes: a door every third window (terraces: every other), on one side; bigger places: one in five. Told to the shader by tens on the spacing: 0 third, 1 none, 2 fifth, 3 second
+      const home = wMode === WIN_MODE.NORMAL && least < 7.5 && (HOUSE.test(b.k || '') || (!b.k && around < 48)), row = /terrace/.test(b.k || ''), every = !home ? 5 : row ? 2 : 3, side1 = wMode === WIN_MODE.NORMAL ? frontSide(edges, spacing, (seed * 0.917) % 1, b.piece, street) : null;
+      const tens = (e) => (off.has(e.front) || topOf(e) < DOOR_HOME || (side1 && !side1.has(e.front)) ? 10 : !home ? 20 : row ? 30 : 0);
+
       const wantParapet = ri === 0 && b.t === 'flat' && b.m !== 'ruin' && b.k !== 'rock' && lowest >= 2.2 && !isShed(b, usual);
       const inset = wantParapet ? computeParapetInset(ring, PARAPET_W) : null;
       const topLift = inset ? PARAPET_H : 0;
@@ -1035,10 +1112,11 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
           [e.x0, yTop0, e.z0],
           nx, 0, nz,
           lr, lg, lb,
-          e.u0, e.u0 + e.len, e.spanWidth, foot, eaveH, mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : off.has(e.front) ? spacing + 10 : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi, wMode === WIN_MODE.STADIUM ? e.y1 - foot : eaveH,
+          e.u0, e.u0 + e.len, e.spanWidth, foot, eaveH, mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : wMode === WIN_MODE.NORMAL ? spacing + tens(e) : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi, wMode === WIN_MODE.STADIUM ? e.y1 - foot : eaveH,
         );
         sides.push([e.x0, e.z0, e.x1, e.z1, nx, nz]);
         if (gutter && e.len > 0.8) gutters.push([e, nx, nz, gLow, eaveH]);
+        if (home) doors.push([e, nx, nz, eaveH, tens(e) === 10 ? [] : doorsAlong(e.spanWidth, spacing, seed, every).map((at) => at - e.u0).filter((at) => at > 0.85 && at < e.len - 0.85)]);
 
         if (inset) {
           const ix0 = inset[e.i * 2], iz0 = inset[e.i * 2 + 1];
@@ -1095,6 +1173,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
         plain(P(t - w, 0, lo), P(t - w, 0.09, lo), P(t - w, 0.09, hi), P(t - w, 0, hi), [-dx, 0, -dz]); plain(P(t + w, 0.09, lo), P(t + w, 0, lo), P(t + w, 0, hi), P(t + w, 0.09, hi), [dx, 0, dz]);
       }
     }
+    if (doors.length) homely(b, { doors, sides, seed, foot, eaveH, bi, spacing, pushQuad, growBox });
     const side = (P, y0, y1, c, seedAt) => {        // a prism with a lid; P runs so that the outside is to its right
       let u = 0;
       for (let q = 0; q < P.length; q++) {

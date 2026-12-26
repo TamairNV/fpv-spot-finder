@@ -414,7 +414,7 @@ test('a front higher than the building’s lean-to has its floors up to its own 
 });
 
 test('a house with a level eave has a gutter that stands out from the wall, and one downpipe', () => {
-  const ring = [0, 8, 5, 10, 8, 5, 10, 0, 5, 0, 0, 5], b = { m: 'brick', k: 'house', t: 'hip', base: 0, eave: 5, w: [ring], v: [0, 5, 0, 10, 5, 0, 10, 5, 8, 0, 5, 8], f: [0, 2, 1, 0, 3, 2] };
+  const ring = [0, 8, 5, 10, 8, 5, 10, 0, 5, 0, 0, 5], b = { m: 'brick', k: 'office', t: 'hip', base: 0, eave: 5, w: [ring], v: [0, 5, 0, 10, 5, 0, 10, 5, 8, 0, 5, 8], f: [0, 2, 1, 0, 3, 2] };
   const w = buildWallArrays([b], () => 0, { n: 160, res: 2, half: 160 }), out = [];
   for (let i = 0; i < w.position.length / 3; i++) if (!(w.aWallUV[i * 4 + 1] > 0)) out.push([w.position[i * 3], w.position[i * 3 + 1], w.position[i * 3 + 2]]);
   assert.equal(out.length / 3, 4 * (10 + 6));

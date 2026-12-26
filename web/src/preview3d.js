@@ -871,6 +871,7 @@ export class Preview3D {
       groundAt: (x, z) => this.drawnGroundAt(x, z),
       groundMinAlongWall: (x0, z0, x1, z1) => this.drawnGroundMinAlongWall(x0, z0, x1, z1),
       resolution: { x: w, y: h },
+      street: this.cls ? (x, z) => { const j = Math.floor((x + this.half) / this.res), i = Math.floor((z + this.half) / this.res); return i >= 0 && j >= 0 && i < this.n && j < this.n && this.cls[i * this.n + j] === 2; } : null,
     });
     this.hazardsOn = this.sceneMeshes.hasPower;
     this.sceneMeshes.setHazards(this.hazardsOn);

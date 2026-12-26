@@ -45,7 +45,8 @@ test('ground heights are the drawn triangles', () => {
 });
 
 test('a square: things in the spot\'s own square are left to the spot', () => {
-  const all = buildTile(raw(), { uv: UV }), cut = buildTile(raw(), { uv: UV, hole: [-120, -120, -60, -60] });
+  const blocks = () => raw({ b: [house(5000, 5000), house(-8000, -8000)].map((b) => ({ ...b, k: 'office' })) });          // houses each have their own steps and porches
+  const all = buildTile(blocks(), { uv: UV }), cut = buildTile(blocks(), { uv: UV, hole: [-120, -120, -60, -60] });
   assert.equal(all.trees.length, 14); assert.equal(cut.trees.length, 7);
   assert.ok(cut.walls.vertexCount > 0 && cut.walls.vertexCount * 2 === all.walls.vertexCount);
   assert.equal(all.ground.steps[0][1] - cut.ground.index.length, 12 * 12 * 6);          // close to; further off there are fewer
