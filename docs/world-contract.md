@@ -294,6 +294,13 @@ The page also leaves out parked cars that would stand across a barrier (`astride
 The same step takes away "buildings" that were vehicles when the laser flew (`parked()`): unmapped, no taller than 4.7 m, 80% or more on a
 road, and clear of every other building. Of 24 looked at on satellite pictures about 21 were open road. Looser rules took real extensions.
 
+## Heaps
+
+`python -m spotfinder.heaps <region> <dir> --world <squares> [--web ..] --write`, after `gates`: groups of pieces no map knows, in quarries and
+on industrial or waste ground, with edges far lower than their tops and no straight sides, become kind `rock` (stone, no windows, no tiles).
+They keep their measured shape. Found once per region in the squares, then marked in squares and spots. Of 48 groups looked at on satellite
+pictures about 43 were heaps or bare ground, the rest a tank, roofs and a shed.
+
 ## Floors, windows and doors (page only)
 
 `buildWallArrays` in `web/src/scene3d.js`: floors are counted from the ground along a building's walls (`footing()`), not from `base`, which
