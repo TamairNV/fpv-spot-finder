@@ -215,3 +215,22 @@ test('two lanes one way: cars keep left, and nobody waits where a slip road leav
   const { lanes } = new Roads(list), l = lanes.find((q) => !q.no); assert.ok(l.z < -1.5, 'left of someone who drives east is north'); assert.ok(!l.b.meet); assert.equal(l.wait, 0);
   const merge = new Roads([...list.slice(0, 2), { kind: MAJOR, w: 5, one: true, p: Float32Array.of(-150, -60, 0, 0) }]).lanes.find((q) => !q.no); assert.ok(merge.b.meet, 'they take turns where one joins');
 });
+
+test('a car on a fast road sees a taken junction in time: none stops dead', () => {
+  const road = (one, ...p) => ({ kind: 0, w: 7.3, pave: false, ...(one ? { one: true, fast: true } : null), p: Float32Array.from(p) });
+  const net = [road(true, -400, 0, 0, 0), road(true, 0, 0, 400, 0), road(false, 0, -400, 0, 0), road(false, 0, 0, 0, 400)], dt = 1 / 60;
+  let worst = 0, quick = 0;
+  for (let seed = 1; seed <= 4; seed++) {
+    const t = new Traffic({ groundAt: () => 0, seed, max: 60 }), last = new Map(); t.setRoads(net);
+    for (let k = 0; k < 150 * 60; k++) {
+      t.step(dt, 0, 0);
+      const now = new Set(t.cars.slice(0, t.n)); for (const c of last.keys()) if (!now.has(c)) last.delete(c);
+      for (const c of now) {
+        const was = last.get(c), v = Math.min(c.v, c.advance / dt); quick = Math.max(quick, v);
+        if (was?.age > 300 && Math.hypot(c.x, c.z) < 150) worst = Math.max(worst, was.v - v);          // the far edge, where cars come and go, doesn't count
+        last.set(c, { v, age: (was?.age || 0) + 1 });
+      }
+    }
+  }
+  assert.ok(quick > 22, String(quick)); assert.ok(worst < 1.5, `${(worst * 3.6).toFixed(0)} km/h gone in one picture`);
+});

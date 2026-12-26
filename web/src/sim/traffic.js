@@ -145,6 +145,9 @@ export function* probeRoads(list, hit) {
   return out;
 }
 
+// How far ahead a car looks: from there it can still stop as gently as step() brakes (v * v / 6), a car's length and the wait at a junction included
+const sight = (v) => Math.max(36, (v * v) / 6 + 14);
+
 function choose(l, random) {
   if (l.through) return l.through;
   const out = l.b.out;
@@ -363,7 +366,7 @@ export class Traffic {
       }
       c.behind = l.lead; l.lead = c;
       let p = l, d = l.len - c.s;
-      const far = c.v > 14 ? 75 : 36;          // from where a car can still stop
+      const far = sight(c.v);
       while (p.through && d < far) { p = p.through; d += p.len; }
       const junction = d < far && p.b.meet ? p.b : null;
       if (junction !== c.junction) {
@@ -377,7 +380,7 @@ export class Traffic {
       let gap = Infinity, free = Infinity, held = null, target = c.pace * l.top;
       if (c.s < trim(c.prev, l)) target = Math.min(target, corner(c.prev, l));
       let p = l, next = n, d = -c.s;
-      const see = c.v > 14 ? 85 : 40;
+      const see = sight(c.v) + 10;
       while (d < see) {
         for (let b = p.lead; b; b = b.behind) {
           if (b !== c && b.s + d > 0) { gap = Math.min(gap, b.s + d); free = Math.min(free, b.s + d + b.v * 1.5); }
