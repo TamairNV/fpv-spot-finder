@@ -32,6 +32,9 @@ function cross(parts, n, res, half) {
   return hits;
 }
 
+/** Does a thing h metres high on ground at g reach into a deck over cell k? Then it's no tree or bush but the bridge itself, as the laser saw it, or grows through the road */
+export const pokes = (spans, k, g, h) => Boolean(spans?.get(k)?.some(([from, to]) => to > g + 1 && g + h > from - 0.2));
+
 /** Map: cell -> [[from, to, beam?], ...]; beams (arches, hangers) stop a quad, not a radio. Null without a bridge. */
 export function bridgeSpans(scene, n, res, half) {
   const br = scene?.br?.filter((r) => !['quay', 'platform', 'edge'].includes(r.k));          // a quay is ground with an edge: nothing is under it

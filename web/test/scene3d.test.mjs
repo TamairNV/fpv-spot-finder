@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lowerCrowns, outdoors,
+import { rooted, lowerCrowns, outdoors,
   sceneUrlFor,
   parseScene,
   srgbToLinear,
@@ -478,4 +478,11 @@ test('no tree grows inside a pylon, nor right beside it at its own height', () =
   const t = (x, h) => ({ x, z: 0, h, r: 2, c: 1 }), pylon = [{ k: 'tower', x: 0, z: 0, h: 21 }];
   assert.deepEqual(offPylons([t(1, 6), t(3.5, 20), t(3.5, 9), t(9, 21)], pylon).map((q) => [q.x, q.h]), [[3.5, 9], [9, 21]]);
   assert.equal(offPylons([t(1, 9)], [{ k: 'pole', x: 0, z: 0, h: 9 }]).length, 1);
+});
+
+test('small trees in brush or in a hedge are leafy from the ground up, street trees keep their stem', () => {
+  const T = (x, h, c) => ({ x, z: 0, h, r: 1.5, c, kind: 0 }), brush = (x) => Math.abs(x) < 6;
+  const [bush, street, hedge, tall] = rooted([T(0, 4, 2), T(40, 4, 2), T(80, 4, 2), T(2, 14, 5)], brush, [{ k: 'hedge', h: 1, p: Float32Array.from([70, 1, 90, 1]) }, { k: 'wall', h: 1, p: Float32Array.from([30, 0, 50, 0]) }]);
+  const [under] = rooted([T(0, 4, 2)], brush, [], [undefined, { moves: [['gap', 0, 0, -20, 3, null], ['skim', 0, 0, 20, 3, null]] }]); assert.equal(under.c, 2, 'the line goes under it');
+  assert.ok(bush.c < 0.6 && hedge.c < 0.6); assert.equal(street.c, 2); assert.equal(tall.c, 5);
 });

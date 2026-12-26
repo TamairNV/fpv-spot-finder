@@ -104,3 +104,26 @@ test('a road among the rails of one bridge runs on the floor below: not drawn; w
   const [, a, b, ...more] = offRails([rail, road([-60, 1, 260, 1])], 5); assert.equal(more.length, 0);          // its two ends are left
   for (const r of [a, b]) assert.ok(len(r) > 50 && len(r) < 62, `${len(r)}`); assert.equal(a.p[0], -60); assert.equal(b.p[b.p.length - 2], 260);
 });
+
+test('a road whose mapped bridge ends too early stays on the deck until the deck does', async () => {
+  const { stayUp, lowDecks } = await import('../src/sim/deckroads.js'), S = (...p) => ({ kind: 0, w: 7, p: Float32Array.from(p) });
+  const top = (x, z) => (Math.abs(x) < 50 && Math.abs(z) < 6 ? 10 : NaN), ground = () => 0;
+  for (const rest of [S(20, 0, 100, 0), S(100, 0, 20, 0), S(10, 0.5, 100, 0)]) {          // from its end on, the other way round, overlapping it
+    const { low, over } = stayUp([rest], [S(-20, 0, 20, 0)], top, ground), xs = (r) => [...r.p].filter((_, i) => i % 2 === 0);
+    assert.equal(over.length, 1); assert.ok(Math.max(...xs(over[0])) >= 49 && Math.max(...xs(over[0])) < 56);
+    assert.equal(low.length, 1); assert.ok(Math.abs(Math.min(...xs(low[0])) - Math.max(...xs(over[0]))) < 0.1);
+  }
+  const under = S(0, -60, 0, 60), two = stayUp([under], [S(-20, 0, 20, 0)], top, ground); assert.equal(two.over.length, 0); assert.equal(two.low[0], under);
+  const chain = stayUp([S(20, 0, 30, 0), S(30, 0, 45, 0)], [S(-20, 0, 20, 0)], top, ground); assert.equal(chain.over.length, 2, 'and the next piece after it');
+  const t = lowDecks([S(0, -60, 0, 60)], (x, z) => (Math.abs(z) < 5 ? 4 : NaN), ground); assert.ok(t.length > 2 && t.every((q) => Math.abs(q[1]) < 5 && Math.abs(q[2] - 0.9) < 1e-6));
+});
+
+test('of a deck drawn twice the upper one counts, not a lower floor', () => {
+  const flat_ = (y) => ({ k: 'deck', v: [-10, y, -10, 10, y, -10, 10, y, 10, -10, y, 10], f: [0, 2, 1, 0, 3, 2] }), t = deckTops([flat_(5), flat_(5.3), flat_(12)]);
+  assert.equal(t(0, 0, 4.9), 5.3); assert.equal(t(0, 0), 12); assert.equal(t(0, 0, 11), 12);
+});
+
+test('a stroke that ends a step outside its square stays on the deck there', () => {
+  const t = deckTops([deck(-60, 160, 10)]), [r] = overDecks([road(100, 0, 161.5, 0)], t, () => 6, 160);
+  assert.equal(r.p[r.p.length - 2], 161.5); assert.equal(r.y[r.y.length - 1], 10);
+});

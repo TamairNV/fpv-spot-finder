@@ -5,8 +5,8 @@ import { blockers } from './shadeground.js';
 import { astride, carPlace, carShell, cleared, findCars, isSurf, byWater, realCar } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
-import { PYLON_LEVELS, powerArms, parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, fenceLumps, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
-import { bridgeSpans } from '../spans.js';
+import { rooted, PYLON_LEVELS, powerArms, parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, fenceLumps, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
+import { bridgeSpans, pokes } from '../spans.js';
 import { quayFloor, quayTops } from '../quayfloor.js';
 import { stationBoxes, stationThings } from './stations.js';
 import { waterLevels, waterArrays } from '../waterarrays.js';
@@ -18,7 +18,7 @@ import { outside, facesOutside, cablesOutside } from './cutout.js';
 import { balance, carLumps, fillBays, layBays } from './bays.js';
 import { drives, markDrives } from './drives.js';
 import { lowWalls } from '../lowwalls.js';
-import { offRails, deckTops, overDecks, liftRoads } from './deckroads.js';
+import { offRails, deckTops, overDecks, liftRoads, stayUp, lowDecks } from './deckroads.js';
 import { lampBoxes, lampsAlong, withRoom } from './lamps.js';
 import { streetThings } from './streetthings.js';
 import { readNames } from './streetnames.js';
@@ -142,9 +142,12 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const water = wl ? waterArrays(cls, wl, n, RES, half, { cut, beyond: raw.sb, land: (x, z) => heightOn(g, gn, size, x, z) }) : null;
   if (cut) for (let k = 0; k < n * n; k++) if (cut[k]) { cls[k] = 0; wl[k] = NaN; }
 
+  const brush = new Set(); for (let q = 0; q + 2 < (raw.bush?.length || 0); q += 3) if (raw.bush[q + 2] > 6 && raw.bush[q + 2] < 50) brush.add(raw.bush[q + 1] * n + raw.bush[q]);
+  rooted(s.trees, (x, z) => { const i = Math.floor((x + half) / RES); return i >= 0 && i < n && brush.has(Math.floor((z + half) / RES) * n + i); }, s.bar);
+  const spans = bridgeSpans(s, n, RES, half), poke = (x, z, h) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return spans && i >= 0 && j >= 0 && i < n && j < n && pokes(spans, i * n + j, groundAt(x, z), h); };
   const trees = [], hits = [];
   for (const t of s.trees) {
-    if (inHole(t.x, t.z)) continue;
+    if (inHole(t.x, t.z) || poke(t.x, t.z, t.h)) continue;
     const { h, r, c } = sceneTreeDimensions(t), y = groundAt(t.x, t.z), under = Math.min(c, h - 1);
     trees.push(t.x, y, t.z, h, r, under, t.kind ? 1 : 0);
     hits.push({ x: t.x, z: t.z, g: y, r, y0: y + under, y1: y + h, thick: Math.max(0.07, h / 56), fir: Boolean(t.kind) });
@@ -152,6 +155,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const bushes = [], boxes = [], lumps = [], parked = [], spots = [], own = [];
   for (let q = 0; q + 2 < (raw.bush?.length || 0); q += 3) {
     const x = (raw.bush[q] + 0.5) * RES - half, z = (raw.bush[q + 1] + 0.5) * RES - half;
+    if (poke(x, z, raw.bush[q + 2] / 10)) continue;
     if (!inHole(x, z)) { lumps.push([x, z, raw.bush[q + 2] / 10]); own.push(spots.length); }
     spots.push([x, z, raw.bush[q + 2] / 10]);          // with the ones in the hole: the bays of a car park on its edge must fit them too
   }
@@ -159,12 +163,17 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   for (let q = 0; q + 2 < (s.low?.length || 0); q += 3) {
     const j = Math.floor((s.low[q] + half) / RES), i = Math.floor((s.low[q + 1] + half) / RES), x = (j + 0.5) * RES - half, z = (i + 0.5) * RES - half;
     if (low.has(i * n + j)) continue; low.add(i * n + j);
+    if (poke(x, z, s.low[q + 2])) continue;
     if (!inHole(x, z)) { lumps.push([x, z, s.low[q + 2]]); own.push(spots.length); }
     spots.push([x, z, s.low[q + 2]]);
   }
   const cars = [];
   const top = deckTops(s.br.some((r) => r.k === 'deck') ? s.br : null), all = strokes(raw.rd).filter((r) => r.kind !== PARK || !rgb || !greenPark(r, size, (x, z) => rgb(U(x, z), V(x, z))));
-  const drive = (r) => r.kind < 3, lift = s.br.some((r) => r.k === 'deck') ? liftRoads(all.filter(drive), top, groundAt, size) : { low: all.filter(drive), over: [], feet: [] }, roads = [...lift.low, ...all.filter((r) => !drive(r))], hard = hardCells(roads, n, size), fields = pitches(raw.pt).filter((p) => !hardCourt(p) || !rgb || !grassy(p, size, (x, z) => rgb(U(x, z), V(x, z))));
+  const drive = (r) => r.kind < 3, track = (r) => r.kind === RAIL, decky = s.br.some((r) => r.k === 'deck'), mapped_ = decky ? offRails(strokes(raw.bd), RAIL) : [];
+  const [upRoad, upRail] = [drive, track].map((sort) => (decky ? stayUp(all.filter(sort), mapped_.filter(sort), top, groundAt) : { low: all.filter(sort), over: [], feet: [] }));
+  if (decky && upRail.low.length) { const more = liftRoads(upRail.low, top, groundAt, size, 0.8); upRail.low = more.low; upRail.over.push(...more.over); upRail.feet.push(...more.feet); }          // onto the foot of a bridge that is mapped in the next square
+  const tight = decky ? lowDecks(upRail.low, top, groundAt) : [];
+  const lift = decky ? liftRoads(upRoad.low, top, groundAt, size) : { low: upRoad.low, over: [], feet: [] }, roads = [...lift.low, ...upRail.low, ...all.filter((r) => !drive(r) && !track(r))], hard = hardCells(roads, n, size), fields = pitches(raw.pt).filter((p) => !hardCourt(p) || !rgb || !grassy(p, size, (x, z) => rgb(U(x, z), V(x, z))));
   const courts = fields.filter(hardCourt);
   if (courts.length) for (let k = 0; k < n * n; k++) if (!hard[k]) { const x = (k % n + 0.5) * RES - half, z = (Math.floor(k / n) + 0.5) * RES - half; if (courts.some((p) => within(p, x, z))) hard[k] = 1; }
   // the picture, with the tarmac in it made grey
@@ -188,10 +197,10 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   if (s.bar.length || s.garden.length) found.cars = found.cars.filter((c) => !astride(c, s.bar) && !astride(c, s.garden));
   const cell = (x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1; };
   const inWater = (x, z) => { const k = level ? cell(x, z) : -1; return k >= 0 && level[k] === level[k]; }, wet = byWater(inWater);
-  const decks = offRails([...strokes(raw.bd), ...lift.over], RAIL), over = decks.length ? overDecks(decks.filter((r) => r.kind < 3 || r.kind === RAIL), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z))) : [];
+  const decks = offRails([...strokes(raw.bd), ...upRoad.over, ...upRail.over, ...lift.over], RAIL), over = decks.length ? overDecks(decks.filter((r) => r.kind < 3 || r.kind === RAIL), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z)), size / 2) : [];
   const seen = rgb && ((x, z) => rgb(U(x, z), V(x, z)));
   if (found.cars.length) {
-    const spans = bridgeSpans(s, n, RES, half), at = { wet: inWater, under: (x, z) => Boolean(spans?.has(cell(x, z))), low: decks.length ? (x, z) => top(x, z) - groundAt(x, z) < 3.5 : null, room: carRoom(roads, size), ground: groundAt };
+    const at = { wet: inWater, under: (x, z) => Boolean(spans?.has(cell(x, z))), low: decks.length ? (x, z) => top(x, z) - groundAt(x, z) < 3.5 : null, room: carRoom(roads, size), ground: groundAt };
     found.cars = found.cars.filter((c) => realCar(c, at) && !(seen && !at.room(c[0], c[1]) && cleared(c[0], c[1], seen, half)));
   }
   const shrubs = []; for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; if (seen && cleared(x, z, seen, half)) continue; shrubs.push([x, z, h]); }
@@ -225,7 +234,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   sta.push(...along.things); const slabs = along.slabs.map((p) => ({ kind: FLOOR, w: 0, pave: false, p: Float32Array.from(p) })); markDrives(hard, slabs, size); yards.push(...slabs);
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: sorted(roofs, { position: 3, normal: 3, color: 3, uv: 2, aRoofKind: 1, aRibCoord: 1 }), walls: sorted(walls, { position: 3, normal: 3, color: 3, aWallUV: 4, aWallStyle: 4 }),
     bars: { ...bars, ...Object.fromEntries(['stone', 'fence', 'panel'].filter((k) => bars[k]?.vertexCount).map((k) => [k, sorted(bars[k], { position: 3, normal: 3, color: 3 })])) }, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles, lamps, names: readNames(raw.nm),
-    radio, roads: [...roads, ...yards], feet: lift.feet, fields, decks, over, sta, hard, shut,
+    radio, roads: [...roads, ...yards], feet: [...lift.feet, ...upRoad.feet, ...upRail.feet], fields, decks, over, tight, sta, hard, shut,
     hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, parked, more: [...stationBoxes(sta.filter(out3)), ...lamps.filter((l) => !l.home).flatMap((l) => lampBoxes(l, l.y))], half }), level: level ? { n, wl: level } : null };
 }
 

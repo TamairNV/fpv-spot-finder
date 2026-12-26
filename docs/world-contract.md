@@ -310,7 +310,16 @@ bridges (`onedeck`, `wholelines`); safe to run again, it replaces its own pieces
 from a coarser model, so nearly every deck began with a step of 25 cm to 2 m across the road. Where a road leaves a deck 12 cm to 3 m above
 the ground, a piece of `deck` with `ramp: 1` goes down to the ground, as wide as the bridge, at 6% where there's room (at most 20%, 30 m),
 stopping short of the road it meets. Cracks of up to 2 m between two pieces of one bridge that a road crosses are closed the same way.
-Slope and length are typical, not measured. Not done: steps of over 3 m, and places with no room before the next road.
+Slope and length are typical, not measured. Behind many bridges the ground model dips where the real bank is: a step of up to 9 m is filled the
+same way if the ground comes back up to the deck within 30 m (railways: 60 m, and they never go steeper than 2.5%). Where the map has a
+bridge and there's no deck, up to 160 m of it get one, 0.9 m thick with air below, from the measured deck to the next one or to the bank;
+small unmapped buildings that reach into it were the bridge itself and go. Not done: steps over 3 m with no bank behind them.
+
+On the page (`web/src/sim/deckroads.js`): a road or railway that begins on a deck road stays up until the deck ends (`stayUp`; the map's bridge
+often ends first); one on the ground isn't joined to one that ends more than 1.2 m above it; trains ride up to 1.2 m lower where a road bridge leaves
+them too little room (`lowDecks`, `Rails.ride`). Trees and bushes that reach into a deck are left out (`pokes` in spans.js).
+Where the track still stands a wall higher or lower (over 0.9 m in 4 m: a bank the survey lacks), trains take it for the end of the line (`Route.lay`).
+Check: `sim-check/plunge.mjs <world dir>` follows every lane and railway and lists where a vehicle is inside a deck or its height jumps.
 
 On the page `lowWalls()` (`web/src/lowwalls.js`) stops walls and fences below a deck: a retaining wall came up through the road.
 

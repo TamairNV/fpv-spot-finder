@@ -948,8 +948,10 @@ export function patchWallMaterial(mat, uniforms, ghost) {
           if (near > 0.0) {
             vec2 cl = r.xz / (0.12 + abs(r.y)); float cloud = smoothstep(0.52, 0.72, rfNoise(cl * 1.3 + 5.0) * 0.65 + rfNoise(cl * 3.1) * 0.35) * smoothstep(0.02, 0.2, r.y);
             sky = mix(sky, vec3(0.72, 0.74, 0.76) * max(0.25, dot(low, vec3(0.34)) * 1.6), cloud * 0.75 * near);
-            roofs += (0.16 * (rfNoise(way) - 0.5) + 0.05 * (rfNoise(way * 6.0) - 0.5)) * near;
-            town = mix(town, mix(vec3(0.060, 0.050, 0.040), vec3(0.030, 0.045, 0.022), smoothstep(0.4, 0.6, rfNoise(way * 0.7 + 21.0))) * (0.7 + 0.6 * rfNoise(way * 5.0 + r.y * 30.0)), near);
+            float row = atan(r.z, r.x) * 6.5 + dot(vWPos.xz, vec2(0.02, 0.013)), plot = floor(row), part = abs(fract(row) * 2.0 - 1.0), sort = rfNoise(vec2(plot * 3.7, 2.3));
+            float crown = 0.085 * sqrt(max(0.0, 1.0 - part * part)) + 0.035 * rfNoise(vec2(row * 14.0, 7.0)), gable = 0.045 * min(1.0, (1.0 - part) * 1.6);
+            roofs = mix(roofs, 0.045 + 0.075 * rfNoise(vec2(plot * 5.1, 9.7)) + (sort > 0.52 ? crown : gable), near);          // a row of roofs and trees, no hills
+            town = mix(town, mix(vec3(0.060, 0.050, 0.040), vec3(0.030, 0.045, 0.022), step(0.52, sort)) * (0.7 + 0.6 * rfNoise(way * 5.0 + r.y * 30.0)), near);
           }
           sky = mix(sky, mix(vec3(0.075, 0.078, 0.07), town, smoothstep(-0.12, -0.02, r.y)), 1.0 - smoothstep(roofs - 0.012, roofs + 0.012, r.y));
           totalEmissiveRadiance += (sky * f * (1.0 - 0.96 * uNight) + spotLamp * 0.7 * uNight) * spotWinGlass;

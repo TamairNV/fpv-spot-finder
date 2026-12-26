@@ -562,6 +562,21 @@ export function lowerCrowns(trees, half = Infinity) {
   return trees;
 }
 
+const LINE_ROOM_M = 6;
+/** A small tree in the middle of brush is part of a hedge or a thicket: leaves from the ground up, no bare stem (the laser only saw its top). Street trees, with
+ *  nothing round their foot, keep theirs. brush(x, z): is there low growth in that 2 m cell. lines: the spot's own, a tree one of them may go under keeps its stem. Changes c, never upwards. */
+export function rooted(trees, brush, bars = [], lines = []) {
+  const ways = (lines || []).map((l) => (l?.moves || []).flatMap((m) => [[m[3], m[4]], ...(Array.isArray(m[5]) ? [[m[5][2], m[5][3]]] : [])]).filter((q) => q.every(Number.isFinite)));
+  const flown = (t) => ways.some((w) => w.some((a, i) => { const b = w[i + 1] || a; return pointSegDistSq2D(t.x, t.z, a[0], -a[1], b[0], -b[1]) < (t.r + LINE_ROOM_M) ** 2; }));
+  const hedges = bars.filter((b) => b.k === 'hedge'), inHedge = (t) => hedges.some(({ p }) => { for (let q = 0; q + 3 < p.length; q += 2) if (pointSegDistSq2D(t.x, t.z, p[q], p[q + 1], p[q + 2], p[q + 3]) < 2.6) return true; return false; });
+  for (const t of trees) {
+    const low = t.h * Math.min(0.42, Math.max(0.05, (t.h - 2) * 0.06)); if (t.h > 9 || t.c <= low) continue;
+    let n = 0; for (let i = -1; i <= 1 && n < 2; i++) for (let j = -1; j <= 1 && n < 2; j++) if (brush(t.x + i * 2, t.z + j * 2)) n++;
+    if ((n > (t.h < 6 ? 0 : 1) || inHedge(t)) && !flown(t)) t.c = low;
+  }
+  return trees;
+}
+
 export function sceneTreeDimensions(tree) {
   const h = Math.max(1.2, tree.h);
   return { h, r: Math.max(0.6, Math.min(18, tree.r)), c: Math.max(0, Math.min(h - 0.5, tree.c)) };

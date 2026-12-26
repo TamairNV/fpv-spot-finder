@@ -15,7 +15,7 @@ test('sleepers lie at their spacing, rails join up, both near the camera only', 
 
 test('steps in the ground are evened out; a bridge has its own height; nothing where the ground is unknown', () => {
   const y = rows(layTracks(new Rails([line(-100, 0, 100, 0)]), 0, 0, (x) => (x > 0 ? 0.6 : 0)).rails, 6).map((q) => q[1]); for (let i = 1; i < y.length; i++) assert.ok(y[i] - y[i - 1] < 0.3, `${y[i] - y[i - 1]}`);
-  assert.ok(rows(layTracks(new Rails([line(-50, 0, 50, 0, [20, 20])]), 0, 0, () => 1).rails, 6).every((q) => q[1] === 20));
+  assert.ok(rows(layTracks(new Rails([line(-50, 0, 50, 0, [20, 20])]), 0, 0, () => 1).rails, 6).every((q) => Math.abs(q[1] - 20.02) < 1e-6))          // 2 cm clear of the deck;
   assert.equal(layTracks(new Rails([line(-50, 0, 50, 0)]), 0, 0, () => NaN).rails.length, 0);
 });
 

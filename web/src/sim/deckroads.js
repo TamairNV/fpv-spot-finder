@@ -1,7 +1,11 @@
 // Where roads run over bridges, for the cars on the move: how high the deck is under them and where they meet the roads on the
 // ground (docs/world-contract.md, `bd`). Pure; heights come out of the worker with the square, the joining is done as squares arrive.
+import { RAIL } from './roads.js';
+
 const STEP = 6, STEEP = 0.3, CRACK = 13, BARE = 18;          // metres between heights; no road is steeper; a gap in a deck this short is only in the model;
                                                   // this far from a deck and from its ends the road has no bridge to run over
+const SAME = 0.7;
+const APART = 1.2;                                // metres: a road on the ground this far below or above a deck's end isn't the same road
 const JOIN = 1.5, ALONG = 0.9;                    // how close the two lines run where they meet, and how much alike (cosine)
 
 /** (x, z, near) -> height of the deck there, NaN without one: the highest, or the one closest to the height `near`. br: a scene's bridge parts, metres */
@@ -12,13 +16,14 @@ export function deckTops(br) {
     if (d < -1e-6) t.push([v[a], v[a + 1], v[a + 2], bx, v[b + 1] - v[a + 1], bz, cx, v[c + 1] - v[a + 1], cz, d]);          // facing up
   }
   return (x, z, near = Infinity) => {
-    let top = NaN;
+    let top = NaN; const all = [];
     for (const [ax, ay, az, bx, by, bz, cx, cy, cz, d] of t) {
       const px = x - ax, pz = z - az, p = (px * cz - pz * cx) / d, q = (bx * pz - bz * px) / d;
       if (p < -1e-3 || q < -1e-3 || p + q > 1.001) continue;
-      const y = ay + p * by + q * cy;
+      const y = ay + p * by + q * cy; all.push(y);
       if (!(top === top) || (near === Infinity ? y > top : Math.abs(y - near) < Math.abs(top - near))) top = y;
     }
+    if (all.length > 1 && near !== Infinity) for (const y of all) if (y > top && y < top + SAME) top = y;          // one deck drawn twice: what you see is the upper one
     return top;
   };
 }
@@ -49,17 +54,18 @@ export function offRails(list, rail) {
 }
 
 /** Strokes with a height at every point, y; broken where the bridge isn't there to carry a car. ground: NaN over water */
-export function overDecks(list, top, ground) {
+export function overDecks(list, top, ground, half = Infinity) {
   const out = [];
   for (const r of list) {
-    const s = [];                                  // x, z, height, along, on a deck?
-    let at = 0;
+    const s = [], step = r.kind === RAIL ? STEP / 3 : STEP;                                  // x, z, height, along, on a deck? Sleepers lie flat on it: a track needs to know it more closely
+    let at = 0, first;                             // of two floors the upper one, even where that stops just short of the square's edge
+    for (let q = 2, d = 0; q + 1 < r.p.length && d < 6; q += 2) { const [a, b, c, e] = r.p.slice(q - 2, q + 2), l = Math.hypot(c - a, e - b); for (let k = d ? 0 : 2; k <= l && d + k <= 6; k += 2) { const h = top(a + ((c - a) * k) / l, b + ((e - b) * k) / l); if (Number.isFinite(h) && !(first >= h)) first = h; } d += l || 0.01; }
     for (let q = 0; q + 1 < r.p.length; q += 2) {
-      const x = r.p[q], z = r.p[q + 1], l = q ? Math.hypot(x - r.p[q - 2], z - r.p[q - 1]) : 0, n = Math.max(1, Math.ceil(l / STEP));
+      const x = r.p[q], z = r.p[q + 1], l = q ? Math.hypot(x - r.p[q - 2], z - r.p[q - 1]) : 0, n = Math.max(1, Math.ceil(l / step));
       for (let i = q ? 1 : n; i <= n; i++) {
-        const was = s[s.length - 1]?.[2], u = q ? r.p[q - 2] + ((x - r.p[q - 2]) * i) / n : x, w = q ? r.p[q - 1] + ((z - r.p[q - 1]) * i) / n : z, y = top(u, w, Number.isFinite(was) ? was : undefined);          // a road stays on its own deck where another crosses over it
+        const was = s[s.length - 1]?.[2], u = q ? r.p[q - 2] + ((x - r.p[q - 2]) * i) / n : x, w = q ? r.p[q - 1] + ((z - r.p[q - 1]) * i) / n : z, y_ = top(u, w, Number.isFinite(was) && !(at + (l * i) / n <= STEP && first > was + 3 && !s[s.length - 1][4]) ? was : first), y = !s.length && y_ < first - 3 ? first : y_;          // a road stays on its own deck where another crosses over it
         const g = ground(u, w);
-        s.push([u, w, Number.isFinite(y) ? (y > g - 1 && y < g ? g : y) : g, at + (l * i) / n, Number.isFinite(y)]);          // a ramp's foot runs into the ground
+        s.push([u, w, Number.isFinite(y) ? (y > g - 3 && y < g ? g : y) : g, at + (l * i) / n, Number.isFinite(y)]);          // a ramp's foot runs into the ground
       }
       at += l;
     }
@@ -67,6 +73,8 @@ export function overDecks(list, top, ground) {
       let b = a + 1; while (b < s.length && !s[b][4]) b++;
       if (b < s.length && s[b][3] - s[a][3] <= CRACK) for (let k = a + 1; k < b; k++) s[k][2] = s[a][2] + ((s[b][2] - s[a][2]) * (s[k][3] - s[a][3])) / (s[b][3] - s[a][3]);
     }
+    // the ends lie a step outside the square (half: half its width), where its deck isn't known here: level with the next point in
+    for (const [a, b] of [[0, 1], [s.length - 1, s.length - 2]]) if (s[b] && !s[a][4] && s[b][4] && Math.max(Math.abs(s[a][0]), Math.abs(s[a][1])) > half) { s[a][2] = s[b][2]; s[a][4] = s[b][4]; }
     let last = 0;
     for (let k = 0; k < s.length; k++) { if (s[k][4]) last = s[k][3]; s[k][5] = s[k][3] - last; }
     last = at;
@@ -90,7 +98,7 @@ const LEVEL = 2, ROOM = 3.4, RAMP = 6;          // metres: a road this close to 
  * list: ground strokes of a square `size` metres wide; top: deckTops(); ground(x, z) -> height. -> { low, over }: the strokes cut up, those that
  * belong on a deck in `over`; `shut` on the ones left with too little room for a car under a deck; feet: the ends of `over`, to be painted on the
  * ground too, as far as the ground still shows beside a low deck */
-export function liftRoads(list, top, ground, size) {
+export function liftRoads(list, top, ground, size, level = LEVEL) {
   const low = [], over = [], feet = [], rim = size / 2 - 1.5;
   for (const r of list) {
     const s = [];                                  // x, z, along, how high the deck is above the ground (NaN without one), a corner of the stroke's own?
@@ -105,7 +113,7 @@ export function liftRoads(list, top, ground, size) {
       if (Number.isNaN(s[a][3])) continue;
       let b = a; while (b + 1 < s.length && !Number.isNaN(s[b + 1][3])) b++;
       const gaps = s.slice(a, b + 1).map((k) => k[3]), edge = (k) => (k === 0 || k === s.length - 1) && Math.max(Math.abs(s[k][0]), Math.abs(s[k][1])) > rim;
-      const on = [a, b].map((k) => Math.abs(s[k][3]) < LEVEL), fine = [a, b].every((k, i) => on[i] || edge(k));
+      const on = [a, b].map((k) => Math.abs(s[k][3]) < level), fine = [a, b].every((k, i) => on[i] || edge(k));
       const middle = a === 0 && b === s.length - 1 && fine && at > size * 0.7;          // under the deck from one side of the square to the other: it's the bridge's own road, and its ends are next door
       if (Math.max(...gaps) > 0.1) {          // any higher and the road's paint on the ground is under the deck
         if (fine && (on[0] || on[1] || middle)) for (let k = 0; k < s.length; k++) { if (s[k][2] > s[a][2] - RAMP && s[k][2] < s[b][2] + RAMP) mark[k] = 1; }
@@ -131,6 +139,57 @@ export function liftRoads(list, top, ground, size) {
   return { low, over, feet };
 }
 
+/** The map's bridge often stops before the deck does, and its road or track went on along the ground below from there. One that begins where a deck
+ * road ends, up on the deck, stays on it until the deck itself ends. list: ground strokes; high: the deck's, of the same sort. -> { low, over, feet }; feet: where the ground still shows beside
+ * a low deck or lies over its end, to be painted there too */
+export function stayUp(list, high, top, ground) {
+  const tips = [], over = [], feet = [];
+  // the deck's height where a stroke begins at (x, z) going (dx, dz), if it begins on a deck road: at its end, or running along it (the map's two often overlap). NaN if not
+  const meets = (x, z, dx, dz) => {
+    for (const t of tips) if (Math.hypot(t[0] - x, t[1] - z) < JOIN) { const h = top(x, z, t[2]); if (Math.abs(h - t[2]) < 1) return h; }
+    for (const r of high) { const m = nearest(r, x, z); if (m.d < JOIN && Math.abs(m.dx * dx + m.dz * dz) > ALONG) return top(x, z); }
+    return NaN;
+  };
+  const tip = (x, z, y = top(x, z)) => { if (Number.isFinite(y)) tips.push([x, z, y]); };
+  for (const { p } of high) { tip(p[0], p[1]); tip(p[p.length - 2], p[p.length - 1]); }
+  let low = [...list];
+  for (let more = high.length > 0, turn = 0; more && turn < 8; turn++) {
+    more = false;
+    low = low.flatMap((r) => {
+      const n = r.p.length; if (n < 4) return [r];
+      const way_ = (a, b) => { const x = r.p[b] - r.p[a], z = r.p[b + 1] - r.p[a + 1], l = Math.hypot(x, z) || 1; return [r.p[a], r.p[a + 1], x / l, z / l]; };
+      let y = meets(...way_(0, 2)); const back = Number.isNaN(y); if (back) y = meets(...way_(n - 2, n - 4)); if (Number.isNaN(y)) return [r];
+      const s = [], q = []; for (let i = 0; i < n; i += 2) { const j = back ? n - 2 - i : i; q.push([r.p[j], r.p[j + 1]]); }
+      for (let i = 1; i < q.length; i++) { const [a, b] = [q[i - 1], q[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(l / 2)); for (let k = i > 1 ? 1 : 0; k <= m; k++) s.push([a[0] + ((b[0] - a[0]) * k) / m, a[1] + ((b[1] - a[1]) * k) / m, k === m || k === 0]); }
+      let end = 0, high_ = 0;
+      for (let k = 0; k < s.length; k++) { const h = top(s[k][0], s[k][1], y); if (!Number.isFinite(h)) { if (k - end > 2) break; continue; } if (Math.abs(h - y) > 1.2) break; y = h; end = k; high_ = Math.max(high_, h - ground(s[k][0], s[k][1])); }
+      if (!end || high_ < 0.25) return [r];                    // lies on the ground anyway
+      more = true;
+      const all = end === s.length - 1, cut = all ? end : Math.min(s.length - 1, end + RAMP / 2), way = (from, to) => { const w = s.slice(from, to + 1).filter((k, i, a) => k[2] || i === 0 || i === a.length - 1).map((k) => [k[0], k[1]]); return Float32Array.from((back ? w.reverse() : w).flat()); };
+      if (all) tip(s[end][0], s[end][1], y);
+      over.push({ ...r, p: way(0, cut) });
+      for (let k = 0; k < cut; k++) {
+        const flat = (i) => !(top(s[i][0], s[i][1]) - ground(s[i][0], s[i][1]) > 0.6); if (!flat(k)) continue;
+        let j = k; while (j < cut && flat(j + 1)) j++;
+        if (j > k) feet.push({ ...r, p: way(k, j) }); k = j;
+      }
+      return cut < s.length - 1 ? [{ ...r, p: way(cut, s.length - 1) }] : [];
+    });
+  }
+  return { low, over, feet };
+}
+
+const ROOF = 4.9, SINK = 1.2;
+/** Where a railway has too little room under a deck for a train: [[x, z, how much], ...] */
+export function lowDecks(rails, top, ground) {
+  const out = [];
+  for (const { p } of rails) for (let q = 2; q + 1 < p.length; q += 2) {
+    const [a, b, c, d] = p.slice(q - 2, q + 2), n = Math.max(1, Math.ceil(Math.hypot(c - a, d - b) / 3));
+    for (let i = 0; i < n; i++) { const x = a + ((c - a) * i) / n, z = b + ((d - b) * i) / n, g = ground(x, z), room = top(x, z, g + 3) - g; if (room > 2 && room < ROOF) out.push([x, z, Math.min(SINK, ROOF - room)]); }
+  }
+  return out;
+}
+
 function nearest({ p }, x, z) {
   let best = { d: Infinity }, at = 0;
   for (let q = 0; q + 3 < p.length; q += 2) {
@@ -140,6 +199,11 @@ function nearest({ p }, x, z) {
     at += l;
   }
   return best;
+}
+
+function heightAt(r, s) {
+  for (let i = 0, at = 0; i + 1 < r.y.length; i++) { const l = Math.hypot(r.p[i * 2 + 2] - r.p[i * 2], r.p[i * 2 + 3] - r.p[i * 2 + 1]); if (at + l >= s || i + 2 === r.y.length) return r.y[i] + (r.y[i + 1] - r.y[i]) * Math.min(1, l ? (s - at) / l : 0); at += l; }
+  return NaN;
 }
 
 function part(r, a, b) {                          // from a to b metres along it
@@ -154,8 +218,8 @@ function part(r, a, b) {                          // from a to b metres along it
 }
 
 /** The deck strokes cut back to where no road on the ground runs along them, each end that meets one put exactly on its end.
- * The map's bridge and ours don't end in the same place, so the two overlap (roads.py). -> [{ ..., up: true, p, y, on: [bool, bool] }] */
-export function joinDecks(low, high) {
+ * The map's bridge and ours don't end in the same place, so the two overlap (roads.py). ground(x, z): a road down there isn't joined to one up here. -> [{ ..., up: true, p, y, on: [bool, bool] }] */
+export function joinDecks(low, high, ground = null) {
   const ends = [];
   for (const { p } of low) for (const [i, k] of [[0, 2], [p.length - 2, p.length - 4]]) {
     const l = Math.hypot(p[k] - p[i], p[k + 1] - p[i + 1]); if (l > 0) ends.push([p[i], p[i + 1], (p[k] - p[i]) / l, (p[k + 1] - p[i + 1]) / l]);
@@ -168,7 +232,7 @@ export function joinDecks(low, high) {
     for (const [x, z, dx, dz] of ends) {
       if (x < x0 - JOIN || x > x1 + JOIN || z < z0 - JOIN || z > z1 + JOIN) continue;
       const m = nearest(r, x, z); if (m.d > JOIN) continue;
-      const c = dx * m.dx + dz * m.dz; if (Math.abs(c) > ALONG) at.push({ s: m.s, by: Math.sign(c), x, z });
+      const c = dx * m.dx + dz * m.dz; if (Math.abs(c) > ALONG && !(ground && Math.abs(ground(x, z) - heightAt(r, m.s)) > APART)) at.push({ s: m.s, by: Math.sign(c), x, z });
     }
     at.sort((a, b) => (Math.abs(a.s - b.s) < 0.5 ? b.by - a.by : a.s - b.s));
     let depth = 0, least = 0;

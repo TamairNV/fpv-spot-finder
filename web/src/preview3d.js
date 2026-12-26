@@ -34,10 +34,10 @@ import { myLine, saveMyLine, forgetSharedLink } from './mylines.js';
 import { videoSupport } from './videoplan.js';
 import { waterLevels, tideBed, waterGeometry, shoreBeyond, SURF_M } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
-import { bridgeSpans, DECK, DECK_T, topFor } from './spans.js';
+import { bridgeSpans, pokes, DECK, DECK_T, topFor } from './spans.js';
 import { quayFloor, quayTops } from './quayfloor.js';
 import { decodeCls, fillWater, dryBeach, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
-import {
+import { rooted,
   sceneUrlFor,
   groundUrlFor,
   sceneTreeDimensions,
@@ -457,7 +457,9 @@ export class Preview3D {
     this.sceneData = loaded?.scene ?? null;
     this.cls = dryBeach(px.cls, this.sceneData, n);
     this.paved = quayFloor(quayTops(this.sceneData?.br));
+    if (this.sceneData) rooted(this.sceneData.trees, (x, z) => { const i = Math.floor((x + half) / res), j = Math.floor((z + half) / res), k = j * n + i; return i >= 0 && j >= 0 && i < n && j < n && (this.cls[k] === 0 || this.cls[k] === 3) && this.h[k] > 0.6 && this.h[k] < 5; }, this.sceneData.bar, this.spot.lines?.length ? this.spot.lines : [this.spot.line]);
     this.spans = bridgeSpans(this.sceneData, this.n, this.res, this.half);        // what the bridges fill
+    if (this.spans) this.sceneData.trees = this.sceneData.trees.filter((t) => { const i = Math.floor((t.z + half) / res), j = Math.floor((t.x + half) / res); return !(i >= 0 && j >= 0 && i < n && j < n && pokes(this.spans, i * n + j, this.g[i * n + j], t.h)); });
     this.wet = fillWater(this.cls, this.sceneData, n, this.spans);           // for the water and its banks only: what stands there stays in cls
     // In slices, so the page can paint and take taps in between; nothing is drawn until it's all there.
     this.building = true;
@@ -1091,6 +1093,7 @@ export class Preview3D {
     // Low unclassified clutter on open ground (hedges, shrubs, walls, parked cars) used to be 2 m grey cubes
     // that read as rocks. Under 5 m it becomes bushes (lines of them read as hedges); taller stays a slim box.
     const isClutter = (k) => (this.cls[k] === 0 || this.cls[k] === 3);
+    if (this.spans) { const free = (k) => !pokes(this.spans, k, this.g[k], lumpH.get(k) ?? lowH.get(k) ?? this.h[k]); boxCells = boxCells.filter(free); for (const m of [lumpH, lowH]) for (const k of [...m.keys()]) if (!free(k)) m.delete(k); }
     const bushCells = boxCells.filter((k) => !lumpH.has(k) && !lowH.has(k) && isClutter(k) && this.h[k] < 5).concat([...lowH.keys()]);
     boxCells = boxCells.filter((k) => !(isClutter(k) && this.h[k] < 5));
     boxCells = boxCells.filter((k) => !lumpH.has(k) && !lowH.has(k)).concat([...lumpH.keys()]);

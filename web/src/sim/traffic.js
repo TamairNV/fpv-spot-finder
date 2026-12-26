@@ -36,18 +36,19 @@ export class Roads {
       for (let i = 0; i < s.p.length; i += 2) {
         const x = s.p[i], z = s.p[i + 1], tip = i === 0 ? 0 : i === s.p.length - 2 ? 1 : 2;
         const up = Boolean(s.up) && !s.on?.[tip];          // its end on the ground is a place on the ground
+        const y = up ? s.y[i / 2] : NaN, level = (n) => !up || Math.abs(n.y - y) < 1.2;          // two roads up there, one over the other
         let best = null, d = 2.25;
         for (let u = cell(x - 1.5); u <= cell(x + 1.5); u++) {
           for (let v = cell(z - 1.5); v <= cell(z + 1.5); v++) {
             const bucket = grid.get(key(u, v, up));
             if (bucket) for (const n of bucket) {
               const r = (x - n.x) ** 2 + (z - n.z) ** 2;
-              if (r <= d) { best = n; d = r; }
+              if (r <= d && level(n)) { best = n; d = r; }
             }
           }
         }
         if (!best) {
-          best = node(x, z);
+          best = node(x, z); best.y = y;
           const k = key(cell(x), cell(z), up);
           if (!grid.has(k)) grid.set(k, []);
           grid.get(k).push(best);
@@ -74,6 +75,7 @@ export class Roads {
             for (const n of bucket) {
               if (!n.end || n === a || n === b) continue;
               const t = ((n.x - x) * dx + (n.z - z) * dz) / ll;
+              if (s.up && Math.abs(ya + (yb - ya) * t - n.y) > 1.2) continue;
               if (t <= 0) continue;
               if (t < 1 && (n.x - x - t * dx) ** 2 + (n.z - z - t * dz) ** 2 <= 2.25) cuts.push({ n, t });
             }

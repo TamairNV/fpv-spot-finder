@@ -117,3 +117,12 @@ test('two at full speed head-on stop in time, one on a bridge above is no obstac
     if (up) assert.ok(slow > 15, `${slow}`); else assert.ok(least > 10 && slow < 0.5, `${least} ${slow}`);
   }
 });
+
+test('no train climbs a wall: the line ends there, also after new squares came in', () => {
+  const g = (x) => (x > 100 ? 16 : 10), r = new Rails([line(-300, 0, 600, 0)]), w = new Route(r, { k: 0, at: 0, sign: 1 }, g);
+  assert.equal(w.to(700), false);
+  assert.ok(w.end && w.x[w.x.length - 1] < 125);
+  w.renew(new Rails([line(-300, 0, 600, 0)])); assert.equal(w.to(700), false);
+  for (let i = 1; i < w.y.length; i++) assert.ok(Math.abs(w.y[i] - w.y[i - 1]) <= 0.9);
+  const hill = new Route(new Rails([line(-300, 0, 600, 0)]), { k: 0, at: 0, sign: 1 }, (x) => 10 + x * 0.05); assert.ok(hill.to(800));
+});

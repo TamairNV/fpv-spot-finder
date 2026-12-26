@@ -688,7 +688,7 @@ export class Country {
       t.job = this.ask({ job: 'tile', url: t.source.url + t.key + '.json' + t.source.rev, box: t.uv.box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead || t.bad) return;
-      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.feet = data.feet; t.fields = data.fields; if (data.fields?.length) this.goalNew = true; t.lampAt = data.lamps; t.names = data.names; t.decks = data.decks; t.over = data.over; t.sta = data.sta; if (data.sta?.length) this.staNew = true; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
+      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.tight = data.tight; t.feet = data.feet; t.fields = data.fields; if (data.fields?.length) this.goalNew = true; t.lampAt = data.lamps; t.names = data.names; t.decks = data.decks; t.over = data.over; t.sta = data.sta; if (data.sta?.length) this.staNew = true; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
       this.casts.add(t.tx, t.ty, data.cast); if (this.casts.paint(this.tiles.values(), this.atlas.keyAt(...(this.at || [0, 0])).split('_').map(Number))) this.p.sim?.grass?.again();          // the grass is coloured again with them
       if (this.homeDrives && this.atHome(t.x, t.z, this.atlas.size / 2 + 25)) this.layDrives(this.homeStay);          // it came late: they may reach a road now
       this.queue.push(() => this.stand(t));
@@ -1020,7 +1020,7 @@ export class Country {
       this.lanesNew = false; this.lanesT = now; this.laneAt = [eye.x, eye.z];
       const low = dryRoads(this.roadsNear(eye.x, eye.z, 340, 'roads', (r) => r.kind < 3 && !r.shut), (x, z) => !Number.isNaN(this.world.water(x, z)));
       const W = this.world, solid = (x, z, y = W.groundAt(x, z)) => { for (let k = 0, n = W.touch(x, y + 1.25, z, 0.5); k < n; k++) if (W.pool[k].kind === 'building') return true; return false; };
-      this.probing = probeRoads([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 340, 'over', (r) => r.kind < 3))], solid);
+      this.probing = probeRoads([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 340, 'over', (r) => r.kind < 3), (x, z) => W.groundAt(x, z))], solid);
     }
     if (this.probing) for (const t = performance.now(); performance.now() - t < 0.7;) { const r = this.probing.next(); if (r.done) { this.probing = null; this.traffic.setRoads(r.value); break; } }
     this.traffic.folk = this.folk && !this.nobody ? this.folk.all : null; this.traffic.step(dt, eye.x, eye.z);
@@ -1129,7 +1129,7 @@ export class Country {
     if ((this.railsNew && now - (this.railsT || 0) > 1500) || !this.railAt || Math.hypot(eye.x - this.railAt[0], eye.z - this.railAt[1]) > 200) {
       this.railsNew = false; this.railsT = now; this.railAt = [eye.x, eye.z];
       const low = this.roadsNear(eye.x, eye.z, 1300, 'roads', (r) => r.kind === RAIL);
-      this.railNet = new Rails([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 1300, 'over', (r) => r.kind === RAIL))]);
+      this.railNet = new Rails([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 1300, 'over', (r) => r.kind === RAIL), (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN))], this.tightNear(eye.x, eye.z, 1300));
     }
     return this.railNet;
   }
@@ -1175,6 +1175,8 @@ export class Country {
   }
 
   noCars(off) { this.nobody = off; if (this.bodies) this.bodies.group.visible = !off; if (this.coaches) { this.coaches.group.visible = !off; if (this.barriers) this.barriers.group.visible = !off; if (this.night?.trainLights) this.night.trainLights.visible = !off && this.dark; } if (this.moving) this.moving.visible = this.under.visible = !off; if (this.night?.lights) this.night.lights.visible = this.night.beams.visible = !off && this.dark; }
+
+  tightNear(x, z, reach) { return [...this.tiles.values()].filter((t) => t.tight?.length && Math.abs(t.x - x) < reach && Math.abs(t.z - z) < reach).flatMap((t) => t.tight.map(([a, b, m]) => [a + t.x, b + t.z, m])); }
 
   roadsNear(x, z, reach, kind = 'roads', want = null) {
     const list = [];
