@@ -38,7 +38,7 @@ export const BRIDGE_LOOK = {
   stone: { color: 0x8f8069, roughness: 0.95, metalness: 0 },
   pier: { color: 0x9b958a, roughness: 0.92, metalness: 0 },
   steel: { color: 0x6f8580, roughness: 0.6, metalness: 0.25 },
-  canopy: { color: 0xa9afb5, roughness: 0.55, metalness: 0.15 },
+  canopy: { color: 0xa9afb5, roughness: 0.55, metalness: 0.15, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 },          // its rim hangs in the plane of the wall behind it: the rim wins
   jetty: { color: 0x75695a, roughness: 0.95, metalness: 0 },
   hull: { color: 0xe4e6e4, roughness: 0.35, metalness: 0 },
   cabin: { color: 0x39444d, roughness: 0.25, metalness: 0.1 },
