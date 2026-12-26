@@ -312,18 +312,19 @@ vec3 barrier(vec3 c, vec3 p, vec3 n, float fw, out vec3 bump) {
   float warm = c.r / max(c.b, 1e-4);          // what it's made of travels in its colour: scene3d.js, BOARDS
   if (warm > 1.8 && warm < 4.0) {          // a garden fence: upright boards lapped over each other, a post every 1.83 m, a rail along the top
     if (abs(n.y) > 0.8) return c * 0.9;
-    float seen = 1.0 - smoothstep(0.02, 0.09, fw), near = 1.0 - smoothstep(0.004, 0.02, fw), board = q.x / 0.125, lap = fract(board), own = rfHash(vec2(floor(board), 3.0)), bay = fract(q.x / 1.83) * 1.83;
+    float seen = 1.0 - smoothstep(0.018, 0.05, fw), near = 1.0 - smoothstep(0.004, 0.02, fw), board = q.x / 0.125, lap = fract(board), own = rfHash(vec2(floor(board), 3.0)), bay = fract(q.x / 1.83) * 1.83;
     float post = 1.0 - smoothstep(0.045, 0.05 + fw, min(bay, 1.83 - bay)), grain = rfNoise(vec2(q.x * 60.0, q.y * 2.5));
-    vec3 o = c * mix(1.0, (0.78 + 0.4 * own) * (1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.10 + fw * 4.0, lap))), seen * (1.0 - post)) * mix(1.0, 0.8 + 0.4 * grain, near);
+    vec3 o = c * mix(0.93 * (0.86 + 0.28 * mix(0.5, rfNoise(vec2(q.x / 0.42, 3.0)), 1.0 - smoothstep(0.1, 0.3, fw))), (0.78 + 0.4 * own) * (1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.10 + fw * 4.0, lap))), seen * (1.0 - post)) * mix(1.0, 0.8 + 0.4 * grain, near);
     bump = vec3(-h.y, 0.0, h.x) * (lap - 0.5) * 0.5 * seen * (1.0 - post);
     o = mix(o, vec3(dot(o, vec3(0.33))) * vec3(1.06, 1.0, 0.92), 0.25 + 0.45 * rfNoise(vec2(q.x * 0.45, 9.0)));          // greyed by the weather
     return mix(o, vec3(dot(c, vec3(0.33))) * vec3(1.25, 1.22, 1.15), post * 0.75 * (1.0 - smoothstep(0.05, 0.3, fw)));
   }
   if (warm > 4.0) {          // a low brick wall, with a course on edge along the top
-    float seen = 1.0 - smoothstep(0.015, 0.07, fw); vec2 b = abs(n.y) > 0.8 ? vec2((q.x + q.y) / 0.075, 0.5) : vec2(q.x / 0.225, q.y / 0.075); b.x += 0.5 * mod(floor(b.y), 2.0);
+    float seen = 1.0 - smoothstep(0.012, 0.04, fw); vec2 b = abs(n.y) > 0.8 ? vec2((q.x + q.y) / 0.075, 0.5) : vec2(q.x / 0.225, q.y / 0.075); b.x += 0.5 * mod(floor(b.y), 2.0);
     vec2 e = min(fract(b), 1.0 - fract(b)) * vec2(0.225, 0.075); float own = rfHash(floor(b));
     vec3 o = c * mix(1.0, 0.72 + 0.55 * own, seen);
-    o = mix(o, vec3(0.36, 0.33, 0.29), seen * (1.0 - smoothstep(0.003, 0.007 + fw, abs(n.y) > 0.8 ? 1.0 : min(e.x, e.y))));
+    o = mix(o, vec3(0.36, 0.33, 0.29), abs(n.y) > 0.8 ? 0.0 : mix(0.18, 1.0 - smoothstep(0.003, 0.007 + fw, min(e.x, e.y)), seen));
+    o *= 1.0 + 0.26 * (1.0 - seen) * (1.0 - smoothstep(0.05, 0.14, fw)) * (rfNoise(q / vec2(0.6, 0.15)) - 0.5);
     return o * (0.88 + 0.2 * rfNoise(q * 0.9));
   }
   float show = 1.0 - smoothstep(0.03, 0.16, fw), fine = 1.0 - smoothstep(0.008, 0.05, fw), row, along;
@@ -540,15 +541,6 @@ export function patchWallMaterial(mat, uniforms, ghost) {
         ${NOISE}${ROCK}
         float spotWinHash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-        }
-        // staggered blocks with a shade each, 0..1; w: a dot of the screen in blocks, over which one runs into the next so that nothing crawls
-        float spotLaid(vec2 p, vec2 w, float seed) {
-          w = clamp(w * 1.5, 0.001, 1.0); float y = floor(p.y); vec2 row;
-          for (int k = 0; k < 2; k++) {
-            float yy = y + float(k), x = p.x + 0.37 * yy, i = floor(x);
-            row[k] = mix(spotWinHash(vec2(i, yy) + seed), spotWinHash(vec2(i + 1.0, yy) + seed), clamp((x - i - 1.0 + w.x) / w.x, 0.0, 1.0));
-          }
-          return mix(row.x, row.y, clamp((p.y - y - 1.0 + w.y) / w.y, 0.0, 1.0));
         }`)
       // a street sees less of the sky at the bottom than at the top
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nif (uRoofNear > 0.5) reflectedLight.indirectDiffuse *= 0.6 + 0.4 * smoothstep(-0.5, 7.0, vWallUV.z);')
@@ -596,11 +588,14 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             vec2 bf = fract(bq) * bs; float bh = spotWinHash(floor(bq) + seed);
             float flat1 = 1.0 - smoothstep(0.004, 0.004 + fwH * 1.2, min(bf.y, bs.y - bf.y)), up1 = 1.0 - smoothstep(0.004, 0.004 + fwU * 1.2, min(bf.x, bs.x - bf.x));
             vec3 laid = diffuseColor.rgb * (1.0 + (bh - 0.5) * mix(0.14, 0.6, reddish) * ups);
-            // further off bricks run together: groups of them, then bigger ones, each a little lighter or darker
-            float w1 = (1.0 - smoothstep(0.5, 1.8, max(fwU / bs.x, fwH / bs.y))), w2 = 1.0 - smoothstep(1.4, 4.5, max(fwU / bs.x, fwH / bs.y));
-            if (ups < 1.0 && w2 > 0.0) laid *= 1.0 + mix(0.45, 1.0, isBrick) * (1.0 - ups) * (0.24 * w1 * (spotLaid(vec2(u, h) / (bs * 3.0), vec2(fwU, fwH) / (bs * 3.0), seed) - 0.5)
-              + 0.11 * w2 * (spotLaid(vec2(u, h) / (bs * vec2(8.0, 9.0)), vec2(fwU, fwH) / (bs * vec2(8.0, 9.0)), seed + 5.0) - 0.5));
-            float joint = max(flat1 * rows, up1 * ups);
+            // further off bricks run together: courses a little lighter or darker for a stretch, then pairs and fours of them. Soft, or it looks like big blocks
+            if (ups < 1.0) {
+              vec3 tall = bs.y * vec3(1.0, 2.0, 4.0), far = 1.0 - smoothstep(vec3(0.3), vec3(0.9), max(fwH / tall, fwU / (bs.x * vec3(1.3, 3.0, 6.0))));
+              float grain = far.x * 0.30 * (rfNoise(vec2(u / (bs.x * 1.3) + 31.0 * mod(floor(bq.y), 7.0), floor(bq.y) + 0.5 + seed)) - 0.5) * rows
+                + far.y * 0.26 * (rfNoise(vec2(u / (bs.x * 3.0) + seed * 3.1, h / tall.y)) - 0.5) + far.z * 0.17 * (rfNoise(vec2(u / (bs.x * 6.0) + seed * 1.3, h / tall.z + 40.0)) - 0.5);
+              laid *= 1.0 + mix(0.5, 1.0, isBrick) * (1.0 - ups) * grain;
+            }
+            float joint = max(mix(0.012 / bs.y, flat1, rows), up1 * ups);          // too far to see: their share of the colour stays
             float plaster = (1.0 - reddish) * smoothstep(0.55, 0.6, diffuseColor.g / (gAo * eaveAo)); laid = mix(laid, diffuseColor.rgb, plaster); joint *= 1.0 - plaster;          // render and paint have no blocks
             diffuseColor.rgb = mix(laid, mix(diffuseColor.rgb * 0.8, vec3(0.36, 0.33, 0.29), reddish), joint * mix(0.35, 0.7, reddish));
           } else if (wMode < 1.5) {          // profiled metal sheet
@@ -641,7 +636,7 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             float patchy = rfNoise(vec2(u * 0.55 + seed, h * 0.8)) * 0.6 + rfNoise(vec2(u * 2.1, h * 2.9 + seed)) * 0.4, streak = rfNoise(vec2(u * 3.3 + seed * 1.7, h * 0.22));
             diffuseColor.rgb *= 1.0 + (mix(0.13, 0.24, reddish) * (patchy - 0.5) - 0.10 * streak * smoothstep(0.3, 1.0, h / max(eaveH, 1.0))) * (1.0 - smoothstep(0.35, 1.2, max(fwU, fwH)));
           }
-          { float st = spotWinHash(vec2(floor(u * 1.7), seed)) * 0.6 + sin(u * 0.9 + seed) * 0.4;          // rain stains, damp at the foot
+          { float st = rfNoise(vec2(u * 1.7, seed + 0.5)) * 0.6 + sin(u * 0.9 + seed) * 0.4;          // rain stains, damp at the foot
             diffuseColor.rgb *= 1.0 - 0.10 * st * smoothstep(0.35, 1.0, h / max(eaveH, 1.0)) - 0.14 * (1.0 - smoothstep(0.0, 1.1, h + 0.25 * st)); }
 
           if (wMode > 4.1 && wMode < 4.45) {          // a garden shed (4.2, boards) or a garage (4.3): typical doors, nobody measured them
