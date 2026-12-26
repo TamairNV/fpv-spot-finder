@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { ARM_Y, MOST } from './crossings.js';
 
 // aKind as in carbody.js: 0 plastic, 1 = the colour given to the instance
+// A shape other than a box: 'round' (upright, w across at the foot, d at the top) or 'leafy' (a faceted ball)
+const SHAPED = { round: (w, h, d) => new THREE.CylinderGeometry(d / 2, w / 2, h, w > 0.2 ? 12 : 6), leafy: (w, h, d) => new THREE.IcosahedronGeometry(0.5, w > 0.3 ? 1 : 0).scale(w, h, d) };
 export function boxes(list) {
   const pos = [], nor = [], col = [], kind = [], index = [];
-  for (const [x, y, z, w, h, d, c, k = 0] of list) {
-    const b = new THREE.BoxGeometry(w, h, d), n = pos.length / 3; pos.push(...b.translate(x, y, z).attributes.position.array); nor.push(...b.attributes.normal.array);
-    for (let i = 0; i < 24; i++) { col.push(...c); kind.push(k); } index.push(...Array.from(b.index.array, (i) => i + n)); b.dispose();
+  for (const [x, y, z, w, h, d, c, k = 0, shape = null] of list) {
+    const b = shape ? SHAPED[shape](w, h, d) : new THREE.BoxGeometry(w, h, d), n = pos.length / 3, m = b.attributes.position.count; pos.push(...b.translate(x, y, z).attributes.position.array); nor.push(...b.attributes.normal.array);
+    for (let i = 0; i < m; i++) { col.push(...c); kind.push(k); } index.push(...Array.from(b.index ? b.index.array : Array(m).keys(), (i) => i + n)); b.dispose();
   }
   const g = new THREE.BufferGeometry();
   for (const [name, v, s] of [['position', pos, 3], ['normal', nor, 3], ['color', col, 3], ['aKind', kind, 1]]) g.setAttribute(name, new THREE.Float32BufferAttribute(v, s));

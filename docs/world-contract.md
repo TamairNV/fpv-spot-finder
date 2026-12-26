@@ -350,3 +350,10 @@ be run again.
   and is filled in where two side fences end beside each other. Fences stop at roads and paths.
 - The page leaves out the bushes along a fence (`fenceLumps` in scene3d.js): the laser's grid had made bushes of it. The video link does
   not count these fences as walls.
+
+## Street furniture (drawn by the page, no data of its own)
+
+`web/src/sim/streetthings.js`: bins, benches, planters, post boxes and phone boxes on the pavements of shopping streets, and a bus shelter with its stop
+every few hundred metres along main roads. The map has none of them: where they stand is a guess that keeps clear of roads, walls, fences, trees,
+lamps, parked cars and bushes. They join the station things (`sta`, kinds 5 to 9, marked `street`) in the worker, so they are drawn, hit and waited
+beside like those; inside the spot they stand on the spot's own ground and keep off the line flown. More people walk where there are shops (`busy`).

@@ -7,7 +7,7 @@ const run = (w, s, eye = [0, 5, 0], quad = null, each = () => {}) => { for (let 
 
 test('pavements run on both sides of a road, footpaths down their middle, none on what is shut or has no pavement', () => {
   const road = { kind: 1, w: 6, p: [-50, 0, 50, 0], pave: true }, l = ways([road, { ...road, pave: false }, { ...road, shut: true }, { kind: 3, w: 2, p: [0, -20, 0, 20] }], K);
-  assert.equal(l.length, 3); assert.deepEqual(l.slice(0, 2).map((w) => w.p[1]).sort((a, b) => a - b), [-4, 4]);
+  assert.equal(l.length, 3); assert.deepEqual(l.slice(0, 2).map((w) => w.p[1]).sort((a, b) => a - b), [-4.4, 4.4]);
   assert.deepEqual(beside([0, 0, 10, 0], 2), [0, -2, 10, -2]);
   assert.ok(comesNear([-500, 30, 500, 30], 0, 0, 40)); assert.ok(!comesNear([-500, 60, 500, 60], 0, 0, 40)); assert.ok(!comesNear([50, 0, 500, 0], 0, 0, 40));
 });

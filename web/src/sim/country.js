@@ -30,7 +30,7 @@ import { blockers, SHUT_PX, SHUT_SPAN } from './shadeground.js';
 import { Traffic, trafficMesh, place, probeRoads } from './traffic.js';
 import { Rails, Trains } from './trains.js';
 import { TrainMeshes } from './trainbody.js';
-import { STOP, stationBoxes } from './stations.js';
+import { SHELTER, STOP, stationBoxes } from './stations.js';
 import { StationMeshes, signMaterial } from './stationmesh.js';
 import { Crossings, findCrossings } from './crossings.js';
 import { CrossingMeshes } from './crossingmesh.js';
@@ -1049,7 +1049,7 @@ export class Country {
     if (this.nobody) return;
     if (!this.folk) {
       const W = this.world;
-      this.folk = new Walkers({ most: this.small ? 12 : 40, cars: () => this.traffic, world: { ground: (x, z) => (W.known(x, z) ? W.groundAt(x, z) : NaN), wet: (x, z) => !Number.isNaN(W.water(x, z)), free: (x, y, z, r) => !W.touch(x, y, z, r) } });
+      this.folk = new Walkers({ most: this.small ? 12 : 64, cars: () => this.traffic, world: { ground: (x, z) => (W.known(x, z) ? W.groundAt(x, z) : NaN), wet: (x, z) => !Number.isNaN(W.water(x, z)), free: (x, y, z, r) => !W.touch(x, y, z, r) } });
       this.bodies = new WalkerMeshes(this.m.body, this.m.shade, this.folk.max); this.group.add(this.bodies.group);
     }
     const now = performance.now(), f = this.folk;
@@ -1058,7 +1058,7 @@ export class Country {
       f.setWays(ways(this.roadsNear(eye.x, eye.z, 340, 'roads', (r) => r.kind === WALK || r.kind < 2).filter((r) => comesNear(r.p, eye.x, eye.z, 160)), { WALK, MAJOR, MINOR }));
     }
     if (this.folkSta !== this.staAt) { this.folkSta = this.staAt; f.setPlatforms(this.benches || []); }
-    f.few = this.dark; f.max = this.small ? 12 : this.light ? 20 : 40; f.step(dt, [eye.x, eye.y, eye.z], quad);
+    f.few = this.dark; f.max = this.small ? 12 : this.light ? 20 : 64; f.step(dt, [eye.x, eye.y, eye.z], quad);
     // further off nobody sees them move twenty times a second instead of sixty
     this.folkT = (this.folkT || 0) + 1; if (this.folkT % 3 && !f.all.some((a) => Math.abs(a.x - eye.x) < 45 && Math.abs(a.z - eye.z) < 45 && Math.abs(a.y - eye.y) < 45)) return;
     this.bodies.put(f.all);
@@ -1103,12 +1103,13 @@ export class Country {
   stations(eye) {
     if (!this.staNew && this.staAt && Math.hypot(eye.x - this.staAt[0], eye.z - this.staAt[1]) < 150) return;
     this.staNew = false; this.staAt = [eye.x, eye.z];
-    const near = [], stops = [], home = [], E = this.edge + 1;
+    const near = [], stops = [], home = [], E = this.edge + 1, path = [this.p.takeoff || { x: 0, z: 0 }, ...(this.p.flightPath?.positions || [])];
     for (const t of this.tiles.values()) if (t.sta?.length && t.state !== 'gone') for (const o of t.sta) {
-      const p = { ...o, x: o.x + t.x, z: o.z + t.z, y: o.y + this.drop };
+      const p = { ...o, x: o.x + t.x, z: o.z + t.z, y: o.y + this.drop }, own = Math.abs(p.x) < E && Math.abs(p.z) < E;
+      if (o.street && own) { if (inTheWay(p, path, o.what === SHELTER ? 4.2 : 2.6)) continue; o.y = this.world.groundAt(p.x, p.z) - this.drop; p.y = o.y + this.drop; }
       if (o.what === STOP) { stops.push(p); continue; }
-      if (Math.abs(p.x) < E && Math.abs(p.z) < E) home.push({ ...p, y: o.y });
-      p.d = Math.hypot(p.x - eye.x, p.z - eye.z); if (p.d < 700) near.push(p);
+      if (own) home.push({ ...p, y: o.y });
+      p.d = Math.hypot(p.x - eye.x, p.z - eye.z); if (p.d < (o.street ? (o.what === SHELTER ? 550 : 350) : 700)) near.push(p);
     }
     this.stops = stops; this.benches = near; this.world.extra('stations at home', stationBoxes(home));
     if (!this.platforms) { if (!near.length) return; this.platforms = new StationMeshes(this.m.body, this.m.sign); this.group.add(this.platforms.group); }

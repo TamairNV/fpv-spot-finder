@@ -1,6 +1,7 @@
 // What stands on a railway platform, and where trains stop. Pure. The platforms themselves are parts of the scene (`br`, kinds
 // platform and edge); spotfinder/stations.py says where each thing goes: the map knows the platform and its name, the rest is typical.
 export const SHELTER = 0, BOARD = 1, LAMP = 2, BENCH = 3, STOP = 4;
+export const BIN = 5, POST = 6, PHONE = 7, PLANTER = 8, BUS = 9;          // in the street, never in the files (streetthings.js)
 export const SIZE = { shelter: [4.2, 2.45, 1.4], lamp: 4.6, board: [2.5, 0.42, 1.75] };          // metres: wide, high, deep; the last: a board's lower edge
 const CM = 0.01;
 
@@ -33,7 +34,12 @@ export function stationBoxes(things) {
     } else if (t.what === BOARD) {
       const [w, h, y] = SIZE.board; row(w, 0, 0.08, t.y + y, t.y + y + h);
       for (const e of [-1, 1]) box(t.x + s[0] * e * (w / 2 - 0.2), t.z + s[1] * e * (w / 2 - 0.2), 0.06, t.y, t.y + y);
-    } else if (t.what === BENCH) { row(1.6, 0, 0.24, t.y, t.y + 0.48); row(1.6, -0.25, 0.05, t.y + 0.48, t.y + 0.9); }
+    } else if (t.what === BIN) box(t.x, t.z, 0.26, t.y, t.y + 1.05);
+    else if (t.what === POST) box(t.x, t.z, 0.24, t.y, t.y + 1.6);
+    else if (t.what === PHONE) box(t.x, t.z, 0.45, t.y, t.y + 2.45);
+    else if (t.what === PLANTER) { row(1.5, 0, 0.34, t.y, t.y + 0.55); row(1.3, 0, 0.25, t.y + 0.55, t.y + 0.95); }
+    else if (t.what === BUS) { box(t.x, t.z, 0.06, t.y, t.y + 2.75); box(t.x + f[0] * 0.22, t.z + f[1] * 0.22, 0.2, t.y + 2.2, t.y + 2.75); }
+    else if (t.what === BENCH) { row(1.6, 0, 0.24, t.y, t.y + 0.48); row(1.6, -0.25, 0.05, t.y + 0.48, t.y + 0.9); }
   }
   return out;
 }

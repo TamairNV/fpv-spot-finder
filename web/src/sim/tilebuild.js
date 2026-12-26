@@ -20,6 +20,7 @@ import { drives, markDrives } from './drives.js';
 import { lowWalls } from '../lowwalls.js';
 import { offRails, deckTops, overDecks, liftRoads } from './deckroads.js';
 import { lampsAlong, withRoom } from './lamps.js';
+import { streetThings } from './streetthings.js';
 import { readNames } from './streetnames.js';
 import { grassy, hardCourt, pitches, within } from './pitches.js';
 import { forecourts, shopping, squares } from '../shopfronts.js';
@@ -210,7 +211,10 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   if (central) paving.push(...squares(town, shade, half));
   for (const p of paving) yards.push({ kind: FLOOR, w: 0, pave: false, p: Float32Array.from(p) });
   markDrives(hard, yards, size);
+  for (const r of roads) if (r.kind < 2 && r.pave) { const m = (r.p.length >> 2) * 2; r.busy = town(r.p[m], r.p[m + 1]); }
   const lamps = withRoom(lampsAlong(roads, size), { walls: shut.walls, trees: s.trees, bad: (x, z) => { const k = cell(x, z); return k < 0 || hard[k] === RAILS || inWater(x, z); } }).map((l) => ({ ...l, y: groundAt(l.x, l.z), home: inHole(l.x, l.z) ? 1 : 0 }));
+  const drives_ = yards.filter((r) => r.kind === DRIVE), along = streetThings(roads, size, { town, walls: shut.walls, trees: s.trees, lamps, round: [...found.cars.map(([x, z, , l]) => ({ x, z, r: l / 2 })), ...found.rest.map((k) => ({ x: lumps[k][0], z: lumps[k][1], r: 1.1 }))], lines: [...s.bar, ...s.garden, ...drives_], bad: (x, z) => { const k = cell(x, z); return k < 0 || hard[k] === RAILS || inWater(x, z) || fields.some((f) => within(f, x, z, 2)); }, ground: groundAt });
+  sta.push(...along.things); const slabs = along.slabs.map((p) => ({ kind: FLOOR, w: 0, pave: false, p: Float32Array.from(p) })); markDrives(hard, slabs, size); yards.push(...slabs);
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: sorted(roofs, { position: 3, normal: 3, color: 3, uv: 2, aRoofKind: 1, aRibCoord: 1 }), walls: sorted(walls, { position: 3, normal: 3, color: 3, aWallUV: 4, aWallStyle: 4 }),
     bars: { ...bars, ...Object.fromEntries(['stone', 'fence', 'panel'].filter((k) => bars[k]?.vertexCount).map((k) => [k, sorted(bars[k], { position: 3, normal: 3, color: 3 })])) }, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles, lamps, names: readNames(raw.nm),
     radio, roads: [...roads, ...yards], feet: lift.feet, fields, decks, over, sta, hard, shut,

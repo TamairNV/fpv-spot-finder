@@ -3,7 +3,7 @@
 import { BENCH, SHELTER } from './stations.js';
 
 const FAR = 165, SEE = 17, DUCK = 5;                    // metres: gone from there on; they look at the quad; they duck
-const PAVED = 42, PATH = 95, WAIT_R = 130;              // metres of pavement or footpath to each person; platforms this near have people
+const PAVED = 42, BUSY = 13, PATH = 95, WAIT_R = 130;              // metres of pavement, of pavement by the shops, or of footpath to each person; platforms this near have people
 const TAU = Math.PI * 2, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), near = (a, b, k) => a + (b - a) * Math.min(1, k);
 const COATS = [0x23304a, 0x1c1d20, 0x5b2024, 0x3b4a35, 0x6b6e72, 0x8a5a2b, 0x2f5d73, 0xb9b2a4, 0x7c3b52, 0xc2602a, 0x33363c, 0x44587c], LEGS = [0x20242e, 0x2a3550, 0x18191b, 0x4a4238, 0x3c4046, 0x6a604e];
 const DOGS = [0x1a1512, 0x7a5128, 0xb8925c, 0xd8d0c0, 0x4a2e1a, 0x55524e];
@@ -31,7 +31,7 @@ export function ways(roads, { WALK, MAJOR, MINOR }) {
   for (const r of roads) {
     if (r.shut || r.p.length < 4) continue;
     if (r.kind === WALK) add([...r.p], Math.min(0.9, r.w * 0.3), PATH, true);
-    else if ((r.kind === MAJOR || r.kind === MINOR) && r.pave) for (const s of [1, -1]) add(beside(r.p, s * (r.w / 2 + 1)), 0.45, PAVED);
+    else if ((r.kind === MAJOR || r.kind === MINOR) && r.pave) for (const s of [1, -1]) add(beside(r.p, s * (r.w / 2 + 1.4)), 0.25, r.busy ? BUSY : PAVED);          // past the lamps and bins at the kerb
   }
   return out;
 }
