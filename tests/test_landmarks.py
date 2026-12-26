@@ -27,6 +27,21 @@ class Landmarks(unittest.TestCase):
         self.assertLess(parts["timber"][:, 2].min(), 0)
         self.assertTrue(pier.legs.covers(L.SALT_DECK) and pier.clear.area < 2.9 * L.SALT_DECK.area)
 
+    def test_steetley_pier_has_its_gap_and_legs(self):
+        pier = next(k for k in L.teesside() if k.name == "steetley")
+        v, f = pier.mesh()["timber"]
+        x = (v[:, :2] - L.STEET.c) @ L.STEET.u
+        self.assertFalse(((x > -21) & (x < -3)).any(), "the 20 m that were taken out")
+        mid = v[f].mean(1)
+        self.assertFalse(((mid[:, :2] - L.STEET.c) @ L.STEET.u > -21)[((mid[:, :2] - L.STEET.c) @ L.STEET.u) < -3].any(), "nothing spans it either")
+        self.assertAlmostEqual(v[(x > 50) & (x < 250), 2].max(), 11.08, delta=0.05)
+        self.assertLess(v[:, 2].min(), -2)
+        low = v[(v[:, 2] < -2) & (x > 0) & (x < 440)]
+        rows = np.unique(np.round((((low[:, :2] - L.STEET.c) @ L.STEET.u) - 2.43) / 7.66, 1) % 1)
+        self.assertTrue(all(min(r, 1 - r) < 0.11 for r in rows), rows)          # where the laser saw them
+        self.assertNotIn("white", pier.mesh())
+        self.assertFalse(pier.legs.contains(shapely.Point(L.STEET(-12, 0, 0)[:2])))
+
     def test_heights_are_the_laser_points(self):
         for name, top in (("angel", 109.15), ("penshaw", 154.65), ("stmarys", 43.75), ("souter", 52.0), ("monument", 82.8), ("tyne", 62.0), ("wearmouth", 51.5), ("millennium", 50.7)):
             self.assertAlmostEqual(max(v[:, 2].max() for v, _ in self.all[name].mesh().values()), top, delta=0.8, msg=name)

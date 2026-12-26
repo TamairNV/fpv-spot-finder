@@ -143,7 +143,9 @@ Ruins: buildings the map calls ruins, or unnamed ones in a place it calls one, a
 Both run in the landmarks step, for every region.
 
 Seaside piers: from above the laser can't tell a pier on legs from a stone quay, so every pier comes out solid. `on_legs()` in
-`landmarks.py` builds one from the map's outline and the measured height of its deck (Saltburn).
+`landmarks.py` builds one from the map's outline and the measured height of its deck (Saltburn). Steetley Pier at Hartlepool
+is built the same way, wholly from laser points: its deck, the 20 m taken out near the beach and the distance between its legs are measured,
+the bracing is typical. `afloat.py` calls nothing a ship that is more than 12 times as long as it is wide.
 
 Hills of water: high girders over a river can pull the whole laser surface up to them (52 m under the Transporter Bridge). `lifted()` in
 `underdecks.py` puts the water back level with the river around it. It needs `--older` and the map's `water_1m.tif`.

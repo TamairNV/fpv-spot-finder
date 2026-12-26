@@ -16,6 +16,7 @@ JETTY_M2, JETTY_LONG_M, FLAT_M = 60.0, 20.0, 1.0
 SLAB_M, POST_M, EVERY_M = 0.45, 0.35, 5.0
 BOAT_M, BEAM_M, BOAT_TOP_M = (4.5, 25.0), (1.4, 7.0), 9.0
 SHIP_M, SHIP_BEAM_M, SHIP_TOP_M = 35.0, (8.0, 45.0), 7.5
+SHIP_SLIM = 12.0       # times as long as it's wide at the most: anything slimmer is a pier
 KINDS = ("jetty", "hull", "cabin")
 # a boat from above: along it (stern to bow), half its width there
 PLAN = ((-0.5, 0.38), (-0.3, 0.48), (0.0, 0.5), (0.22, 0.42), (0.38, 0.24), (0.5, 0.02))
@@ -136,7 +137,7 @@ def dress(scene: dict, loose: list[int], ground, sea, half: float, wet=lambda x,
         ax = e[np.hypot(*e.T).argmax()] / long
         level, h = float(np.median(water[m])), top[m] - np.median(water[m])
         mean, at = float((area[m] * h).sum() / area[m].sum()), np.asarray(r.centroid.coords[0])
-        if long >= SHIP_M and SHIP_BEAM_M[0] <= wide <= SHIP_BEAM_M[1] and mean > SHIP_TOP_M and u.area > 0.6 * r.area:
+        if long >= SHIP_M and SHIP_BEAM_M[0] <= wide <= SHIP_BEAM_M[1] and long < SHIP_SLIM * wide and mean > SHIP_TOP_M and u.area > 0.6 * r.area:
             for k in m:
                 b[loose[k]]["k"], b[loose[k]]["m"] = "ship", "metal"
             got["ships"] += 1

@@ -42,6 +42,7 @@ def test_boats_and_ships():
         assert (((t.mean(1) - np.reshape(p["v"], (-1, 3)).mean(0) / 100) * n).sum(1) > -1e-6).mean() > 0.95
     s, got = run(block(-60, 0, 90, 16, 14))
     assert got["ships"] == 1 and s["b"][0]["k"] == "ship"
+    assert run(block(-95, 0, 190, 8.5, 12))[0]["b"][0]["k"] == "pier", "far too slim for a ship"
     assert run(block(0, 0, 3, 3, 2))[1] == {"jetties": 0, "boats": 0, "ships": 0}
 
 

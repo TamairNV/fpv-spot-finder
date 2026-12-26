@@ -803,9 +803,10 @@ def infinity(m: Mesh):
                 m.beam("white", p(q, t + s * w * 0.8, up - 0.3), p(q, -2.8 + s * 2.9, deck(q)), 0.08, 0.08)
 
 
-def on_legs(m: Mesh, outline, way: _Along, tops, sand: float, every: float = 6.1, legs: str = "timber"):
+def on_legs(m: Mesh, outline, way: _Along, tops, sand: float, every: float = 6.1, legs: str = "timber", first: float = 1.5, rail: bool = True):
     """A seaside pier: a timber deck of the map's outline on trestles, with a rail. The laser can't tell one from a solid quay, seen from above,
-    so somebody has to say which is which. tops: (distance along `way`, height of the deck); sand: height the legs stand in"""
+    so somebody has to say which is which. tops: (distance along `way`, height of the deck); sand: height the legs stand in;
+    first: metres from its beginning to the first pair of legs"""
     top = lambda x: float(np.interp(x, *zip(*tops)))  # noqa: E731
     along = lambda q: (np.asarray(q)[..., :2] - way.c) @ way.u  # noqa: E731
     side = lambda q: (np.asarray(q)[..., :2] - way.c) @ way.v  # noqa: E731
@@ -819,7 +820,7 @@ def on_legs(m: Mesh, outline, way: _Along, tops, sand: float, every: float = 6.1
             ring = shapely.get_coordinates(q.convex_hull.exterior)[:-1]
             z = [top(x) for x in along(ring)]
             m.loft("timber", [np.c_[ring, np.array(z) - 0.42], np.c_[ring, z]])
-    for x in np.arange(x0 + 1.5, x1 - 0.5, every):
+    for x in np.arange(x0 + first, x1 - 0.5, every):
         cut = outline.intersection(shapely.LineString([way(x, -60, 0)[:2], way(x, 60, 0)[:2]]))
         if cut.is_empty:
             continue
@@ -833,6 +834,8 @@ def on_legs(m: Mesh, outline, way: _Along, tops, sand: float, every: float = 6.1
         m.beam(legs, way(x, (a + feet[0]) / 2, mid), way(x, (b + feet[1]) / 2, mid), 0.14, 0.14)
         for s, e in ((a, b), (b, a)):
             m.beam(legs, way(x, s, z - 0.3), way(x, (e + (feet[1] if e == b else feet[0])) / 2, mid), 0.09, 0.09)
+    if not rail:
+        return
     edge = outline.buffer(-0.12).exterior
     n = max(8, int(edge.length / 2.4))
     p = shapely.get_coordinates(shapely.line_interpolate_point(edge, np.arange(n) / n, normalized=True))
@@ -857,12 +860,34 @@ def saltburn(m: Mesh):
     on_legs(m, SALT_DECK, SALT, ((-66, 6.0), (-60, 6.2), (-50, 6.5), (-40, 6.8), (-30, 7.1), (-22, 7.22), (130, 7.22)), 2.0)
 
 
+# Steetley Pier, Hartlepool: the disused pier that brought sea water to the magnesia works. Everything but the bracing is from the laser points:
+# the deck, the 20 m that were taken out by the beach to keep people off, the raised channels along both sides, and legs every 7.66 m
+STEET = _Along((450863.44, 535349.69), (0.57103, 0.82093))
+STEET_SHORE, STEET_SEA = STEET.strip(-112, -22, 4.3), STEET.strip(-2, 462, 4.6)
+STEET_HEAD = shapely.Polygon([STEET(x, t, 0)[:2] for x, t in ((462, -30), (474.5, -30), (474.5, 4.6), (462, 4.6))])
+STEET_TOPS = ((-112, 12.0), (-100, 11.7), (-84, 11.25), (-68, 10.8), (-52, 10.4), (-36, 10.1), (-22, 10.0), (-2, 10.1), (480, 10.1))
+STEET_SIDES = ((-2, 462, -3.7, -2.4, 11.08), (-2, 474, 2.2, 3.5, 11.08), (285, 345, -4.6, -3.7, 11.5),          # from, to, side to side, top
+               (462, 463.6, -28, -14, 12.1), (462, 463.6, -14, -3.7, 11.1), (472.4, 474.4, -24, -12, 12.2), (472.4, 474.4, -12, 2.2, 11.1), (464, 474, -30, -28.6, 11.3))
+
+
+def steetley(m: Mesh):
+    on_legs(m, STEET_SHORE, STEET, STEET_TOPS, -0.5, 7.66, rail=False)
+    on_legs(m, STEET_SEA, STEET, STEET_TOPS, -0.5, 7.66, first=4.43, rail=False)
+    across = _Along(STEET(468.25, 0, 0)[:2], STEET.v)          # the head lies the other way
+    on_legs(m, STEET_HEAD, across, ((-40, 10.1), (10, 10.1)), -0.5, 6.3, rail=False)
+    for x0, x1, a, b, top in STEET_SIDES:
+        for u, w in zip((q := np.linspace(x0, x1, max(2, int((x1 - x0) / 40) + 1))), q[1:]):          # not in one piece: squares cut them
+            m.loft("timber", [[STEET(x, t, z) for x, t in ((u, a), (w, a), (w, b), (u, b))] for z in (10.05, top)])
+
+
 def teesside() -> list[Landmark]:
+    steet = shapely.union_all([STEET_SHORE, STEET_SEA, STEET_HEAD])
     return [
         Landmark("transporter", transporter, shapely.union_all([TRANS.strip(s * 91 - 9, s * 91 + 9, 17) for s in (-1, 1)] + [TRANS.strip(-134, 134, 6.5)]), 12.5, "Transporter Bridge", ("steel",)),
         Landmark("newport", newport, NEWPORT.strip(-66, 66, 12.5), 14.0, "Newport Bridge", ("steel",)),
         Landmark("infinity", infinity, INF.strip(-93, 91, 5.5), 13.0, "Infinity Bridge", ("steel",)),
         Landmark("saltburn", saltburn, SALT_DECK.buffer(4).intersection(SALT.strip(-65, 160, 40)), 3.0, "Saltburn Pier", ("pier", "jetty", "side", "deck"), legs=SALT_DECK.buffer(2)),
+        Landmark("steetley", steetley, steet.buffer(5), 6.0, "Steetley Pier", ("pier", "jetty", "side", "deck", "hull", "cabin"), legs=steet.buffer(2)),
         Landmark("infinity pier", None, INF.strip(-41, -21, 9), gone=("pier",)),
     ]
 
