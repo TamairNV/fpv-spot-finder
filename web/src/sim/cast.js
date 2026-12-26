@@ -21,6 +21,13 @@ export function castOf(land, hard) {
 /** The red to add to a colour of the picture; the shader's satCast does the same */
 export const redMissing = (g, d, m) => (g < 0.45 ? d + (m - d) * Math.max(0, (g - 0.2) / 0.25) : m * Math.max(0, 1 - (g - 0.45) / 0.3)) * Math.min(1, g / 0.12);
 
+/** Ground short of red where no road says by how much; the shader's satTeal does the same. Screen values */
+export function unTeal([r, g, b]) {
+  const R = r ** 2.2, G = g ** 2.2, B = b ** 2.2, lo = Math.min(G, B), step = (p, q, x) => { const t = Math.min(1, Math.max(0, (x - p) / (q - p))); return t * t * (3 - 2 * t); };
+  const k = step(0.04, 0.25, (lo - R) / (0.3 * R + 0.55 * G + 0.15 * B + 0.01)) * (1 - step(1.45, 1.9, B / Math.max(G, 0.001)));
+  return k ? [(R + (lo * 1.1 - R) * k) ** (1 / 2.2), g, (B + (lo * 0.85 - B) * k) ** (1 / 2.2)] : [r, g, b];
+}
+
 export class Casts {
   /** shown: the uniforms of satmix.js */
   constructor(texture, [hx, hy], size, { uCast, uCastAt, uCastFar }) {
@@ -84,6 +91,6 @@ export class Casts {
     const px = this.tex.image.data, u = this.home[0] + x / this.size - 0.5, v = this.home[1] - z / this.size - 0.5, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
     const p = this.cell(i, j), q = this.cell(i + 1, j), r = this.cell(i, j + 1), s = this.cell(i + 1, j + 1);
     const [d, m] = [0, 1].map((o) => (((px[p + o] * (1 - a) + px[q + o] * a) * (1 - b) + (px[r + o] * (1 - a) + px[s + o] * a) * b) / 255) * FULL);
-    return [Math.min(1, c[0] + redMissing(c[1], d, m)), c[1], c[2]];
+    return unTeal([Math.min(1, c[0] + redMissing(c[1], d, m)), c[1], c[2]]);
   }
 }

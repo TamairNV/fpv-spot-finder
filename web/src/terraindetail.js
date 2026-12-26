@@ -96,9 +96,9 @@ export function nearDetail(mat, uDetail, cut = null) {
           if (shown < 0.995 || uLift > 0.0) {
             vec3 wide = satWide(map, vMapUv, mdx / 32.0, mdy / 32.0, vec3(gdx, 0.0), vec3(gdy, 0.0), 3.0);
             vec2 lost = ${cut?.uMask ? 'uCastFar' : 'castAt(vGPos.xz)'};
-            wide = satCast(wide, lost);
+            wide = satTeal(satCast(wide, lost));
             float wl = dot(wide, vec3(0.3, 0.55, 0.15));
-            diffuseColor.rgb = satLift(satCast(diffuseColor.rgb, lost), wl);
+            diffuseColor.rgb = satLift(satTeal(satCast(diffuseColor.rgb, lost)), wl);
             if (shown < 0.995) {
               vec2 yu = (vGPos.xz - uShutAt.xy) / uShutAt.z;
               float yard = uShutAt.w * (1.0 - smoothstep(0.36, 0.48, length(yu)));

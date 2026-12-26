@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { castOf, redMissing, Casts, N } from '../src/sim/cast.js';
+import { castOf, redMissing, unTeal, Casts, N } from '../src/sim/cast.js';
 import { uCast, uCastAt, uCastFar } from '../src/satmix.js';
 
 const n = 160, picture = (red) => { const land = new Uint8Array(n * n * 3), hard = new Uint8Array(n * n); for (let k = 0; k < n * n; k++) { const g = 0.15 + 0.4 * ((k * 7919) % 100) / 100; hard[k] = k % 5 === 0 ? 1 : 0; land.set([red(g) * 255, g * 255, g * 230], k * 3); } return [land, hard]; };
@@ -39,4 +39,10 @@ test('the colour mean follows replacements and evictions', () => {
   assert.deepEqual(c.mean, [0, 0]);
   c.remove(499, 0);
   assert.equal(c.weight, 0);
+});
+
+test('teal ground gets its red back, grass, tarmac and blue paint stay as they are', () => {
+  const [r, g, b] = unTeal([0.33, 0.44, 0.38]); assert.ok(r > b && r < g, 'turf: green, then red, then blue');
+  const mud = unTeal([0.39, 0.54, 0.64]); assert.ok(mud[0] > mud[1] && mud[1] > mud[2], 'water on a mudflat becomes mud');
+  for (const c of [[0.40, 0.48, 0.28], [0.45, 0.45, 0.46], [0.55, 0.45, 0.32], [0.15, 0.35, 0.70]]) assert.deepEqual(unTeal(c), c);
 });

@@ -50,6 +50,12 @@ vec3 satCast(vec3 c, vec2 k) {
   float g = pow(max(c.g, 0.0), 0.4545), add = (g < 0.45 ? mix(k.x, k.y, max(0.0, (g - 0.2) / 0.25)) : k.y * max(0.0, 1.0 - (g - 0.45) / 0.3)) * min(1.0, g / 0.12) * uLift;
   return add > 0.0005 ? vec3(pow(pow(max(c.r, 0.0), 0.4545) + add, 2.2), c.gb) : c;
 }
+// Where there are few roads to measure that by (harbours, dunes) it still shows: no turf, mud or stone has less red than green AND blue.
+// A strong blue is paint, and stays. unTeal in sim/cast.js does the same
+vec3 satTeal(vec3 c) {
+  float lo = min(c.g, c.b), k = uLift * smoothstep(0.04, 0.25, (lo - c.r) / (dot(c, vec3(0.3, 0.55, 0.15)) + 0.01)) * (1.0 - smoothstep(1.45, 1.9, c.b / max(c.g, 0.001)));
+  return mix(c, vec3(lo * 1.1, c.g, lo * 0.85), k);
+}
 // The photo has its own shadows, cast by another sun at another hour, and ours fall on top of them: bring its darkest
 // parts back up and take the sky's blue out. l: how dark it is over a metre or two, so that what's drawn there stays sharp
 vec3 satLift(vec3 c, float l) {
@@ -71,6 +77,8 @@ vec3 satGround(vec3 a, vec2 p, vec2 px, vec2 py, float yard) {
   if (uPaintAt.y > 0.5) {
     vec2 u = vec2(p.x, -p.y) / (2.0 * uPaintAt.x);
     vec3 made = textureGrad(uPaint, u + 0.5, vec2(px.x, -px.y) / (2.0 * uPaintAt.x), vec2(py.x, -py.y) / (2.0 * uPaintAt.x)).rgb;
+    // water in the painting: the real water has a surface of its own over it, and where it hasn't the tide is out
+    made = mix(made, vec3(0.150, 0.131, 0.098) * (0.72 + 2.2 * made.g), smoothstep(1.5, 1.9, made.g / max(made.r, 0.004)) * smoothstep(1.0, 1.15, made.b / max(made.g, 0.004)));
     float in1 = 1.0 - smoothstep(uPaintAt.x - 6.0, uPaintAt.x - 0.5, max(abs(p.x), abs(p.y)));      // no line where the painting stops
     // the painting takes everything the map is silent about for grass: a paved yard in full light says otherwise
     float lawn = smoothstep(0.05, 0.15, (made.g - max(made.r, made.b) * 0.92) / max(0.004, dot(made, vec3(0.3, 0.55, 0.15))));
