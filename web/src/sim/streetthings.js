@@ -17,9 +17,9 @@ const toLine = (x, z, p) => { let d = Infinity; for (let q = 0; q + 3 < p.length
  */
 export function streetThings(roads, size, { town, walls = [], trees = [], lamps = [], round = [], lines = [], bad = () => false, ground }) {
   const things = [], slabs = [], lit = roads.filter((r) => (r.kind === MAJOR || r.kind === MINOR) && r.pave && !r.shut), tar = roads.filter((r) => r.kind < 3), edge = size / 2 - 3;
-  const free = (x, z, r, on) => {
+  const free = (x, z, r, on, own = null) => {          // own: the shelter a pole belongs to
     if (Math.abs(x) > edge || Math.abs(z) > edge || bad(x, z)) return false;
-    if (things.some((o) => Math.hypot(o.x - x, o.z - z) < Math.max(APART, r + ROOM[o.what])) || lamps.some((o) => Math.hypot(o.x - x, o.z - z) < r + 0.5) || trees.some((o) => Math.hypot(o.x - x, o.z - z) < r + 0.5) || round.some((o) => Math.hypot(o.x - x, o.z - z) < r + o.r)) return false;
+    if (things.some((o) => o !== own && Math.hypot(o.x - x, o.z - z) < Math.max(APART, r + ROOM[o.what])) || lamps.some((o) => Math.hypot(o.x - x, o.z - z) < r + 0.5) || trees.some((o) => Math.hypot(o.x - x, o.z - z) < r + 0.5) || round.some((o) => Math.hypot(o.x - x, o.z - z) < r + o.r)) return false;
     for (let q = 0; q + 4 < walls.length; q += 5) if (toSegment(x, z, walls[q], walls[q + 1], walls[q + 2], walls[q + 3]) < r) return false;
     return !lines.some((l) => toLine(x, z, l.p) < r) && !tar.some((o) => toLine(x, z, o.p) < o.w / 2 + (o === on ? 0.15 : r));
   };
@@ -37,10 +37,13 @@ export function streetThings(roads, size, { town, walls = [], trees = [], lamps 
     if (luck(x, z, 2) > 0.3 || things.some((o) => o.what === SHELTER && Math.hypot(o.x - X, o.z - Z) < STOPS) || !free(X, Z, ROOM[SHELTER], r)) return;
     const y = ground(X, Z), corner = (a, b) => [X + ux * a - nx * b, Z + uz * a - nz * b];
     if ([[-2.3, -0.8], [2.3, -0.8], [2.3, 1.9], [-2.3, 1.9]].some(([a, b]) => Math.abs(ground(...corner(a, b)) - y) > 0.22)) return;
-    const a = Math.atan2(-nz, -nx); things.push({ what: SHELTER, x: X, z: Z, y, a, name: '', long: 0, street: true });
+    const stop = { what: SHELTER, x: X, z: Z, y, a: Math.atan2(-nz, -nx), name: '', long: 0, street: true }; things.push(stop);
     slabs.push([[-2.5, -0.95], [2.5, -0.95], [2.5, 1.2], [-2.5, 1.2]].flatMap(([p, q]) => corner(p, q)));
-    const bx = x + nx * (r.w / 2 + 0.45) + ux * 3.4, bz = z + nz * (r.w / 2 + 0.45) + uz * 3.4;
-    if (free(bx, bz, 0.4, r) || Math.hypot(bx - X, bz - Z) < 6) things.push({ what: BUS, x: bx, z: bz, y: ground(bx, bz), a: Math.atan2(uz, ux), name: '', long: 0, street: true });
+    // the pole at one end of it, by the kerb; its sign sticks out across the pavement, to be read from the road
+    for (const e of [3.4, -3.4]) {
+      const bx = x + nx * (r.w / 2 + 0.45) + ux * e, bz = z + nz * (r.w / 2 + 0.45) + uz * e;
+      if (free(bx, bz, 0.4, r, stop)) { things.push({ what: BUS, x: bx, z: bz, y: ground(bx, bz), a: Math.atan2(nz, nx), name: '', long: 0, street: true }); break; }
+    }
   });
   for (const r of lit) for (const s of [1, -1]) along(r, STEP, s > 0 ? 4 : 8, (x, z, ux, uz) => {
     if (!town(x, z)) return;

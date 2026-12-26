@@ -26,3 +26,11 @@ test('a shelter stands on level ground only, open to the road, on its own slab',
 });
 
 test('each can be flown into', () => { for (const o of put().things) { const b = stationBoxes([o]); assert.ok(b.length >= 6 && b.length % 6 === 0 && b.every(Number.isFinite), String(o.what)); } assert.ok(PHONE); });
+
+test('the pole of a bus stop keeps clear too, and its sign faces the traffic', () => {
+  const pole = (o = {}) => put({ town: no, ...o }, [main]).things.filter((q) => q.what === BUS), [b] = pole(), at = (o) => pole(o).some((q) => Math.hypot(q.x - b.x, q.z - b.z) < 0.4);
+  assert.ok(b && at()); assert.ok(Math.abs(Math.cos(b.a)) < 1e-6, 'the sign stands across the road, not along it'); assert.ok(Math.sin(b.a) * b.z > 0, 'over the pavement, not over the road');
+  for (const [name, o] of Object.entries({ tree: { trees: [{ x: b.x, z: b.z }] }, lamp: { lamps: [{ x: b.x, z: b.z }] }, water: { bad: (x, z) => Math.hypot(x - b.x, z - b.z) < 0.3 }, fence: { lines: [{ p: [b.x, b.z - 0.6, b.x, b.z + 0.6] }] } })) {
+    assert.ok(!at(o), name); assert.equal(pole(o).length, 1, `${name}: it goes to the other end of the shelter`);
+  }
+});
