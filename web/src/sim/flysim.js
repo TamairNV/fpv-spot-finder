@@ -62,7 +62,7 @@ const EYE = 1.7;
 const FIELD_MS = 10.5;
 const VIEWS = ['goggles', 'chase', 'pilot'], V3 = new THREE.Vector3();
 const VIEW_LABEL = { goggles: 'Goggles', chase: 'Chase', pilot: 'From the ground' };
-const HIT_NAME = { car: 'a car', train: 'a train', barrier: 'a barrier', ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
+const HIT_NAME = { pilot: 'yourself', car: 'a car', train: 'a train', barrier: 'a barrier', ground: 'the ground', building: 'something solid', tree: 'a tree', wire: 'a power line', water: 'the water' };
 const TEACH = {
   rest: ['Hands off', 'Throttle all the way down, let the other stick sit in the middle.'],
   throttle: ['Throttle up', 'Push the throttle all the way up, hold it a moment, then pull it right down.'],
@@ -1520,6 +1520,17 @@ export class FlySim {
     this.gateHit = on;
   }
 
+  // Yourself, standing there with the goggles on
+  meetPilot() {
+    const q = this.quad, o = this.pilot, r = this.spec.arm[0], h = o ? q.p[1] - (o.y - EYE) : -9, on = Boolean(o) && h > -r && h < 1.76 + r && Math.hypot(q.p[0] - o.x, q.p[2] - o.z) < 0.24 + r;
+    if (on && this.pilotHit === false) {
+      const hard = Math.hypot(...q.v);
+      for (let k = 0; k < 3; k++) q.v[k] *= -0.3;
+      if (q.armed && !q.crashed && hard > this.spec.crash) q.crash('pilot', hard);
+    }
+    this.pilotHit = on;
+  }
+
   // Trains: the same, but nothing gives
   meetTrain(trains) {
     this.meetBarrier();
@@ -1867,6 +1878,7 @@ export class FlySim {
       q.step(this.world);
       this.reel.add(q, STEP);
       if ((this.bookN = (this.bookN + 1 || 0) % 8) === 0) this.stepBook(STEP * 8);
+      if (q.armed && (this.meN = (this.meN + 1 || 0) % 4) === 0) this.meetPilot();
       if (cars && ++this.carN % 4 === 0) this.meetCar(cars);
       if (trains && (trains.n || this.country.crossings?.list.length) && this.carN % 4 === 2) this.meetTrain(trains);
       if (race) this.stepRun(STEP); else if (tour) this.stepTour(STEP); else if (style && (this.styleN = (this.styleN + 1 || 0) % 8) === 0) this.stepStyle(STEP * 8);

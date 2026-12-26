@@ -1,6 +1,7 @@
 // Parked cars. The laser sees them as lumps a metre or two high, just like bushes; the satellite picture tells them apart:
 // what stands on tarmac in car-sized pieces is a car. Pure, but for carGeometry().
 import * as THREE from 'three';
+import { rng } from '../trees3d.js';
 
 /** cells: [x, z, h][] on a `res` grid; rgb(x, z) -> [r, g, b] 0..1. Returns { cars: [x, z, yaw, len, wide, h][], rest: index[], walls: { p, h }[] }
  * where: what the map knows (carPlace() below). Away from roads and car parks hardly a lump is a car (of 60 looked at on satellite pictures 5
@@ -131,6 +132,19 @@ export function carGeometry(far = 0) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
   const f = g.toNonIndexed(); g.dispose(); f.computeVertexNormals();
   return f;
+}
+
+/** The dice of the car at (x, z). Its first throw says whether it stands the other way round (under a half) */
+export const carDice = (x, z) => rng(Math.round(Math.fround(x) * 10) * 73856093 ^ Math.round(Math.fround(z) * 10) * 19349663);
+
+let shell = null;
+/** What there is to hit of a parked car: its body and cabin as they are drawn from afar, nine numbers a triangle, pushed onto `out`.
+ *  car: [x, z, yaw, length, width, height]; y: the ground there; slope: how it is tilted */
+export function carShell([x, z, yaw, l, w, h], y, slope = 0, out = []) {
+  if (!shell) { const g = carGeometry(2); shell = Array.from(g.attributes.position.array); g.dispose(); }
+  const t = carDice(x, z)() < 0.5 ? -1 : 1, c = Math.cos(yaw) * t, d = Math.sin(yaw) * t, a = Math.cos(slope), b = Math.sin(slope) * t;
+  for (let q = 0; q < shell.length; q += 3) { const u = shell[q] * l, v = shell[q + 1] * h, s = shell[q + 2] * w, f = u * a - v * b; out.push(x + c * f - d * s, y + u * b + v * a, z + d * f + c * s); }
+  return out;
 }
 
 /** Breaking waves come back from the laser as a line of low lumps: at tide level, not leaf green, open water close by.

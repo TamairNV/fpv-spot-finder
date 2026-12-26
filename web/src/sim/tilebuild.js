@@ -2,7 +2,7 @@
 // fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
 // Axes: metres from the square's middle, y above sea level.
 import { blockers } from './shadeground.js';
-import { astride, carPlace, cleared, findCars, isSurf, byWater, realCar } from './cars.js';
+import { astride, carPlace, carShell, cleared, findCars, isSurf, byWater, realCar } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
 import { PYLON_LEVELS, powerArms, parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, fenceLumps, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
@@ -19,7 +19,7 @@ import { balance, carLumps, fillBays, layBays } from './bays.js';
 import { drives, markDrives } from './drives.js';
 import { lowWalls } from '../lowwalls.js';
 import { offRails, deckTops, overDecks, liftRoads } from './deckroads.js';
-import { lampsAlong, withRoom } from './lamps.js';
+import { lampBoxes, lampsAlong, withRoom } from './lamps.js';
 import { streetThings } from './streetthings.js';
 import { readNames } from './streetnames.js';
 import { grassy, hardCourt, pitches, within } from './pitches.js';
@@ -188,7 +188,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     found.cars = found.cars.filter((c) => realCar(c, at) && !(seen && !at.room(c[0], c[1]) && cleared(c[0], c[1], seen, half)));
   }
   for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; if (seen && cleared(x, z, seen, half)) continue; bushes.push(x, groundAt(x, z), z, h); }
-  for (const [x, z, yaw, l, w, h] of found.cars) { const y = groundAt(x, z), c = Math.cos(yaw), d = Math.sin(yaw), slope = Math.atan2(groundAt(x + c * 1.4, z + d * 1.4) - groundAt(x - c * 1.4, z - d * 1.4), 2.8); cars.push(x, y, z, yaw, l, w, h, slope); for (const k of [-0.24, 0.24]) parked.push(x + c * l * k, y, z + d * l * k, h); }
+  for (const [x, z, yaw, l, w, h] of found.cars) { const y = groundAt(x, z), c = Math.cos(yaw), d = Math.sin(yaw), slope = Math.atan2(groundAt(x + c * 1.4, z + d * 1.4) - groundAt(x - c * 1.4, z - d * 1.4), 2.8); cars.push(x, y, z, yaw, l, w, h, slope); carShell([x, z, yaw, l, w, h], y, slope, parked); }
   for (let q = 0; q + 2 < (s.blk?.length || 0); q += 3) {
     const [x, z, h] = [s.blk[q], s.blk[q + 1], s.blk[q + 2]];
     if (!inHole(x, z)) boxes.push(x, groundAt(x, z), z, h);
@@ -218,13 +218,14 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   return { ground, g, gn, quay, size, marks: marks({ radio, trees, power, bridges, size, groundAt, level: wl, n, cars: found.cars }), roofs: sorted(roofs, { position: 3, normal: 3, color: 3, uv: 2, aRoofKind: 1, aRibCoord: 1 }), walls: sorted(walls, { position: 3, normal: 3, color: 3, aWallUV: 4, aWallStyle: 4 }),
     bars: { ...bars, ...Object.fromEntries(['stone', 'fence', 'panel'].filter((k) => bars[k]?.vertexCount).map((k) => [k, sorted(bars[k], { position: 3, normal: 3, color: 3 })])) }, bridges, water, trees: new Float32Array(trees), bushes: new Float32Array(bushes), boxes: new Float32Array(boxes), cars: new Float32Array(cars), power, poles, lamps, names: readNames(raw.nm),
     radio, roads: [...roads, ...yards], feet: lift.feet, fields, decks, over, sta, hard, shut,
-    hit: solids({ roofs, walls, bars, bridges, power, poles: poles.concat(lamps.filter((l) => !l.home)), hits, bushes, boxes: boxes.concat(parked), more: stationBoxes(sta.filter(out3)), half }), level: level ? { n, wl: level } : null };
+    hit: solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, parked, more: [...stationBoxes(sta.filter(out3)), ...lamps.filter((l) => !l.home).flatMap((l) => lampBoxes(l, l.y))], half }), level: level ? { n, wl: level } : null };
 }
 
 // What the quad can touch, indexed here so that the page only has to take delivery
-function solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, more, half }) {
+function solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, parked, more, half }) {
   const tris = [];
   let far = half;
+  for (let q = 0; q < parked.length; q++) { tris.push(parked[q]); if (q % 3 !== 1) far = Math.max(far, Math.abs(parked[q])); }
   for (const m of [roofs, walls, ...Object.values(bars), ...Object.values(bridges)]) for (let k = 0; k + 8 < (m.vertexCount || 0) * 3; k += 9) {
     for (let q = 0; q < 9; q++) tris.push(m.position[k + q]);
     if (flat(tris, tris.length - 9)) tris.length -= 9; else for (let q = 0; q < 9; q += 3) far = Math.max(far, Math.abs(m.position[k + q]), Math.abs(m.position[k + q + 2]));

@@ -13,9 +13,9 @@ import { boughGeometry, boughMaterial, sprayTexture, thinned, tufted } from './b
 import { bushColour, Thicket } from './bushes.js';
 import { seasoned } from './season.js';
 import { bark } from './bark.js';
-import { astride, carGeometry, carPlace, cleared, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
+import { astride, carDice, carGeometry, carPlace, carShell, cleared, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall, lampPost } from './nightfall.js';
-import { inTheWay } from './lamps.js';
+import { inTheWay, lampBoxes } from './lamps.js';
 import { goals, within as onPitch } from './pitches.js';
 import { GoalMeshes, hits } from './goalmesh.js';
 import { streetAt } from './streetnames.js';
@@ -359,10 +359,10 @@ export class Country {
         if (Math.hypot(c[0] - padX, c[1] - padZ) < 4 || this.hard(c[0], c[1]) === RAILS || !realCar(c, where) || greens.some((f) => onPitch(f, c[0], c[1])) || astride(c, p.sceneData?.bar || []) || astride(c, p.sceneData?.garden || [])) { parked.setMatrixAt(i, none); return; }
         if (!where.room(c[0], c[1]) && cleared(c[0], c[1], seen, p.half)) { for (const q of cells) if (Math.hypot(q[0] - c[0], q[1] - c[1]) < c[3] / 2 + 0.5) gone.push(q); parked.setMatrixAt(i, none); return; }
         stay.push(c);
-        const [x, z, yaw, l, , h] = c, y = this.world.groundAt(x, z) - this.drop;
-        for (const k of [-0.24, 0.24]) { const a = x + Math.cos(yaw) * l * k, b = z + Math.sin(yaw) * l * k; hit.push(a - 0.9, y, b - 0.9, a + 0.9, y + h, b + 0.9); }
+        const [x, z, yaw] = c, W = this.world, u = Math.cos(yaw) * 1.4, v = Math.sin(yaw) * 1.4;
+        carShell(c, W.groundAt(x, z) - this.drop, Math.atan2(W.groundAt(x + u, z + v) - W.groundAt(x - u, z - v), 2.8), hit);
       });
-      this.world.extra('cars at home', hit); parked.instanceMatrix.needsUpdate = true; this.nearCars.again(); p.markShadowsDirty();
+      this.world.extra('cars at home', [], hit); parked.instanceMatrix.needsUpdate = true; this.nearCars.again(); p.markShadowsDirty();
       this.layDrives(stay);
     }
     const wet = byWater((u, v) => !Number.isNaN(this.world.water(u, v)));
@@ -844,7 +844,7 @@ export class Country {
       t.lampAt.forEach((l, i) => {
         if (!l.home) return;
         const x = t.x + l.x, z = t.z + l.z, y = this.world.groundAt(x, z) - this.drop, off = inTheWay({ x, z }, path);
-        l.y = y; l.off = off; if (off) M.makeScale(0, 0, 0); else { this.lampMatrix(M, l, y); hit.push(x - 0.12, y, z - 0.12, x + 0.12, y + l.h, z + 0.12); }
+        l.y = y; l.off = off; if (off) M.makeScale(0, 0, 0); else { this.lampMatrix(M, l, y); hit.push(...lampBoxes({ ...l, x, z }, y)); }
         t.posts.setMatrixAt(i, M);
       });
       t.posts.instanceMatrix.needsUpdate = true; t.posts.computeBoundingSphere();
@@ -865,7 +865,7 @@ export class Country {
     if (!n) return;
     const o = new THREE.InstancedMesh(this.carGeos[0], this.m.car, n), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), c = new THREE.Color();
     for (let i = 0; i < n; i++) {
-      const [x, y, z, yaw, l, w, h, slope] = cars.subarray(i * 8, i * 8 + 8), R = rng(Math.round(x * 10) * 73856093 ^ Math.round(z * 10) * 19349663), turn = R() < 0.5;
+      const [x, y, z, yaw, l, w, h, slope] = cars.subarray(i * 8, i * 8 + 8), R = carDice(x, z), turn = R() < 0.5;
       o.setMatrixAt(i, M.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e.set(0, -yaw + (turn ? Math.PI : 0), turn ? -slope : slope)), new THREE.Vector3(l, h, w)));
       o.setColorAt(i, c.set(PAINT[Math.floor(R() ** 1.3 * PAINT.length)]));
     }

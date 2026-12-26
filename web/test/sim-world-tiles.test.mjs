@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Atlas, heightOn, mercator, mapTiles } from '../src/sim/atlas.js';
+import * as THREE from 'three';
+import { carDice, carGeometry, carShell } from '../src/sim/cars.js';
+import { lampBoxes } from '../src/sim/lamps.js';
 import { buildTile } from '../src/sim/tilebuild.js';
 import { WideWorld } from '../src/sim/wideworld.js';
 import { SimWorld } from '../src/sim/world.js';
@@ -97,4 +100,17 @@ test('a fir feels like the cone it is drawn as: wide at the bottom, nothing besi
   assert.ok(fir.foliage(2, 10.5, 0) === 0 && oak.foliage(2, 10.5, 0) > 0.2);
   assert.ok(fir.foliage(0.1, 11, 0) > 0 && fir.foliage(0, 13.2, 0) === 0 && fir.foliage(0, 0.8, 0) === 0);
   assert.ok(fir.touch(0.3, 9.5, 0, 0.15) > 0 && oak.touch(0.3, 9.5, 0, 0.15) === 0);          // its trunk goes on up
+});
+
+test('a parked car is solid in its own shape, whichever way it stands, and a lamp post out to the end of its arm', () => {
+  for (const [x, z] of [[3, 4], [20.3, -7.1], [8.8, 30.2], [-14, 2]]) for (const yaw of [0, 0.7, 2.4]) {
+    const car = [x, z, yaw, 4.4, 1.8, 1.5], turn = carDice(x, z)() < 0.5 ? Math.PI : 0, slope = 0.12;
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, 2, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -yaw + turn, turn ? -slope : slope, 'YZX')), new THREE.Vector3(4.4, 1.5, 1.8));          // as country.js draws it
+    const w = new SimWorld({ half: 60, groundAt: () => -9, tris: Float32Array.from(carShell(car, 2, slope)) }), g = carGeometry(1).attributes.position, v = new THREE.Vector3(); let miss = 0;
+    for (let i = 0; i < g.count; i++) { if (g.getY(i) < 0.1) continue; v.fromBufferAttribute(g, i).applyMatrix4(m); if (!w.touch(v.x, v.y, v.z, 0.12)) miss++; } assert.ok(miss < g.count * 0.03, `${miss} of ${g.count}`);
+    v.set(0, 0.5, 0.75).applyMatrix4(m); assert.equal(w.touch(v.x, v.y, v.z, 0.15), 0, 'nothing beside it');
+  }
+  const l = { x: 5, z: -3, h: 8, dx: 0.6, dz: 0.8 }, w = new SimWorld({ half: 40, groundAt: () => 0, boxes: Float32Array.from(lampBoxes(l, 1)) });
+  for (const a of [0.2, 0.5, 0.8, 1.1, 1.45]) assert.ok(w.touch(5 + a * 0.6, 1 + 8.05, -3 + a * 0.8, 0.1) > 0, `${a} m out`);
+  assert.equal(w.touch(5 + 0.6, 1 + 7.5, -3 + 0.8, 0.15), 0, 'room under the arm'); assert.equal(w.touch(5 - 0.4, 9, -3 - 0.5, 0.15), 0); assert.ok(w.touch(5.1, 3, -3, 0.1) > 0);
 });
