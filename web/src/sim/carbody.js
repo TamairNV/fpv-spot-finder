@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { uNight } from '../scenemesh.js';
 import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const PLASTIC = [0.022, 0.023, 0.025, 0], TYRE = [0.014, 0.014, 0.015, 0], PAINT = [1, 1, 1, 1], GLASS = [0.012, 0.016, 0.02, 2], RIM = [0.42, 0.43, 0.45, 3], LAMP = [0.85, 0.87, 0.88, 3], TAIL = [0.42, 0.012, 0.015, 3];
+const PLASTIC = [0.022, 0.023, 0.025, 0], TYRE = [0.014, 0.014, 0.015, 0], PAINT = [1, 1, 1, 1], GLASS = [0.012, 0.016, 0.02, 2], RIM = [0.42, 0.43, 0.45, 3], LAMP = [0.85, 0.87, 0.88, 3], TAIL = [0.42, 0.012, 0.015, 3], GAP = [0.16, 0.16, 0.17, 1.3];          // the gaps round doors: the car's own colour, in shade
 const mix = (a, b, t) => a + (b - a) * t, step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 // l, w, h: metres. belt: where the windows start; nose: height of the bonnet's front edge; glass: [x at the belt, x at the roof] of the
@@ -13,8 +13,8 @@ const mix = (a, b, t) => a + (b - a) * t, step = (a, b, x) => { const t = Math.m
 export const BODIES = {
   hatch: { l: 4.2, w: 1.78, h: 1.48, belt: 0.93, nose: 0.7, axle: [1.3, -1.27], wheel: 0.315, front: [0.98, 0.24], back: [-2.0, -1.62], side: [[0.05, 0.45], [0.49, 0.8]] },
   estate: { l: 4.65, w: 1.82, h: 1.47, belt: 0.93, nose: 0.69, axle: [1.45, -1.36], wheel: 0.325, front: [0.98, 0.2], back: [-2.24, -1.86], side: [[0.05, 0.36], [0.39, 0.66], [0.69, 0.93]] },
-  suv: { l: 4.5, w: 1.88, h: 1.68, belt: 1.08, nose: 0.86, axle: [1.36, -1.33], wheel: 0.37, front: [0.96, 0.32], back: [-2.14, -1.78], side: [[0.05, 0.42], [0.45, 0.75], [0.78, 0.92]] },
-  van: { l: 5.2, w: 1.98, h: 2.05, belt: 1.12, nose: 0.92, axle: [1.72, -1.5], wheel: 0.345, front: [1.72, 1.02], back: [-2.57, -2.5], side: [[0.035, 0.235]], blind: true },
+  suv: { l: 4.5, w: 1.88, h: 1.68, belt: 1.08, nose: 0.86, axle: [1.36, -1.33], wheel: 0.37, front: [0.96, 0.32], back: [-2.14, -1.78], side: [[0.05, 0.42], [0.45, 0.75], [0.78, 0.92]], trim: true },
+  van: { l: 5.2, w: 1.98, h: 2.05, belt: 1.15, nose: 1.0, axle: [1.74, -1.5], wheel: 0.36, front: [1.78, 1.14], back: [-2.57, -2.5], side: [[0.035, 0.24]], blind: true },
 };
 export const KINDS = Object.keys(BODIES);
 
@@ -45,28 +45,30 @@ function shell(b) {
     return [[0, floor], ...flank.map(([k, v]) => [k * w, v]), [0, t + 0.035]].map(([z, v]) => [x, v, z]);
   };
   const S = sorted.map(slice), other = ([x, y, z]) => [x, y, -z];
+  // unpainted plastic: the sill, a 4x4's trim all round, a van's bumpers
+  const bare = (k, x) => k < 2 || (k === 2 && (b.trim || (b.blind && Math.abs(x) > half - 0.36)));
   for (let i = 0; i + 1 < S.length; i++) for (let k = 0; k + 1 < S[i].length; k++) {
-    const c = k < 2 ? PLASTIC : PAINT, [p, q, r, s] = [S[i][k], S[i][k + 1], S[i + 1][k + 1], S[i + 1][k]];
+    const c = bare(k, (S[i][0][0] + S[i + 1][0][0]) / 2) ? PLASTIC : PAINT, [p, q, r, s] = [S[i][k], S[i][k + 1], S[i + 1][k + 1], S[i + 1][k]];
     quad(p, s, r, q, c); quad(other(p), other(q), other(r), other(s), c);
   }
   for (const [s, front] of [[S[0], true], [S.at(-1), false]]) for (let k = 0; k + 1 < s.length; k++) {
-    const mid = [s[0][0], (s[0][1] + s.at(-1)[1]) / 2, 0], c = k < 2 ? PLASTIC : PAINT;
+    const mid = [s[0][0], (s[0][1] + s.at(-1)[1]) / 2, 0], c = bare(k, s[0][0]) ? PLASTIC : PAINT;
     if (front) { tri(mid, s[k], s[k + 1], c); tri(mid, other(s[k + 1]), other(s[k]), c); } else { tri(mid, s[k + 1], s[k], c); tri(mid, other(s[k]), other(s[k + 1]), c); }
   }
   // windows and roof: a rounded box that leans in, going up
   const ring = (t, inset, y) => {          // the points round it at one height, and what lies between one and the next
     const fx = mix(b.front[0], b.front[1], t), bx = mix(b.back[0], b.back[1], t), w = (b.blind ? W * mix(0.95, 0.9, t) : W * mix(0.9, 0.7, Math.max(0, t) ** 1.2)) - inset, r = 0.16, p = [], kind = [];
     const x0 = fx - inset, x1 = bx + inset, bow = 0.13 * (1 - 0.4 * t), add = (x, z, k) => { p.push([x, y, z]); kind.push(k); };
-    for (const z of [-0.6, 0, 0.6]) add(x0 + bow * (1 - z * z) - 0.02, z * (w - r) * 1.3, 1);          // across the windscreen
+    for (const z of [-0.74, 0, 0.74]) add(x0 + bow * (1 - z * z) - 0.02, z * (w - r) * 1.3, 1);          // across the windscreen
     kind[2] = 0;
     add(x0 - r * 0.35, w - r * 0.3, 0); add(x0 - r, w, 0);
-    const from = x0 - r, len = from - (x1 + r * 0.8);
-    for (const [u, v] of b.side) { add(from - len * u, w, 1); add(from - len * v, w, 0); }
+    const from = x0 - r, len = from - (x1 + r * 0.8), rear = (v) => (b.blind ? b.front[0] - 1.02 : from - len * v);          // a van's door ends upright
+    for (const [u, v] of b.side) { add(from - len * u, w, 1); add(rear(v), w, 0); }
     add(x1 + r * 0.8, w, 0); add(x1 + r * 0.25, w - r * 0.35, 0);
     for (const z of [0.72, -0.72]) add(x1 - 0.02, z * w, b.blind ? 0 : 1);
     kind[kind.length - 1] = 0;
     add(x1 + r * 0.25, -(w - r * 0.35), 0); add(x1 + r * 0.8, -w, 0);
-    for (const [u, v] of [...b.side].reverse()) { add(from - len * v, -w, 1); add(from - len * u, -w, 0); }
+    for (const [u, v] of [...b.side].reverse()) { add(rear(v), -w, 1); add(from - len * u, -w, 0); }
     add(from, -w, 0); add(x0 - r * 0.35, -(w - r * 0.3), 0);
     return { p, kind };
   };
@@ -92,11 +94,26 @@ function shell(b) {
   // what's fixed to it
   const y1 = top(half - 0.2) - 0.09, y2 = b.belt - 0.13;
   for (const s of [-1, 1]) {
-    box(half - 0.2, y1 - 0.01, s * W * 0.7, 0.24, 0.09, 0.28, LAMP, s * 0.34);
+    if (b.blind) { box(half - 0.17, y1 - 0.06, s * W * 0.735, 0.26, 0.27, 0.27, PLASTIC, s * 0.34); box(half - 0.155, y1 - 0.05, s * W * 0.74, 0.255, 0.2, 0.23, LAMP, s * 0.34); } else box(half - 0.2, y1 - 0.01, s * W * 0.7, 0.24, 0.09, 0.28, LAMP, s * 0.34);
     box(-half + (b.blind ? 0.05 : 0.1), y2, s * W * 0.83, 0.17, b.blind ? 0.36 : 0.2, 0.15, TAIL, -s * 0.2);
-    box(b.front[0] - 0.2, b.belt + 0.07, s * (W + 0.045), 0.09, 0.13, 0.17, PAINT, s * 0.15);
+    box(b.front[0] - 0.2, b.belt + 0.07, s * (W + 0.045), 0.09, b.blind ? 0.22 : 0.13, 0.17, b.blind ? PLASTIC : PAINT, s * 0.15);
   }
   box(half - 0.015, 0.43, 0, 0.05, 0.13, W * 1.15, PLASTIC); box(half - 0.025, y1 - 0.01, 0, 0.05, 0.05, W * 0.8, PLASTIC);
+  // doors: the gaps round them down the side, a handle each
+  turned = true;
+  const from = b.front[0] - 0.16, len = from - (b.back[0] + 0.128), doors = b.blind ? [from + 0.02, b.front[0] - 1.1, from - len * 0.62] : [from - len * 0.03, ...b.side.slice(1, 2).map(([u]) => from - len * (u - 0.02)), from - len * (b.side[1][1] + 0.01)];
+  for (const x of doors) {
+    const a = slice(x + 0.007), c = slice(x - 0.007), out = ([u, v, w]) => [u, v, w + 0.004];
+    for (let k = 2; k < 5; k++) { const q = [a[k], a[k + 1], c[k + 1], c[k]].map(out); quad(q[0], q[3], q[2], q[1], GAP); quad(...q.map(other), GAP); }
+  }
+  turned = false;
+  for (const s of [-1, 1]) {
+    for (const x of doors.slice(1)) box(x + 0.17, b.belt - 0.15, s * (W - 0.02), 0.17, 0.028, 0.035, b.blind ? PLASTIC : GAP);
+    if (b.blind) box(from - len * 0.66, b.belt + 0.16, s * W * 0.945, len * 0.6, 0.03, 0.03, GAP);          // the rail of the sliding door
+  }
+  if (b.blind) {
+    box(half - 0.012, 0.72, 0, 0.05, 0.12, W * 1.02, PLASTIC); box(-half - 0.002, 0.78, 0, 0.012, 0.6, 0.016, GAP); box(b.back[0] + 0.024, (b.belt + b.h) / 2, 0, 0.06, b.h - b.belt - 0.28, 0.016, GAP);
+  }
   box(half + 0.006, 0.42, 0, 0.03, 0.11, 0.52, [0.72, 0.73, 0.72, 0]); box(-half - 0.004, b.belt - 0.25, 0, 0.03, 0.11, 0.52, [0.75, 0.55, 0.04, 0]);
   return tris;
 }
