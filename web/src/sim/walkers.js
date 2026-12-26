@@ -3,6 +3,7 @@
 import { BENCH, SHELTER } from './stations.js';
 import { beside } from './roads.js';
 
+const ACROSS_S = 6;                                     // seconds it takes to cross a road
 const FAR = 165, SEE = 17, DUCK = 5;                    // metres: gone from there on; they look at the quad; they duck
 const PAVED = 42, BUSY = 13, PATH = 95, WAIT_R = 130;              // metres of pavement, of pavement by the shops, or of footpath to each person; platforms this near have people
 const TAU = Math.PI * 2, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), near = (a, b, k) => a + (b - a) * Math.min(1, k);
@@ -29,16 +30,39 @@ export function ways(roads, { WALK, MAJOR, MINOR }) {
   return out;
 }
 
+/** Is this on the tarmac of one of these roads? roads: strokes a car can use */
+export function onTarmac(roads, x, z) {
+  for (const r of roads) if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1 && comesNear(r.p, x, z, r.w / 2 - 0.1)) return true;
+  return false;
+}
+
 export class Walkers {
-  /** world: { ground(x, z) -> height or NaN, wet(x, z), free(x, y, z, r) }; cars() -> { n, pos } */
+  /** world: { ground(x, z) -> height or NaN, wet(x, z), free(x, y, z, r) }; cars() -> { n, pos, dir, speed } as Traffic has them */
   constructor({ world, cars = () => null, most = 36, seed = 5 }) {
     this.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-    this.world = world; this.cars = cars; this.max = most; this.all = []; this.ways = []; this.want = 0; this.time = 0; this.turn = 0; this.stands = []; this.few = false;
+    this.world = world; this.cars = cars; this.max = most; this.all = []; this.ways = []; this.want = 0; this.time = 0; this.turn = 0; this.stands = []; this.few = false; this.roads = [];
   }
 
   pick(list) { return list[Math.floor(this.random() * list.length)]; }
 
-  setWays(list) { this.ways = list; }
+  /** roads: the strokes cars use, for crossing them */
+  setWays(list, roads = []) {
+    this.ways = list;
+    this.roads = roads.map(({ p, w }) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); z0 = Math.min(z0, p[i + 1]); z1 = Math.max(z1, p[i + 1]); } return { p, w, x0: x0 - w / 2, x1: x1 + w / 2, z0: z0 - w / 2, z1: z1 + w / 2 }; });
+  }
+
+  /** Would somebody who sets off from (x, z) along (ux, uz) at `pace` have a car on top of them, or right in front, before they are across? */
+  risky(cars, x, z, ux, uz, pace) {
+    for (let c = 0; c < cars.n; c++) {
+      const cx = cars.pos[c * 3] - x, cz = cars.pos[c * 3 + 2] - z, v = cars.speed?.[c] || 0, d = Math.hypot(cx, cz); if (d > 12 + v * ACROSS_S) continue;
+      const q = c * 4, yaw = cars.dir ? -2 * Math.atan2(cars.dir[q + 1], cars.dir[q + 3]) : 0, a = Math.cos(yaw), b = Math.sin(yaw);
+      for (let t = 0; t <= ACROSS_S; t += 0.25) {
+        const dx = ux * pace * t - cx - a * v * t, dz = uz * pace * t - cz - b * v * t, on = dx * a + dz * b;
+        if (on > -2.8 && on < 3 + v * 0.8 && Math.abs(dz * a - dx * b) < 1.6) return true;
+      }
+    }
+    return false;
+  }
 
   /** things: what stands on the platforms (stations.js), in the simulator's metres */
   setPlatforms(things) { this.stands = things.filter((t) => t.what === BENCH || t.what === SHELTER); }
@@ -78,8 +102,9 @@ export class Walkers {
       s.asked = true;
       for (let n = Math.floor(this.random() * 3.4); n > 0 && this.all.length < this.max; n--) {
         const u = (this.random() * 2 - 1) * 4.5, f = 0.9 + this.random() * 0.7, x = s.x - Math.sin(s.a) * u + Math.cos(s.a) * f, z = s.z + Math.cos(s.a) * u + Math.sin(s.a) * f;
-        if (!this.world.free(x, s.y + 1.1, z, 0.25) || this.all.some((o) => Math.hypot(o.x - x, o.z - z) < 0.8)) continue;
-        this.all.push(Object.assign(this.person(x, s.y, z, s.a + (this.random() - 0.5) * 1.6), { stand: s }));
+        const y = s.street ? this.ok(x, z, s.y) : s.y;          // a platform is higher than the ground, a pavement isn't
+        if (y === null || (s.street && onTarmac(this.roads, x, z)) || !this.world.free(x, y + 1.1, z, 0.25) || this.all.some((o) => Math.hypot(o.x - x, o.z - z) < 0.8)) continue;
+        this.all.push(Object.assign(this.person(x, y, z, s.a + (this.random() - 0.5) * 1.6), { stand: s }));
       }
     }
   }
@@ -123,7 +148,9 @@ export class Walkers {
   }
 
   follow(a, dt) {
-    const o = a.with, s = a.side, tx = o.x + Math.sin(o.yaw) * s, tz = o.z - Math.cos(o.yaw) * s, x = near(a.x, tx, dt * 4), z = near(a.z, tz, dt * 4), y = this.world.ground(x, z);
+    const o = a.with, s = a.side, c = Math.cos(o.yaw), d = Math.sin(o.yaw);
+    if ((a.check = (a.check || 0) - dt) < 0) { a.check = 0.25; const m = o.x + d * s + c * 0.5, n = o.z - c * s + d * 0.5; a.behind = this.ok(m, n, o.y) === null; }          // no room for two: one goes behind the other
+    const tx = o.x + (a.behind ? -c * 0.95 : d * s), tz = o.z - (a.behind ? d * 0.95 : c * s), x = near(a.x, tx, dt * 4), z = near(a.z, tz, dt * 4), y = this.world.ground(x, z);
     a.v = o.v; a.go = near(a.go, o.go, dt * 8); a.phase += (o.phase - a.phase) * 0; a.held = o.held;
     if (Number.isFinite(y) && Math.abs(y - a.y) < 1) { a.x = x; a.z = z; a.y = near(a.y, y, dt * 10); }
     if (a.seen < 0.5) a.yaw = wrap(a.yaw + wrap(o.yaw - a.yaw) * Math.min(1, dt * 6));
@@ -140,13 +167,18 @@ export class Walkers {
       a.check = 0.3 + this.random() * 0.1;
       const k = Math.min(d, 0.9) / d;
       if (this.ok(a.x + dx * k, a.z + dz * k, a.y) === null) { if (++a.shut > 1) { a.gone = Math.hypot(a.x - a.sx, a.z - a.sz) < 2; } a.shut ||= 1; a.sx = a.x; a.sz = a.z; this.back(a); return; }
-      if (cars) for (let c = 0; c < cars.n; c++) {
-        const cx = cars.pos[c * 3], cz = cars.pos[c * 3 + 2], here = Math.hypot(cx - a.x, cz - a.z); if (here > 14) continue;
-        // in their way within the next steps, and not already past them
-        if (here > 1.9 && Math.hypot(cx - a.x - (dx / d) * 2.4, cz - a.z - (dz / d) * 2.4) < 3.4) a.held = 0.7;
+      a.road = onTarmac(this.roads, a.x, a.z);
+      if (cars && !a.road) {
+        // at the kerb: over when nothing comes, and then without stopping
+        if (this.roads.length && onTarmac(this.roads, a.x + (dx / d) * 0.9, a.z + (dz / d) * 0.9) && this.risky(cars, a.x, a.z, dx / d, dz / d, a.pace)) a.held = 0.5;
+        for (let c = 0; c < cars.n; c++) {
+          const cx = cars.pos[c * 3], cz = cars.pos[c * 3 + 2], here = Math.hypot(cx - a.x, cz - a.z); if (here > 14) continue;
+          // in their way within the next steps, and not already past them
+          if (here > 1.9 && Math.hypot(cx - a.x - (dx / d) * 2.4, cz - a.z - (dz / d) * 2.4) < (this.roads.length ? 2.2 : 3.4)) a.held = 0.7;
+        }
       }
     }
-    const stop = a.held > 0 || a.seen > 0.7 || a.duck > 0.15;
+    const stop = !a.road && (a.held > 0 || a.seen > 0.7 || a.duck > 0.15);
     if (!stop) a.yaw = wrap(a.yaw + Math.max(-5 * dt, Math.min(5 * dt, wrap(to - a.yaw))));
     const facing = Math.max(0, Math.cos(wrap(to - a.yaw)));
     a.v = near(a.v, stop ? 0 : a.pace * facing, dt * 5); a.go = near(a.go, Math.min(1, a.v / (a.pace * 0.7)), dt * 8);

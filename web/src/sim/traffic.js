@@ -145,6 +145,7 @@ export function* probeRoads(list, hit) {
   return out;
 }
 
+const PATIENCE = 12;          // seconds a car waits for somebody on foot
 // How far ahead a car looks: from there it can still stop as gently as step() brakes (v * v / 6), a car's length and the wait at a junction included
 const sight = (v) => Math.max(36, (v * v) / 6 + 14);
 
@@ -237,10 +238,11 @@ export class Traffic {
     this.n = this.time = 0;
     this.lastX = this.lastZ = NaN;
     this.first = true; this.lanes = []; this.pool = []; this.refresh = 0;
+    this.folk = null;          // people on foot (walkers.js): cars stop for one who is on the road
     this.pos = new Float32Array(max * 3); this.dir = new Float32Array(max * 4);
     this.tint = new Uint8Array(max); this.speed = new Float32Array(max);
     this.cars = Array.from({ length: max }, () => ({ l: null, prev: null, next: null, s: 0, v: 0, pace: 0,
-      x: 0, y: 0, z: 0, yaw: 0, pitch: 0, colour: 0, junction: null, exit: null, ticket: Infinity, stop: 0, wait: 0, behind: null, advance: 0, withdrawn: false }));
+      x: 0, y: 0, z: 0, yaw: 0, pitch: 0, colour: 0, junction: null, exit: null, ticket: Infinity, stop: 0, wait: 0, behind: null, advance: 0, withdrawn: false, kept: 0, fedUp: false }));
   }
 
   setRoads(list) {
@@ -334,7 +336,7 @@ export class Traffic {
       c.colour = Math.floor(random() ** 1.3 * PAINT.length);
       c.pace = 0.9 + random() * 0.2;
       c.v = Math.min(5 * c.pace, corner(l, c.next), corner(c.prev, l));
-      c.ticket = Infinity; c.junction = null; c.withdrawn = c.gone = false;
+      c.ticket = Infinity; c.junction = null; c.withdrawn = c.gone = c.fedUp = false; c.kept = 0;
       this.write(this.n++);
     }
     if (this.n) this.first = false;
@@ -401,6 +403,13 @@ export class Traffic {
         const ahead = dx * u + dz * v;
         if (ahead > 0 && Math.cos(b.yaw - c.yaw) > 0.85) gap = Math.min(gap, ahead + 1.5);
       }
+      // for somebody on the road, but not for ever: a path may run along it
+      let kept = false;
+      if (this.folk) for (const b of this.folk) if (b.road || b.with?.road) {
+        const dx = b.x - c.x, dz = b.z - c.z, ahead = dx * u + dz * v;
+        if (ahead > 0.5 && ahead < sight(c.v) && Math.abs(dx * v - dz * u) < 2.4 && Math.abs(b.y - c.y) < 3) { const slow = Math.sqrt(6 * Math.max(0, ahead - 4)); kept ||= slow < 2.5; if (!c.fedUp) target = Math.min(target, slow); }
+      }
+      c.kept = kept ? c.kept + dt : Math.max(0, c.kept - dt); c.fedUp = c.fedUp ? kept : c.kept > PATIENCE;
       // Reserve the crossing until the tail clears it. Expire stalled claims and old tickets.
       if (end) {
         const owner = end.owner;

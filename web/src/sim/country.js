@@ -1018,7 +1018,7 @@ export class Country {
       this.probing = probeRoads([...low, ...joinDecks(low, this.roadsNear(eye.x, eye.z, 340, 'over', (r) => r.kind < 3))], solid);
     }
     if (this.probing) for (const t = performance.now(); performance.now() - t < 0.7;) { const r = this.probing.next(); if (r.done) { this.probing = null; this.traffic.setRoads(r.value); break; } }
-    this.traffic.step(dt, eye.x, eye.z);
+    this.traffic.folk = this.folk && !this.nobody ? this.folk.all : null; this.traffic.step(dt, eye.x, eye.z);
     place(this.moving, this.traffic);
     const { n, pos, dir } = this.traffic, M = this.blobM ||= new THREE.Matrix4(), p = this.blobP ||= new THREE.Vector3(), q = this.blobQ ||= new THREE.Quaternion();
     this.under.count = n;
@@ -1055,7 +1055,8 @@ export class Country {
     const now = performance.now(), f = this.folk;
     if (!this.folkAt || Math.hypot(eye.x - this.folkAt[0], eye.z - this.folkAt[1]) > 40 || (this.folkN !== this.lanesN && now - this.folkAt[2] > 1000)) {
       this.folkAt = [eye.x, eye.z, now]; this.folkN = this.lanesN;
-      f.setWays(ways(this.roadsNear(eye.x, eye.z, 340, 'roads', (r) => r.kind === WALK || r.kind < 2).filter((r) => comesNear(r.p, eye.x, eye.z, 160)), { WALK, MAJOR, MINOR }));
+      const near = this.roadsNear(eye.x, eye.z, 340, 'roads', (r) => r.kind === WALK || r.kind < 2).filter((r) => comesNear(r.p, eye.x, eye.z, 170));
+      f.setWays(ways(near.filter((r) => comesNear(r.p, eye.x, eye.z, 160)), { WALK, MAJOR, MINOR }), near.filter((r) => r.kind < 2 && !r.shut));
     }
     if (this.folkSta !== this.staAt) { this.folkSta = this.staAt; f.setPlatforms(this.benches || []); }
     f.few = this.dark; f.max = this.small ? 12 : this.light ? 20 : 64; f.step(dt, [eye.x, eye.y, eye.z], quad);
