@@ -129,6 +129,15 @@ export function sprayTexture(size = 1024) {
   return t;
 }
 
+// Three numbers a dot, nothing to do with each other: ragged edges and light and shade for leaves too small to see. One for the whole page, kept
+let dots = null;
+function tufts() {
+  if (dots) return dots;
+  const R = rng(31), px = new Uint8Array(64 * 64 * 4); for (let k = 0; k < px.length; k++) px[k] = R() * 256;
+  dots = new THREE.DataTexture(px, 64, 64); dots.wrapS = dots.wrapT = THREE.RepeatWrapping; dots.magFilter = dots.minFilter = THREE.LinearFilter; dots.needsUpdate = true;
+  return dots;
+}
+
 /** Crowns too far off for single leaves, on top of leafLight(): clumps lit and gaps dark by where they are, or their big cards read
  *  as folded paper, and the near trees' depth of green. tint: how light the picture itself is against a spray's.
  *  blurred: only where the leaves in the picture have run together. through: sun coming through the leaves, as it does close up
@@ -136,7 +145,7 @@ export function sprayTexture(size = 1024) {
 export function tufted(mat, tint = 0.8, blurred = false, through = null) {
   const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey?.() ?? '';
   mat.onBeforeCompile = (sh, r) => {
-    prev?.call(mat, sh, r);
+    prev?.call(mat, sh, r); if (blurred) sh.uniforms.uTufts = { value: tufts() };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vTuft;')
       .replace('#include <fog_vertex>', `#include <fog_vertex>
         vTuft = transformed;
@@ -148,12 +157,23 @@ export function tufted(mat, tint = 0.8, blurred = false, through = null) {
         float tfHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
         float tfNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec2 e = vec2(0.0, 1.0);
           return mix(mix(mix(tfHash(i), tfHash(i + e.yxx), f.x), mix(tfHash(i + e.xyx), tfHash(i + e.yyx), f.x), f.y),
-            mix(mix(tfHash(i + e.xxy), tfHash(i + e.yxy), f.x), mix(tfHash(i + e.xyy), tfHash(i + e.yyy), f.x), f.y), f.z); }`)
+            mix(mix(tfHash(i + e.xxy), tfHash(i + e.yxy), f.x), mix(tfHash(i + e.xyy), tfHash(i + e.yyy), f.x), f.y), f.z); }${blurred ? `
+        uniform sampler2D uTufts;
+        vec3 tfOwn = vec3(0.5); float tfPuff = 0.0;` : ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         { float fw = length(fwidth(vTuft)), big = tfNoise(vTuft * 0.75), mid = tfNoise(vTuft * 2.4 + 17.0), fine = 1.0 - smoothstep(0.3, 0.9, fw);
           if (fine > 0.0) mid = mix(mid, mid * 0.45 + 0.55 * tfNoise(vTuft * 6.5 + 40.0), fine);
           float clumps = (0.6 + 0.8 * big) * mix(0.3 + 1.35 * mid, 1.0, smoothstep(0.7, 2.2, fw));
-          diffuseColor.rgb *= ${tint.toFixed(2)} * ${blurred ? 'mix(1.0, clumps, smoothstep(0.05, 0.2, fw))' : 'clumps'}; }`);
+          diffuseColor.rgb *= ${tint.toFixed(2)} * ${blurred ? 'mix(1.0, clumps, smoothstep(0.05, 0.2, fw))' : 'clumps'};
+          ${blurred ? `// leaves smaller than a dot: what's left of a spray is a flat branch with a clean edge, torn paper. A round tuft with a ragged one instead
+          tfPuff = smoothstep(0.018, 0.075, fw) * step(0.5, vMapUv.y);          // not a fir's boughs
+          if (tfPuff > 0.0) {
+            float at = clamp(log2(length(fwidth(vMapUv)) * 260.0), 0.0, 5.0), lv = floor(at), w = at - lv; vec2 q = vMapUv * 170.0 * exp2(-lv);          // three sizes at once, the smallest about two dots wide
+            tfOwn = textureLod(uTufts, q / 64.0, 0.0).rgb * 0.5 * (1.0 - w) * (1.0 - w) + textureLod(uTufts, q / 128.0 + 0.11, 0.0).rgb * (0.5 + w - w * w) + textureLod(uTufts, q / 256.0 + 0.23, 0.0).rgb * 0.5 * w * w;
+            diffuseColor.a = mix(diffuseColor.a, 0.98 - 2.1 * length(fract(vMapUv * 2.0) - 0.5) + (tfOwn.x - 0.5) * 2.2, tfPuff);
+          }` : ''} }`);
+    if (blurred) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (tfPuff > 0.0) normal = normalize(normal + (tfOwn - 0.5) * 2.0 * tfPuff);`);
     if (through) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `#if NUM_DIR_LIGHTS > 0
           outgoingLight += diffuseColor.rgb * vec3(1.0, 1.0, 0.15) * directionalLights[0].color * (${through[0].toFixed(3)} + ${through[1].toFixed(3)} * (0.5 - 0.5 * dot(normalize(vViewPosition), directionalLights[0].direction)));
         #endif
