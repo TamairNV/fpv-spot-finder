@@ -471,7 +471,8 @@ export class Country {
     const t = new THREE.Texture(im);
     t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = this.small ? 2 : 8; t.needsUpdate = true;
     t.onUpdate = () => { im.close(); t.onUpdate = null; this.loose.delete(t); };
-    t.addEventListener('dispose', () => { if (t.onUpdate) im.close(); this.loose.delete(t); });
+    // three.js's one material for shadows remembers the last picture it saw, and sends it again after it's gone: a blank dot, then
+    t.addEventListener('dispose', () => { if (t.onUpdate) im.close(); t.onUpdate = null; t.image = (this.dotPic ||= Object.assign(document.createElement('canvas'), { width: 1, height: 1 })); this.loose.delete(t); });
     this.loose.add(t);
     return t;
   }
