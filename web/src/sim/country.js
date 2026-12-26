@@ -16,6 +16,8 @@ import { bark } from './bark.js';
 import { carGeometry, carPlace, cleared, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall, lampPost } from './nightfall.js';
 import { inTheWay } from './lamps.js';
+import { goals, within as onPitch } from './pitches.js';
+import { GoalMeshes, hits } from './goalmesh.js';
 import { streetAt } from './streetnames.js';
 import { nearDetail, uSea, uSeaAt, uTide, uRoad, uRoadAt, uShut, uShutAt, uYard, uDeck, uDeckAt, uNear, uNearAt, noDecks, noNear, noRoads } from '../terraindetail.js';
 import { floorAt } from './castshadow.js';
@@ -122,6 +124,7 @@ export class Country {
     this.tiles = new Map();
     this.queue = [];
     this.group = new THREE.Group();
+    this.group.add((this.posts = new GoalMeshes()).group);          // empty yet: its shaders are made with the others
     this.group.name = 'country';
     this.eye = new THREE.Vector3();
     this.dead = false;
@@ -338,14 +341,14 @@ export class Country {
   combSurf() {
     this.homeLumps(this.roadsNear(0, 0, 340)); this.nearCars.again();
     const { bushes, cells, keep } = this.surf, { p } = this, E = this.edge, none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null, seen = (x, z) => p.sat.sampleRGB((x + p.half) / (2 * p.half), (p.half - z) / (2 * p.half)), gone = this.surf.clutter || [];
-    this.surf = null; const stay = [];
+    this.surf = null; const stay = [], greens = this.fieldsNear(0, 0, E * 1.5);          // nothing grows on a pitch: goals and nets of the day it was flown
     const [parked, cars] = this.homeCars || [];           // nobody parks on the railway, or in the river
     if (parked) {
       const where = { wet: (x, z) => !Number.isNaN(this.world.water(x, z)), room: carRoom(this.roadsNear(0, 0, 340), 2 * E), ground: (x, z) => this.world.groundAt(x, z),
         under: (x, z) => Boolean(p.spans?.has(Math.floor((z + p.half) / p.res) * p.n + Math.floor((x + p.half) / p.res))) };
       const hit = [], { padX = 1e9, padZ = 1e9 } = p.sim || {};
       cars.forEach((c, i) => {
-        if (Math.hypot(c[0] - padX, c[1] - padZ) < 4 || this.hard(c[0], c[1]) === RAILS || !realCar(c, where)) { parked.setMatrixAt(i, none); return; }
+        if (Math.hypot(c[0] - padX, c[1] - padZ) < 4 || this.hard(c[0], c[1]) === RAILS || !realCar(c, where) || greens.some((f) => onPitch(f, c[0], c[1]))) { parked.setMatrixAt(i, none); return; }
         if (!where.room(c[0], c[1]) && cleared(c[0], c[1], seen, p.half)) { for (const q of cells) if (Math.hypot(q[0] - c[0], q[1] - c[1]) < c[3] / 2 + 0.5) gone.push(q); parked.setMatrixAt(i, none); return; }
         stay.push(c);
         const [x, z, yaw, l, , h] = c, y = this.world.groundAt(x, z) - this.drop;
@@ -356,7 +359,7 @@ export class Country {
     }
     const wet = byWater((u, v) => !Number.isNaN(this.world.water(u, v)));
     cells.forEach(([x, z], i) => {
-      if (!keep.has(i) || !(isSurf(x, z, this.world.groundAt(x, z) - this.drop, seen(x, z), wet) || cleared(x, z, seen, p.half))) return;
+      if (!keep.has(i) || !(isSurf(x, z, this.world.groundAt(x, z) - this.drop, seen(x, z), wet) || cleared(x, z, seen, p.half) || greens.some((f) => onPitch(f, x, z, 1.5)))) return;
       gone.push(cells[i]);
       bushes.setMatrixAt(i, none); if (soft) soft[i * 5 + 3] = 1e-3;
     });
@@ -659,7 +662,7 @@ export class Country {
       t.job = this.ask({ job: 'tile', url: t.source.url + t.key + '.json' + t.source.rev, box: t.uv.box, uv: t.uv.uv, hole: out ? null : [-E - t.x, -E - t.z, E - t.x, E - t.z] });
       const data = await t.job;
       if (this.tiles.get(t.key) !== t || this.dead || t.bad) return;
-      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.lampAt = data.lamps; t.names = data.names; t.decks = data.decks; t.over = data.over; t.sta = data.sta; if (data.sta?.length) this.staNew = true; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
+      t.data = data; t.state = 'built'; t.land = data.land; t.marks = data.marks; t.roads = data.roads; t.fields = data.fields; if (data.fields?.length) this.goalNew = true; t.lampAt = data.lamps; t.names = data.names; t.decks = data.decks; t.over = data.over; t.sta = data.sta; if (data.sta?.length) this.staNew = true; t.hard = data.hard; t.shut = data.shut; t.bare = data.hard;
       this.casts.add(t.tx, t.ty, data.cast); if (this.casts.paint(this.tiles.values(), this.atlas.keyAt(...(this.at || [0, 0])).split('_').map(Number))) this.p.sim?.grass?.again();          // the grass is coloured again with them
       if (this.homeDrives && this.atHome(t.x, t.z, this.atlas.size / 2 + 25)) this.layDrives(this.homeStay);          // it came late: they may reach a road now
       this.queue.push(() => this.stand(t));
@@ -1007,7 +1010,7 @@ export class Country {
   /** What there is besides cars and trains: rails and sleepers, people, and birds by day. quad: where it is, if it's in the air or on the ground out there */
   wildlife(dt, eye, quad = null) {
     if (!this.settled) return;
-    this.stations(eye); this.people(dt, eye, quad);
+    this.stations(eye); this.goals(eye); this.people(dt, eye, quad);
     const net = this.railways(eye);
     if (!this.tracks) { this.tracks = new Tracks(this.m.body, this.small); this.group.add(this.tracks.group); }
     this.tracks.step(net, eye.x, eye.y, eye.z, (x, z) => (this.world.known(x, z) ? this.world.groundAt(x, z) : NaN), this.levels(eye, net));
@@ -1038,6 +1041,41 @@ export class Country {
     // further off nobody sees them move twenty times a second instead of sixty
     this.folkT = (this.folkT || 0) + 1; if (this.folkT % 3 && !f.all.some((a) => Math.abs(a.x - eye.x) < 45 && Math.abs(a.z - eye.z) < 45 && Math.abs(a.y - eye.y) < 45)) return;
     this.bodies.put(f.all);
+  }
+
+  /** The pitches that come within `reach` of (x, z), each once, in the simulator's metres */
+  fieldsNear(x, z, reach) {
+    const seen = new Set(), out = [];
+    for (const t of this.tiles.values()) for (const p of t.fields || []) {
+      const X = p.x + t.x, Z = p.z + t.z, k = `${Math.round(X)},${Math.round(Z)}`;
+      if (Math.hypot(X - x, Z - z) > reach + p.l / 2 || seen.has(k)) continue;
+      seen.add(k); out.push({ ...p, x: X, z: Z });
+    }
+    return out;
+  }
+
+  /** The pitch (x, z) is on, if any. Asked for every blade of grass near you: the few pitches near are kept */
+  fieldAt(x, z) {
+    const f = this.fieldList;
+    if (f) for (const p of f) if (onPitch(p, x, z)) return p;
+    return null;
+  }
+
+  // The goals on the pitches round you, but none where the spot's line goes
+  goals(eye) {
+    if (!this.goalNew && this.goalAt && Math.hypot(eye.x - this.goalAt[0], eye.z - this.goalAt[1]) < 150) return;
+    if (this.goalNew && this.goalWhen && performance.now() - this.goalWhen < 1500) return;          // squares come in one after the other
+    this.goalNew = false; this.goalAt = [eye.x, eye.z]; this.goalWhen = performance.now();
+    const near = this.fieldList = this.fieldsNear(eye.x, eye.z, 750), path = [this.p.takeoff || { x: 0, z: 0 }, ...(this.p.flightPath?.positions || [])], list = [];
+    for (const p of near) for (const o of goals(p)) {
+      if (!this.world.known(o.x, o.z) || inTheWay(o, path, o.wide / 2 + 2.5)) continue;
+      list.push({ ...o, y: this.world.groundAt(o.x, o.z) });
+    }
+    const lawns = near.filter((p) => p.grand && this.world.known(p.x, p.z)), all = [...list.map((o) => `${o.x.toFixed(1)},${o.z.toFixed(1)},${o.y.toFixed(1)}`), ...lawns.map((p) => `${p.x.toFixed()} ${p.z.toFixed()} ${[-1, 1].map((a) => this.world.groundAt(p.x + a * p.c * p.l / 2, p.z + a * p.s * p.l / 2).toFixed(1))}`)].sort().join();
+    if (all === (this.goalAll || '')) return;
+    this.goalAll = all;
+    this.posts.clear(); for (const p of lawns) this.posts.lay(p, (x, z) => this.world.groundAt(x, z));
+    this.posts.put(list); this.world.extra('goals', hits(list, this.drop)); this.p.markShadowsDirty();
   }
 
   // What stands on the platforms round you, and where trains stop
@@ -1125,7 +1163,7 @@ export class Country {
     const wide = SHUT_SPAN / 2 + this.atlas.size / 2, shut = this.atHome(x, z, SHUT_SPAN / 2 + 10) ? [this.homeWalls()] : [];          // the squares leave out what's in the spot
     for (const t of this.tiles.values()) if (t.shut && Math.abs(t.x - x) < wide && Math.abs(t.z - z) < wide) shut.push({ x: t.x, z: t.z, ...t.shut });
     try {
-      const { im, sh, up, yard } = await this.ask({ job: 'roads', list, decks, shut, x, z, span: ROAD_SPAN, px: this.small ? 1024 : 2048, deckPx: this.small ? 1024 : 1536 });
+      const { im, sh, up, yard } = await this.ask({ job: 'roads', list, fields: this.fieldsNear(x, z, ROAD_SPAN * 0.75), decks, shut, x, z, span: ROAD_SPAN, px: this.small ? 1024 : 2048, deckPx: this.small ? 1024 : 1536 });
       if (this.dead) { im.close(); sh.close(); up?.close(); return; }
       const [tex, dim, over] = [im, sh, up].map((i) => { if (!i) return null; const q = this.texture(i); q.colorSpace = THREE.NoColorSpace; q.wrapS = q.wrapT = THREE.ClampToEdgeWrapping; return q; });
       this.queue.push(() => {
@@ -1162,10 +1200,11 @@ export class Country {
     let up = high, list = up ? near('decks') : null;
     if (!list?.length) { up = false; list = near('roads'); }          // a roof, then
     const mine = this.nearAt = { x, z, high, t: now, round: this.roadRound };
-    if (!list.length) { noNear(); this.nearTex?.dispose(); this.nearTex = null; return; }
+    const fields = up ? [] : this.fieldsNear(x, z, NEAR_SPAN * 0.75);
+    if (!list.length && !fields.length) { noNear(); this.nearTex?.dispose(); this.nearTex = null; return; }
     this.nearing = true;
     try {
-      const { im } = await this.ask({ job: 'near', up, list, x, z, span: NEAR_SPAN, px: 1024 });
+      const { im } = await this.ask({ job: 'near', up, list, fields, x, z, span: NEAR_SPAN, px: 1024 });
       if (this.dead) { im.close(); return; }
       const tex = this.texture(im); tex.colorSpace = THREE.NoColorSpace; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
       this.queue.push(() => {
@@ -1272,7 +1311,7 @@ export class Country {
     this.night?.dispose();
     this.queue.length = 0;
     [...this.loose].forEach((x) => x.dispose());
-    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.platforms?.dispose(); this.m?.sign.map.dispose(); this.flock?.dispose(); this.bodies?.dispose(); this.tracks?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
+    this.roadTex?.dispose(); this.dimTex?.dispose(); this.yardTex?.dispose(); this.deckTex?.dispose(); this.nearTex?.dispose(); noRoads(); this.moving?.children.forEach((o) => o.dispose()); this.coaches?.dispose(); this.barriers?.dispose(); this.platforms?.dispose(); this.posts?.dispose(); this.m?.sign.map.dispose(); this.flock?.dispose(); this.bodies?.dispose(); this.tracks?.dispose(); this.nearCars?.dispose(); this.hedges?.dispose(); this.thicket?.dispose(); this.homeCars?.[0]?.dispose(); this.homeStone?.geometry.dispose(); this.under?.geometry.dispose(); this.m?.shade.map.dispose(); this.under?.dispose(); this.dot?.rt.dispose(); this.dot?.mat.dispose();
     this.group.removeFromParent();
     for (const [m, d, w] of this.wires || []) { m.dashed = d; m.linewidth = w; m.needsUpdate = true; }
     this.nearTrees?.dispose();

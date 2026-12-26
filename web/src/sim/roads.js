@@ -1,6 +1,8 @@
 // Roads on the ground close to you: tarmac, kerbs, pavements, paint, car parks and railways, drawn from the map's own lines
 // (docs/world-contract.md, `rd`) into one picture that follows you. The satellite picture is a smear at that distance, parked
 // cars and all. Lists and painting here are pure and run in tile.worker.js; the shader is in terraindetail.js.
+import { paintPitches } from './pitches.js';
+
 export const MAJOR = 0, MINOR = 1, SERVICE = 2, WALK = 3, PARK = 4, RAIL = 5, DRIVE = 6, FLOOR = 7;          // the last from the cars, not the map (drives.js), and what's under an open roof (`fl` in the square's file)
 export const RAILS = 2;                     // hardCells: a railway
 export const SPAN = 256;                    // metres the picture covers
@@ -158,7 +160,7 @@ export function corners(nodes, out = 0) {
 
 /** onDeck: on a bridge, where the paving runs from the kerb to the parapet.
  *  Paints strokes round (x, z) on a 2D canvas px wide. Red: tarmac, green: paving, both: ballast; blue: paint, kerbs, rails */
-export function paint(g, list, x, z, px, span = SPAN, onDeck = false) {
+export function paint(g, list, x, z, px, span = SPAN, onDeck = false, fields = []) {
   const k = px / span;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalCompositeOperation = 'source-over';
@@ -175,6 +177,7 @@ export function paint(g, list, x, z, px, span = SPAN, onDeck = false) {
     }
   };
   const ROAD = [MAJOR, MINOR], TAR = '#f00', SLAB = '#0f0', EDGE = '#00ff60';
+  paintPitches(g, fields, span / px);          // under everything: a path may cross one
   // the lowest first; every road over every pavement, so that junctions join up
   if (onDeck) { run([WALK], SLAB, (s) => s.w + 5, { cap: 'butt' }); run(ROAD, SLAB, (s) => s.pave && s.w + 7, { cap: 'butt' }); }
   g.fillStyle = SLAB; for (const s of list) if (s.kind === FLOOR) { g.beginPath(); for (let q = 0; q < s.p.length; q += 2) g.lineTo(s.p[q], s.p[q + 1]); g.closePath(); g.fill(); }

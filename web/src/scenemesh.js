@@ -147,24 +147,43 @@ vec3 roofNear(vec3 photo, vec3 near, vec3 wide, vec3 far, vec3 p, vec3 n, float 
 
 // Bridges close to: worn tarmac on top, plates and rivets on steel, courses of stone. Same uniform as the roofs.
 const BRIDGE_NEAR = /* glsl */`
-// m: square to the face itself (n may be rounded off), any length
-vec3 bridgeNear(vec3 c, vec3 p, vec3 n, vec3 m, float d, float fw, bool mapped) {
+// nl: how long n was before (seats in a curved corner: a half, see rake() in scene3d.js); m: square to the face itself (n may be rounded off), any length
+vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float nl, vec3 m, float d, float fw, bool mapped) {
+#if BRIDGE_KIND == 3
+  if (abs(n.y) < 0.2) {                     // the open end of a stand: sheets in a white steel frame, as its back is
+    vec2 a = normalize(vec2(n.z, -n.x)); float u = dot(p.xz, a), t = 1.0 - smoothstep(0.3, 1.2, fw), g = max(fw, 0.01);
+    vec2 s = vec2(u / 2.4, p.y / 3.0); float rib = min(abs(fract(s.x + 0.5) - 0.5) * 2.4, abs(fract(s.y + 0.5) - 0.5) * 3.0);
+    float post = min(abs(fract(u / 7.2 + 0.5) - 0.5) * 7.2, abs(fract(p.y / 9.0 + 0.5) - 0.5) * 9.0);
+    vec3 o = mix(vec3(0.17, 0.225, 0.265), vec3(0.25, 0.31, 0.35), mix(0.5, rfHash(floor(s) + 7.0), t));
+    o = mix(o, vec3(0.42, 0.46, 0.49), clamp((0.05 - rib) / g + 0.5, 0.0, 1.0) * 0.7 * t);
+    o = mix(o, vec3(0.74, 0.76, 0.78), clamp((0.22 - post) / g + 0.5, 0.0, 1.0));
+    return o;
+  }
+#endif
+#if BRIDGE_KIND == 2
+  { float big = rfNoise(p.xz * 0.23 + p.y * 0.4); vec3 o;                                         // rows of seats on concrete steps, 45 cm up each
+    float r = fract(p.y / 0.45), show = 1.0 - smoothstep(0.06, 0.26, fw), seat = smoothstep(0.3, 0.38, r) * (1.0 - smoothstep(0.86, 0.94, r));
+    vec3 bare = vec3(0.34, 0.335, 0.32), stand = mix(bare, c * 0.72, seat); vec2 a = n.xz / max(0.001, length(n.xz)); float u = dot(p.xz, vec2(a.y, -a.x)), g = max(fw, 0.01);
+    // stairs up between the blocks of seats, now and then a doorway in the rake with a wall round it
+    float block = 11.0, off = abs(fract(u / block) - 0.5) * block, stair = clamp((0.6 - off) / g + 0.5, 0.0, 1.0) * (1.0 - smoothstep(1.2, 5.0, fw)) * step(0.75, nl);
+    float away = abs(fract(u / block + 0.5) - 0.5) * block, lift = mod(p.y, 15.3) - 7.2, door = clamp((1.3 - away) / g + 0.5, 0.0, 1.0) * clamp((1.15 - abs(lift)) / g + 0.5, 0.0, 1.0), rim = clamp((1.75 - away) / g + 0.5, 0.0, 1.0) * clamp((1.6 - abs(lift)) / g + 0.5, 0.0, 1.0);
+    vec3 step_ = bare * (0.86 + 0.28 * step(0.5, fract(p.y / 0.225)) * (1.0 - smoothstep(0.04, 0.14, fw)));
+    o = mix(mix(c * 0.86 + 0.012, stand, show), step_, stair);
+    float has = step(0.5, rfHash(vec2(floor(u / block + 0.5), 5.0))) * (1.0 - smoothstep(0.8, 3.0, fw)) * step(0.75, nl) * step(0.3, abs(n.y));
+    o = mix(o, mix(bare * 1.15, vec3(0.02), door), rim * has) * (0.9 + 0.16 * big);
+    return o;
+  }
+#endif
   float k = 1.0 - smoothstep(50.0, 130.0, d);
   if (k <= 0.0) return c;
   float fine = 1.0 - smoothstep(0.008, 0.05, fw), big = rfNoise(p.xz * 0.23 + p.y * 0.4), mid = rfNoise(p.xz * 1.9 + p.y * 1.3);
   vec3 o = c;
-#if BRIDGE_KIND == 2
-  {                                         // rows of seats on concrete steps, 45 cm up each
-    float r = fract(p.y / 0.45), show = 1.0 - smoothstep(0.12, 0.45, fw), seat = smoothstep(0.3, 0.38, r) * (1.0 - smoothstep(0.86, 0.94, r));
-    o = mix(c, mix(vec3(0.34, 0.335, 0.32), c * 0.72, seat), show) * (0.9 + 0.16 * big);
-    return mix(c, o, k);
-  }
-#endif
 #if BRIDGE_KIND == 3
   o *= 0.93 + 0.12 * big;                   // sheet roofing: ribs along the slope's lie
   { float q = abs(fract((p.x + p.z) * 0.7) - 0.5); o *= 1.0 - 0.16 * (1.0 - smoothstep(0.03, 0.03 + fw, q)) * fine;
     float g = abs(fract((p.x - p.z) / 9.0) - 0.5) * 9.0, a = 1.0 - smoothstep(0.3, 1.2, fw);          // girders: a line on top, dark steel underneath
-    o *= 1.0 + (n.y < -0.5 ? -0.5 : 0.16) * (1.0 - smoothstep(0.22, 0.22 + fw * 1.5, g)) * a;
+    o *= 1.0 + (n.y < -0.5 ? -0.5 : 0.2) * (1.0 - smoothstep(0.22, 0.22 + fw * 1.5, g)) * a;
+    if (n.y > 0.5) { float s = abs(fract((p.x - p.z - 0.75) / 9.0) - 0.5) * 9.0; o *= 0.9 * (1.0 - 0.34 * (1.0 - smoothstep(0.35, 0.5 + fw * 1.5, s)) * a) + 0.1 * (1.0 - a); }          // and its shadow beside it
     if (n.y > 0.5) o *= 0.9 + 0.16 * mid * fine + 0.08 * big; if (n.y < -0.5) o *= 0.62; return mix(c, o, k); }
 #endif
 #if BRIDGE_KIND == 4
@@ -363,7 +382,7 @@ export function patchBridgeMaterial(mat, kind) {
             #else
               bool mapped = false;
             #endif
-            diffuseColor.rgb = bridgeNear(diffuseColor.rgb, vWPos, bn / bl, cross(bx, by), distance(vWPos, cameraPosition), max(length(bx), length(by)), mapped);
+            diffuseColor.rgb = bridgeNear(diffuseColor.rgb, vWPos, bn / bl, bl, cross(bx, by), distance(vWPos, cameraPosition), max(length(bx), length(by)), mapped);
             #ifdef PAINTED
               vec2 ru = (vWPos.xz - uRoadAt.xy) / uRoadAt.z;          // a road along a quay runs over its paving, as it does over the ground; the ones on bridges have a picture of their own
               float rk = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru))) * smoothstep(0.88, 0.935, bn.y / bl);
@@ -660,11 +679,10 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             diffuseColor.rgb = rockFace(vWPos, wallN / max(1e-9, length(wallN)), 0.17);
           } else if (wMode > 4.5) {          // a football ground: concourse behind glass at the foot, cladding above it between steel columns, bands of glazing
             float fu = 1.0 - smoothstep(0.15, 0.7, fwU), fh = 1.0 - smoothstep(0.2, 0.9, fwH);
-            float cu = abs(fract(u / 7.2 + 0.5) - 0.5) * 7.2, column = (1.0 - smoothstep(0.28, 0.28 + fwU * 1.5, cu)) * fu;
+            float cu = abs(fract(u / 7.2 + 0.5) - 0.5) * 7.2, column = mix(0.1, clamp((0.34 - cu) / max(fwU, 0.01) + 0.5, 0.0, 1.0), 1.0 - smoothstep(1.2, 3.6, fwU));
             float foot = 1.0 - smoothstep(4.0, 4.0 + fwH, h), fascia = (1.0 - foot) * (1.0 - smoothstep(5.0, 5.0 + fwH, h));
             float band = 0.0;
             if (eaveH > 13.0) band = smoothstep(8.6, 8.6 + fwH, h) * (1.0 - smoothstep(11.2, 11.2 + fwH, h));
-            if (eaveH > 24.0) band = max(band, smoothstep(17.0, 17.0 + fwH, h) * (1.0 - smoothstep(18.6, 18.6 + fwH, h)));
             vec2 pq = vec2(u / 2.4, h / 0.9), pf = abs(fract(pq) - 0.5); float panel = spotWinHash(floor(pq) + 3.0);
             float seam = max(1.0 - smoothstep(0.02, 0.02 + fwU * 1.5, (0.5 - pf.x) * 2.4), 1.0 - smoothstep(0.02, 0.02 + fwH * 1.5, (0.5 - pf.y) * 0.9)) * (1.0 - smoothstep(0.05, 0.22, max(fwU, fwH)));
             diffuseColor.rgb *= (0.95 + 0.09 * panel * fu) * (1.0 - 0.3 * seam);
@@ -674,12 +692,23 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             vec3 low = mix(glass, vec3(0.20, 0.22, 0.24) * (0.9 + 0.12 * sin(h * 42.0) * (1.0 - smoothstep(0.03, 0.1, fwH))), shut);
             low = mix(low, vec3(0.30), step(h, 0.35));
             float glazed = max(foot * (1.0 - shut) * step(0.35, h), band) * (1.0 - column);
+            // the back of a tall stand: see-through sheeting between white steel, rails across it, a cross brace here and there, and a solid edge under the roof
+            float skin = step(19.0, eaveH) * smoothstep(12.6, 12.6 + fwH, h) * (1.0 - smoothstep(eaveH - 3.0, eaveH - 3.0 + fwH, h)), rise = clamp((h - 12.6) / max(1.0, eaveH - 15.6), 0.0, 1.0);
+            vec2 sq = vec2(u / 2.4, (h - 12.6) / 3.0); float sheet = mix(0.5, spotWinHash(floor(sq) + 7.0), 1.0 - smoothstep(0.6, 2.4, max(fwU, fwH)));
+            vec3 clear = mix(vec3(0.135, 0.185, 0.225), vec3(0.27, 0.33, 0.37), 0.55 * rise + 0.45 * sheet);
+            float ribU = abs(fract(sq.x + 0.5) - 0.5) * 2.4, ribH = abs(fract(sq.y + 0.5) - 0.5) * 3.0, thin = 1.0 - smoothstep(0.25, 0.9, max(fwU, fwH));
+            clear = mix(clear, vec3(0.42, 0.46, 0.49), max(clamp((0.05 - ribU) / max(fwU, 0.01) + 0.5, 0.0, 1.0), clamp((0.05 - ribH) / max(fwH, 0.01) + 0.5, 0.0, 1.0)) * 0.7 * thin);
+            float rail = abs(fract((h - 12.6) / 9.0 + 0.5) - 0.5) * 9.0; rail = clamp((0.24 - rail) / max(fwH, 0.01) + 0.5, 0.0, 1.0);
+            vec2 br = vec2(fract(u / 7.2), fract((h - 12.6) / 9.0)); float cross = min(abs(br.x - br.y), abs(br.x + br.y - 1.0)) * 5.6;
+            cross = clamp((0.15 - cross) / max(max(fwU, fwH), 0.01) + 0.5, 0.0, 1.0) * step(0.7, spotWinHash(vec2(floor(u / 7.2), 11.0)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, clear, skin);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.74, 0.76, 0.78), max(rail, cross) * skin);
             diffuseColor.rgb = mix(diffuseColor.rgb, low, foot);
             diffuseColor.rgb = mix(diffuseColor.rgb, glass, band);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.40, 0.42, 0.44), mull * glazed * 0.8);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.05, 0.055), fascia);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.65, 0.68), column);
-            spotWinGlass = glazed * (1.0 - mull);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.78, 0.80), column);
+            spotWinGlass = max(glazed * (1.0 - mull), 0.3 * skin * (1.0 - max(rail, cross)) * (1.0 - column));
           }
           if (wMode < 0.5 && eaveH > 9.0 && wallW > 9.0) {          // floor lines, panel joints and a coping on big blocks
             float far = 1.0 - smoothstep(0.10, 0.5, fwH), sh = max(2.2, wMode * 10.0), fl = fract((h - 0.15) / sh) * sh;

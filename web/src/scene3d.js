@@ -888,14 +888,15 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
     bldId.push(bi);
   };
 
-  const pushQuad = (b0, b1, t1, t0, nx, ny, nz, lr, lg, lb, u0, u1, wW, base, eaveH, wMode, spacing, seed, bi) => {
+  // eave1: the height at the other end, where the wall's top isn't level (stadiums)
+  const pushQuad = (b0, b1, t1, t0, nx, ny, nz, lr, lg, lb, u0, u1, wW, base, eaveH, wMode, spacing, seed, bi, eave1 = eaveH) => {
     // CCW from outside: (b0, b1, t1) and (b0, t1, t0)
     pushVert(b0[0], b0[1], b0[2], nx, ny, nz, lr, lg, lb, u0, wW, b0[1] - base, eaveH, wMode, spacing, seed, bi);
-    pushVert(b1[0], b1[1], b1[2], nx, ny, nz, lr, lg, lb, u1, wW, b1[1] - base, eaveH, wMode, spacing, seed, bi);
-    pushVert(t1[0], t1[1], t1[2], nx, ny, nz, lr, lg, lb, u1, wW, t1[1] - base, eaveH, wMode, spacing, seed, bi);
+    pushVert(b1[0], b1[1], b1[2], nx, ny, nz, lr, lg, lb, u1, wW, b1[1] - base, eave1, wMode, spacing, seed, bi);
+    pushVert(t1[0], t1[1], t1[2], nx, ny, nz, lr, lg, lb, u1, wW, t1[1] - base, eave1, wMode, spacing, seed, bi);
 
     pushVert(b0[0], b0[1], b0[2], nx, ny, nz, lr, lg, lb, u0, wW, b0[1] - base, eaveH, wMode, spacing, seed, bi);
-    pushVert(t1[0], t1[1], t1[2], nx, ny, nz, lr, lg, lb, u1, wW, t1[1] - base, eaveH, wMode, spacing, seed, bi);
+    pushVert(t1[0], t1[1], t1[2], nx, ny, nz, lr, lg, lb, u1, wW, t1[1] - base, eave1, wMode, spacing, seed, bi);
     pushVert(t0[0], t0[1], t0[2], nx, ny, nz, lr, lg, lb, u0, wW, t0[1] - base, eaveH, wMode, spacing, seed, bi);
   };
 
@@ -972,7 +973,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 
         // Outward normal: right of travel (dx, dz) is (-dz, 0, dx)
         const nx = -e.dz, nz = e.dx;
-        const eaveH = topOf(e);
+        const eaveH = wMode === WIN_MODE.STADIUM ? e.y0 - b.base : topOf(e);
         // a pitched roof ends level along this wall: a gutter runs here (told to the shader in the seed's fraction: 0.25, and 0.3 for each metre it is above the eave)
         const top = e.y0 - b.base, gutter = wMode === WIN_MODE.NORMAL && b.t !== 'flat' && eaveH < 9.5 && Math.abs(e.y0 - e.y1) < 0.12 && Math.abs(top - eaveH) < 0.4;
         growBox(e.x0, yBot, e.z0); growBox(e.x0, yTop0, e.z0);
@@ -985,7 +986,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
           [e.x0, yTop0, e.z0],
           nx, 0, nz,
           lr, lg, lb,
-          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi,
+          e.u0, e.u0 + e.len, e.spanWidth, b.base, eaveH, mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi, wMode === WIN_MODE.STADIUM ? e.y1 - b.base : eaveH,
         );
         sides.push([e.x0, e.z0, e.x1, e.z1, nx, nz]);
         if (gutter && e.len > 0.8) gutters.push([e, nx, nz, gLow, eaveH]);
@@ -1144,19 +1145,39 @@ function roundOff({ v, f }) {
 }
 const ROUND = new Set(['white', 'red', 'ashlar', 'granite', 'rust', 'shell']);
 
+/** A stadium's seats: the straight stands look exactly along or across the ground, so that stairs drawn on them (bridgeNear in
+ * scenemesh.js) run true; the curved corners get directions half as long, which means no stairs. -> (x, y, z) => direction */
+export function rake({ v, f }) {
+  let c = 0, s = 0;
+  const face = (t) => {
+    const [a, b, d] = [f[t] * 3, f[t + 1] * 3, f[t + 2] * 3], ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[d] - v[a], wy = v[d + 1] - v[a + 1], wz = v[d + 2] - v[a + 2];
+    return [uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx];
+  };
+  for (let t = 0; t < f.length; t += 3) {
+    const [x, , z] = face(t), l = Math.hypot(x, z), q = 4 * Math.atan2(z, x);
+    c += l * Math.cos(q); s += l * Math.sin(q);
+  }
+  const main = Math.atan2(s, c) / 4, turn = Math.PI / 2;
+  return (x, y, z) => {
+    const l = Math.hypot(x, z), at = Math.atan2(z, x), to = main + Math.round((at - main) / turn) * turn;
+    return l < 0.1 || Math.abs(at - to) > 0.14 ? [x / 2, y / 2, z / 2] : [l * Math.cos(to), y, l * Math.sin(to)];
+  };
+}
+
 export function buildBridgeArrays(parts, { n, res, half }) {
   const count = parts.reduce((a, r) => a + r.f.length, 0);
   const position = new Float32Array(count * 3), normal = new Float32Array(count * 3), uv = new Float32Array(count * 2);
   let q = 0;
   for (const part of parts) {
-    const { v, f } = part, soft = ROUND.has(part.k) ? roundOff(part) : null;
+    const { v, f } = part, soft = ROUND.has(part.k) ? roundOff(part) : null, lie = part.k === 'seats' ? rake(part) : null;
     for (let t = 0; t < f.length; t += 3) {
       const [a, b, c] = [f[t] * 3, f[t + 1] * 3, f[t + 2] * 3];
       const ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];
       const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz) || 1;
+      const flat = lie ? lie(nx / l, ny / l, nz / l) : [nx / l, ny / l, nz / l];
       for (const k of [a, b, c]) {
         position.set([v[k], v[k + 1], v[k + 2]], q * 3);
-        normal.set(soft ? soft(t, k) : [nx / l, ny / l, nz / l], q * 3);
+        normal.set(soft ? soft(t, k) : flat, q * 3);
         uv.set(worldToTerrainUv(v[k], v[k + 2], n, res, half), q * 2);
         q++;
       }

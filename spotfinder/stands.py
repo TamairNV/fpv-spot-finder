@@ -431,6 +431,62 @@ def refit(region: str, folder, web, write: bool) -> None:
             tmp.replace(folder / f"{k}.json")
 
 
+def lent(scene: dict, east: float, north: float, ground_cm: int, half_cm: int, squares) -> int:
+    """A spot sees only a corner of a ground, and what it fits to that doesn't meet the country round it. It takes the
+    squares' one instead, cut at its edge. east, north: the spot's middle; ground_cm: its height zero above the sea.
+    squares: (east, north of the middle, scene) of the published squares round about. -> parts lent, 0 = left as it was."""
+    from . import borders
+    box, b, br = (-half_cm, -half_cm, half_cm, half_cm), [], []
+    for e, n, s in squares:
+        dx, dz = round((e - east) * 100), round((north - n) * 100)
+
+        def here(p):
+            q = borders.moved(p, dx, dz)
+            q["v"] = [c - ground_cm if i % 3 == 1 else c for i, c in enumerate(q["v"])]
+            if "w" in q:
+                q["w"] = [[c - ground_cm if i % 3 == 2 else c for i, c in enumerate(r)] for r in q["w"]]
+                q.update({k: q[k] - ground_cm for k in ("base", "eave", "ridge")})
+            q.pop("o", None)                     # nothing is drawn of them on a stadium
+            return q
+
+        b += [q for p in s.get("b", []) if p["k"] == "stadium" for q in borders.piece(here(p), box)]
+        br += [q for p in s.get("br", []) if p["k"] in ("canopy", "seats") and (q := borders.faces_in(here(p), box))]
+    if not any(p["t"] == "complex" for p in b) or not any(p["k"] == "canopy" for p in br):
+        return 0
+    scene["b"] = [p for p in scene["b"] if p["k"] != "stadium"] + b
+    scene["br"] = [p for p in scene.get("br", []) if p["k"] not in ("canopy", "seats")] + br
+    return len(b) + len(br)
+
+
+def lend(folder, web, world, write: bool) -> None:
+    """python -m spotfinder.stands <region> <spots' files> --web <web data dir> --from <published squares>: after borders.py."""
+    import json
+    from pathlib import Path
+
+    from .scene3d import discover_previews
+    folder, world, step, done = Path(folder), Path(world), 320, 0
+    for k, sp in sorted(discover_previews(web).items()):
+        f = folder / f"{k}.json"
+        if not f.exists():
+            continue
+        raw = f.read_text()
+        if '"canopy"' not in raw and '"stadium"' not in raw:
+            continue
+        s, e, n = json.loads(raw), sp.cx, sp.cy
+        half = s["size"] / 200
+        near = [(tx * step + step / 2, ty * step + step / 2, json.loads(t.read_text()))
+                for tx in range(int((e - half) // step), int((e + half) // step) + 1) for ty in range(int((n - half) // step), int((n + half) // step) + 1)
+                if (t := world / f"{tx}_{ty}.json").exists()]
+        got = lent(s, e, n, round(sp.preview["ground_min"] * 100), round(half * 100), near)
+        print(k, got, "parts from the squares" if got else "left as it was", flush=True)
+        done += bool(got)
+        if got and write:
+            tmp = folder / f".{k}.json.tmp"
+            tmp.write_text(json.dumps(s, separators=(",", ":"), allow_nan=False))
+            tmp.replace(f)
+    print("DONE", done)
+
+
 def main(argv=None) -> None:
     """On finished files: python -m spotfinder.stands <region> <dir> [--web <web data dir>, for the spots' files]. Before borders.py."""
     import argparse
@@ -446,8 +502,11 @@ def main(argv=None) -> None:
     ap.add_argument("dir", type=Path)
     ap.add_argument("--web", type=Path)
     ap.add_argument("--refit", action="store_true", help="only make the grounds themselves again (needs --web)")
-    ap.add_argument("--write", action="store_true", help="with --refit")
+    ap.add_argument("--from", dest="squares", type=Path, help="published squares: the spots' grounds are taken from them (needs --web)")
+    ap.add_argument("--write", action="store_true", help="with --refit or --from")
     a = ap.parse_args(argv)
+    if a.squares:
+        return lend(a.dir, a.web, a.squares, a.write)
     if a.refit:
         return refit(a.region, a.dir, a.web, a.write)
     b = gather(overture.load_layer(load_region(a.region), "buildings"))

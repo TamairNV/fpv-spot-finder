@@ -57,9 +57,9 @@ async function picture(job, signal) {
 
 // The roads round a place, as a picture
 let road = null, dim = null, deck = null;
-async function roads({ list, decks, shut, x, z, px, span, deckPx }) {
+async function roads({ list, fields, decks, shut, x, z, px, span, deckPx }) {
   if (road?.canvas.width !== px) road = new OffscreenCanvas(px, px).getContext('2d', { alpha: false });
-  paint(road, list, x, z, px, span);
+  paint(road, list, x, z, px, span, false, fields);
   const im = await createImageBitmap(road.canvas);
   dim ||= new OffscreenCanvas(SHUT_PX, SHUT_PX).getContext('2d', { alpha: false });
   paintShut(dim, shut, x, z);
@@ -73,9 +73,9 @@ async function roads({ list, decks, shut, x, z, px, span, deckPx }) {
 }
 
 let close = null;
-async function near({ list, x, z, px, span, up }) {
+async function near({ list, fields, x, z, px, span, up }) {
   if (close?.canvas.width !== px) close = new OffscreenCanvas(px, px).getContext('2d', { alpha: false });
-  paint(close, list, x, z, px, span, up);
+  paint(close, list, x, z, px, span, up, fields);
   const im = await createImageBitmap(close.canvas);
   return [{ im }, [im]];
 }

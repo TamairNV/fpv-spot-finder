@@ -271,3 +271,16 @@ draw chemical works and grain stores without a kind, so they had flats' windows.
 18 m high (parts that touch count as one, over the squares' borders), get material `metal` and kind `silo`, or `industrial` when they
 are over 30 m across: sheet metal, no rows of windows. Where and how high is measured; that they're clad in sheet metal is a guess. 56
 were looked at on satellite pictures: silos, process towers, metal sheds, two clumps of trees, or gone since; none had floors.
+
+## Pitches
+
+`spotfinder/pitches.py` (last, safe to run again). `pt` in squares: rows `[sport, stadium 0/1, own 0/1, x, z of 4 corners]` in decimetres
+from the square's middle, z south, long side first. Sports: 0 football, 1 rugby, 2 tennis, 3 basketball or netball. A pitch is whole in every
+square it touches; `own` marks the one its middle is in. Place, size and sport are the map's; lines, stripes, worn grass and goals are typical
+ones, and nobody knows whether the posts are up. `stadium` is 1 only where stands go all round the pitch.
+With `--scenes <spots' files> --web <web data dir>` the spots lose the loose blocks (`blk`) that stand on a pitch, as the squares do.
+
+### Stadiums in the spots (`stands.py --from`, after borders)
+
+A spot sees only its corner of a stadium and used to fit that corner alone, which bent the wall. `python -m spotfinder.stands <region>
+<spots' files> --web <web data dir> --from <published squares> --write` gives it the squares' stadium instead, cut at the spot's edge.

@@ -14,13 +14,15 @@ none.needsUpdate = true;
 /** What the road picture's colours stand for (red tarmac, green pavement, both ballast, blue paint): on the ground here, on a quay in scenemesh.js */
 export const ROAD_TOP = `
   uniform sampler2D uNear; uniform vec4 uNearAt;
+  // where there's no tarmac blue is a pitch: its shades of grass stay as they are, only its lines get firm (sim/pitches.js)
+  vec3 firm(vec3 c) { return mix(vec3(0.0, 0.0, c.b < 0.52 ? c.b : mix(0.5, 1.0, smoothstep(0.6, 0.9, c.b))), smoothstep(0.22, 0.78, c), smoothstep(0.08, 0.3, c.r + c.g)); }
   // the road picture, and right under you the sharper one. on: is that one of these roads (the ground's, or the decks')
   vec3 roadHere(sampler2D pic, vec4 at, vec2 g, vec2 gx, vec2 gy, float d, float on) {
     vec3 rd = textureGrad(pic, (g - at.xy) / at.z + 0.5, gx / at.z, gy / at.z).rgb;
-    rd = mix(rd, smoothstep(0.22, 0.78, rd), 1.0 - smoothstep(12.0, 40.0, d));       // a firm edge where one dot of it fills many on screen
+    rd = mix(rd, firm(rd), 1.0 - smoothstep(12.0, 40.0, d));       // a firm edge where one dot of it fills many on screen
     vec2 nu = (g - uNearAt.xy) / uNearAt.z;
     float k = on * (1.0 - smoothstep(0.30, 0.46, length(nu)));
-    if (k > 0.0) { vec3 nr = textureGrad(uNear, nu + 0.5, gx / uNearAt.z, gy / uNearAt.z).rgb; rd = mix(rd, mix(nr, smoothstep(0.22, 0.78, nr), 1.0 - smoothstep(5.0, 18.0, d)), k); }
+    if (k > 0.0) { vec3 nr = textureGrad(uNear, nu + 0.5, gx / uNearAt.z, gy / uNearAt.z).rgb; rd = mix(rd, mix(nr, firm(nr), 1.0 - smoothstep(5.0, 18.0, d)), k); }
     return rd;
   }
   float rtHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -75,7 +77,7 @@ export function nearDetail(mat, uDetail, cut = null) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos; varying vec3 vGN;
-        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uYard; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; vec3 gFine = vec3(0.5), gFineK = vec3(0.0), gWide = vec3(0.0), gWideK = vec3(0.0); float gSand = 0.0, gWet = 0.0; uniform vec3 uGlassLow, uGlassHigh;${ROAD_TOP}
+        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uYard; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; float gMown = 0.0; vec3 gFine = vec3(0.5), gFineK = vec3(0.0), gWide = vec3(0.0), gWideK = vec3(0.0); float gSand = 0.0, gWet = 0.0; uniform vec3 uGlassLow, uGlassHigh;${ROAD_TOP}
         ${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
         ${SAT_GROUND}
         float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -140,7 +142,17 @@ export function nearDetail(mat, uDetail, cut = null) {
           float rk = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru))) * smoothstep(0.88, 0.935, gn.y);
           if (rk > 0.0) {
             vec3 rd = roadHere(uRoad, uRoadAt, gp, gdx, gdy, gd, uNearAt.w == 1.0 ? 1.0 : 0.0);
-            float hard = min(1.0, rd.r + rd.g);
+            float hard = min(1.0, rd.r + rd.g), field = smoothstep(0.12, 0.28, rd.b) * (1.0 - smoothstep(0.0, 0.25, hard)) * rk;
+            if (field > 0.0) {          // a pitch: mown grass, trodden bare in front of the goals, white lines
+              float n1 = gNoise(gp * 0.23), n2 = gNoise(gp * 2.3 + 9.0), n3 = 0.5;
+              if (gd < 30.0) n3 = mix(0.5, gNoise(gp * vec2(23.0, 31.0)) * 0.6 + gNoise(gp * 71.0) * 0.4, 1.0 - smoothstep(8.0, 30.0, gd));
+              float have = max(0.0, (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) / (dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15)) + 0.02));
+              vec3 turf = vec3(0.105, 0.190, 0.045) * (0.86 + 0.16 * n1 + 0.12 * n2) * (0.72 + 0.56 * n3) * mix(0.80, 1.20, smoothstep(0.38, 0.52, rd.b));
+              turf = mix(turf, vec3(0.215, 0.160, 0.095) * (0.7 + 0.3 * n2 + 0.3 * n3), (1.0 - smoothstep(0.31, 0.40, rd.b + (n2 - 0.5) * 0.07)) * smoothstep(0.24, 0.30, rd.b));
+              diffuseColor.rgb = mix(diffuseColor.rgb, turf, field * mix(0.96, 0.72, smoothstep(0.15, 0.5, have)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66, 0.69, 0.64), field * clamp((rd.b - 0.53) / 0.45, 0.0, 1.0) * (0.72 + 0.2 * n2) * (0.8 + 0.4 * (n3 - 0.5)));
+              gSand *= 1.0 - field; gWet *= 1.0 - field; gMown = field;          // no tussocks on it
+            }
             if (hard > 0.002) {
               float tone = 0.17;          // how light or dark it is hereabouts, parked cars averaged away
               #ifdef USE_MAP
@@ -190,7 +202,7 @@ export function nearDetail(mat, uDetail, cut = null) {
           if (nigh > 0.0) { tiny = textureGrad(uGrain, t0 * gp, t0 * gdx, t0 * gdy).rgb; a1 = mix(a1, 0.5 + (a1 - 0.5) * 0.35 + (dot(tiny, kind) - 0.5) * 0.8, nigh); }
           if (gd < 150.0) { mid = textureGrad(uGrain, t2 * gp, t2 * gdx, t2 * gdy).rgb; a2 = dot(mid, kind); }
           if (gd < 320.0) a3 = dot(textureGrad(uGrain, t3 * gp, t3 * gdx, t3 * gdy).rgb, kind);       // no repeats to be seen from higher up
-          float far = 1.0 - smoothstep(90.0, 260.0, gd), tuft = 0.0, lush = (diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.98) / (hi + 0.01), turf = smoothstep(0.03, 0.12, lush);          // green itself, not tarmac that's a shade off grey
+          float far = (1.0 - smoothstep(90.0, 260.0, gd)) * (1.0 - 0.94 * gMown), tuft = 0.0, lush = (diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.98) / (hi + 0.01), turf = smoothstep(0.03, 0.12, lush);          // green itself, not tarmac that's a shade off grey
           if (lush > -0.04 && far > 0.0) {          // a little past where it shows, so that its shape has no edge there          // tussocks and longer patches: what goes by under you from ten metres up
             float p1 = gNoise(gp * 0.085), p2 = gNoise(gp * 0.27 + 7.3), t1 = gNoise(gp * 0.8 + 3.1), t2 = gNoise(gp * 1.9 + 11.7);
             float rough = smoothstep(0.35, 0.75, p1 * 0.6 + p2 * 0.4);          // some of it long, some of it short
@@ -215,12 +227,13 @@ export function nearDetail(mat, uDetail, cut = null) {
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.58, 0.52), show * shell * 0.7);
           }
           float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * (0.8 + 0.75 * grassy * smoothstep(6.0, 22.0, gd)) * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * (0.45 + 0.5 * grassy) * (1.0 - smoothstep(150.0, 320.0, gd));
+          n *= 1.0 - 0.55 * gMown;
           diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
           // Bumps: shapes, and apart from them how strong each is. Slopes are only taken of the shapes: strengths come from the colours of the
           // picture, which go in steps, and the slope of a step is a black speck. The grain is softened to a few dots on screen for the same reason
           if (gd < 26.0) gFine = textureGrad(uGrain, gp * 0.42, gdx * 1.5, gdy * 1.5).rgb * (1.0 - 0.8 * nigh) + 0.6 * mid + textureGrad(uGrain, t0 * gp, t0 * gdx * 3.0, t0 * gdy * 3.0).rgb * nigh * 0.22;
           gFineK = kind * vec3(0.05, 0.008, 0.035) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd)) * smoothstep(0.2, 0.9, length(gdx) * 215.0);      // not where one dot of the picture fills many on screen
-          gWideK.x = turf * uDetail * 0.16 * (1.0 - steep) * (1.0 - smoothstep(45.0, 130.0, gd));
+          gWideK.x = turf * uDetail * 0.16 * (1.0 - 0.9 * gMown) * (1.0 - steep) * (1.0 - smoothstep(45.0, 130.0, gd));
           gWide.y = bed; gWideK.y = steep * 0.55 * (1.0 - smoothstep(40.0, 140.0, gd));
         }`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
