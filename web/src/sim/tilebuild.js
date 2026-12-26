@@ -2,7 +2,7 @@
 // fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
 // Axes: metres from the square's middle, y above sea level.
 import { blockers } from './shadeground.js';
-import { carPlace, cleared, findCars, isSurf, byWater, realCar } from './cars.js';
+import { astride, carPlace, cleared, findCars, isSurf, byWater, realCar } from './cars.js';
 import { marks } from './tour.js';
 import { radioCells } from './wideradio.js';
 import { PYLON_LEVELS, powerArms, parseScene, buildRoofArrays, buildWallArrays, buildBarrierArrays, buildBridgeArrays, buildCableSegments, sceneTreeDimensions, buildingCentroid, buildingAnchors } from '../scene3d.js';
@@ -161,6 +161,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   found.rest = [...found.rest].map((k) => left[k]);
   const bars = buildBarrierArrays([...bar, ...found.walls.map((w) => ({ k: 'wall', ...w }))], groundAt);          // with the walls the map doesn't have
   found.cars = [...found.cars, ...stood].filter(([x, z]) => hard[Math.min(n - 1, Math.max(0, Math.floor((z + half) / RES))) * n + Math.min(n - 1, Math.max(0, Math.floor((x + half) / RES)))] !== RAILS);       // nobody parks on the railway
+  if (s.bar.length) found.cars = found.cars.filter((c) => !astride(c, s.bar));
   const cell = (x, z) => { const i = Math.floor((z + half) / RES), j = Math.floor((x + half) / RES); return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1; };
   const inWater = (x, z) => { const k = level ? cell(x, z) : -1; return k >= 0 && level[k] === level[k]; }, wet = byWater(inWater);
   const decks = [...strokes(raw.bd), ...lift.over], over = decks.length ? overDecks(decks.filter((r) => r.kind < 3 || r.kind === RAIL), top, (x, z) => (inWater(x, z) ? NaN : groundAt(x, z))) : [];

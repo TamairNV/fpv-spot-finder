@@ -65,7 +65,13 @@ def clear(scene: dict, frame, tracks) -> int:
         if n:
             a, b = frame.to_local(x, y)
             t[:, 0], t[:, 1] = np.round(a * 100), np.round(b * 100)
-            scene["trees"] = t.astype(int).ravel().tolist()
+        # in a yard full of tracks there's nowhere to go: rows of low "trees" there are wagons
+        stay = np.ones(len(t), bool)
+        if len(tracks.geometries):
+            stay[tracks.query(shapely.points(x, y), predicate="dwithin", distance=CLEAR_M - 0.02)[0]] = False
+        n += int((~stay).sum())
+        if n:
+            scene["trees"] = t[stay].astype(int).ravel().tolist()
     b = np.asarray(scene.get("bush") or [], int).reshape(-1, 3)          # cells of 2 m, counted from the north-west corner; lumps on a track are trains and boxes
     if len(b) and len(tracks.geometries):
         half = scene["size"] / 200

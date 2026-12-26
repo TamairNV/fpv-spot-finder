@@ -13,7 +13,7 @@ import { boughGeometry, boughMaterial, sprayTexture, thinned, tufted } from './b
 import { bushColour, Thicket } from './bushes.js';
 import { seasoned } from './season.js';
 import { bark } from './bark.js';
-import { carGeometry, carPlace, cleared, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
+import { astride, carGeometry, carPlace, cleared, findCars, isSurf, byWater, realCar, PAINT } from './cars.js';
 import { Nightfall, lampPost } from './nightfall.js';
 import { inTheWay } from './lamps.js';
 import { goals, within as onPitch } from './pitches.js';
@@ -348,7 +348,7 @@ export class Country {
         under: (x, z) => Boolean(p.spans?.has(Math.floor((z + p.half) / p.res) * p.n + Math.floor((x + p.half) / p.res))) };
       const hit = [], { padX = 1e9, padZ = 1e9 } = p.sim || {};
       cars.forEach((c, i) => {
-        if (Math.hypot(c[0] - padX, c[1] - padZ) < 4 || this.hard(c[0], c[1]) === RAILS || !realCar(c, where) || greens.some((f) => onPitch(f, c[0], c[1]))) { parked.setMatrixAt(i, none); return; }
+        if (Math.hypot(c[0] - padX, c[1] - padZ) < 4 || this.hard(c[0], c[1]) === RAILS || !realCar(c, where) || greens.some((f) => onPitch(f, c[0], c[1])) || astride(c, p.sceneData?.bar || [])) { parked.setMatrixAt(i, none); return; }
         if (!where.room(c[0], c[1]) && cleared(c[0], c[1], seen, p.half)) { for (const q of cells) if (Math.hypot(q[0] - c[0], q[1] - c[1]) < c[3] / 2 + 0.5) gone.push(q); parked.setMatrixAt(i, none); return; }
         stay.push(c);
         const [x, z, yaw, l, , h] = c, y = this.world.groundAt(x, z) - this.drop;

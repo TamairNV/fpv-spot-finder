@@ -152,3 +152,18 @@ export function byWater(water) {
     return hit;
   };
 }
+
+/** Does a fence, a wall or a hedge run through a car? car: [x, z, yaw, length, width], bars: [{ p: [x, z, ...] }] */
+export function astride([x, z, yaw, l, w], bars) {
+  const c = Math.cos(yaw), s = Math.sin(yaw), a = l / 2 - 0.1, b = w / 2 - 0.1;
+  for (const { p } of bars) for (let q = 0; q + 3 < p.length; q += 2) {
+    const u0 = (p[q] - x) * c + (p[q + 1] - z) * s, v0 = (p[q + 1] - z) * c - (p[q] - x) * s, du = (p[q + 2] - x) * c + (p[q + 3] - z) * s - u0, dv = (p[q + 3] - z) * c - (p[q + 2] - x) * s - v0;
+    let from = 0, to = 1;          // the part of it that lies in the car
+    for (const [o, d, e] of [[u0, du, a], [v0, dv, b]]) {
+      if (Math.abs(d) < 1e-9) { if (Math.abs(o) > e) to = -1; continue; }
+      const m = (-e - o) / d, n = (e - o) / d; from = Math.max(from, Math.min(m, n)); to = Math.min(to, Math.max(m, n));
+    }
+    if (to > from) return true;
+  }
+  return false;
+}

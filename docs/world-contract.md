@@ -284,3 +284,10 @@ With `--scenes <spots' files> --web <web data dir>` the spots lose the loose blo
 
 A spot sees only its corner of a stadium and used to fit that corner alone, which bent the wall. `python -m spotfinder.stands <region>
 <spots' files> --web <web data dir> --from <published squares> --write` gives it the squares' stadium instead, cut at the spot's edge.
+
+## Gates
+
+`spotfinder/gates.py` (after railclear, before stations; safe to run again; squares and, with `--web`, spots). The map draws fences, walls
+and hedges (`bar`) straight across the roads, tracks and paths that go through them. They are cut there, as wide as the road and 0.5 m on
+each side. Whether the gate is open is a guess. A barrier that runs along a road stays, even where our guess of the road's width covers it.
+The page also leaves out parked cars that would stand across a barrier (`astride()` in `web/src/sim/cars.js`).
