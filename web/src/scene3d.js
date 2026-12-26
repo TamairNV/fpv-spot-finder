@@ -8,6 +8,7 @@ const CM = 0.01;
 
 export const ROOF_KIND = { NORMAL: 0, METAL: 1, RUIN: 2, ROCK: 3 };
 export const WIN_MODE = { NORMAL: 0, METAL: 1, GLASS: 2, RUIN: 3, NONE: 4, STADIUM: 5, ROCK: 6, CHURCH: 7 };
+const RIDGED = new Set(['brick', 'stone', 'render', 'concrete']);          // walls of buildings whose sloping roofs are of slates or tiles
 const CHURCHES = /^(church|cathedral|chapel|abbey|priory|minster|monastery)$/;
 
 // Convert a preview PNG URL to its matching scene JSON URL, only for `previews/` paths when enabled.
@@ -835,6 +836,26 @@ export function storeyHeight(h) {
   return h < 9 ? Math.min(3.2, (h - 0.1) / Math.floor((h + 0.2) / 2.4)) : Math.min(3.5, (h - 0.1) / Math.floor((h + 0.2) / 3.05));
 }
 
+/** Where two slopes of a roof meet and fall away from each other, its ridge and its hips: [[ax, ay, az, bx, by, bz, one side down: x, y, z, the other: x, y, z], ...],
+ *  the sides a metre long. Corners in v (metres), faces in f */
+export function ridgeLines({ v, f }) {
+  const at = new Map(), key = (k) => `${Math.round(v[k * 3] * 50)},${Math.round(v[k * 3 + 1] * 50)},${Math.round(v[k * 3 + 2] * 50)}`, out = [];
+  for (let t = 0; t + 2 < f.length; t += 3) {
+    const [p, q, r] = [0, 1, 2].map((k) => [0, 1, 2].map((c) => v[f[t + k] * 3 + c])), a = q.map((c, k) => c - p[k]), b = r.map((c, k) => c - p[k]);
+    let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; const l = Math.hypot(...n); if (!(l > 1e-6)) continue;
+    n = n.map((c) => (c / l) * (n[1] < 0 ? -1 : 1)); if (n[1] < 0.5 || n[1] > 0.975) continue;          // slopes of about 13 to 60 degrees
+    for (let k = 0; k < 3; k++) {
+      const i = f[t + k], j = f[t + (k + 1) % 3], o = f[t + (k + 2) % 3], [ka, kb] = [key(i), key(j)], id = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      const P = [0, 1, 2].map((c) => v[i * 3 + c]), Q = [0, 1, 2].map((c) => v[j * 3 + c]), d = Q.map((c, m) => c - P[m]), len = Math.hypot(...d); if (len < 1) continue;
+      const e = d.map((c) => c / len); let s = [n[1] * e[2] - n[2] * e[1], n[2] * e[0] - n[0] * e[2], n[0] * e[1] - n[1] * e[0]];
+      if (s[0] * (v[o * 3] - P[0]) + s[1] * (v[o * 3 + 1] - P[1]) + s[2] * (v[o * 3 + 2] - P[2]) < 0) s = s.map((c) => -c);
+      const was = at.get(id);
+      if (!was) at.set(id, { n, s }); else if (was.s && was.s[1] < -0.08 && s[1] < -0.08 && was.n[0] * n[0] + was.n[1] * n[1] + was.n[2] * n[2] < 0.93) { out.push([...P, ...Q, ...was.s, ...s]); was.s = null; }
+    }
+  }
+  return out;
+}
+
 /** Something on a roof, { x, z, yaw, l, w }, that hangs over the edge by up to 1.2 m, moved in until it is flush with the wall: the laser places it to
  *  within a foot or two. edges: [[x0, z0, x1, z1, outward x, z], ...] */
 export function broughtIn(t, edges) {
@@ -998,6 +1019,15 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half }) {
 
     const eaveH = lowest;
     const endVert = pos.length / 3;          // (what follows keeps its own colours: not part of wallMeta)
+    if (b.t !== 'flat' && RIDGED.has(b.m) && wMode !== WIN_MODE.ROCK && wMode !== WIN_MODE.STADIUM && b.k !== 'pier' && b.k !== 'ship' && b.f) {          // ridge tiles, of clay or slate
+      const c = srgbTripletToLinear(hash2(cz + 1.3, cx) < 0.45 ? [0.50, 0.33, 0.27] : [0.36, 0.37, 0.39]);
+      for (const [ax, ay, az, bx, by, bz, ...s] of ridgeLines(b)) for (const q of [0, 3]) {
+        const [sx, sy, sz] = [s[q] * 0.15, s[q + 1] * 0.15, s[q + 2] * 0.15], up = 0.055, lo = 0.02, dx = bx - ax, dy = by - ay, dz = bz - az;
+        let n = [sy * dz - sz * dy, sz * dx - sx * dz, sx * dy - sy * dx]; const l = Math.hypot(...n) || 1, turn = n[1] < 0 ? -1 : 1; n = n.map((k) => (k / l) * turn);
+        const A = [ax, ay + up, az], B = [bx, by + up, bz], C = [bx + sx, by + sy + lo, bz + sz], D = [ax + sx, ay + sy + lo, az + sz], P = turn > 0 ? [D, C, B, A] : [C, D, A, B];
+        pushQuad(...P, ...n, ...c, 0, 0, 0, b.base, eaveH, WIN_MODE.METAL, spacing, seed, bi);
+      }
+    }
     // gutters and downpipes that stand out from the wall, in the colours the shader paints behind them
     if (gutters.length) {
       const sort = (seed * 0.613) % 1, white = sort < 0.68 ? [0.62, 0.62, 0.59] : sort < 0.86 ? [0.035, 0.035, 0.035] : [0.10, 0.055, 0.035], c = sort < 0.3 ? white.map((q) => q * 0.75) : [0.03, 0.03, 0.03];

@@ -7,7 +7,7 @@ import { lowerCrowns, outdoors,
   worldToTerrainUv,
   buildFootprintMask,
   buildRoofArrays, mostlyFlat,
-  broughtIn, buildWallArrays,
+  broughtIn, buildWallArrays, ridgeLines,
   storeyHeight,
   buildRingFacadeSpans,
   selectTrees,
@@ -218,7 +218,7 @@ test('a church gets pointed windows, and its end walls know how far the gable ri
   const ends = buildRingFacadeSpans(one.w[0]).filter((e) => e.gable > 0);
   assert.equal(ends.length, 4); for (const e of ends) assert.ok(Math.abs(e.gable - 3) < 1e-5);
   const w = buildWallArrays([one], () => 0, { n: 160, res: 2, half: 160 }), rises = new Set();
-  for (let i = 0; i < w.aWallStyle.length; i += 4) { assert.equal(w.aWallStyle[i], WIN_MODE.CHURCH); rises.add(Math.round(w.aWallStyle[i + 1])); }
+  for (let i = 0; i < w.aWallStyle.length; i += 4) { if (!(w.aWallUV[i + 1] > 0)) continue; /* a ridge tile */ assert.equal(w.aWallStyle[i], WIN_MODE.CHURCH); rises.add(Math.round(w.aWallStyle[i + 1])); }
   assert.deepEqual([...rises].sort(), [0, 3]);
   const t = parseScene({ v: 1, size: 32000, b: [makeFlatBuilding(0, 0, 2.5, 0, 14, { k: 'church', m: 'stone' }), makeFlatBuilding(40, 0, 2.5, 0, 6, { k: 'church', m: 'stone' })] }).scene.b, q = buildWallArrays(t, () => 0, { n: 160, res: 2, half: 160 });
   const top = (at) => { let y = 0; for (let i = 0; i < q.position.length; i += 3) if (Math.abs(q.position[i] - at) < 9) y = Math.max(y, q.position[i + 1]); return y; };
@@ -430,6 +430,16 @@ test('a stack that hangs over the edge is brought in, one on the roof stays wher
   assert.ok(Math.abs(broughtIn(t, sides).x - 9.48) < 1e-9); assert.equal(broughtIn(t, sides).z, 4);
   const corner = broughtIn({ ...t, z: 0.1, yaw: Math.PI / 4 }, sides); assert.ok(corner.x < 9.5 && corner.z > 0.5);
   const fine = { ...t, x: 5 }, far = { ...t, x: 14 }; assert.equal(broughtIn(fine, sides), fine); assert.equal(broughtIn(far, sides), far);
+});
+
+test('ridge tiles run along ridges and hips, not along eaves, valleys or folds in one slope', () => {
+  const hip = { v: [0, 5, 0, 10, 5, 0, 10, 5, 8, 0, 5, 8, 4, 8, 4, 6, 8, 4], f: [0, 4, 5, 0, 5, 1, 1, 5, 2, 2, 5, 4, 2, 4, 3, 3, 4, 0] }, lines = ridgeLines(hip);
+  assert.equal(lines.length, 5); assert.ok(lines.every((l) => l[7] < 0 && l[10] < 0));
+  assert.deepEqual(lines.filter((l) => l[1] === 8 && l[4] === 8).map((l) => [l[0], l[3]].sort()), [[4, 6]]);
+  assert.equal(ridgeLines({ v: hip.v.map((q, i) => (i % 3 === 1 ? 13 - q : q)), f: hip.f }).length, 0, 'a valley');
+  const w = buildWallArrays([{ m: 'brick', k: 'house', t: 'hip', base: 0, eave: 5, w: [], ...hip }], () => 0, { n: 160, res: 2, half: 160 });
+  assert.equal(w.position.length / 9, 20);
+  for (let t = 0; t < 20; t++) { const p = (k) => Array.from(w.position.slice((t * 3 + k) * 3, (t * 3 + k) * 3 + 3)), [a, c, d] = [p(0), p(1), p(2)], u = c.map((v, i) => v - a[i]), v = d.map((q, i) => q - a[i]), n = w.normal.slice(t * 9, t * 9 + 3); assert.ok(n[1] > 0 && (u[1] * v[2] - u[2] * v[1]) * n[0] + (u[2] * v[0] - u[0] * v[2]) * n[1] + (u[0] * v[1] - u[1] * v[0]) * n[2] > 0, `face ${t}`); }
 });
 
 test('floors fill a wall up to its gutter', () => {
