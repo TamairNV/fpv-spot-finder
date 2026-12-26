@@ -36,3 +36,19 @@ def test_the_other_half_of_an_opening_at_the_edge():
 def test_two_roads_close_together_make_one_opening():
     n, parts, _, _ = run([(-20, 0), (20, 0)], ([(-3, -30), (-3, 30)], 5.0), ([(3, -30), (3, 30)], 5.0))
     assert n == 1 and len(parts) == 2
+
+
+def box(x, z, w, d, h, **more):
+    v = [(x - w / 2, h, z - d / 2), (x + w / 2, h, z - d / 2), (x + w / 2, h, z + d / 2), (x - w / 2, h, z + d / 2)]
+    return {"v": [int(c * 100) for p in v for c in p], "f": [0, 1, 2, 0, 2, 3], "base": 0, "ridge": int(h * 100), **more}
+
+
+def test_vehicles_in_a_road_go_and_buildings_stay():
+    road = lambda z: shapely.LineString(np.array([(-100, -z), (100, -z)], float) + [F.cx, F.cy])
+    tree, widths, kinds = shapely.STRtree(np.array([road(0), road(40)], dtype=object)), np.array([7.3, 3.6]), np.array([0, 2])
+    bus, mapped, beside = box(0, 1.5, 11, 2.6, 3.2), box(30, 0, 11, 2.6, 3.2, k="house"), box(0, 6.5, 11, 5, 3.2)
+    van, gatehouse, hall = box(0, 40, 6, 2.2, 2.6), box(20, 40, 3, 3, 9.0), box(-40, 0, 40, 30, 8)
+    house, corner = box(70, 8, 10, 8, 7, k="house"), box(70, 2.4, 4, 3, 3)
+    porch, lorries = box(70, 0.0, 3, 1.8, 3), [box(-80, 0, 8, 2.5, 3.5), box(-71.8, 0, 8, 2.5, 3.5)]          # an extension reaching into a road drawn too wide
+    s = {"b": [bus, mapped, beside, van, gatehouse, hall, house, corner, porch, *lorries]}
+    assert gates.parked(s, F, tree, widths, kinds) == 4 and s["b"] == [mapped, beside, gatehouse, hall, house, corner, porch]

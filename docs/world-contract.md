@@ -291,3 +291,5 @@ A spot sees only its corner of a stadium and used to fit that corner alone, whic
 and hedges (`bar`) straight across the roads, tracks and paths that go through them. They are cut there, as wide as the road and 0.5 m on
 each side. Whether the gate is open is a guess. A barrier that runs along a road stays, even where our guess of the road's width covers it.
 The page also leaves out parked cars that would stand across a barrier (`astride()` in `web/src/sim/cars.js`).
+The same step takes away "buildings" that were vehicles when the laser flew (`parked()`): unmapped, no taller than 4.7 m, 80% or more on a
+road, and clear of every other building. Of 24 looked at on satellite pictures about 21 were open road. Looser rules took real extensions.
