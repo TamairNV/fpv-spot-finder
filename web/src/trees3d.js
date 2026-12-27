@@ -276,7 +276,7 @@ export function leafLight(mat) {
 
 export const BARK = new THREE.Color('#5a4a3c'), PALE = new THREE.Color('#8d8576'), PINE = new THREE.Color('#5d4030');
 const GREENS = ['#567d40', '#648a42', '#6f9147', '#7d9d4c', '#8b9c50', '#7f9562'].map((c) => new THREE.Color(c));          // sycamore, oak, ash, birch, poplar, willow
-const DEEP = new THREE.Color('#47733b'), FIR = new THREE.Color('#406b4a'), COPPER = new THREE.Color('#6e4a3c');
+const DEEP = new THREE.Color('#47733b'), FIR = new THREE.Color('#406b4a'), COPPER = new THREE.Color('#8f584c');
 /** A crown's colour. Neighbours are mostly of a kind, one in a hundred or so is a copper beech. x, z: where, metres; R: the tree's own dice (four throws) */
 export function crownColour(shape, h, x, z, R) {
   const stand = 0.5 + 0.5 * Math.sin(x / 47 + 1.7 * Math.sin(z / 61)) * Math.cos(z / 53 - 1.3 * Math.sin(x / 71)), r = R();

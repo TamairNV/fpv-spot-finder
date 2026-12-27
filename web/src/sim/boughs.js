@@ -24,11 +24,14 @@ export function boughGeometry(shape, { sprays = 150, seed = 3 } = {}) {
   const pos = [], nor = [], uv = [], col = [], lean = [], idx = [];
   const lumps = Array.from({ length: 11 }, () => { const a = R() * 6.283; return [Math.cos(a), Math.sin(a), 0.1 + R() * 0.8, 0.12 + R() * 0.16]; });
   const radius = (a, t) => { let b = 0.76; for (const [x, z, at, k] of lumps) b += k * Math.exp(-((1 - Math.cos(a) * x - Math.sin(a) * z) * 3.4 + ((t - at) * 3) ** 2)); return line(t) * Math.min(1, b); };
+  // slim: its sprays are small against its height, so their middles go nearly to the top and the bottom.
+  // The underside isn't cut off level: lower boughs hang on one side and are missing on another, and it arches up towards the trunk
+  const w1 = shape * 1.9 + 0.4, w2 = shape * 2.7 + 1.3, slim = SHAPES[shape] === 'tall', hang = (a, r) => (slim ? 0.45 : 1) * (0.085 * Math.sin(2 * a + w1) + 0.06 * Math.sin(3 * a + w2) - 0.02 + 0.2 * (1 - Math.min(1, r / 0.6)));
   const n = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < sprays; i++) {
     const f = (i + 0.5) / sprays, inside = !cone && i % 4 === 3;                      // one in four fills the middle
     const t = cone ? 1 - Math.pow(1 - f, 0.6) : 0.05 + 0.9 * f, a = i * 2.39996 + R() * 0.6, r = radius(a, t) * (inside ? 0.25 + R() * 0.35 : cone ? 0.6 : 0.8 + R() * 0.12);
-    const x = Math.cos(a) * r * (cone ? 1 : IN), z = Math.sin(a) * r * (cone ? 1 : IN), y = cone ? 0.03 + t * 0.93 : 0.11 + t * 0.8;
+    const x = Math.cos(a) * r * (cone ? 1 : IN), z = Math.sin(a) * r * (cone ? 1 : IN), y = cone ? 0.03 + t * 0.93 : (slim ? 0.01 + t : 0.11 + t * 0.8) + hang(a, r) * (1 - t) ** 2;
     n.set(Math.cos(a) * (0.3 + r), cone ? 0.9 : (t - 0.4) * 1.6, Math.sin(a) * (0.3 + r)).normalize();
     const ox = n.x, oy = n.y, oz = n.z, w = cone ? 0.35 : 1.5;
     n.x += (R() - 0.5) * w; n.y += (R() - 0.5) * w; n.z += (R() - 0.5) * w; n.normalize();
