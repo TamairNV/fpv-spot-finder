@@ -371,7 +371,8 @@ const WALL_PALETTE = {
   // 'concrete' is what a block gets when nobody has said what it's made of: a British mix
   concrete: [0xadaaa2, 0x8e6450, 0xb39f7e, 0x9f9d96, 0x9b5f49, 0xc9c1b2, 0x7d5748, 0xbda988].map(hexToSrgb),
   metal: [0xb2bac1, 0xc0c8ce, 0xa5aeb6, 0xd2d1c8, 0x8c99a4, 0xb9bfc1, 0x64788a, 0x6f7f72, 0x5d646b, 0xc6cbcd].map(hexToSrgb),
-  glass: [0x587185, 0x627c90, 0x4e6679].map(hexToSrgb),
+  // the frames and panels between the glass (the panes are drawn in scenemesh.js): silver, dark grey, white, slate, bronze, stone
+  glass: [0x8d969b, 0x3f464b, 0xcfd2d1, 0x5f6a72, 0x6b5c50, 0xaba89f, 0x7b848a].map(hexToSrgb),
   ruin: [0x9f9583, 0x93634f, 0xaba08c, 0x968d80, 0x875a49].map(hexToSrgb),
 };
 

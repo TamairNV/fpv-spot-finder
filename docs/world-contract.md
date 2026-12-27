@@ -267,6 +267,20 @@ works out with the page's own code how deep each point on a border lies in the s
 that have it higher: `[point, cm above sea level, ...]`, point = row * 65 + column of `g`. It is the last step for a region, takes
 about 15 s and can be run again; run it again on both regions when one next door is installed. `sim-check/bedsteps.mjs` measures it.
 
+## Terraces (`terraces.py`, before plant; safe to run again)
+
+`python -m spotfinder.terraces <region> <squares> --scenes <spots> --web <web data> --write`. A big building with several roof heights
+(a shopping centre with a tower on it) used to get one sheet laid over the laser points, which hung from the high parts in spikes. A part
+with more than 40 m2 of spikes is cut into its levels, each a building part of its own with a fitted or a flat roof; all keep the old
+part's kind, material, `s` and `x`, and `o` goes with the roof it stands on. The old roof stays where the levels fit the points worse.
+Where the laser file is missing the 1 m height map is used. The levels are measured; their outlines are good to about a metre.
+
+## Glass fronts (page only)
+
+Material `glass` (tall offices, hotels and shops; a guess from the map's kind and the height) is drawn as a curtain wall, as bands of
+glass or as glass in a grid of frames, one sort for the whole building, by its seed (`wMode` 2 in `patchWallMaterial`, scenemesh.js). Floors of
+3.5 m from the building's foot, blinds, lit rooms at night: typical ones, nobody measured them.
+
 ## Plant
 `python -m spotfinder.plant <region> <squares> --scenes <spots> --web <web data> --write` (after wholelines; safe to run again). Maps
 draw chemical works and grain stores without a kind, so they had flats' windows. Blocks on industrial land that nobody named, at least

@@ -37,7 +37,13 @@ NEXT_M = 600.0             # not seen by the laser, but this close to one that w
 SMALL = (17.0, 6.5)        # any other the laser missed: a farm's own machine on a thin pole. On satellite pictures of 45 of them 33 were
 # hub heights read off satellite pictures by the width of the tower's foot, good to a quarter or so. 0: nothing stands there
 LOOKED = {"n1386747057": 34, "n7797061066": 40, "n8280784742": 45, "n5398804531": 40, "n6237886068": 35, "n2383670198": 24, "n4179116736": 60,
-          "n8328751237": 24, "n8328751298": 24, "n8845769990": 30, "n9506370399": 55, "n13737993492": 30, "n364490043": 0, "n13066190640": 0}
+          "n8328751237": 24, "n8328751298": 24, "n8845769990": 30, "n9506370399": 55, "n13737993492": 30, "n364490043": 0, "n13066190640": 0,
+          # round Manchester, by their shadows beside those of turbines the laser measured
+          "n6711760645": 25, "n7818218728": 23, "n8240645420": 23, "n8373260405": 24, "n8485666076": 25, "n8485666077": 25, "n8486255953": 29,
+          "n8553987554": 23, "n8849318481": 25, "n8872078633": 35, "n8872078634": 31, "n8887616128": 22, "n8984109219": 33, "n8984109220": 23,
+          "n8984109221": 24, "n8984109222": 23, "n8993513601": 22, "n8993513605": 23, "n9104216687": 23, "n9172031457": 23, "n9455608384": 36,
+          "n9524804002": 22, "n9585546877": 25, "n2449321520": 0, "n9119068365": 0}
+TWICE_M = 6.0              # two on the map closer than this are one that was drawn twice
 
 
 def nodes(region: str) -> dict[str, tuple[float, float]]:
@@ -179,7 +185,7 @@ def settle(at: dict[str, tuple[float, float]], got: dict[str, dict | None]) -> l
         reach = float(np.quantile([q["reach"] for q in like], 0.75))
         reach = min(max(reach, BLADE[0] * hub), BLADE[1] * hub) if reach > 0.3 * hub else 0.55 * hub
         out.append([round(place[0], 1), round(place[1], 1), round(m["ground"], 1), round(hub, 1), round(reach, 1)])
-    return out
+    return [p for n, p in enumerate(out) if not any(apart(p, q) < TWICE_M and (q[3], -k) > (p[3], -n) for k, q in enumerate(out) if k != n)]
 
 
 def clear(s: dict, frame, wind: np.ndarray) -> int:

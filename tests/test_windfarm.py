@@ -48,3 +48,10 @@ def test_takes_out_what_stood_in_for_it():
     assert clear(s, frame, np.array([[160.0, 160.0, 0, 70, 40]])) == 5
     assert s["trees"] == [9000, 9000, 1500, 200, 300, 2000, 0, 800, 200, 300] and s["tk"] == [1, 0] and s["blk"] == [5000, 0, 1200]
     assert [p["k"] for p in s["poles"]] == ["lamp"] and len(s["b"]) == 1, "a transformer hut stays"
+
+
+def test_one_the_map_has_twice_stands_once_and_the_bigger_stays():
+    at = {"x1": (0.0, 0.0), "x2": (2.0, 1.0), "n8872078633": (0.5, 3.0), "x3": (14.0, 0.0)}
+    got = {k: {"ground": 80.0, "seen": False} for k in at}
+    w = settle(at, got)
+    assert sorted((r[0], r[3]) for r in w) == [(0.5, 35.0), (14.0, 17.0)]
