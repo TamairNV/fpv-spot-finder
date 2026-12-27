@@ -514,6 +514,9 @@ export function patchRoofMaterial(mat, uniforms, ghost) {
             diffuseColor.rgb = satLift(satCast(diffuseColor.rgb, lost), wl);
             plain = satRoof(satLift(wide, wl), vRoofKind, pl > 1e-6 && !(vRoofKind < 0.5 && vRoofKind > 0.1996) ? length(vWNor.xz) / pl : 0.0);
             diffuseColor.rgb = mix(plain, diffuseColor.rgb, shown);
+            // as in roofNear: green has leaked in from the trees and lawns next door, or is the picture's own tint
+            float gl = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15));
+            if (vRoofKind < 2.5) diffuseColor.rgb = mix(diffuseColor.rgb, gl * vec3(1.05, 1.0, 0.94), uLift * smoothstep(-0.02, 0.12, (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) / max(0.02, gl)));
           }
           if (uRoofNear > 0.5) {
             vec3 rn = vWNor; float rl = length(rn), far = distance(vWPos, cameraPosition);

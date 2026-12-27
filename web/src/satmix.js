@@ -42,7 +42,7 @@ vec3 satWide(sampler2D m, vec2 uv, vec2 ux, vec2 uy, vec3 px, vec3 py, float met
   return textureGrad(m, uv, vec2(grow / tex.x, 0.0), vec2(0.0, grow / tex.y)).rgb;
 }
 `;
-const LIFT = /* glsl */`
+export const LIFT = /* glsl */`
 uniform sampler2D uCast; uniform vec3 uCastAt; uniform vec2 uCastFar;
 vec2 castAt(vec2 p) { return textureLod(uCast, uCastAt.xy + vec2(p.x, -p.y) * uCastAt.z, 0.0).rg * 0.2; }
 // Some pictures are short of red, most of all in the dark. k: by how much there (redMissing in sim/cast.js)

@@ -443,3 +443,19 @@ Under a closed canopy the ground is dead leaves, moss and bare earth instead of 
 all of it from 62% (woods looked at had 48-98%, parks and streets 0-4%). It travels as the third channel of the yard
 picture (`uYard`, now four bytes a dot). `web/src/sim/woodfloor.js` puts ferns, seedlings and fallen sticks there.
 Where the canopy is closed is measured; what grows under it is made up. None of it is solid.
+
+## Further away
+
+`python -m spotfinder.away <region> <world dir>`, the very last step (after the water at the borders; about 1-2 minutes a region, can be run
+again; `patch.sh` STEPS=away). The squares reach 1.1 km; past them there was only a photo on the hills. This writes one small file for four by
+four squares, `d<I>_<J>.bin` (I = floor(tx / 4), about 40 KB), and `"away": 4` in `index.json`; the layout is at the top of `spotfinder/away.py`.
+Without the key the page leaves it out. Run it again whenever squares change, or the distance shows the old ones.
+
+- Buildings over 28 m2: a box with a ridge, L and U shapes cut into several. Big ones (90 m2, or 11 m high) come first: only those are drawn past 1.9 km.
+- Trees: one clump per 10 m, past 1.9 km one per 22 m.
+- Rivers, lakes and harbours in strips of 10 m; the open sea has its own.
+- Left out: bridges, pylons, tanks, piers, boats.
+
+The page (`web/src/sim/away.js`) draws a block in three or four goes, out to 3.4 km, once everything near you stands. The colours come from the
+satellite picture of the hills, streamed as ever, and the heights are put on the hills as the page has them. Whatever a proper square stands on is
+left out by the shader. It is the first thing a slow machine gives up (`pace.js`), and phones do without.

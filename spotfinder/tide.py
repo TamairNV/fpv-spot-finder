@@ -205,6 +205,12 @@ def basin(scene: dict, frame, m: np.ndarray, level: float, runs, area, spot_: bo
     scene["g"] = np.where(shapely.contains_xy(area, x, y), round((level - UNDER_M) * 100), g).ravel().tolist()
 
 
+def lone(m: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """One low point 80 m from the next with water nearly all round it is a pier or a rock: as a hill it would be a slab of 160 m in the sea."""
+    near = ndimage.convolve(m.astype("int8"), np.array([[1, 1, 1], [1, 0, 1], [1, 1, 1]], "int8"), mode="constant")
+    return m | ((near >= 6) & (z < 12))
+
+
 def far(folder, tide: Tide) -> int:
     """The hills to the horizon (far.png, world.write_far): the sea in them lies a little under the squares' water, not on the seabed."""
     import json
@@ -218,7 +224,7 @@ def far(folder, tide: Tide) -> int:
     z = (a[..., 0] * 256 + a[..., 1]) / 10 + f["min"]
     x, y = np.meshgrid(f["x0"] + np.arange(f["w"]) * f["step"], f["y1"] - np.arange(f["h"]) * f["step"])
     sea, dry, _, _ = tide.at(x, y)
-    m = sea & ~dry
+    m = lone(sea & ~dry, z)
     v = np.where(m, max(0, round((LEVEL_M - 1.0 - f["min"]) * 10)), a[..., 0] * 256 + a[..., 1])
     if np.allclose(z[m], LEVEL_M - 1.0, atol=0.06):
         return 0

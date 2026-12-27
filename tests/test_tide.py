@@ -128,3 +128,14 @@ def test_a_rough_sea_at_high_tide_is_still_the_sea():
     z[300, 60:150] = 6          # a breakwater one cell wide, and sand banks in rows
     assert not swell(z, sea)[300, 60:150].any()
     assert not swell(np.where(x < 20, 6.0, 1.8 + 0.25 * np.sin(x * 0.35)), sea).any()
+
+
+def test_a_pier_is_no_hill_in_the_distance():
+    from spotfinder.tide import lone
+    m = np.ones((9, 9), bool)
+    m[:, :2] = False          # the land
+    m[4, 4:7] = False          # a pier, three points long
+    z = np.where(m, -0.3, 4.0)
+    got = lone(m, z)
+    assert got[4, 4:7].all() and not got[:, :2].any()
+    assert not lone(m, np.where(m, -0.3, 30.0))[4, 5], "an island with a cliff stays"

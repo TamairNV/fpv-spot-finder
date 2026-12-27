@@ -12,6 +12,7 @@ export class Atlas {
     this.gn = index.gn;
     this.fit = index.bng;
     this.far = index.far;
+    this.away = index.away === 4;          // what stands further off: spotfinder/away.py
     this.tiles = new Set(index.tiles);
     this.sea = index.sea?.v?.length === index.sea?.w * index.sea?.h ? index.sea : null;          // how open the sea is round each square: spotfinder/shore.py
   }

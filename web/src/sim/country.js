@@ -1,6 +1,7 @@
 // The world outside the spot, in the simulator: squares of the national grid streamed in around the quad as it flies
 // (docs/world-contract.md), hills to the horizon behind them, and sharper satellite pictures on everything, the spot
 // included. Building and picture-stitching happen in tile.worker.js; here they are put on the card a piece at a time.
+import { Away, AWAY } from './away.js';
 import * as THREE from 'three';
 import { Pool, within, json, failed, usable, persist } from './stream.js';
 import { Worlds, hill } from './worlds.js';
@@ -185,6 +186,7 @@ export class Country {
 
   join(r, index) {
     if (this.atlas.install(r, index)) {
+      this.away?.again();
       this.ready = false; this.mills.add(index.wind, this.atlas.home, this.drop);
       this.paintSea(...this.at);
       this.hills(r).catch(() => {});
@@ -268,6 +270,7 @@ export class Country {
     for (const k of Object.keys(m)) if (k.startsWith('br_')) put([], m[k]);
     many(this.crowns[0][0], m.bough, true); many(this.bushGeo[0], m.bush, true); many(this.crowns[0][1], m.leaf, true); if (m.tree) { many(this.crowns[0][0], m.tree, true); many(this.crowns[CONIFER][1], m.fir1, true); many(this.crowns[0][1], m.tree1, true); } many(this.crowns[0][2], m.flat, true); many(this.trunks[1], m.trunk, true); many(this.carGeos[0], m.car, true); for (const o of this.nearCars.meshes) many(o.geometry, m.body, true); many(this.nearCars.under.geometry, m.shade); many(this.blockGeo, m.block); many(this.poleGeo, m.pole);
     g.add(new THREE.LineSegments(bit([]), m.wire));
+    if (!this.small) { this.away = new Away(this); this.group.add(this.away.group); for (const o of this.away.samples()) { g.add(o); bits.push(o.geometry); } }
     g.visible = false; g.userData.own = [roof, deck, land, cut, px, hills, ...bits];
     this.p.scene.add(g);
     for (const o of g.children) this.upload(o);
@@ -331,6 +334,7 @@ export class Country {
   /** On a slow machine: trees 1 = lighter ones, near 1 = less of the country at a time */
   ease({ trees, near, pixels = 0 }) {
     this.shadowSize(this.small || pixels > 1 ? 2048 : 4096);
+    this.fewer = pixels > 0;
     const light = this.small || trees > 0, reach = this.small || near > 0 ? NEAR : REACH;
     if (light === this.light && reach === this.reach) return;
     if (light !== this.light) { this.light = light; this.leaves(); this.p.markShadowsDirty(); }
@@ -553,13 +557,18 @@ export class Country {
       g = new OffscreenCanvas(f.w, f.h).getContext('2d', { willReadFrequently: true });
       g.drawImage(im, 0, 0);
     } finally { im.close(); }
-    this.maps.push({ f, px: g.getImageData(0, 0, f.w, f.h).data });
+    this.maps.push({ f, px: g.getImageData(0, 0, f.w, f.h).data }); this.away?.again();
     await this.drawHills(...(this.hillAt || this.at));
   }
 
+  /** Is there time for what stands past the squares? The first thing a slow machine does without: it needs its pixels and trees more */
+  get seesAway() { return !!this.away && !!this.awayOn && !this.light && this.reach === REACH && !this.fewer && this.maps.length > 0; }
+
+  hillHeight(x, z, sea) { const [hx, hy] = this.atlas.home, q = hill(this.maps, hx + x, hy - z, FAR_SEA); return sea && q.wet ? null : q.h - FAR_DROP; }
+
   hillMaterial(mask, at) {
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, map: this.plain });
-    nearDetail(mat, { value: 0 }, { uHole: this.uHole, uMask: { value: mask }, uMaskAt: { value: at }, ...this.mid });
+    nearDetail(mat, { value: 0 }, { uHole: this.uHole, uMask: { value: mask }, uMaskAt: { value: at }, ...this.mid }); mat.userData.maskAt = at;
     return mat;
   }
 
@@ -610,6 +619,7 @@ export class Country {
       this.farTex.repeat.set((box[2] - box[0]) / (r - l), (box[3] - box[1]) / (t - b));
       mat.map = this.farTex;
     }
+    this.away?.hills(uv, cx, cz, this.mask, mat.userData.maskAt); this.away?.picture(this.farTex);
     if (same) return;
     clearTimeout(this.farRetry);
     await this.farPicture(box, this.hillAt);
@@ -624,7 +634,7 @@ export class Country {
     }
     this.farTex?.dispose(); this.farBox = box;
     const current = this.far.material;
-    current.map = this.farTex = this.texture(got.im);
+    current.map = this.farTex = this.texture(got.im); this.away?.picture(this.farTex);
   }
 
   /** The sharper picture of the hills. The first one waits until all that's near has its own, or it would hold that up */
@@ -646,7 +656,7 @@ export class Country {
 
   look(x, z) {
     this.at = [x, z];
-    for (const r of this.atlas.discover(x, z, this.reach)) this.neighbour(r);
+    for (const r of this.atlas.discover(x, z, this.seesAway ? AWAY : this.reach)) this.neighbour(r);
     if (Math.hypot(x - this.seaAt[0], z - this.seaAt[1]) > 2000) this.paintSea(x, z);
     if (this.hillAt && Math.hypot(x - this.hillAt[0], z - this.hillAt[1]) > 2560) this.drawHills(x, z).catch(() => {});
     const near = this.atlas.near(x, z, this.reach);
@@ -1318,6 +1328,12 @@ export class Country {
     }
     this.shade(eye);
     if (performance.now() > (this.midDue || 0)) { this.midDue = performance.now() + 500; this.midPicture(eye.x, eye.z).catch(() => {}); }
+    if (this.away) {          // from the first time everything stands: after that squares are only missing for a moment, at the far edge
+      if (!this.awayOn && this.farTex && this.allHere(eye.x, eye.z, this.reach)) this.awayOn = true;
+      const on = this.seesAway;
+      if (on && !this.wasAway) for (const r of this.atlas.discover(eye.x, eye.z, AWAY)) this.neighbour(r);
+      this.wasAway = on; this.away.update(eye, on);
+    }
     if (this.roadsNew) this.wideDue = true;
     this.pave(eye); this.paveWide(eye);
     this.paveNear(eye);
@@ -1393,7 +1409,7 @@ export class Country {
       o.geometry = g; o.material = m;
     }
     if (!this.atlas) return;
-    this.sample?.removeFromParent(); this.sample?.userData.own.forEach((x) => x.dispose()); this.sample?.children.forEach((o) => { if (o.isInstancedMesh) o.dispose(); });
+    this.sample?.removeFromParent(); this.sample?.userData.own.forEach((x) => x.dispose()); this.sample?.children.forEach((o) => { if (o.isInstancedMesh) o.dispose(); }); this.away?.dispose();
     this.millMeshes?.dispose(); this.farSea?.geometry.dispose(); this.far?.geometry.dispose(); this.far?.material.dispose(); this.farTex?.dispose(); this.midTex?.dispose(); this.mask?.dispose();
     this.collar?.geometry.dispose(); this.collar?.material.dispose(); this.homeTex?.dispose(); this.flatRT?.dispose(); this.spray?.dispose(); this.seaPic?.dispose(); noCast(); this.casts?.tex.dispose();
     for (const m of Object.values(this.m || {})) m.dispose();
