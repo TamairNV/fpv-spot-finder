@@ -1,22 +1,26 @@
-// What stands past the country's squares (spotfinder/away.py): buildings as boxes with a ridge, trees as clumps, out to AWAY metres. Each block of
+// What stands past the country's squares (spotfinder/away.py): buildings as boxes with a ridge, trees as clumps, bridges, landmarks and pylons as
+// coarse shapes, out to AWAY metres. Each block of
 // four by four squares is two or three draws; the shader makes the boxes, takes their colour from the satellite picture of the hills under them,
 // and leaves out whatever a proper square is standing on by now.
 import * as THREE from 'three';
 import { LIFT, uLift, uCast, uCastAt, uCastFar } from '../satmix.js';
-import { uNight, uGlassLow, uGlassHigh } from '../scenemesh.js';
+import { BRIDGE_LOOK, uNight, uGlassLow, uGlassHigh } from '../scenemesh.js';
 import { uAutumn } from './season.js';
 
 export const AWAY = 3400;
 const FINE = 1900, GROW = 500, TRIES = [3000, 15000, 60000];          // clumps of 10 m up to there, then of 22 m; they rise out of the ground over the last GROW metres
 
+// the same order as LOOKS in spotfinder/away.py
+const LOOKS = ['deck', 'side', 'stone', 'cover', 'pier', 'canopy', 'steel', 'green', 'blue', 'white', 'red', 'rust', 'ashlar', 'timber', 'granite', 'shell', 'tank', 'tin', 'vat', 'concrete'];
+
 /** The file as it comes -> what the card gets. mine: 16 of them, is this square (counted from the south-west) this region's; ground(x, z, sea): the hills, from the block's middle; with sea, null where they are open sea */
 export function readBlock(buf, mine, ground, side = 4, tile = 320) {
-  const v = new DataView(buf), [nb, big, near, far, wet] = [0, 4, 8, 12, 16].map((o) => v.getUint32(o, true)), half = side * tile / 2;
-  if (20 + nb * 12 + (near + far) * 8 + wet * 4 !== buf.byteLength || big > nb) throw new Error('not a block');
+  const v = new DataView(buf), [nb, big, near, far, wet, np, nc, nl] = [0, 4, 8, 12, 16, 20, 24, 28].map((o) => v.getUint32(o, true)), half = side * tile / 2;
+  if (32 + nb * 12 + (near + far + np) * 8 + (wet + nc + nl) * 4 !== buf.byteLength || big > nb) throw new Error('not a block');
   const ours = (x, z) => mine[Math.min(side - 1, Math.max(0, Math.floor((half - z) / tile))) * side + Math.min(side - 1, Math.max(0, Math.floor((x + half) / tile)))];
   const at = new Float32Array(nb * 4), box = new Float32Array(nb * 4), look = new Uint8Array(nb * 4);
   let n = 0, first = 0, top = -Infinity, low = Infinity;
-  for (let k = 0, o = 20; k < nb; k++, o += 12) {
+  for (let k = 0, o = 32; k < nb; k++, o += 12) {
     const x = v.getInt16(o, true) / 10, z = v.getInt16(o + 2, true) / 10;
     if (!ours(x, z)) continue;
     const y = ground(x, z), eave = v.getUint16(o + 4, true) / 10, rise = v.getUint8(o + 9) / 10;
@@ -37,7 +41,7 @@ export function readBlock(buf, mine, ground, side = 4, tile = 320) {
     }
     return { at: a.slice(0, m * 4), r: r.slice(0, m), n: m };
   };
-  const from = 20 + nb * 12, fine = trees(from, near), coarse = trees(from + near * 8, far), strip = new Float32Array(wet * 4), ends = new Float32Array(wet); let ws = 0;
+  const from = 32 + nb * 12, fine = trees(from, near), coarse = trees(from + near * 8, far), strip = new Float32Array(wet * 4), ends = new Float32Array(wet); let ws = 0;
   for (let k = 0, o = from + (near + far) * 8; k < wet; k++, o += 4) {
     const z = v.getUint8(o) * 10 + 5 - half, x = v.getUint8(o + 1) * 10 - half, l = v.getUint8(o + 2) * 10;
     if (!ours(x + 1, z)) continue;
@@ -45,7 +49,19 @@ export function readBlock(buf, mine, ground, side = 4, tile = 320) {
     if (a === null || b === null) continue;          // the open sea has its own
     strip.set([x, a, z, l], ws * 4); ends[ws++] = b; top = Math.max(top, a); low = Math.min(low, a);
   }
-  return { at: at.slice(0, n * 4), box: box.slice(0, n * 4), look: look.slice(0, n * 4), n, big: first, fine, coarse, water: { at: strip.slice(0, ws * 4), ends: ends.slice(0, ws), n: ws }, top, low };
+  // heights above the sea in these: they stand where they do, whatever the hills are like there
+  const pts = from + (near + far) * 8 + wet * 4, pos = new Float32Array(np * 3), mark = new Uint8Array(np * 4);
+  for (let k = 0, o = pts; k < np; k++, o += 8) {
+    const y = v.getInt16(o + 4, true) / 10, q = v.getUint8(o + 7);
+    pos.set([v.getInt16(o, true) / 10, y, v.getInt16(o + 2, true) / 10], k * 3); mark[k * 4] = v.getUint8(o + 6); mark[k * 4 + 1] = q;
+    if (mine[q]) { top = Math.max(top, y); low = Math.min(low, y); }
+  }
+  const corners = (o, count, per) => {
+    const ix = new Uint32Array(count); let m = 0;
+    for (let k = 0; k < count; k += per) { const a = v.getUint32(o + k * 4, true); for (let i = 0; i < per; i++) if (v.getUint32(o + (k + i) * 4, true) >= np) throw new Error('not a block'); if (mine[mark[a * 4 + 1]]) for (let i = 0; i < per; i++) ix[m++] = v.getUint32(o + (k + i) * 4, true); }
+    return ix.slice(0, m);
+  }, tris = corners(pts + np * 8, nc, 3), ends2 = corners(pts + np * 8 + nc * 4, nl, 2);
+  return { solid: { pos, mark, tris, lines: ends2 }, at: at.slice(0, n * 4), box: box.slice(0, n * 4), look: look.slice(0, n * 4), n, big: first, fine, coarse, water: { at: strip.slice(0, ws * 4), ends: ends.slice(0, ws), n: ws }, top, low };
 }
 
 /** One building: x along it, z across it, y 0 the ground, 1 the eaves, 2 the ridge. aSide.xz: which way a face looks, y: 1 on the roof */
@@ -78,11 +94,10 @@ vec3 awPhoto(vec2 p, float lod) {
   if (uMidAt.w > 0.0 && e < 0.98) c = mix(textureLod(uMid, vec2(dot(uMidU, q), dot(uMidV, q)), lod).rgb, c, smoothstep(0.8, 0.98, e));
   c = satTeal(satCast(c, uCastFar)); return satLift(c, dot(c, vec3(0.3, 0.55, 0.15)));
 }
+bool awFree(vec2 p) { return max(abs(p.x), abs(p.y)) >= uHole && texture2D(uMask, (uMaskAt.xy + vec2(p.x, -p.y) / uMaskAt.z) / 64.0).r <= 0.5; }
+float awRisen(vec2 p) { return 1.0 - smoothstep(${(AWAY - GROW).toFixed(1)}, ${AWAY.toFixed(1)}, distance(p, uFrom)); }
 // 0: a proper square is there, or the spot itself; else how far it has risen
-float awShown(vec2 p) {
-  if (max(abs(p.x), abs(p.y)) < uHole || texture2D(uMask, (uMaskAt.xy + vec2(p.x, -p.y) / uMaskAt.z) / 64.0).r > 0.5) return 0.0;
-  return 1.0 - smoothstep(${(AWAY - GROW).toFixed(1)}, ${AWAY.toFixed(1)}, distance(p, uFrom));
-}`;
+float awShown(vec2 p) { return awFree(p) ? awRisen(p) : 0.0; }`;
 
 function material(u, attrs, normal, place, key) {
   const m = new THREE.MeshLambertMaterial();
@@ -105,7 +120,7 @@ export class Away {
   /** country: whose hills, mask and pictures these are */
   constructor(country) {
     this.c = country; this.blocks = new Map(); this.group = new THREE.Group(); this.group.name = 'away'; this.order = []; this.busy = 0;
-    this.u = { uLift, uCast, uCastAt, uCastFar, uNight, uAutumn, uGlassLow, uGlassHigh, ...country.mid, uHole: country.uHole, uHills: { value: country.plain }, uHillsU: { value: new THREE.Vector3() }, uHillsV: { value: new THREE.Vector3() }, uHillsAt: { value: new THREE.Vector2() }, uMask: { value: country.plain }, uMaskAt: { value: new THREE.Vector3(0, 0, 320) }, uFrom: { value: new THREE.Vector2() }, uWalls: { value: WALLS } };
+    this.u = { uLift, uCast, uCastAt, uCastFar, uNight, uAutumn, uGlassLow, uGlassHigh, ...country.mid, uHole: country.uHole, uHills: { value: country.plain }, uHillsU: { value: new THREE.Vector3() }, uHillsV: { value: new THREE.Vector3() }, uHillsAt: { value: new THREE.Vector2() }, uMask: { value: country.plain }, uMaskAt: { value: new THREE.Vector3(0, 0, 320) }, uFrom: { value: new THREE.Vector2() }, uWalls: { value: WALLS }, uLooks: { value: [...LOOKS.map((k) => new THREE.Color(BRIDGE_LOOK[k].color)), new THREE.Color(0x59636b), new THREE.Color(0x23282c)] } };
     this.house = material(this.u, 'attribute vec3 aSide; attribute vec4 aAt, aBox, aLook; uniform vec3 uWalls[7];', `
       vec2 awAt = (modelMatrix * vec4(aAt.xyz, 1.0)).xz; float awUp = awShown(awAt), awC = cos(aAt.w), awS = sin(aAt.w);
       vec3 objectNormal = aSide.y > 0.5 ? normalize(vec3(0.0, aBox.y, aSide.z * aBox.w)) : aSide;
@@ -145,6 +160,20 @@ export class Away {
           vWet = mix(vec3(0.030, 0.040, 0.044) * (0.25 + 2.0 * dot(uGlassLow, vec3(0.33))), mix(uGlassLow, uGlassHigh, 0.45), 0.04 + 0.28 * awRim);`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWet;').replace('#include <color_fragment>', 'diffuseColor.rgb = vWet;');
     };
+    // bridges, landmarks, tanks; and the lines of pylons and cables
+    const own = 'attribute vec4 aMark; uniform vec3 uLooks[' + (LOOKS.length + 2) + '];', where = `
+      vec2 awAt = vec2(modelMatrix[3].x - 480.0 + 320.0 * mod(aMark.y, 4.0), modelMatrix[3].z + 480.0 - 320.0 * floor(aMark.y / 4.0 + 0.01)); float awUp = awFree(awAt) ? awRisen((modelMatrix * vec4(position, 1.0)).xz) : 0.0;`, set = `
+      vec3 transformed = awUp > 0.0 ? vec3(position.x, position.y - (1.0 - awUp) * 60.0, position.z) : vec3(0.0, -50.0, 0.0); vGlow = 0.0; vAway = uLooks[int(aMark.x + 0.5)];`;
+    this.stuff = material(this.u, own, `${where}\nvec3 objectNormal = vec3(0.0, 1.0, 0.0);`, set, 'spotter-away-stuff');
+    this.stuff.flatShading = true; this.stuff.side = THREE.DoubleSide;
+    this.line = new THREE.LineBasicMaterial({ transparent: true, depthWrite: false });
+    this.line.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, this.u);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${own}\n${HEAD}`)
+        .replace('#include <begin_vertex>', `${where}${set}\n// one dot wide however far off: thinner than that is paler; wires are the thinnest\nvGlow = (aMark.x > ${(LOOKS.length + 0.5).toFixed(1)} ? 0.34 : 0.85) * clamp(1300.0 / distance(awAt, uFrom), 0.0, 1.0);`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vAway; varying float vGlow;').replace('#include <color_fragment>', 'diffuseColor = vec4(vAway, vGlow);');
+    };
+    this.line.customProgramCacheKey = () => 'spotter-away-line';
     this.wet.customProgramCacheKey = () => 'spotter-away-water';
     this.shapes = [houseShape(), clumpShape(), { position: new Float32Array([0, 0, -1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, -1, 0, 0, -1]), side: new Float32Array(18).map((_, i) => +(i % 3 === 1)) }];
   }
@@ -222,6 +251,14 @@ export class Away {
     b.houses = put(0, q.n, [['aAt', q.at, 4], ['aBox', q.box, 4], ['aLook', q.look, 4]], this.house); b.n = q.n; b.big = q.big;
     b.woods = [q.fine, q.coarse].map((t) => put(1, t.n, [['aAt', t.at, 4], ['aRound', t.r, 1]], this.wood));
     b.river = put(2, q.water.n, [['aAt', q.water.at, 4], ['aEnd', q.water.ends, 1]], this.wet);
+    const { pos, mark, tris, lines } = q.solid;
+    if (tris.length || lines.length) {
+      const a = new THREE.BufferAttribute(pos, 3), m = new THREE.BufferAttribute(mark, 4);
+      b.more = [[tris, this.stuff, THREE.Mesh], [lines, this.line, THREE.LineSegments]].filter(([ix]) => ix.length).map(([ix, mat, Kind]) => {
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', a); g.setAttribute('aMark', m); g.setIndex(new THREE.BufferAttribute(ix, 1)); g.boundingSphere = box;
+        const o = new Kind(g, mat); o.position.set(b.x, c.drop, b.z); o.updateMatrix(); o.matrixAutoUpdate = false; this.group.add(o); return o;
+      });
+    }
     this.detail(b);
   }
 
@@ -232,13 +269,14 @@ export class Away {
 
   drop(b) { b.stop?.abort(); b.buf = null; b.raise = false; this.clear(b); }
 
-  clear(b) { for (const o of [b.houses, b.river, ...(b.woods || [])]) if (o) { o.removeFromParent(); o.geometry.dispose(); } b.houses = b.river = b.woods = null; }
+  clear(b) { for (const o of [b.houses, b.river, ...(b.woods || []), ...(b.more || [])]) if (o) { o.removeFromParent(); o.geometry.dispose(); } b.houses = b.river = b.woods = b.more = null; }
 
   /** Bits for the shaders to be made with before take-off */
   samples() {
     const s = new THREE.Sphere(new THREE.Vector3(), 1);
-    return [new THREE.Mesh(this.geometry(0, 1, [['aAt', new Float32Array(4), 4], ['aBox', new Float32Array(4), 4], ['aLook', new Uint8Array(4), 4]], s), this.house), new THREE.Mesh(this.geometry(1, 1, [['aAt', new Float32Array(4), 4], ['aRound', new Float32Array(1), 1]], s), this.wood), new THREE.Mesh(this.geometry(2, 1, [['aAt', new Float32Array(4), 4], ['aEnd', new Float32Array(1), 1]], s), this.wet)];
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)); g.setAttribute('aMark', new THREE.BufferAttribute(new Uint8Array(12), 4)); g.boundingSphere = s;
+    return [new THREE.Mesh(g, this.stuff), new THREE.LineSegments(g, this.line), new THREE.Mesh(this.geometry(0, 1, [['aAt', new Float32Array(4), 4], ['aBox', new Float32Array(4), 4], ['aLook', new Uint8Array(4), 4]], s), this.house), new THREE.Mesh(this.geometry(1, 1, [['aAt', new Float32Array(4), 4], ['aRound', new Float32Array(1), 1]], s), this.wood), new THREE.Mesh(this.geometry(2, 1, [['aAt', new Float32Array(4), 4], ['aEnd', new Float32Array(1), 1]], s), this.wet)];
   }
 
-  dispose() { for (const b of this.blocks.values()) this.drop(b); this.blocks.clear(); this.order = []; this.group.removeFromParent(); this.house.dispose(); this.wood.dispose(); this.wet.dispose(); }
+  dispose() { for (const b of this.blocks.values()) this.drop(b); this.blocks.clear(); this.order = []; this.group.removeFromParent(); this.house.dispose(); this.wood.dispose(); this.wet.dispose(); this.stuff.dispose(); this.line.dispose(); }
 }

@@ -1,11 +1,14 @@
 """What stands further away than the simulator's squares reach (over 1.1 km): every building as one box with a ridge, trees as clumps.
 
-One small file for four by four squares, `d<I>_<J>.bin` beside them (I = floor(tx / 4)), and `away: 4` in index.json. Little-endian:
-  5 x uint32: buildings, how many of them come first and show from afar, clumps of 10 m, clumps of 22 m, strips of water
+One small file for four by four squares, `d<I>_<J>.bin` beside them (I = floor(tx / 4)), and `away` in index.json. Little-endian:
+  8 x uint32: buildings, how many of them come first and show from afar, clumps of 10 m, clumps of 22 m, strips of water, points, corners of
+      triangles, ends of lines
   buildings, 12 bytes each: int16 x, z (0.1 m from the block's middle), uint16 height of the eaves (0.1 m),
       uint8 half length, half width (0.5 m), angle (0..255 = half a turn), ridge over the eaves (0.1 m), material (MATERIALS), kind of roof (0 flat, 1 ridge)
   clumps, 8 bytes each: int16 x, z, uint8 height (0.25 m), radius (0.1 m), 2 spare
   water, 4 bytes each: uint8 row, column (from the north-west, cells of 10 m), how many cells long (4 at most), 1 spare
+  points, 8 bytes each: int16 x, z, height ABOVE THE SEA (0.1 m), uint8 which of LOOKS, uint8 its square (0..15, rows from the south-west)
+  then uint32 for every corner of a triangle, and for both ends of every line: which point. Bridges, landmarks, tanks, pylons and big power lines
 Colours come from the satellite picture, streamed as ever; heights above the ground only, the page has the ground.
 
 python -m spotfinder.away <region> <world dir>      (the very last step: it reads the finished squares, and can be run again)"""
@@ -20,13 +23,18 @@ import numpy as np
 import shapely
 import shapely.affinity
 
-SIDE, TILE = 4, 320
+SIDE, TILE, VERSION = 4, 320, 5          # VERSION: of the file's layout, which the page checks (sim/atlas.js)
 MATERIALS = ["brick", "stone", "render", "concrete", "metal", "glass", "ruin"]
 SMALL_M2, LOW_M, FAR_M2, FAR_M = 28.0, 2.6, 90.0, 11.0
 NEAR_CELL, FAR_CELL = 10.0, 22.0
 SKIP = {"jetty", "boat", "pier"}
 BUILDING = np.dtype([("x", "<i2"), ("z", "<i2"), ("eave", "<u2"), ("l", "u1"), ("w", "u1"), ("turn", "u1"), ("rise", "u1"), ("m", "u1"), ("roof", "u1")])
 WET_CELL, STRIP = 10, 4
+# what each kind of part is drawn in (LOOKS in web/src/sim/away.js, the same order), and how coarse it may get (metres; 0: as it is)
+LOOKS = ["deck", "side", "stone", "cover", "pier", "canopy", "steel", "green", "blue", "white", "red", "rust", "ashlar", "timber", "granite", "shell", "tank", "tin", "vat", "concrete", "pylon", "wire"]
+COARSE = {"deck": 3.0, "side": 3.0, "stone": 2.5, "cover": 3.0, "canopy": 2.5}
+LONG_M, TANK_M, PYLON_M, SLACK_M = 22.0, 5.0, 14.0, 0.7
+POINT = np.dtype([("x", "<i2"), ("z", "<i2"), ("y", "<i2"), ("look", "u1"), ("square", "u1")])
 CLUMP = np.dtype([("x", "<i2"), ("z", "<i2"), ("h", "u1"), ("r", "u1"), ("spare", "<u2")])
 
 
@@ -127,12 +135,112 @@ def strips(water: list, col: int, row: int) -> list[tuple[int, int, int, int]]:
     return out
 
 
+def coarser(v: np.ndarray, f: np.ndarray, cell: float) -> tuple[np.ndarray, np.ndarray]:
+    """Points of a cell fall together (heights in cells a third as high); triangles that vanish by it, or lie twice in one place, go"""
+    if cell > 0:
+        _, k = np.unique(np.floor(v / [cell, cell / 3, cell]).astype(int), axis=0, return_inverse=True)
+        k = k.ravel()
+        n = np.bincount(k)
+        v, f = np.stack([np.bincount(k, v[:, i]) / n for i in range(3)], 1), k[f]
+        f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
+        if len(f):
+            f = f[np.unique(np.sort(f, axis=1), axis=0, return_index=True)[1]]
+    used, f = np.unique(f, return_inverse=True)
+    return v[used], f.reshape(-1, 3)
+
+
+def drum(row: list) -> tuple[np.ndarray, np.ndarray] | None:
+    """A tank or a cooling tower (spotfinder/tanks.py) as rings of ten"""
+    kind, x, z, r, base, eave, top = [q / 100 if i else q for i, q in enumerate(row[:7])]
+    if kind > 2 or r < TANK_M or not (-TILE / 2 <= x < TILE / 2 and -TILE / 2 <= z < TILE / 2):          # it's in every square near it
+        return None
+    rings = [(r, base - 3), (r, eave), (0.01, top if kind == 0 else eave)]
+    if kind == 2:
+        q = np.reshape(row[9:], (-1, 2)) / 100
+        rings = [(r, base - 3), *[tuple(p) for p in q[::2]], tuple(q[-1])]
+    n, a = 10, np.arange(10) / 10 * 2 * np.pi
+    v = np.concatenate([np.column_stack([x + np.cos(a) * w, np.full(n, y), z + np.sin(a) * w]) for w, y in rings])
+    f = [t for i in range(len(rings) - 1) for j in range(n) for t in ((i * n + j, i * n + n + j, i * n + (j + 1) % n), (i * n + (j + 1) % n, i * n + n + j, i * n + n + (j + 1) % n))]
+    return v, np.array(f)
+
+
+def pylon(t: dict) -> list[tuple]:
+    """Its lines, in metres in its square: four legs that meet in a slim body, bracing, arms"""
+    x, z, y, h, c, s = t["x"] / 100, t["z"] / 100, t["y"] / 100, t["h"] / 100, np.cos(t["a"]), np.sin(t["a"])
+    p = lambda along, across, up: (x + c * along - s * across, y + up, z + s * along + c * across)
+    rings = [(-0.02, 0.084), (0.26, 0.051), (0.54, 0.026), (0.97, 0.012)]
+    out = []
+    for i, j in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+        for (a, w), (b, u) in zip(rings, rings[1:]):
+            out.append((p(i * w * h, j * w * h, a * h), p(i * u * h, j * u * h, b * h)))
+            out.append((p(i * w * h, j * w * h, a * h), p(-i * u * h, j * u * h, b * h)))
+    for up, half in t.get("arms") or []:
+        up, half = min(0.98 * h, up / 100 + 0.055 * h), half / 100
+        out += [(p(0, -half, up), p(0, half, up)), (p(0, -half, up), p(0, 0, up + 0.03 * h)), (p(0, half, up), p(0, 0, up + 0.03 * h))]
+    return out
+
+
+def slack(p: np.ndarray) -> np.ndarray:
+    """A cable with as few points as it can have and still hang like that"""
+    if len(p) < 3:
+        return p
+    t = np.linspace(0, 1, len(p))[:, None]
+    d = np.linalg.norm(p[0] + (p[-1] - p[0]) * t - p, axis=1)
+    k = int(d.argmax())
+    return p[[0, -1]] if d[k] < SLACK_M else np.concatenate([slack(p[:k + 1])[:-1], slack(p[k:])])
+
+
+def solids(s: dict) -> tuple[list, list]:
+    """[(points x, y, z in metres in the square, triangles, look)], [((x, y, z), (x, y, z), look)]"""
+    out, lines = [], []
+    for p in s.get("br") or []:
+        if p["k"] not in LOOKS or not p.get("f"):
+            continue
+        v, f = np.asarray(p["v"], float).reshape(-1, 3) / 100, np.asarray(p["f"], int).reshape(-1, 3)
+        if p["k"] in COARSE and np.ptp(v[:, [0, 2]], axis=0).max() < LONG_M:
+            continue          # a footbridge, a canopy
+        v, f = coarser(v, f, COARSE.get(p["k"], 0))
+        if len(f):
+            out.append((v, f, LOOKS.index(p["k"])))
+    for row in s.get("tn") or []:
+        if d := drum(row):
+            out.append((*d, LOOKS.index("concrete" if row[0] == 2 else ["tank", "tin", "vat", "tank"][row[8] & 3])))
+    power = s.get("power") or {}
+    for t in power.get("towers") or []:
+        if t["k"] == "tower" and t["h"] >= PYLON_M * 100:
+            lines += [(a, b, LOOKS.index("pylon")) for a, b in pylon(t)]
+    for c in power.get("cables") or []:
+        if c["k"] == "line":
+            q = slack(np.asarray(c["p"], float).reshape(-1, 3) / 100)
+            lines += [(a, b, LOOKS.index("wire")) for a, b in zip(q, q[1:])]
+    return out, lines
+
+
+def points(xyz: np.ndarray, dx: float, dz: float, look: int, square: int) -> np.ndarray:
+    p = np.zeros(len(xyz), POINT)
+    p["x"], p["z"], p["y"] = np.round((xyz[:, 0] + dx) * 10), np.round((xyz[:, 2] + dz) * 10), np.round(xyz[:, 1] * 10)
+    p["look"], p["square"] = look, square
+    return p
+
+
 def block(squares: list[tuple[int, int, dict]], bx: int, by: int) -> bytes:
     """squares: (tx, ty, the file) of the ones in it"""
     houses, trees, water, per = [], [], [], TILE // WET_CELL
+    dots, tris, ends, count = [], [], [], 0
     for tx, ty, s in squares:
         dx, dz = (tx + 0.5 - (bx + 0.5) * SIDE) * TILE, -(ty + 0.5 - (by + 0.5) * SIDE) * TILE
         water += strips(s.get("water") or [], (tx - bx * SIDE) * per, (by * SIDE + SIDE - 1 - ty) * per)
+        shapes, lines = solids(s)
+        q = (ty - by * SIDE) * SIDE + tx - bx * SIDE
+        for v, f, look in shapes:
+            dots.append(points(v, dx, dz, look, q))
+            tris.append(f.ravel() + count)
+            count += len(v)
+        for look in {k for *_, k in lines}:
+            v = np.array([p for a, b, k in lines if k == look for p in (a, b)], float)
+            dots.append(points(v, dx, dz, look, q))
+            ends.append(np.arange(len(v)) + count)
+            count += len(v)
         houses += buildings(s.get("b") or [], dx, dz)
         t = np.asarray(s.get("trees") or [], float).reshape(-1, 5)
         if len(t):
@@ -146,7 +254,7 @@ def block(squares: list[tuple[int, int, dict]], bx: int, by: int) -> bytes:
     b["turn"], b["rise"], b["m"], b["roof"] = np.round(q[:, 5] / np.pi * 255), np.round(q[:, 6] * 10), q[:, 7], q[:, 8]
     t = np.concatenate(trees) if trees else np.zeros((0, 4))
     near, far = clumps(t, NEAR_CELL, 7.0), clumps(t, FAR_CELL, 30.0)
-    return np.array([len(b), int(big.sum()), len(near), len(far), len(water)], "<u4").tobytes() + b.tobytes() + near.tobytes() + far.tobytes() + np.array(water, "u1").tobytes()
+    return np.array([len(b), int(big.sum()), len(near), len(far), len(water), count, sum(map(len, tris)), sum(map(len, ends))], "<u4").tobytes() + b.tobytes() + near.tobytes() + far.tobytes() + np.array(water, "u1").tobytes() + b"".join(d.tobytes() for d in dots) + b"".join(np.asarray(t, "<u4").tobytes() for t in [*tris, *ends])
 
 
 def main(argv=None):
@@ -154,7 +262,7 @@ def main(argv=None):
     ap.add_argument("region")
     ap.add_argument("dir", type=Path)
     a = ap.parse_args(argv)
-    groups, total = defaultdict(list), [0, 0, 0, 0, 0, 0]
+    groups, total = defaultdict(list), [0] * 9
     for f in a.dir.glob("*_*.json"):
         if m := re.fullmatch(r"(\d+)_(\d+)", f.stem):
             groups[int(m[1]) // SIDE, int(m[2]) // SIDE].append((int(m[1]), int(m[2]), f))
@@ -168,16 +276,16 @@ def main(argv=None):
         tmp = out.with_name("." + out.name)          # a new file: the old one may be hard-linked elsewhere
         tmp.write_bytes(data)
         tmp.replace(out)
-        for i, n in enumerate(np.frombuffer(data[:20], "<u4")):
+        for i, n in enumerate(np.frombuffer(data[:32], "<u4")):
             total[i] += int(n)
-        total[5] += len(data)
+        total[8] += len(data)
     f = a.dir / "index.json"
     index = json.loads(f.read_text())
-    index["away"] = SIDE
+    index["away"] = VERSION
     tmp = f.with_name(".index.tmp")
     tmp.write_text(json.dumps(index, separators=(",", ":")))
     tmp.replace(f)
-    print(f"{len(groups)} blocks, {total[0]} buildings ({total[1]} seen from afar), {total[2]} clumps of trees, {total[3]} big ones, {total[4]} strips of water, {total[5] / 1e6:.1f} MB")
+    print(f"{len(groups)} blocks, {total[0]} buildings ({total[1]} seen from afar), {total[2]} clumps of trees, {total[3]} big ones, {total[4]} strips of water, {total[6] // 3} triangles of bridges and such, {total[7] // 2} lines, {total[8] / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":
