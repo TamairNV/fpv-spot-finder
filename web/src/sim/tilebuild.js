@@ -223,7 +223,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const poles = s.poles.filter(out3).map((p) => ({ ...p, y: groundAt(p.x, p.z) }));
 
   const sta = stationThings(raw.sta);
-  const radio = radioCells({ roofs, trees, size, heightAt: groundAt });
+  const radio = radioCells({ roofs, trees, size, heightAt: groundAt, tanks: (s.tanks || []).filter((r) => r.k !== 'gantry') });
   const yards = drives(found.cars, shut.walls, (x, z) => { const k = cell(x, z); return k >= 0 ? hard[k] : 0; });
   for (const r of Array.isArray(raw.fl) ? raw.fl : []) if (Array.isArray(r) && r.length > 5 && r.every(Number.isFinite)) yards.push({ kind: FLOOR, w: 0, pave: false, p: Float32Array.from(r, (v) => v / 10) });
   if (central) paving.push(...squares(town, shade, half));

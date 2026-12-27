@@ -61,9 +61,9 @@ function rail(skin, x, z, r, y, sides) {
 /** How high a roof stands at t of the way out: eave at 1, top at 0, `round` of the rise is left half way (0.5 a cone, 0.75 a dome) */
 export const roofAt = (t, eave, top, round) => eave + (top - eave) * (1 - t ** -Math.log2(1 - Math.min(0.9, Math.max(0.5, round))));
 
-function build(skin, [kind, X, Z, R, BASE, EAVE, TOP, ROUND, paint, ...rings]) {
+function build(skin, [kind, X, Z, R, BASE, EAVE, TOP, ROUND, look, ...rings]) {
+  const paint = look & 3, dir = ((look >> 2) / 64) * TURN;          // which way its stairs or arm point
   const [x, z, r, base, eave, top] = [X, Z, R, BASE, EAVE, TOP].map((q) => q * CM), round = ROUND / 100, sides = sidesFor(r), foot = base - 1.2, k = PAINT[paint] || 'tank';
-  const dir = ((Math.abs(X * 31 + Z * 17) % 360) / 360) * TURN;
   if (kind === TANK.TOWER) {
     const shell = []; for (let q = 0; q + 1 < rings.length; q += 2) shell.push([rings[q] * CM, rings[q + 1] * CM]);
     if (shell.length < 2) return;
@@ -71,14 +71,14 @@ function build(skin, [kind, X, Z, R, BASE, EAVE, TOP, ROUND, paint, ...rings]) {
     const rAt = (h) => { for (let q = 0; q + 1 < shell.length; q++) if (h <= shell[q + 1][1]) { const [a, u] = shell[q], [b, w] = shell[q + 1]; return a + ((b - a) * (h - u)) / (w - u); } return end[0]; };
     const inside = shell.filter(([, h]) => h > eave).map(([q, h]) => [q - WALL_M, h]);
     skin.turned('concrete', x, z, [[r0 - WALL_M, h0], ...shell, [end[0] + 0.35, end[1]], [end[0] + 0.35, end[1] + 0.12], [end[0] - WALL_M, end[1] + 0.12], ...inside.reverse(), [rAt(eave) - WALL_M, eave]], n);
-    skin.turned('jetty', x, z, [[out(base) - 3.4, foot], [r0 - 2.6, h0], [r0 - WALL_M, h0 + 0.05]], n);          // the packing behind the legs
+    skin.turned('jetty', x, z, [[0, foot], [out(base) - 3.4, foot], [r0 - 2.6, h0], [r0 - WALL_M, h0 + 0.05]], n);          // the packing behind the legs
     skin.turned('jetty', x, z, [[rAt(eave) - WALL_M, eave], [0, eave]], n);
     const legs = Math.round(r0 * 1.2), low = out(foot), on = (i, q, h) => { const a = (i / legs) * TURN; return [x + Math.cos(a) * q, h, z + Math.sin(a) * q]; };
     for (let i = 0; i < legs; i++) for (const s of [-0.5, 0.5]) skin.bar('concrete', on(i, low - 0.2, foot), on(i + s, r0 - 0.15, h0 + 0.1), 0.6);
     return;
   }
   if (kind === TANK.POOL) {
-    skin.turned('concrete', x, z, [[r, foot], [r, eave], [r - WALL_M, eave], [r - WALL_M, top - 0.6]], sides);
+    skin.turned('concrete', x, z, [[0, foot], [r, foot], [r, eave], [r - WALL_M, eave], [r - WALL_M, top - 0.6]], sides);
     if (paint === 1) {          // a bed of stones, four thin arms that sprinkle it
       skin.turned('jetty', x, z, [[r - WALL_M, top], [0, top]], sides);
       for (let i = 0; i < 4; i++) { const a = dir + (i * TURN) / 4; skin.bar('gantry', [x, top + 0.45, z], [x + Math.cos(a) * (r - 0.5), top + 0.3, z + Math.sin(a) * (r - 0.5)], 0.14); }
@@ -92,13 +92,13 @@ function build(skin, [kind, X, Z, R, BASE, EAVE, TOP, ROUND, paint, ...rings]) {
     return;
   }
   if (kind === TANK.OPEN) {
-    skin.turned(k, x, z, [[r, foot], [r, eave - 1.1], [r + 0.55, eave - 1.1], [r + 0.55, eave - 1.0], [r, eave - 1.0], [r, eave], [r - 0.08, eave], [r - 0.08, top]], sides);          // a girder round it against the wind
+    skin.turned(k, x, z, [[0, foot], [r, foot], [r, eave - 1.1], [r + 0.55, eave - 1.1], [r + 0.55, eave - 1.0], [r, eave - 1.0], [r, eave], [r - 0.08, eave], [r - 0.08, top]], sides);          // a girder round it against the wind
     skin.turned('tin', x, z, [[r - 0.08, top], [0, top + 0.1]], sides);
     if (eave - base > 3.5) climb(skin, x, z, r, base, eave, dir);
     return;
   }
   const curve = round > 0.55 ? [1, 0.93, 0.83, 0.7, 0.52, 0.28, 0] : [1, 0.5, 0];
-  skin.turned(k, x, z, [[r, foot], [r, eave - 0.06], [r + 0.06, eave - 0.06], [r + 0.06, eave + 0.03], [r, eave + 0.04], ...curve.slice(1).map((t) => [t * r, Math.max(eave + 0.04, roofAt(t, eave, top, round))])], sides);
+  skin.turned(k, x, z, [[0, foot], [r, foot], [r, eave - 0.06], [r + 0.06, eave - 0.06], [r + 0.06, eave + 0.03], [r, eave + 0.04], ...curve.slice(1).map((t) => [t * r, Math.max(eave + 0.04, roofAt(t, eave, top, round))])], sides);
   if (eave - base > 3.5) {
     climb(skin, x, z, r, base, eave, dir);
     if (r > 2.2 && round <= 0.65) rail(skin, x, z, r - 0.08, eave, Math.round(sides * 0.7));

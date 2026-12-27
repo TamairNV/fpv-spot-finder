@@ -423,7 +423,9 @@ Round tanks, treatment basins and cooling towers, in squares and in spots. A row
 | 3 | basin with water (paint 0) or a bed of stones (paint 1) | rim | water or stones |
 
 `roundness`: how much of the roof's rise is left half way out, in percent (50 a cone, 75 a dome).
-A tank that crosses a border is in every square it touches; the page (`web/src/tanks.js`) cuts it at the border.
+`paint`: the lowest two bits are the colour, the rest (0-63) which way the stairs or the arm point.
+A tank is in every square within 15 m of it, so that nobody parks beside it over there either; the page
+(`web/src/tanks.js`) cuts it at the border.
 
 Measured from the laser points: middle, radius, wall, roof, rings. Typical or guessed: stairs, rails, legs, plates, paint,
 and whether a basin holds water or stones. A sunk basin is drawn with its water just over the lawn round it, because the

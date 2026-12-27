@@ -29,7 +29,7 @@ WET = {"wastewater_plant", "water_works", "sewage_works"}
 MOSTLY = 0.82                           # circles in a square or a long hall take 0.785 of it
 SHIFT_M, FAR_M = 3.5, 6.0
 POOL_M = 3.4                            # a wide flat one no higher than this is a treatment tank: water in a ring of concrete
-BESIDE_M = 1.0                          # stairs stand out this far (web/src/tanks.js STAIR_M)
+BESIDE_M = 15.0                         # a square has the tanks this close to it too: stairs and legs that reach in, and nobody parks there (web/src/tanks.js)
 
 
 def score(d, h, r: float, high: float):
@@ -98,6 +98,8 @@ def fit(x, y, z, cls, r0: float, made: bool = True, wet: bool = False) -> dict |
     low, usual, tall = (float(v) for v in np.percentile(held, (30, 50, 85)))
     rim = h[(d > 0.9 * r0) & (d < 1.08 * r0)]
     deep = len(rim) >= 8 and np.percentile(rim, 85) > usual + 1.5          # a roof that floats low in a high wall
+    if len(floor) < 5 and usual < POOL_M:                       # no ground seen: a flat roof would pass for it
+        return None
     if made and not wet and r0 > 3.5 and usual < POOL_M and tall - low < 0.5 and not deep:
         return {"kind": GONE, "x": 0.0, "y": 0.0, "r": r0, "base": base, "eave": base, "top": base, "round": 0.5, "rough": 0.0, "n": len(held)}
     if (r0 > 3.5 and usual < POOL_M and tall - low < 0.5 and not deep and (usual > 1.0 or (wet and usual > -1.5))) or (wet and r0 > 8 and -1.5 < usual < 4.5 and tall - usual < 1.2):
@@ -142,7 +144,13 @@ def _circle(x, y):
 def tower(x, y, z, r0: float, base: float) -> dict | None:
     """A cooling tower, from its rim down: a ring of points for every few metres, each near the one above it"""
     d = np.hypot(x, y)
-    top = float(np.percentile(z[(d < r0) & (z > base + 0.8 * (np.percentile(z, 99.5) - base))], 97))
+    high = z[d < r0]
+    if len(high) < 40:
+        return None
+    high = high[high > base + 0.8 * (np.percentile(high, 99.5) - base)]
+    if len(high) < 5:
+        return None
+    top = float(np.percentile(high, 97))
     q = (z > top - 4) & (z < top + 1) & (d < r0)
     if q.sum() < 20:
         return None
@@ -232,16 +240,27 @@ def measured(region, todo: list[dict]) -> list[dict]:
     from .rooftops import square_frame
     if not todo:
         return []
-    at = {str(i): t["g"].centroid for i, t in enumerate(todo)}
-    frames = {k: square_frame(int(c.x // 320), int(c.y // 320)) for k, c in at.items()}
-    out = []
-    for k, p in iter_spot_points(region, frames, also={k: todo[int(k)]["g"].buffer(FAR_M).bounds for k in at}):
-        t, c = todo[int(k)], at[k]
-        got = fit(np.asarray(p.x) - c.x, np.asarray(p.y) - c.y, p.z, p.cls, float(np.sqrt(t["g"].area / np.pi)), t["cls"] in MADE, t["wet"]) if p.src == "laz" else None
-        out.append({**t, "at": (c.x, c.y), "fit": got and {**got, "x": got["x"] + c.x, "y": got["y"] + c.y}})
-    for t in out:                                               # circles from one outline: all of its house goes, if all of them were measured
-        if t.get("whole") is not None and all(o["fit"] for o in out if o.get("whole") is t["whole"]):
-            t["g"] = t["whole"]
+    squares_, out = {}, []                                      # the points of a square are read once for all its tanks
+    for i, t in enumerate(todo):
+        c = t["g"].centroid
+        squares_.setdefault((int(c.x // 320), int(c.y // 320)), []).append(t)
+    frames = {f"{i}_{j}": square_frame(i, j) for i, j in squares_}
+    reach = {f"{i}_{j}": tuple(shapely.union_all([t["g"] for t in v]).buffer(FAR_M).bounds) for (i, j), v in squares_.items()}
+    for k, p in iter_spot_points(region, frames, also=reach):
+        px, py, pz, pc = np.asarray(p.x), np.asarray(p.y), np.asarray(p.z), np.asarray(p.cls)
+        for t in squares_[tuple(map(int, k.split("_")))]:
+            c, r0 = t["g"].centroid, float(np.sqrt(t["g"].area / np.pi))
+            q = (np.abs(px - c.x) < r0 + FAR_M) & (np.abs(py - c.y) < r0 + FAR_M)
+            got = fit(px[q] - c.x, py[q] - c.y, pz[q], pc[q], r0, t["cls"] in MADE, t["wet"]) if p.src == "laz" else None
+            out.append({**t, "at": (c.x, c.y), "fit": got and {**got, "x": got["x"] + c.x, "y": got["y"] + c.y}})
+    shared = {}
+    for t in out:
+        if t.get("whole") is not None:
+            shared.setdefault(id(t["whole"]), []).append(t)
+    for them in shared.values():                                # circles from one outline: all of its house goes, or none
+        ok = all(t["fit"] for t in them)
+        for t in them:
+            t |= {"g": t["whole"]} if ok else {"fit": None}
     return out
 
 
@@ -256,11 +275,16 @@ def paint(t: dict) -> int:
     return GREY if t["cls"] == "silo" or dice < 28 else WHITE
 
 
+def turn(t: dict) -> int:
+    """Which way its stairs or arm point, 0-63: made up, but the same from every square"""
+    return (round(t["fit"]["x"] * 10) * 31 + round(t["fit"]["y"] * 10) * 17) % 64
+
+
 def row(t: dict, cx: float, cy: float, zero: float) -> list[int]:
     """[kind, x, z, r, base, eave, top, roundness %, paint, then a tower's rings: r, height, ...], cm from the middle, z south"""
     f = t["fit"]
     cm = lambda v: int(round(v * 100))  # noqa: E731
-    out = [f["kind"], cm(f["x"] - cx), cm(cy - f["y"]), cm(f["r"]), cm(f["base"] - zero), cm(f["eave"] - zero), cm(f["top"] - zero), cm(f["round"]), paint(t)]
+    out = [f["kind"], cm(f["x"] - cx), cm(cy - f["y"]), cm(f["r"]), cm(f["base"] - zero), cm(f["eave"] - zero), cm(f["top"] - zero), cm(f["round"]), paint(t) + 4 * turn(t)]
     return out + [cm(v) for r, h in f.get("rings", ()) for v in (r, h - zero)]
 
 
@@ -270,18 +294,26 @@ def put(scene: dict, tanks: list[dict], cx: float, cy: float, zero: float, groun
     half = scene["size"] / 200
     box = shapely.box(cx - half, cy - half, cx + half, cy + half)
     before = {k: json.dumps(scene.get(k)) for k in ("tn", "b", "trees", "blk", "bush", "poles")}
-    rows = []
+    rows, mine = [], []
     for t in tanks:
         f = t["fit"]
-        circle = shapely.Point(f["x"], f["y"]).buffer(f["r"])
-        area = shapely.union(circle, t["g"]).buffer(0.8)
-        if not area.buffer(BESIDE_M).intersects(box):
+        circle = shapely.Point(f["x"], f["y"]).buffer(f["r"] + 0.8)
+        house = shapely.union(circle, t["g"].buffer(0.8))
+        if not house.buffer(BESIDE_M).intersects(box):
             continue
+        mine.append(circle)
         if f["kind"] != GONE:
             rows.append(row(t, cx, cy, zero))
-        _clear(scene, Landmark("", None, area), cx, cy, zero, ground)
+        if "b" in scene:                                        # the house as the map drew it, but trees only where the tank really stands
+            part = {k: scene[k] for k in ("b", "size", "g") if k in scene}
+            _clear(part, Landmark("", None, house), cx, cy, zero, ground)
+            rest = {k: v for k, v in scene.items() if k != "b"}
+            _clear(rest, Landmark("", None, circle), cx, cy, zero, ground)
+            scene.update({**rest, "b": part["b"]})
         if scene.get("poles"):
-            scene["poles"] = [p for p in scene["poles"] if not area.contains(shapely.Point(cx + p["x"] / 100, cy - p["z"] / 100))]
+            scene["poles"] = [p for p in scene["poles"] if not circle.contains(shapely.Point(cx + p["x"] / 100, cy - p["z"] / 100))]
+    # one from an earlier run that wasn't measured this time stays: the house it took the place of is gone
+    rows += [q for q in scene.get("tn") or [] if not any(c.intersects(shapely.Point(cx + q[1] / 100, cy - q[2] / 100).buffer(q[3] / 100)) for c in mine)]
     if rows:
         scene["tn"] = sorted(rows)
     else:

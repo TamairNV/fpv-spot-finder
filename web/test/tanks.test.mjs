@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { radioCells } from '../src/sim/wideradio.js';
+import { bridgeSpans, spanTop } from '../src/spans.js';
 import { TANK, besideTanks, roofAt, tankParts, tankWalls } from '../src/tanks.js';
 
 const row = (kind, x, z, r, base, eave, top, round = 50, paint = 0, ...rings) => [kind, x, z, r, base, eave, top, round, paint, ...rings];
@@ -33,7 +35,7 @@ test('a cooling tower is hollow: open sky over its floor, a shell all round', ()
     const [a, b, c] = t, s = (p, q) => (q[0] - p[0]) * (3.1 - p[2]) - (q[2] - p[2]) * (2.3 - p[0]), d = [s(a, b), s(b, c), s(c, a)];
     if (d.every((q) => q > 0) || d.every((q) => q < 0)) over.push((a[1] + b[1] + c[1]) / 3);
   }
-  assert.deepEqual(over.map((y) => Math.round(y)), [20]);
+  assert.equal(Math.round(Math.max(...over)), 20);          // under it only its own underside
   const shell = parts.find((p) => p.k === 'concrete');
   assert.ok(faces(shell).some((t) => t.every(([x, y, z]) => y > 70 && Math.hypot(x, z) < 19.8)));
 });
@@ -60,4 +62,20 @@ test('cars and people get to know where its wall is', () => {
 test('nobody parks beside a tank', () => {
   const by = besideTanks([row(TANK.ROOFED, 1000, 0, 500, 200, 1200, 1300)]);
   assert.ok(by(20, 0)); assert.ok(!by(40, 0)); assert.ok(!besideTanks(undefined)(0, 0));
+});
+
+test('a tank is full for what plans a line, a tower is not, and its stairs are where the row says', () => {
+  for (const [r, solid] of [[row(TANK.ROOFED, 0, 0, 900, 0, 1000, 1200), 1], [row(TANK.OPEN, 0, 0, 900, 0, 1000, 600), 1], [[2, 0, 0, 900, 0, 200, 6000, 50, 0, 900, 200, 700, 3000, 750, 6000], 0]]) {
+    const n = 20, res = 2, grid = { n, res, g: new Float32Array(n * n), h: new Float32Array(n * n), cls: new Uint8Array(n * n) };
+    const spans = bridgeSpans({ br: tankParts([r], 20) }, n, res, 20), k = 10 * n + 10;
+    assert.equal(spanTop({ ...grid, spans }, k, 5) > 5, Boolean(solid));
+  }
+  const stairs = (look) => tankParts([[...row(TANK.ROOFED, 0, 0, 900, 0, 1000, 1200).slice(0, 8), look]], 160).find((p) => p.k === 'gantry').v.slice(0, 3);
+  assert.notDeepEqual(stairs(0), stairs(4 * 20));
+});
+
+test('the video link outside the spot meets a tank', () => {
+  const tanks = tankParts([row(TANK.ROOFED, 0, 0, 900, 0, 3000, 3100)], 160).filter((p) => p.k !== 'gantry'), r = radioCells({ roofs: {}, trees: [], size: 320, heightAt: () => 0, tanks });
+  const at = (x, z) => r.h[Math.floor((z + 160) / (320 / r.n)) * r.n + Math.floor((x + 160) / (320 / r.n))];
+  assert.ok(at(0, 0) > 28); assert.equal(at(60, 0), 0);
 });

@@ -420,7 +420,7 @@ export class Country {
       rgb = balance(rgb, tar);
       for (const r of roads) if (r.bays?.length) {
         const { cars: got, used } = fillBays(r.bays, cells, carLumps(r.p, cells, p.res, rgb).filter((k) => !done.has(k)), p.res);
-        cars.push(...got.filter((c) => Math.max(Math.abs(c[0]), Math.abs(c[1])) <= E)); for (const k of used) done.add(k);          // the rest are the next square's
+        cars.push(...got.filter((c) => Math.max(Math.abs(c[0]), Math.abs(c[1])) <= E && !p.sceneData?.byTank?.(c[0], c[1]))); for (const k of used) done.add(k);          // the rest are the next square's
       }
     }
     const fence = fenceLumps(cells, p.sceneData?.garden), left = [...cells.keys()].filter((k) => !done.has(k) && !fence.has(k)), where = roads.length ? carPlace({ room: carRoom(roads, 2 * E), near: carRoom(roads, 2 * E, 5), reach: carRoom(roads, 2 * E, 25), walls: this.homeWalls().walls, bars: p.sceneData?.bar || [], paths: roads.filter((r) => r.kind === RAIL || r.kind === WALK) }) : null, found = findCars(left.map((k) => cells[k]), p.res, rgb, where), keep = new Set([...found.rest].map((k) => left[k]));

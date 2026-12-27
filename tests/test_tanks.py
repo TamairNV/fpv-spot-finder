@@ -103,3 +103,37 @@ def test_one_that_is_gone_leaves_nothing():
 def test_towers_that_stand_together_have_one_name():
     t = [tank(TOWER, 100, 100, name="Jerry"), tank(TOWER, 50, 0, name="Tom"), tank(TOWER, 5000, 0)]
     assert sorted(n for n, _, _ in names(t)) == ["Cooling tower", "Cooling towers Tom and Jerry"]
+
+
+def test_what_the_laser_did_not_show_is_left_alone():
+    g = np.mgrid[-7:8, -7:8].reshape(2, -1)
+    g = g[:, np.hypot(*g) < 8]
+    assert fit(*g, np.full(g.shape[1], 20.0), np.full(g.shape[1], 6), 8.0) is None          # a flat roof and no ground: no empty pad
+    x, y, z, c = cloud(12, lambda t: np.where(t < 0.4, 0.3, 6.0), n=3000)          # something tall next door is no cooling tower
+    far = RNG.normal(0, 0.4, (2, 200)) + [[13.0], [0.0]]
+    fit(np.r_[x, far[0]], np.r_[y, far[1]], np.r_[z, RNG.uniform(5, 65, 200)], np.r_[c, np.full(200, 1)], 12.0, made=False)
+
+
+def test_a_tank_from_an_earlier_run_stays_when_it_is_not_measured_again():
+    s = {"size": 32000, "b": []}
+    put(s, [tank(), tank(x=1050.0)], 1000.0, 2000.0, 0.0)
+    was = [list(q) for q in s["tn"]]
+    assert len(was) == 2 and not put(s, [tank()], 1000.0, 2000.0, 0.0) and s["tn"] == was
+    put(s, [tank(GONE)], 1000.0, 2000.0, 0.0)
+    assert [q[1] for q in s["tn"]] == [5000]
+
+
+def test_a_tree_where_only_the_map_has_the_tank_stays():
+    t = tank()
+    t["g"] = shapely.Point(997.0, 2000.0).buffer(8)          # the map has it 3 m further west
+    s = {"size": 32000, "b": [], "trees": [-1050, 0, 900, 200, 300, 0, 0, 900, 200, 300]}
+    put(s, [t], 1000.0, 2000.0, 0.0)
+    assert s["trees"] == [-1050, 0, 900, 200, 300]
+
+
+def test_the_square_next_door_knows_it_and_both_turn_it_alike():
+    a, b = {"size": 32000, "b": []}, {"size": 32000, "b": []}
+    t = tank(x=1000.0 + 160 - 13)          # wall 5 m inside the border
+    put(a, [t], 1000.0, 2000.0, 0.0)
+    put(b, [t], 1320.0, 2000.0, 0.0)
+    assert a["tn"][0][3:] == b["tn"][0][3:] and a["tn"][0][1] - b["tn"][0][1] == 32000

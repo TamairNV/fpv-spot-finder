@@ -155,7 +155,7 @@ export function parseScene(raw) {
     if (!BRIDGE_PARTS.includes(r?.k) || !checkNumArray(r.v, 3, 9) || !checkNumArray(r.f, 3, 3) || r.f.some((q) => !Number.isInteger(q) || q < 0 || q >= n)) { warn('br', i); continue; }
     scene.br.push({ k: r.k, v: r.v.map((q) => q * CM), f: r.f });
   }
-  if (raw.tn) { scene.br.push(...tankParts(raw.tn, scene.sizeM / 2)); scene.round = tankWalls(raw.tn); scene.byTank = besideTanks(raw.tn); }          // tanks, silos, cooling towers
+  if (raw.tn) { scene.tanks = tankParts(raw.tn, scene.sizeM / 2); scene.br.push(...scene.tanks); scene.round = tankWalls(raw.tn); scene.byTank = besideTanks(raw.tn); }          // tanks, silos, cooling towers
   scene.hasBridges = scene.br.length > 0;
 
   // Buildings

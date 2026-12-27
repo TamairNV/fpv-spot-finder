@@ -6,10 +6,10 @@ export const CELL = 4;
 const TREE = 4, BLOCK = 1, BLEND = 30;
 
 // One square's own part, made with the square (tilebuild.js). bridges stay open: you can see under most of them.
-export function radioCells({ roofs, trees, size, heightAt }) {
+export function radioCells({ roofs, trees, size, heightAt, tanks = [] }) {
   const n = Math.round(size / CELL), half = size / 2, h = new Float32Array(n * n), cls = new Uint8Array(n * n), cb = new Float32Array(n * n);
-  const at = (v) => Math.floor((v + half) / CELL), P = roofs.position || [], I = roofs.index, count = I ? I.length : P.length / 3;
-  for (let q = 0; q + 2 < count; q += 3) {
+  const at = (v) => Math.floor((v + half) / CELL), shapes = [[roofs.position || [], roofs.index], ...tanks.map((r) => [r.v, r.f])];
+  for (const [P, I] of shapes) for (let q = 0, count = I ? I.length : P.length / 3; q + 2 < count; q += 3) {
     const [a, b, c] = [0, 1, 2].map((k) => (I ? I[q + k] : q + k) * 3), x = [P[a], P[b], P[c]], z = [P[a + 2], P[b + 2], P[c + 2]];
     const y = (P[a + 1] + P[b + 1] + P[c + 1]) / 3, D = (z[1] - z[2]) * (x[0] - x[2]) + (x[2] - x[1]) * (z[0] - z[2]);
     const put = (X, Z) => { const i = at(Z), j = at(X); if (i < 0 || j < 0 || i >= n || j >= n) return; const k = i * n + j, v = y - heightAt(X, Z); if (v > 0.75 && v > h[k]) { h[k] = v; cls[k] = BLOCK; } };
