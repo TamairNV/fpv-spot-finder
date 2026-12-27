@@ -431,3 +431,11 @@ Measured from the laser points: middle, radius, wall, roof, rings. Typical or gu
 and whether a basin holds water or stones. A sunk basin is drawn with its water just over the lawn round it, because the
 3D ground has no hole there. Tanks that were gone when the laser flew are left out, and so is the house drawn for them.
 The buildings, trees and low lumps that stood in for a tank are taken out. No cars are drawn within 14 m of one.
+
+## Woodland floor (page only, no data)
+
+Under a closed canopy the ground is dead leaves, moss and bare earth instead of a lawn. `canopy()` in
+`web/src/sim/shadeground.js` works out how much of the 18 m round a place lies under measured crowns: nothing below 40%,
+all of it from 62% (woods looked at had 48-98%, parks and streets 0-4%). It travels as the third channel of the yard
+picture (`uYard`, now four bytes a dot). `web/src/sim/woodfloor.js` puts ferns, seedlings and fallen sticks there.
+Where the canopy is closed is measured; what grows under it is made up. None of it is solid.
