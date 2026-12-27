@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-11-23T20:27:28.349Z
-> Files: 517 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-13T16:14:25.182Z
+> Files: 528 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -49,10 +49,12 @@
 ## docs/superpowers/plans/
 
 - `2026-11-29-signal-planner.md` — Signal planner, smooth Watch line, sim removal: Implementation Plan (~2613 tok)
+- `2026-12-12-stand-build-myspots.md` — Where to stand, Build a spot, My spots: Implementation Plan (~3625 tok)
 
 ## docs/superpowers/specs/
 
 - `2026-11-29-signal-planner-design.md` — Signal planner, smoother Watch line, sim removed (design) (~1606 tok)
+- `2026-12-12-stand-build-myspots-design.md` — Where to stand, Build a spot, My spots: design (~2737 tok)
 
 ## server/
 
@@ -70,11 +72,14 @@
 ## server/spotter_api/
 
 - `__init__.py` (~0 tok)
+- `apple.py` — Apple developer services: WeatherKit (weather) and MapKit JS (Look Around street imagery). (~1236 tok)
 - `db.py` — SQLite storage: profiles and accounts, synced items (ratings, notes, flights, saved spots, your own (~6636 tok)
 - `forecast.py` — Flying forecast: the week's calm, dry daylight windows at the spots you like. (~1829 tok)
 - `mail.py` — Account emails (confirm your address, passwordless 6-digit codes, password resets). (~2717 tok)
 - `main.py` — The spot finder's server side: sync between devices, a flight log with photos, the flying (~10368 tok)
 - `models.py` — 3D models made on request: the pipeline pre-makes previews only for each profile's best spots, (~648 tok)
+- `oauth.py` — Sign in with Apple / Google for Spotter's own accounts (not Authentik). (~2136 tok)
+- `ogcard.py` — Share-preview images (1200x630 PNG) for /s/<region>/<profile>/<id> links. (~2175 tok)
 - `photos.py` — Flight photos: re-encoded as JPEG with the EXIF dropped (phone photos carry GPS), plus a thumbnail. (~304 tok)
 - `push.py` — Web push: "good flying tomorrow" the evening before, at most once a day per device. (~488 tok)
 - `rerank.py` — Re-rank a whole region with your 👍 / 👎: the pipeline's scorer, run on the server. (~2029 tok)
@@ -796,3 +801,18 @@
 - `640.pbf` (~2296 tok)
 - `641.pbf` (~2408 tok)
 - `642.pbf` (~1716 tok)
+
+## web/public/pro/
+
+- `index.html` — Spotter Pro: coming soon | FPV Spot Finder UK (~2780 tok)
+
+## web/scripts/
+
+- `build_national_heat.py` — One heat image per drone for the whole map, for the zoomed-out view (web/src/main.js layer 'heat-nat (~1212 tok)
+
+## web/src/
+
+- `legalfx.js` — "Not A3-clear" overlay as smooth zones instead of 20 m grey blocks. (~2386 tok)
+- `lookaround.js` — Apple Look Around (street-level imagery) for a spot, through MapKit JS (loaded only on tap). (~1160 tok)
+- `main.js` — MapLibre (~215 KB gzipped) loads alongside, not ahead of, the first screen: on a slow phone link the (~42190 tok)
+- `nudge.js` — Small, dismissible one-line prompts ("snack bar") for the moments an account or a share actually (~426 tok)
