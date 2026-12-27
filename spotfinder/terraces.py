@@ -65,9 +65,9 @@ def outline(b: dict, frame) -> Polygon | None:
 
 
 def covered(g, parts: list[dict], frame) -> bool:
-    """Is there a roof over all of it, but for slivers along the edges?"""
-    have = shapely.union_all([o for p in parts if (o := outline(p, frame)) is not None])
-    return g.buffer(-0.4).difference(have.buffer(0.1)).area < max(1.0, 0.004 * g.area)
+    """Is there a roof over all of it, but for slivers along the edges? Each building of an outline with several counts by itself"""
+    have = shapely.union_all([o for p in parts if (o := outline(p, frame)) is not None]).buffer(0.1)
+    return all(q.buffer(-0.4).difference(have).area < min(max(1.0, 0.004 * q.area), 0.1 * q.area) and q.intersection(have).area > 0.7 * q.area for q in shapely.get_parts(g))
 
 
 def heights(fp: Polygon, x, y, z, angle: float):
@@ -246,7 +246,7 @@ def cut(b: dict, frame, pts: PointCloud) -> list[dict] | None:
 
 def _under(q: dict, r: list) -> float:
     """How high a roof is at a chimney's foot, or right beside it: they may stand on the very edge"""
-    x, z = r[1] / 100 + np.array([0, 0.6, -0.6, 0, 0]), r[2] / 100 + np.array([0, 0, 0, 0.6, -0.6])
+    x, z = r[1] / 100 + np.array([0, 0.6, -0.6, 0, 0, 0.4, 0.4, -0.4, -0.4]), r[2] / 100 + np.array([0, 0, 0, 0.6, -0.6, 0.4, -0.4, 0.4, -0.4])
     h = evaluate_building_roof_y(q, x, z)
     return float(h[0] if np.isfinite(h[0]) else np.nanmin(h) if np.isfinite(h).any() else np.nan)
 
@@ -293,6 +293,23 @@ def add(scene: dict, frame, pts: PointCloud) -> tuple[int, int]:
         out += new or [b]
     scene["b"] = out
     return done, left
+
+
+def tell(d: Path, at: tuple[int, int], seeds: set) -> int:
+    """Marks the other pieces of these buildings, from square to square as far as they reach"""
+    todo, seen, n = [at], {at}, 0
+    while todo:
+        i, j = todo.pop()
+        for q in ((i + u, j + v) for u in (-1, 0, 1) for v in (-1, 0, 1)):
+            f = d / f"{q[0]}_{q[1]}.json"
+            if q in seen or not f.exists():
+                continue
+            seen.add(q)
+            if walled(s := json.loads(f.read_text()), seeds):
+                _write(f, s)
+                todo.append(q)
+                n += 1
+    return n
 
 
 def _write(f: Path, s: dict) -> None:
@@ -352,10 +369,7 @@ def main(argv=None) -> None:
         if d and a.write:
             _write(f, s)
             if cuts and k in at_square:
-                i, j = at_square[k]
-                for g in (a.dir / f"{i + u}_{j + v}.json" for u in (-1, 0, 1) for v in (-1, 0, 1) if u or v):
-                    if g.exists() and walled(o := json.loads(g.read_text()), cuts):
-                        _write(g, o)
+                tell(a.dir, at_square[k], cuts)
     print("roofs cut into levels", done, "left as they were", left)
 
 

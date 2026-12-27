@@ -111,7 +111,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
 
   // buildings: the spot draws what stands in its square, this one the rest
   const reaches = (b) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let q = 0; q < b.v.length; q += 3) { x0 = Math.min(x0, b.v[q]); x1 = Math.max(x1, b.v[q]); z0 = Math.min(z0, b.v[q + 2]); z1 = Math.max(z1, b.v[q + 2]); } return x1 > hole[0] && x0 < hole[2] && z1 > hole[1] && z0 < hole[3]; };
-  for (const b of s.b) if (b.piece && !b.walled) b.cut = { x: [-half, half], z: [-half, half] };       // the neighbours have the other pieces
+  for (const b of s.b) if (b.piece) { b.rim = { x: [-half, half], z: [-half, half] }; if (!b.walled) b.cut = b.rim; }       // the neighbours have the other pieces
   const street = streets(raw.rd), town = shopping(s.b), paving = forecourts(s.b, street, town);          // before the spot's own go: it has no ground pictures of its own
   if (hole) { const all = buildingAnchors(s.b).map((a) => [...a]); s.b.forEach((b, k) => { b.seed = all[k]; }); }      // what's cut off keeps its colours
   if (hole) s.b = s.b.flatMap((b) => (reaches(b) ? outside(b, hole) : [b]));

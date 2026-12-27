@@ -60,3 +60,8 @@ def test_one_the_map_has_twice_stands_once_and_the_bigger_stays():
 def test_one_that_went_does_not_take_a_third_with_it():
     at = {"x1": (0.0, 0.0), "x2": (5.0, 0.0), "x3": (10.0, 0.0)}
     assert len(settle(at, {k: {"ground": 80.0, "seen": False} for k in at})) == 2
+
+
+def test_two_records_of_the_same_machine_are_one():
+    at = {"x1": (0.0, 0.0), "x2": (0.0, 0.0)}
+    assert len(settle(at, {k: {"ground": 80.0, "seen": False} for k in at})) == 1

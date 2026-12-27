@@ -888,9 +888,10 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
     const gable = Math.abs(at / total - 0.5) < 0.16 ? high - low : 0;          // the end wall of a pitched roof: how far its point is above the gutter
     // one corner measured far too low says nothing about the wall: go by what seven eighths of it reach
     if (high - low > DIP_M) { const usual = mostReach(Array.from({ length: end - k }, (_, q) => edges[(start + k + q) % E]), total); if (usual - low > DIP_M) low = usual; }
-    let acc = 0;
+    let acc = 0; const first = edges[(start + k) % E], last = edges[(start + end - 1) % E];
     for (let q = k; q < end; q++) {
       const e = edges[(start + q) % E];
+      e.ends = [first.x0, first.z0, last.x1, last.z1];          // where the whole front begins and ends
       e.u0 = acc;
       e.spanWidth = total;
       e.low = low;          // the lowest its top gets, all along this front
@@ -903,7 +904,7 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
   return edges;
 }
 
-/** Does a wall begin or end where the building is cut? Its pattern then counts from there, so that both halves agree. */
+/** Does a front begin or end where the building is cut (b.rim: the square's border, walls drawn there or not)? Its pattern then counts from there, so that both halves agree. */
 const atCut = (cut, x, z) => cut.x.some((c) => Math.abs(x - c) < 1e-4) || cut.z.some((c) => Math.abs(z - c) < 1e-4);
 /** Is this stretch of outline a cut through a building (b.cut: lines in x and z), not a wall? */
 export const isCut = (cut, ax, az, bx, bz) => !!cut && (cut.x.some((c) => Math.abs(ax - c) < 1e-4 && Math.abs(bx - c) < 1e-4) || cut.z.some((c) => Math.abs(az - c) < 1e-4 && Math.abs(bz - c) < 1e-4));
@@ -1163,7 +1164,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half, street =
           [e.x0, yTop0, e.z0],
           nx, 0, nz,
           lr, lg, lb,
-          e.u0, e.u0 + e.len, e.spanWidth, foot, eaveH, wMode === WIN_MODE.GLASS && b.cut ? 2 + (atCut(b.cut, e.x0, e.z0) ? 0.2 : atCut(b.cut, e.x1, e.z1) ? 0.3 : 0) : mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : wMode === WIN_MODE.NORMAL ? spacing + tens(e) : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi, wMode === WIN_MODE.STADIUM ? e.y1 - foot : eaveH,
+          e.u0, e.u0 + e.len, e.spanWidth, foot, eaveH, wMode === WIN_MODE.GLASS && b.rim ? 2 + (atCut(b.rim, e.ends[0], e.ends[1]) ? 0.2 : atCut(b.rim, e.ends[2], e.ends[3]) ? 0.3 : 0) : mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : wMode === WIN_MODE.NORMAL ? spacing + tens(e) : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi, wMode === WIN_MODE.STADIUM ? e.y1 - foot : eaveH,
         );
         sides.push([e.x0, e.z0, e.x1, e.z1, nx, nz]);
         if (gutter && e.len > 0.8) gutters.push([e, nx, nz, gLow, eaveH]);

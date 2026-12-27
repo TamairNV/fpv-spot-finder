@@ -8,12 +8,12 @@ const NOISE = /* glsl */`
   float bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(mix(bHash(i), bHash(i + vec3(1, 0, 0)), f.x), mix(bHash(i + vec3(0, 1, 0)), bHash(i + vec3(1, 1, 0)), f.x), f.y),
       mix(mix(bHash(i + vec3(0, 0, 1)), bHash(i + vec3(1, 0, 1)), f.x), mix(bHash(i + vec3(0, 1, 1)), bHash(i + 1.0), f.x), f.y), f.z); }
-  // 0 in the cracks, 1 on the ridges
-  float ridges(vec3 p) { float w = bNoise(p * vec3(5.0, 1.6, 5.0)); return 1.0 - pow(1.0 - abs(2.0 * bNoise(p * vec3(19.0, 3.1, 19.0) + w * 2.2) - 1.0), 2.6); }
-  // right up against it: the ridges are split into plates, with cross cracks and a grain
+  // 0 in the furrows, 1 on the ridges. Valleys of a noise drawn out up the trunk: its contour lines would be closed loops, which is what sawn wood looks like
+  float ridges(vec3 p) { float w = bNoise(p * vec3(4.0, 1.3, 4.0)), n = 0.66 * bNoise(p * vec3(21.0, 2.3, 21.0) + w * 1.6) + 0.34 * bNoise(p * vec3(43.0, 6.0, 43.0) - w); return 0.12 + 0.88 * smoothstep(0.26, 0.6, n); }
+  // right up against it: the ridges are rough, split across here and there, each piece a little lighter or darker, with a grain
   float plates(vec3 p, float away) {
-    float w = bNoise(p * vec3(9.0, 4.0, 9.0)), a = abs(2.0 * bNoise(p * vec3(46.0, 9.0, 46.0) + w * 3.0) - 1.0), c = abs(2.0 * bNoise(p * vec3(15.0, 34.0, 15.0) - w * 2.0) - 1.0);
-    return (0.42 + 0.58 * smoothstep(0.0, 0.34, a)) * (0.7 + 0.3 * smoothstep(0.0, 0.2, c)) * mix(0.8 + 0.4 * bNoise(p * vec3(150.0, 48.0, 150.0)), 1.0, smoothstep(0.7, 2.0, away));
+    float w = bNoise(p * vec3(8.0, 3.0, 8.0)), fine = bNoise(p * vec3(84.0, 15.0, 84.0) + w * 2.0), split = bNoise(p * vec3(24.0, 46.0, 24.0) + w * 3.0), tone = bNoise(p * vec3(17.0, 7.0, 17.0) + 5.0);
+    return (0.66 + 0.34 * smoothstep(0.18, 0.62, fine)) * (0.8 + 0.2 * smoothstep(0.2, 0.42, split)) * (0.86 + 0.28 * tone) * mix(0.84 + 0.32 * bNoise(p * vec3(170.0, 70.0, 170.0)), 1.0, smoothstep(0.7, 2.0, away));
   }`;
 
 /** mat: a MeshStandardMaterial for instanced trunks */

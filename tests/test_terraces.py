@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import shapely
 
@@ -96,3 +98,22 @@ def test_a_chimney_on_the_very_edge_stays():
 def test_halves_of_a_cut_building_get_their_walls_back():
     s = {"b": [{"x": 1, "s": [1, 2, 3]}, {"x": 1, "s": [4, 5, 6]}, {"s": [1, 2, 3]}]}
     assert T.walled(s, {(1, 2, 3)}) == 1 and [b.get("x") for b in s["b"]] == [2, 1, None]
+
+
+def test_a_small_building_beside_the_hall_is_not_lost():
+    b = sheet(tower)
+    b["w"].append(ring(90, 0, 94, 4))
+    assert T.cut(b, FRAME, cloud(tower)) is None          # no points on it: the old roof stays
+
+
+def test_a_chimney_off_the_very_corner_stays():
+    b = sheet(tower)
+    b["o"] = [[0, round((X0 + 80.1 - FRAME.cx) * 100), round((FRAME.cy - Y0 - 60.1) * 100), 0, 60, 60, 5510, 5750]]
+    assert sum(len(p.get("o", [])) for p in T.cut(b, FRAME, cloud(tower))) == 1
+
+
+def test_walls_come_back_in_every_square_a_building_reaches(tmp_path):
+    for i, s in enumerate(([1, 2, 3], [1, 2, 3], [1, 2, 3], [4, 5, 6])):
+        (tmp_path / f"{i}_7.json").write_text(json.dumps({"b": [{"x": 1, "s": s}]}))
+    assert T.tell(tmp_path, (0, 7), {(1, 2, 3)}) == 2
+    assert [json.loads((tmp_path / f"{i}_7.json").read_text())["b"][0]["x"] for i in range(4)] == [1, 2, 2, 1]

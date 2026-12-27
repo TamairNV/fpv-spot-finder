@@ -186,10 +186,10 @@ def settle(at: dict[str, tuple[float, float]], got: dict[str, dict | None]) -> l
         reach = min(max(reach, BLADE[0] * hub), BLADE[1] * hub) if reach > 0.3 * hub else 0.55 * hub
         out.append([round(place[0], 1), round(place[1], 1), round(m["ground"], 1), round(hub, 1), round(reach, 1)])
     kept = []
-    for p in sorted(out, key=lambda p: -p[3]):          # the map has some twice: the bigger one stays
-        if not any(apart(p, q) < TWICE_M for q in kept):
-            kept.append(p)
-    return [p for p in out if p in kept]
+    for n in sorted(range(len(out)), key=lambda n: -out[n][3]):          # the map has some twice: the bigger one stays
+        if not any(apart(out[n], out[k]) < TWICE_M for k in kept):
+            kept.append(n)
+    return [out[n] for n in sorted(kept)]
 
 
 def clear(s: dict, frame, wind: np.ndarray) -> int:
