@@ -1,6 +1,7 @@
 // One square of the world (docs/world-contract.md) -> everything the page needs, as plain arrays: ground, roofs, walls,
 // fences, bridges, water, trees and what the quad hits. Runs in tile.worker.js so flying never waits for it. Pure.
 // Axes: metres from the square's middle, y above sea level.
+import { TANK_PARTS } from '../tanks.js';
 import { blockers } from './shadeground.js';
 import { astride, carPlace, carShell, cleared, findCars, isSurf, byWater, realCar } from './cars.js';
 import { marks } from './tour.js';
@@ -50,7 +51,7 @@ export function dipped(g, gn, size, water) {
  * null: what stands in there is drawn from the spot's scene.
  */
 // parts that aren't cut into small faces: cut along the spot's edge instead of face by face
-const WHOLE = new Set(['canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'blue', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge', 'cover']);
+const WHOLE = new Set([...TANK_PARTS, 'canopy', 'seats', 'jetty', 'hull', 'cabin', 'green', 'blue', 'white', 'red', 'rust', 'ashlar', 'granite', 'shell', 'quay', 'timber', 'platform', 'edge', 'cover']);
 
 /** Is there a road for cars here (walk: or a path)? To the nearest 3 m or so, for the side of a house that has the front door, and for shops */
 export function streets(rd) {
@@ -201,7 +202,7 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
   const seen = rgb && ((x, z) => rgb(U(x, z), V(x, z)));
   if (found.cars.length) {
     const at = { wet: inWater, under: (x, z) => Boolean(spans?.has(cell(x, z))), low: decks.length ? (x, z) => top(x, z) - groundAt(x, z) < 3.5 : null, room: carRoom(roads, size), ground: groundAt };
-    found.cars = found.cars.filter((c) => realCar(c, at) && !(seen && !at.room(c[0], c[1]) && cleared(c[0], c[1], seen, half)));
+    found.cars = found.cars.filter((c) => realCar(c, at) && !s.byTank?.(c[0], c[1]) && !(seen && !at.room(c[0], c[1]) && cleared(c[0], c[1], seen, half)));
   }
   const shrubs = []; for (const k of found.rest) { const [x, z, h] = lumps[k]; if (rgb && level && isSurf(x, z, groundAt(x, z), rgb(U(x, z), V(x, z)), wet)) continue; if (seen && cleared(x, z, seen, half)) continue; shrubs.push([x, z, h]); }
   behindKerb(roads, shrubs, shut.walls).forEach((at, i) => { if (at) bushes.push(at[0], groundAt(...at), at[1], shrubs[i][2]); });

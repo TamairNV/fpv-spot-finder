@@ -4,6 +4,7 @@
 
 import { SHOP_H, drawShop, shopping, shopsAlong } from './shopfronts.js';
 import { calmRoof } from './calmroof.js';
+import { TANK_PARTS, besideTanks, tankParts, tankWalls } from './tanks.js';
 
 /** Trees the laser made of a pylon's own steel: no trunk stands between its legs, and none beside it is just as tall as it is.
  *  Within 2 m of a pylon there were three times as many tall trees as further off (three regions, 3,000 pylons). Wooden poles showed little of it. */
@@ -154,6 +155,7 @@ export function parseScene(raw) {
     if (!BRIDGE_PARTS.includes(r?.k) || !checkNumArray(r.v, 3, 9) || !checkNumArray(r.f, 3, 3) || r.f.some((q) => !Number.isInteger(q) || q < 0 || q >= n)) { warn('br', i); continue; }
     scene.br.push({ k: r.k, v: r.v.map((q) => q * CM), f: r.f });
   }
+  if (raw.tn) { scene.br.push(...tankParts(raw.tn, scene.sizeM / 2)); scene.round = tankWalls(raw.tn); scene.byTank = besideTanks(raw.tn); }          // tanks, silos, cooling towers
   scene.hasBridges = scene.br.length > 0;
 
   // Buildings
@@ -1324,7 +1326,7 @@ function roundOff({ v, f }) {
     return [out[0] / l, out[1] / l, out[2] / l];
   };
 }
-const ROUND = new Set(['white', 'red', 'ashlar', 'granite', 'rust', 'shell']);
+const ROUND = new Set([...TANK_PARTS, 'white', 'red', 'ashlar', 'granite', 'rust', 'shell']);
 
 /** A stadium's seats: the straight stands look exactly along or across the ground, so that stairs drawn on them (bridgeNear in
  * scenemesh.js) run true; the curved corners get directions half as long, which means no stairs. -> (x, y, z) => direction */

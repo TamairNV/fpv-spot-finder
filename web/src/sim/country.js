@@ -225,7 +225,7 @@ export class Country {
       body: bodyMaterial(skyReflections(this.p.renderer)), sign: signMaterial(),
       wire: new THREE.LineBasicMaterial({ color: 0x23282c, transparent: true, opacity: 0.7 }),
       pole: std({ roughness: 0.65, metalness: 0.3, color: 0x6b737b }),
-      ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, patchBridgeMaterial(std({ ...look, side: THREE.DoubleSide }), k)])),
+      ...Object.fromEntries(Object.entries(BRIDGE_LOOK).filter(([k]) => k !== 'deck').map(([k, look]) => [`br_${k}`, patchBridgeMaterial(std({ side: THREE.DoubleSide, ...look }), k)])),
     };
     patchWallMaterial(this.m.wall, none, false);
     shimmer(this.m.water, (this.waterU = this.p.waterU || { uTime: { value: 0 } }), { sky: this.p.skyUniforms, sea: this.seaMap() });
@@ -424,7 +424,7 @@ export class Country {
       }
     }
     const fence = fenceLumps(cells, p.sceneData?.garden), left = [...cells.keys()].filter((k) => !done.has(k) && !fence.has(k)), where = roads.length ? carPlace({ room: carRoom(roads, 2 * E), near: carRoom(roads, 2 * E, 5), reach: carRoom(roads, 2 * E, 25), walls: this.homeWalls().walls, bars: p.sceneData?.bar || [], paths: roads.filter((r) => r.kind === RAIL || r.kind === WALK) }) : null, found = findCars(left.map((k) => cells[k]), p.res, rgb, where), keep = new Set([...found.rest].map((k) => left[k]));
-    cars.push(...found.cars);
+    cars.push(...found.cars.filter((c) => !p.sceneData?.byTank?.(c[0], c[1])));
     this.surf.keep = keep; this.surf.clutter = found.clutter.map((k) => cells[left[k]]);
     const none = new THREE.Matrix4().makeScale(0, 0, 0), b = this.world.base?.bushes, soft = b?.length === cells.length * 5 ? b : null;       // nor leaves in the way of the radio
     const was = (this.surf.was ||= { at: bushes.instanceMatrix.array.slice(), soft: soft?.slice() });

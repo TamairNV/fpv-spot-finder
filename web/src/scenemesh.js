@@ -57,6 +57,13 @@ export const BRIDGE_LOOK = {
   edge: { color: 0xdedcd2, roughness: 0.8, metalness: 0 },
   granite: { color: 0xa39d90, roughness: 0.9, metalness: 0 },
   shell: { color: 0xc2ced6, roughness: 0.25, metalness: 0.35 },
+  // round things (tanks.js)
+  // closed shapes with their faces outwards: seen from far off the inside of a thin shell would show through
+  tank: { color: 0xdad9d1, roughness: 0.55, metalness: 0.05, side: THREE.FrontSide },
+  tin: { color: 0xa9adae, roughness: 0.45, metalness: 0.3, side: THREE.FrontSide },
+  vat: { color: 0x4f6a55, roughness: 0.55, metalness: 0.05, side: THREE.FrontSide },
+  concrete: { color: 0xa59f93, roughness: 0.94, metalness: 0, side: THREE.FrontSide },
+  gantry: { color: 0x8c9192, roughness: 0.6, metalness: 0.2 },
 };
 
 const POLE_STYLE = {
@@ -261,6 +268,30 @@ vec3 bridgeNear(vec3 c, vec3 p, vec3 n, float nl, vec3 m, float d, float fw, boo
     return mix(c * (0.9 + 0.16 * big), o, k);
   }
 #endif
+#if BRIDGE_KIND == 11
+  {                                         // a tank: steel plates in courses, seams out to the edge of its roof, dirt where the rain runs
+    float turn = atan(n.z, n.x + 1e-6) / 6.28318, show = 1.0 - smoothstep(0.04, 0.22, fw), seam;
+    if (abs(n.y) < 0.12) {
+      float row = floor(p.y / 2.4), a = 0.5 - abs(fract(turn * 9.0 + 0.5 * mod(row, 2.0)) - 0.5), b = (0.5 - abs(fract(p.y / 2.4) - 0.5)) * 2.4;
+      seam = max(1.0 - smoothstep(0.02, 0.02 + fw * 1.5, b), 1.0 - smoothstep(0.003, 0.003 + fw * 0.25, a));
+      float run = rfNoise(n.xz * 13.0 + p.y * vec2(0.05, 0.03)), rust = rfNoise(n.xz * 31.0 + p.y * 0.09);
+      o *= (0.96 + 0.07 * rfHash(vec2(row, floor(turn * 9.0 + 0.5 * mod(row, 2.0))))) * (1.0 - 0.17 * smoothstep(0.45, 0.9, run));
+      o = mix(o, vec3(0.2, 0.1, 0.05), 0.3 * smoothstep(0.76, 0.95, rust));
+    } else {
+      seam = 1.0 - smoothstep(0.006, 0.006 + fw * 0.3, 0.5 - abs(fract(turn * 24.0) - 0.5));
+      o *= 0.86 + 0.16 * mid + 0.06 * big;
+    }
+    return mix(c, o * (1.0 - 0.2 * seam * show), k);
+  }
+#endif
+#if BRIDGE_KIND == 12
+  {                                         // bare concrete, poured in rings; dark runs down it
+    float ring = 1.0 - smoothstep(0.025, 0.025 + fw * 1.5, (0.5 - abs(fract(p.y / 1.8) - 0.5)) * 1.8), run = rfNoise(n.xz * 17.0 + p.y * vec2(0.021, 0.017)), thin = rfNoise(n.xz * 53.0 + p.y * 0.05);
+    o = c * (0.9 + 0.1 * rfHash(vec2(floor(p.y / 1.8), 3.0))) * (1.0 - 0.16 * ring * (1.0 - smoothstep(0.05, 0.3, fw))) * (0.94 + 0.12 * mid);
+    o *= 1.0 - 0.3 * smoothstep(0.4, 0.85, run) - 0.1 * smoothstep(0.5, 0.9, thin);
+    return mix(c * (1.0 - 0.2 * smoothstep(0.4, 0.85, run)), o, k);
+  }
+#endif
 #if BRIDGE_KIND == 7
   {                                         // weathering steel: brown and orange, darker where the rain runs
     vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x));
@@ -387,7 +418,7 @@ export function patchBarrierMaterial(mat, hedge) {
 
 export function patchBridgeMaterial(mat, kind) {
   const over = kind === 'deck' || kind === 'plain', painted = over || kind === 'quay';          // roads run over it
-  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5, green: 1, white: 5, red: 5, shell: 6, rust: 7, quay: 8, timber: 4, platform: 9, cover: 10 }[kind] || 0, ...(painted ? { PAINTED: 1 } : {}) };
+  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5, tank: 11, tin: 11, vat: 11, concrete: 12, gantry: 5, green: 1, white: 5, red: 5, shell: 6, rust: 7, quay: 8, timber: 4, platform: 9, cover: 10 }[kind] || 0, ...(painted ? { PAINTED: 1 } : {}) };
   mat.customProgramCacheKey = () => 'spotter-bridge';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uSat = uSat; sh.uniforms.uSatNear = uSatNear; sh.uniforms.uRoofNear = uRoofNear;
@@ -1335,7 +1366,7 @@ export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinA
     geo.setAttribute('normal', new THREE.BufferAttribute(data.normal, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2));
     geo.computeBoundingSphere();
-    const mat = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...look, side: THREE.DoubleSide }), k);
+    const mat = patchBridgeMaterial(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...look }), k);
     if (k === 'deck') deckMat = mat;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = mesh.receiveShadow = true;

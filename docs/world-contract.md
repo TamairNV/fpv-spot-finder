@@ -408,3 +408,24 @@ can see (`web/src/sim/turbines.js`), whether or not their square is loaded. A tu
 - Masts, thin "trees" and blocks that stood in for towers and blades are taken out of squares and spots.
 - Measurements are kept in `$SPOTFINDER_DATA/cache/wind.json`: delete an entry there to have it measured again.
 - Only the simulator draws them. The video link doesn't know about them.
+
+## Tanks (`tn`)
+
+`python -m spotfinder.tanks <region> <squares> --scenes <spots> --web <web data> --write` (after plant; safe to run again).
+Round tanks, treatment basins and cooling towers, in squares and in spots. A row is
+`[kind, x, z, r, base, eave, top, roundness, paint, r1, h1, r2, h2, ...]`, all in cm from the middle of the square.
+
+| kind | what | eave | top |
+|---|---|---|---|
+| 0 | tank with a roof | top of the wall | top of the roof |
+| 1 | open tank, roof floats inside | top of the wall | the floating roof |
+| 2 | cooling tower, hollow | its floor inside | its rim; then a radius and height for each ring |
+| 3 | basin with water (paint 0) or a bed of stones (paint 1) | rim | water or stones |
+
+`roundness`: how much of the roof's rise is left half way out, in percent (50 a cone, 75 a dome).
+A tank that crosses a border is in every square it touches; the page (`web/src/tanks.js`) cuts it at the border.
+
+Measured from the laser points: middle, radius, wall, roof, rings. Typical or guessed: stairs, rails, legs, plates, paint,
+and whether a basin holds water or stones. A sunk basin is drawn with its water just over the lawn round it, because the
+3D ground has no hole there. Tanks that were gone when the laser flew are left out, and so is the house drawn for them.
+The buildings, trees and low lumps that stood in for a tank are taken out. No cars are drawn within 14 m of one.

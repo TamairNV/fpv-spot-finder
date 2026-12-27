@@ -10,6 +10,7 @@ export function blockers(s) {
     if (!(h > 1)) continue;
     for (const r of b.w) for (let q = 0; q + 2 < r.length; q += 3) { const o = (q + 3) % r.length; walls.push(r[q], r[q + 1], r[o], r[o + 1], h); }          // x, z, y a corner
   }
+  for (const q of s.round || []) walls.push(q);          // tanks (tanks.js)
   for (const t of s.trees) if (t.r > 0.8) trees.push(t.x, t.z, t.r);
   return { walls: Float32Array.from(walls), trees: Float32Array.from(trees) };
 }
