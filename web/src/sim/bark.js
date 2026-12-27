@@ -24,6 +24,11 @@ export function bark(mat) {
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING_COLOR          // a fir has no limbs like an oak's: they'd stick out of its narrow crown. Its bark is the red one (PINE in trees3d.js)
           if (position.y > 0.5 && length(position.xz) > 1.2 && instanceColor.r > 3.2 * instanceColor.b) transformed.xz *= 0.02;
+        #endif
+        #ifdef USE_INSTANCING          // no trunk is quite straight: up to about half its own thickness out of line halfway up, where it stands and where it carries the crown stay put
+          vec2 bTurn = fract(sin(vec2(dot(instanceMatrix[3].xz, vec2(12.99, 78.23)), dot(instanceMatrix[3].xz, vec2(39.35, 11.14)))) * 43758.55) - 0.5;
+          float bUp = clamp(position.y, 0.0, 1.0);
+          transformed.xz += (bTurn * 1.2 * sin(3.1416 * bUp) + bTurn.yx * vec2(0.6, -0.6) * sin(6.2832 * bUp));
         #endif`)
       .replace('#include <project_vertex>', `#include <project_vertex>
         #ifdef USE_INSTANCING

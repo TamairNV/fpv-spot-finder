@@ -48,7 +48,7 @@ import { buildTrees, leafLight } from './trees3d.js';
 import { FrameBudget, treeTriangleBudget } from './detailbudget.js';
 import { buildSceneMeshes, uGlassLow, uGlassHigh } from './scenemesh.js';
 import { buildSignalGrid } from './signalgrid.js';
-import { nearDetail } from './terraindetail.js';
+import { nearDetail, uYard, uShutAt } from './terraindetail.js';
 import { uSat, setSatMix, setPaint, dropPaint } from './satmix.js';
 import { loadScene } from './sceneload.js';
 import { precompile } from './precompile.js';
@@ -191,7 +191,7 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           normal = normalize(normal + (viewMatrix * vec4(dx * 0.1, 0.0, dz * 0.1, 0.0)).xyz); }`);
     if (!sky) return;
     if (sea) {
-      sh.uniforms.uSea = sea.map; sh.uniforms.uSeaAt = sea.at; sh.uniforms.uTide = sea.tide;
+      sh.uniforms.uSea = sea.map; sh.uniforms.uSeaAt = sea.at; sh.uniforms.uTide = sea.tide; sh.uniforms.uYard = uYard; sh.uniforms.uShutAt = uShutAt;
       sh.vertexShader = sh.vertexShader.replace('varying vec3 vWPos;', 'varying vec3 vWPos; attribute float aShore; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; varying vec2 vSurf;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvSurf = vec2(aShore, smoothstep(0.12, 0.42, texture2D(uSea, uSeaAt.xy + (modelMatrix * vec4(transformed, 1.0)).xz * vec2(1.0, -1.0) * uSeaAt.zw).r) * step((modelMatrix * vec4(transformed, 1.0)).y, uTide - 0.6));          // a lake behind the beach lies higher');
     }
@@ -206,7 +206,7 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           return d * vec2(b - a + k * u.y, c - a + k * u.x);
         }
         float wn(vec2 p) { vec2 i = mod(floor(p), 1024.0), t = fract(p); t = t * t * (3.0 - 2.0 * t); return mix(mix(wh(i), wh(i + vec2(1.0, 0.0)), t.x), mix(wh(i + vec2(0.0, 1.0)), wh(i + 1.0), t.x), t.y); }
-        ${sea ? 'varying vec2 vSurf;' : ''}
+        ${sea ? 'varying vec2 vSurf; uniform sampler2D uYard; uniform vec4 uShutAt;' : ''}
         float ruffled(vec2 p) { return 0.5 + 0.5 * sin(p.x * 0.013 + uTime * 0.05) * sin(p.y * 0.017 - p.x * 0.006 - uTime * 0.04); }`)
       .replace('#include <normal_fragment_begin>', `{          // river water: brown-green at the edge, nearly black in the middle
           float edge = 0.0;
@@ -234,6 +234,8 @@ export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
           vec3 low = pow(uHorizon, vec3(2.2)) * 1.6, high = pow(uZenith, vec3(2.2)) * 1.6;
           vec3 mirror = mix(low, high, pow(clamp(r.y, 0.0, 1.0), 0.55)) * mix(0.55, 1.0, max(smoothstep(0.02, 0.16, r.y), ${sea ? 'vSurf.y' : '0.0'}));      // banks and trees along the edge of the sky, not out at sea
           mirror = mix(mirror, dot(mirror, vec3(0.25, 0.6, 0.15)) * vec3(1.0, 1.02, 0.98), ${sea ? 'mix(0.6, 0.25, vSurf.y)' : '0.6'});          // rivers carry silt: the sky in them is greyer
+          ${sea ? `float roofed = uShutAt.w * (1.0 - smoothstep(0.36, 0.48, length((p - uShutAt.xy) / uShutAt.z)));          // a stream in a wood mirrors the crowns, not the sky
+          if (roofed > 0.0) { roofed *= textureLod(uYard, (p - uShutAt.xy) / uShutAt.z + 0.5, 0.0).b; mirror = mix(mirror, mix(vec3(0.030, 0.052, 0.018), mirror, 0.10 + 0.16 * smoothstep(0.45, 0.7, wn(p * 0.7 + s * 6.0))), roofed); }` : ''}
           float glint = pow(max(dot(r, uSunDir), 0.0), mix(900.0, 160.0, smoothstep(20.0, 400.0, away)));
           outgoingLight = mix(outgoingLight * 0.62, mirror, f) + vec3(1.0, 0.9, 0.72) * glint * mix(9.0, 2.2, smoothstep(20.0, 400.0, away)) * step(0.0, uSunDir.y);
           float rim = 0.0;

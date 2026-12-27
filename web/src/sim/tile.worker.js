@@ -5,7 +5,7 @@ import { castOf } from './cast.js';
 import { buildTile, buffersOf } from './tilebuild.js';
 import { mapTiles } from './atlas.js';
 import { paint } from './roads.js';
-import { paintShut, yards, SHUT_PX } from './shadeground.js';
+import { canopy, paintShut, yards, SHUT_PX, SHUT_SPAN } from './shadeground.js';
 
 const SAT = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
 const stop = new Map();
@@ -64,7 +64,8 @@ async function roads({ list, fields, decks, shut, x, z, px, span, deckPx }) {
   dim ||= new OffscreenCanvas(SHUT_PX, SHUT_PX).getContext('2d', { alpha: false });
   paintShut(dim, shut, x, z);
   const sh = await createImageBitmap(dim.canvas);
-  const yard = yards(shut, x, z);
+  const lay = yards(shut, x, z), over = canopy(shut, x, z, SHUT_PX, SHUT_SPAN), yard = new Uint8Array(SHUT_PX * SHUT_PX * 4);          // yard, which way it's laid, closed canopy
+  for (let k = 0; k < over.length; k++) { yard[k * 4] = lay[k * 2]; yard[k * 4 + 1] = lay[k * 2 + 1]; yard[k * 4 + 2] = over[k] * (1 - lay[k * 2] / 255); yard[k * 4 + 3] = 255; }
   if (!decks?.length) return [{ im, sh, yard }, [im, sh, yard.buffer]];
   deck ||= new OffscreenCanvas(deckPx, deckPx).getContext('2d', { alpha: false });          // the roads on bridges have a picture of their own: others run underneath
   paint(deck, decks, x, z, deckPx, span, true);

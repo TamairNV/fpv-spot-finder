@@ -1005,6 +1005,14 @@ export class Country {
     return h[c(z - t.z) * n + c(x - t.x)];
   }
 
+  /** How closed the canopy is over a place, 0..1 (woodfloor.js); undefined: not known yet */
+  wood(x, z) {
+    const o = this.over; if (!o) { this.overAsked = true; return undefined; }          // whoever asked is told when it's there
+    const c = (v) => Math.floor(((v + SHUT_SPAN / 2) * SHUT_PX) / SHUT_SPAN), i = c(z - o.z), j = c(x - o.x);
+    if (i < 0 || j < 0 || i >= SHUT_PX || j >= SHUT_PX) { this.overAsked = true; return undefined; }
+    return o.data[(i * SHUT_PX + j) * 4 + 2] / 255;
+  }
+
   // Cars on the move. Shadows are drawn once for a whole patch, so these bring a soft one of their own
   drive(dt, eye) {
     if (!this.settled) return;
@@ -1192,8 +1200,7 @@ export class Country {
     const far = !this.roadAt || Math.hypot(eye.x - this.roadAt[0], eye.z - this.roadAt[1]) > ROAD_STEP;
     if (this.paving || !(far || this.roadsNew)) return;
     this.paving = true;
-    if (this.roadsNew) this.p.sim?.grass?.again();
-    this.roadsNew = false; this.roadRound = (this.roadRound || 0) + 1;
+    const fresh = this.roadsNew; this.roadsNew = false; this.roadRound = (this.roadRound || 0) + 1;
     const x = eye.x, z = eye.z, reach = ROAD_SPAN / 2 + this.atlas.size / 2 + 8, list = [...this.roadsNear(x, z, reach), ...this.roadsNear(x, z, reach, 'feet')], decks = this.roadsNear(x, z, reach, 'decks').filter(({ p, w }) => overlaps(p, x, z, ROAD_SPAN / 2 + w));
     const wide = SHUT_SPAN / 2 + this.atlas.size / 2, shut = this.atHome(x, z, SHUT_SPAN / 2 + 10) ? [this.homeWalls()] : [];          // the squares leave out what's in the spot
     for (const t of this.tiles.values()) if (t.shut && Math.abs(t.x - x) < wide && Math.abs(t.z - z) < wide) shut.push({ x: t.x, z: t.z, ...t.shut });
@@ -1208,9 +1215,10 @@ export class Country {
         uRoad.value = tex; uRoadAt.value.set(x, z, ROAD_SPAN, 1);
         was?.dispose();
         this.dimTex?.dispose(); this.dimTex = dim;
-        const lay = new THREE.DataTexture(yard, SHUT_PX, SHUT_PX, THREE.RGFormat); lay.minFilter = lay.magFilter = THREE.LinearFilter; lay.needsUpdate = true;
+        const lay = new THREE.DataTexture(yard, SHUT_PX, SHUT_PX, THREE.RGBAFormat); lay.minFilter = lay.magFilter = THREE.LinearFilter; lay.needsUpdate = true;
         this.p.renderer.initTexture(lay); this.yardTex?.dispose(); this.yardTex = lay; uYard.value = lay;
         uShut.value = dim; uShutAt.value.set(x, z, SHUT_SPAN, 1);
+        this.over = { data: yard, x, z }; if (fresh || this.overAsked) { this.overAsked = false; this.p.sim?.grass?.again(); }
       });
       this.queue.push(() => {          // its own turn: two big pictures in one frame would show
         const was = this.deckTex;
@@ -1218,7 +1226,7 @@ export class Country {
         if (over) { this.p.renderer.initTexture(over); uDeck.value = over; uDeckAt.value.set(x, z, ROAD_SPAN, 1); } else noDecks();
         this.deckTex = over; was?.dispose();
       });
-    } catch { /* the satellite picture is still there */ }
+    } catch { if (fresh) this.p.sim?.grass?.again(); /* the satellite picture is still there */ }
     this.roadAt = [x, z]; this.paving = false;
   }
 

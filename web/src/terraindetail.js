@@ -118,6 +118,29 @@ export function nearDetail(mat, uDetail, cut = null) {
         if (uDetail > 0.0) {
           float gd = length(vGPos - cameraPosition);
           vec2 gp = vGPos.xz, ru = (gp - uRoadAt.xy) / uRoadAt.z;
+          // under a closed canopy (sim/woodfloor.js): dead leaves, moss and ivy, bare earth. The picture only has the crowns from above
+          vec2 wo = (gp - uShutAt.xy) / uShutAt.z;
+          float wood = uShutAt.w * (1.0 - smoothstep(0.36, 0.48, length(wo)));
+          if (wood > 0.0) wood *= textureLod(uYard, wo + 0.5, 0.0).b;
+          if (wood > 0.003) {
+            float w1 = gNoise(gp * 0.13), w2 = gNoise(gp * 0.61 + 3.0), w3 = gNoise(gp * 2.9 + 8.0), leafy = 1.0 - smoothstep(5.0, 15.0, gd);
+            vec3 floor1 = mix(vec3(0.108, 0.073, 0.043), vec3(0.176, 0.124, 0.072), w3 * 0.7 + w1 * 0.3);
+            if (leafy > 0.0) {          // each dead leaf its own shade, dark in between
+              vec2 q = gp / 0.048, c = floor(q); float one = 9.0, two = 9.0, own = 0.0; vec2 lies = vec2(0.0);
+              for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+                vec2 k = c + vec2(float(i), float(j)); float h = gHash(k), t = h * 6.2832; vec2 o = k + 0.15 + 0.7 * vec2(h, gHash(k.yx + 7.0)) - q;
+                o = vec2(o.x * cos(t) + o.y * sin(t), (o.y * cos(t) - o.x * sin(t)) * 2.1); float e = dot(o, o);
+                if (e < one) { two = one; one = e; own = gHash(k + 3.0); lies = o; } else two = min(two, e);
+              }
+              vec3 each = mix(vec3(0.62, 0.60, 0.62), vec3(1.75, 1.44, 1.08), own * own) * (0.80 + 0.28 * smoothstep(0.0, 0.16, sqrt(two) - sqrt(one)));
+              float rib = 1.0 - smoothstep(1.2, 3.5, gd);          // right under your nose: tilted, with a rib down the middle, lighter towards the tip
+              each *= 1.0 + rib * (0.55 * lies.x + (own - 0.5) * 1.1 * lies.y - 0.30 * (1.0 - smoothstep(0.02, 0.09, abs(lies.y))));
+              floor1 *= mix(vec3(1.0), each, leafy);
+            }
+            floor1 = mix(floor1, vec3(0.062, 0.047, 0.035), 0.75 * smoothstep(0.58, 0.80, w2 * 0.7 + w3 * 0.3));
+            floor1 = mix(floor1, vec3(0.074, 0.116, 0.034) * (0.62 + 0.76 * w3), smoothstep(0.42, 0.62, w1 * 0.50 + w2 * 0.32 + w3 * 0.18) * 0.86);
+            diffuseColor.rgb = mix(diffuseColor.rgb, floor1, wood);
+          }
           // a beach: the picture often has the sea over the part below the high-tide mark
           float up = vGPos.y - uTide + 2.08, damp = 0.0, sn1 = 0.0, sn2 = 0.0;          // up: above the water
           if (up < 6.0) {

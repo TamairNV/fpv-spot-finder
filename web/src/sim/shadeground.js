@@ -90,3 +90,31 @@ export function yards(list, x, z, px = SHUT_PX, span = SHUT_SPAN) {
   }
   return out;
 }
+
+const CELL = 2, BLUR = 4;          // metres a cell, cells to either side that count
+const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/** How closed the canopy is over each dot of the shade picture (paintShut's, same list), 0..255. Pure. A row of street trees or a
+ *  few in a park don't make a wood: it goes by how much of the 18 m round a place lies under crowns */
+export function canopy(list, x, z, px, span) {
+  // the cells lie on the ground, not on the picture: a place keeps its value when the picture moves on
+  const n = Math.round(span / CELL) + 2, x0 = Math.floor((x - span / 2) / CELL) * CELL, z0 = Math.floor((z - span / 2) / CELL) * CELL, under = new Uint8Array(n * n);
+  for (const t of list) for (let q = 0; q + 2 < t.trees.length; q += 3) {
+    const cx = (t.trees[q] + t.x - x0) / CELL, cz = (t.trees[q + 1] + t.z - z0) / CELL, r = t.trees[q + 2] / CELL;
+    for (let i = Math.max(0, Math.ceil(cz - r - 0.5)); i < n && i + 0.5 <= cz + r; i++) for (let j = Math.max(0, Math.ceil(cx - r - 0.5)); j < n && j + 0.5 <= cx + r; j++)
+      if ((j + 0.5 - cx) ** 2 + (i + 0.5 - cz) ** 2 <= r * r) under[i * n + j] = 1;
+  }
+  // two passes of a running sum: rows, then columns. Past the edge counts as what's at the edge
+  const run = (src, step, line) => {
+    const out = new Float32Array(n * n), w = 2 * BLUR + 1, at = (l, k) => src[l * line + Math.min(n - 1, Math.max(0, k)) * step];
+    for (let l = 0; l < n; l++) { let s = 0; for (let k = -BLUR; k <= BLUR; k++) s += at(l, k); for (let k = 0; k < n; k++) { out[l * line + k * step] = s / w; s += at(l, k + BLUR + 1) - at(l, k - BLUR); } }
+    return out;
+  };
+  const share = run(run(under, 1, n), n, 1), out = new Uint8Array(px * px), k = span / px / CELL, dx = (x - span / 2 - x0) / CELL, dz = (z - span / 2 - z0) / CELL, C = (v) => Math.min(n - 1, Math.max(0, v));
+  for (let i = 0; i < px; i++) for (let j = 0; j < px; j++) {
+    const u = (j + 0.5) * k + dx - 0.5, v = (i + 0.5) * k + dz - 0.5, a = Math.floor(u), b = Math.floor(v), f = u - a, g = v - b;
+    const s = (share[C(b) * n + C(a)] * (1 - f) + share[C(b) * n + C(a + 1)] * f) * (1 - g) + (share[C(b + 1) * n + C(a)] * (1 - f) + share[C(b + 1) * n + C(a + 1)] * f) * g;
+    out[i * px + j] = Math.round(255 * smooth(0.4, 0.62, s));
+  }
+  return out;
+}

@@ -1,6 +1,7 @@
 // Things worth drawing only when you're a hand's width off the ground: leafy bushes and grass around the camera.
 import { sway } from './sway.js';
 import { LAWN, RINGS, Turf } from './turf.js';
+import { WoodFloor } from './woodfloor.js';
 import * as THREE from 'three';
 import { boughMaterial, sprayTexture } from './boughs.js';
 import { bushColour, bushGeometry, lightBush } from './bushes.js';
@@ -75,7 +76,11 @@ export class Grass {
     this.turf = RINGS.map((r) => new Turf(this.ground, (x, z) => this.tint(x, z), r, clear));
     this.mesh = new THREE.Group();
     this.lawn = null;          // made when it's first looked at
-    this.mesh.add(this.tufts, ...this.turf.map((t) => t.mesh));
+    this.floor = new WoodFloor(this.ground, (x, z) => (this.sim?.country ? this.sim.country.wood(x, z) : 0), (x, z) => {
+      const far = this.sim.country;
+      return Math.hypot(x - clear[0], z - clear[1]) > 2 && !far.hard(x, z) && !far.fieldAt(x, z) && Number.isNaN(far.world.water(x, z));
+    });
+    this.mesh.add(this.tufts, ...this.turf.map((t) => t.mesh), this.floor.group);
   }
 
   /** What's known of the ground has changed: look at every blade's place again */
@@ -88,12 +93,14 @@ export class Grass {
     this.lawn.update(at);
   }
 
-  again() { this.turf.forEach((t) => t.again()); this.lawn?.again(); this.cell.fill(1 << 30); this.waiting = 1; }
+  again() { this.floor.again(); this.turf.forEach((t) => t.again()); this.lawn?.again(); this.cell.fill(1 << 30); this.waiting = 1; }
 
   // Bright green ground on the picture (or grass by class, without one)
   tint(x, z) {
     const { p } = this, k = p.idx(x, z), far = this.sim?.country;
     if (far?.hard(x, z) || far?.fieldAt(x, z)) return null;          // a road, a pavement, a car park, a pitch: mown too short to see blades
+    const over = far?.wood(x, z);          // under trees: woodfloor.js, and the blades thin out towards it
+    if (over > 0.15 && over > 0.2 + 0.5 * Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453 % 1)) return null;
     const tide = far?.tidal(x, z), sea = (v) => tide && v && v[2] > 0.82 * v[1];          // the picture has the sea over the beach
     if (far && Math.max(Math.abs(x), Math.abs(z)) > far.edge) {
       const v = far.colour(x, z);
@@ -115,7 +122,7 @@ export class Grass {
     this.eye.value.copy(eye);
     const { ground } = this, dial = `${uSat.value * uSatNear.value} ${Boolean(p.sat)} ${p.satMode}`;
     if (dial !== this.dial) { this.dial = dial; this.again(); }
-    this.turf.forEach((t) => t.update(eye));
+    this.turf.forEach((t) => t.update(eye)); this.floor.update(eye);
     if (this.lawn) this.lawn.mesh.visible = false;          // around() asks for it every time
     mesh.visible = eye.y - ground(eye.x, eye.z) < REACH;
     if (!mesh.visible) return;
@@ -146,6 +153,6 @@ export class Grass {
     if (changed) { mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; }
   }
 
-  dispose() { this.tufts.geometry.dispose(); this.tufts.material.dispose(); this.tufts.dispose(); this.turf.forEach((t) => t.dispose()); this.lawn?.dispose(); this.mesh.removeFromParent(); }
+  dispose() { this.tufts.geometry.dispose(); this.tufts.material.dispose(); this.tufts.dispose(); this.turf.forEach((t) => t.dispose()); this.floor.dispose(); this.lawn?.dispose(); this.mesh.removeFromParent(); }
 }
 const V = new THREE.Vector3();
