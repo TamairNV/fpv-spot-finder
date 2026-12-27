@@ -19,6 +19,7 @@ dependencies = [
     "osmium>=3.7",
     "mapbox-vector-tile>=2.0",
     "edt>=2.4",
+    "laspy[lazrs]>=2.5",
 ]
 
 [project.optional-dependencies]
