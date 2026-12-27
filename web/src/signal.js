@@ -4,6 +4,8 @@
 // hill/building edge, and Weissberger loss through tree canopy. No reflections or interference.
 // Coordinates: x = east, z = -north, y = up (metres). Heading = degrees clockwise from north.
 
+import { DECK, ownTop, spanTop } from './spans.js';
+
 const FREQ_MHZ = 5800;
 const FREQ_GHZ = FREQ_MHZ / 1000;
 const LAMBDA = 299.792458 / FREQ_MHZ; // metres
@@ -72,30 +74,112 @@ export function foliageDb(depthM) {
   return Math.min(FOLIAGE_CAP, loss);
 }
 
-// Terrain/obstacle samples on the straight line from `from` to (tx, tz), as linkMargin wants them.
-// grid = the 3D preview's height grid: { res, idx(x, z) -> cell or -1, g (ground), h (object height), cls }.
-// Shared by the Signal planner (ground overlay) and the Watch line signal colouring.
 const TREE_CLS = 4;
-const MAX_STEPS = 60;
-export function pathSamples(grid, from, tx, tz) {
-  if (!grid || typeof grid.idx !== 'function' || !grid.g) return [];
-  const dist = Math.hypot(tx - from.x, tz - from.z);
-  const steps = Math.min(MAX_STEPS, Math.ceil(dist / grid.res));
-  const out = [];
-  for (let s = 1; s < steps; s++) {
-    const u = s / steps;
-    const k = grid.idx(from.x + (tx - from.x) * u, from.z + (tz - from.z) * u);
-    if (k < 0) continue;
-    const ground = grid.g[k], h = grid.h[k] >= 0.75 ? grid.h[k] : 0;
-    out.push({ u, ground, top: ground + h, tree: grid.cls[k] === TREE_CLS && h > 0 });
+
+// Visit the portion of the ray in each grid cell, in order. Legacy 2 m tiles keep their
+// original sampling for short rays, where the old cap did not increase the sample spacing.
+// exact: true walks the cells whatever the tile.
+export function walkPath(grid, from, tx, tz, visit, exact = false) {
+  const { res } = grid;
+  if (!(res > 0)) return;
+  const n = grid.w ?? grid.n;
+  const half = (n * res) / 2;
+  const dx = tx - from.x, dz = tz - from.z;
+  if ((!dx && !dz) || !Number.isFinite(dx) || !Number.isFinite(dz)) return;
+  const steps = !n || (!exact && res === 2 && !grid.cb) ? Math.ceil(Math.hypot(dx, dz) / res) : Infinity;
+  if (!n || steps <= 60) {
+    for (let i = 1; i < steps; i++) {
+      const u = i / steps;
+      const x = from.x + dx * u, z = from.z + dz * u;
+      let k;
+      if (grid.idx) k = grid.idx(x, z);
+      else {
+        const j = Math.floor((x + half) / res), r = Math.floor((z + half) / res);
+        k = j >= 0 && r >= 0 && j < n && r < n ? r * n + j : -1;
+      }
+      if (k >= 0) visit(k, u);
+    }
+    return;
   }
+
+  const x = (from.x + half) / res, z = (from.z + half) / res;
+  const vx = dx / res, vz = dz / res;
+  const dirX = Math.sign(vx), dirZ = Math.sign(vz);
+  if ((!vx && (x < 0 || x >= n)) || (!vz && (z < 0 || z >= n))) return;
+  const dtX = vx ? 1 / Math.abs(vx) : Infinity;
+  const dtZ = vz ? 1 / Math.abs(vz) : Infinity;
+  let u = Math.max(0, vx ? ((dirX > 0 ? 0 : n) - x) / vx : 0, vz ? ((dirZ > 0 ? 0 : n) - z) / vz : 0);
+  const end = Math.min(1, vx ? ((dirX > 0 ? n : 0) - x) / vx : 1, vz ? ((dirZ > 0 ? n : 0) - z) / vz : 1);
+  if (end <= u) return;
+  const j = Math.min(n - 1, Math.max(0, Math.floor(x + vx * u)));
+  const r = Math.min(n - 1, Math.max(0, Math.floor(z + vz * u)));
+  let nextX = vx ? (j + (dirX > 0 ? 1 : 0) - x) / vx : Infinity;
+  let nextZ = vz ? (r + (dirZ > 0 ? 1 : 0) - z) / vz : Infinity;
+  let k = r * n + j;
+  const rowStride = dirZ * n;
+  while (u < end) {
+    const exit = Math.min(end, nextX, nextZ);
+    if (exit - u > 1e-12) visit(k, (u + exit) * 0.5, exit - u);
+    u = exit;
+    if (nextX < nextZ) {
+      k += dirX;
+      nextX += dtX;
+    } else {
+      k += rowStride;
+      nextZ += dtZ;
+    }
+  }
+}
+
+export function pathSamples(grid, from, tx, tz) {
+  const out = [];
+  if (!grid?.g) return out;
+  const { g, h, cls, cb } = grid;
+  walkPath(grid, from, tx, tz, (k, u, span) => {
+    const ground = g[k], hk = h[k] >= 0.75 ? h[k] : 0;
+    const tree = hk > 0 && cls[k] === TREE_CLS;
+    const under = grid.spans?.has(k) || cls[k] === DECK;
+    const sample = { u, ground, top: ground + hk, tree };
+    if (span !== undefined) sample.span = span;
+    if (under) { sample.topFor = (y) => ownTop(grid, k, y); sample.bridge = (y) => spanTop(grid, k, y); }       // depends on how high the ray is
+    if (tree && cb) sample.base = ground + cb[k];
+    out.push(sample);
+  });
   return out;
+}
+
+// Evaluate a grid ray directly for drag updates and standing suggestions, without allocating samples.
+export function gridLink(grid, settings, pilot, target) {
+  const { g, h, cls, cb } = grid;
+  const dy = target.y - pilot.y;
+  const dist = Math.hypot(Math.hypot(target.x - pilot.x, target.z - pilot.z), dy);
+  // The Fresnel zone is widest at the midpoint, so lower edges cannot add diffraction loss.
+  const clearHeight = -0.78 * Math.sqrt(LAMBDA * Math.max(1, dist) / 8);
+  let worstV = -0.78, treeHits = 0, treeSpan = 0, legacyHits = 0, count = 0, blocked = false;
+  walkPath(grid, pilot, target.x, target.z, (k, u, span) => {
+    const rayY = pilot.y + dy * u, ground = g[k];
+    const top = ownTop(grid, k, rayY), tree = top > ground && cls[k] === TREE_CLS, bridge = spanTop(grid, k, rayY);
+    const edge = Math.max(tree ? ground : top, bridge) - rayY;
+    if (edge > 0 || (worstV < 0 && edge > clearHeight)) {
+      const v = fresnelV(edge, u * dist, (1 - u) * dist);
+      if (v > worstV) worstV = v;
+    }
+    if (ground > rayY || bridge > rayY || (!tree && top > rayY)) blocked = true;
+    if (tree && top > rayY && (!cb || rayY >= ground + cb[k])) {
+      treeHits++;
+      if (span === undefined) legacyHits++;
+      else treeSpan += span;
+    }
+    count++;
+  });
+  const free = linkMargin(settings, pilot, target, []).margin;
+  const margin = free - knifeEdgeDb(worstV) - foliageDb(treeSpan * dist + legacyHits * (dist / (count + 1)));
+  return { margin, blocked, trees: treeHits };
 }
 
 export const zoneOf = (marginDb) => (marginDb >= GREEN_DB ? 0 : marginDb >= 0 ? 1 : 2);
 
-// samples: evenly spaced points strictly between pilot and target, [{ u, ground, top, tree }]
-// (u = 0..1 along the path; top = ground + object height; tree = canopy, which weakens rather than blocks).
+// Samples lie between pilot and target. span is the optional fraction of the ray inside that cell.
 export function linkMargin(settings, pilot, target, samples) {
   const s = { ...DEFAULTS, ...settings };
   const dx = target.x - pilot.x, dz = target.z - pilot.z, dy = target.y - pilot.y;
@@ -106,17 +190,21 @@ export function linkMargin(settings, pilot, target, samples) {
   if (flat < 0.5) off = 0;
   const elev = (Math.atan2(dy, Math.max(flat, 1e-6)) * 180) / Math.PI;
 
-  let worstV = -Infinity, treeHits = 0;
+  let worstV = -Infinity, treeHits = 0, treeSpan = 0;
   for (const p of samples) {
     const rayY = pilot.y + dy * p.u;
-    const edge = p.tree ? p.ground ?? 0 : p.top;
+    const top = p.topFor ? p.topFor(rayY) : p.top;
+    const edge = Math.max(p.tree ? p.ground ?? 0 : top, p.bridge ? p.bridge(rayY) : -Infinity);
     const v = fresnelV(edge - rayY, p.u * dist, (1 - p.u) * dist);
     if (v > worstV) worstV = v;
-    if (p.tree && p.top > rayY) treeHits++;
+    if (p.tree && top > rayY && (p.base == null || rayY >= p.base)) {
+      if (p.span === undefined) treeHits++;
+      else treeSpan += p.span;
+    }
   }
   const step = dist / (samples.length + 1);
   const margin = 10 * Math.log10(s.powerMw) + QUAD_GAIN + antennaGainDb(s.antenna, off, elev)
-    - fsplDb(dist) - knifeEdgeDb(worstV) - foliageDb(treeHits * step)
+    - fsplDb(dist) - knifeEdgeDb(worstV) - foliageDb(treeHits * step + treeSpan * dist)
     - (SYSTEMS[s.system] || SYSTEMS.analog).sens;
   return { margin, zone: zoneOf(margin) };
 }

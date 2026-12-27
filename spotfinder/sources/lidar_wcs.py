@@ -14,7 +14,10 @@ That is about 1.5 MB per km² on disk instead of 12 MB of raw floats.
 Two ways to use it:
 - whole region (`--top 0`): every 1 km square, ~1600 for Newcastle, ~15 min;
 - spots only (`--top N`): just the squares under the best N spots of each
-  profile from a previous run, so a big region costs a few hundred requests.
+  profile from a previous run, so a big region costs a few hundred requests;
+- built-up squares (`--built`, queue `--lidar built`), optionally plus the
+  squares under the best N spots (`--built --top N`, queue `--lidar built+top`,
+  which scores once, fetches those and rescores: see queue.top_up_pass).
 Squares we have no LiDAR for fall back to the tree-height model.
 
 Downloaded squares are cached in data/cache/<region>/lidar_tiles/, so an
@@ -228,23 +231,54 @@ def assemble(region: Region) -> dict[str, Path]:
     return out
 
 
-def fetch_region(region: Region, workers: int = 6, top: int = 0, built: bool = False) -> dict[str, Path]:
-    """Fetch LiDAR for the whole region, just under its best spots (top > 0) or just its built-up
-    squares (built), then stitch."""
+def select_tiles(region: Region, top: int = 0, built: bool = False) -> tuple[list[tuple[int, int]], str]:
+    """Which 1 km squares to fetch: the whole region, or the built-up squares and/or the squares under the
+    best `top` spots of each profile (both together for `--lidar built+top`), north to south."""
+    tiles: set[tuple[int, int]] = set()
+    what = []
     if built:
-        tiles, what = built_tiles(region), "built-up squares"
-    elif top > 0:
-        tiles, what = spot_tiles(region, top), f"top {top} spots"
-    else:
-        tiles, what = region_tiles(region), "whole region"
-    log.info("LiDAR: %d squares of 1 km to check (%s)", len(tiles), what)
+        tiles |= set(built_tiles(region))
+        what.append("built-up squares")
+    if top > 0:
+        tiles |= set(spot_tiles(region, top))
+        what.append(f"top {top} spots")
+    if not what:
+        return region_tiles(region), "whole region"
+    return sorted(tiles, key=lambda t: (-t[1], t[0])), " + ".join(what)
+
+
+def fetch_tiles(region: Region, tiles: list[tuple[int, int]], workers: int = 6) -> dict[str, list[tuple[int, int]]]:
+    """Fetch these squares into the cache: {"ok" | "empty" | "cached": [squares]}."""
     session = requests.Session()
     session.headers["User-Agent"] = "fpv-spot-finder (personal hobby project)"
-    counts: dict[str, int] = {}
+    out: dict[str, list[tuple[int, int]]] = {}
     with ThreadPoolExecutor(workers) as ex:
-        futs = [ex.submit(fetch_tile, session, region, x, y) for x, y in tiles]
+        futs = {ex.submit(fetch_tile, session, region, x, y): (x, y) for x, y in tiles}
         for f in tqdm(as_completed(futs), total=len(futs), desc="LiDAR squares"):
-            k = f.result()
-            counts[k] = counts.get(k, 0) + 1
-    log.info("LiDAR squares: %s", counts)
+            out.setdefault(f.result(), []).append(futs[f])
+    log.info("LiDAR squares: %s", {k: len(v) for k, v in out.items()})
+    return out
+
+
+def fetch_region(region: Region, workers: int = 6, top: int = 0, built: bool = False) -> dict[str, Path]:
+    """Fetch LiDAR for the whole region, just under its best spots (top > 0), just its built-up
+    squares (built), or both of those, then stitch."""
+    tiles, what = select_tiles(region, top, built)
+    log.info("LiDAR: %d squares of 1 km to check (%s)", len(tiles), what)
+    fetch_tiles(region, tiles, workers)
     return assemble(region)
+
+
+def top_up(region: Region, top: int, workers: int = 6) -> list[tuple[int, int]]:
+    """Second pass of `--lidar built+top`: fetch the squares under the best `top` spots of each profile from
+    the first pass (scored on the canopy model out in the country) that aren't cached yet, and re-stitch.
+    Returns the squares that newly have LiDAR; the height features of just those need recomputing."""
+    have = {tuple(int(v) for v in p.stem.split("_")) for p in tiles_dir(region).glob("*.npz")}
+    todo = [t for t in spot_tiles(region, top) if t not in have]
+    log.info("LiDAR top-up: %d squares under the top %d spots not fetched yet", len(todo), top)
+    if not todo:
+        return []
+    got = fetch_tiles(region, todo, workers).get("ok", [])
+    if got:
+        assemble(region)
+    return sorted(got, key=lambda t: (-t[1], t[0]))

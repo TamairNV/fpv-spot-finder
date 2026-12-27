@@ -7,3 +7,4 @@ pillow-heif==0.21.0
 pywebpush==2.0.3
 py-vapid==1.9.2
 tzdata==2025.1
+cryptography==51.0.1  # Apple WeatherKit / MapKit JS tokens (apple.py); already pulled in by pywebpush

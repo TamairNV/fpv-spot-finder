@@ -1,3 +1,7 @@
+import { eachCell } from './waterarrays.js';
+import { buildFootprintMask, WALL_ECHO_M } from './scene3d.js';
+import { bridgeSpans } from './spans.js';
+
 // Class of a pixel in a 3D preview PNG (spotfinder/export.py write_preview): R = class * 40
 // (0 ground, 1 water, 2 road, 3 path, 4 tree, 5 building, 6 bridge/viaduct deck), or R = 10 for a hard
 // thing the EA Vegetation Object Model says isn't vegetation (wall, van, shed, mast). 7 * 40 won't fit in
@@ -6,4 +10,58 @@ export const HARD = 7;
 
 export function decodeCls(r) {
   return r >= 5 && r <= 15 ? HARD : Math.round(r / 40);
+}
+
+export const SCENE_LUMP_WIDTH = 2;
+
+// a bridge is drawn over this cell or one next to it
+function besideSpan(spans, k, n) {
+  const j = k % n;
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (j + b >= 0 && j + b < n && spans.has(k + a * n + b)) return true;
+  return false;
+}
+
+export function previewObjectFilter(scene, n, res, half) {
+  const footprint = scene?.hasBuildings || scene?.hasBarriers ? buildFootprintMask(scene, n, res, half) : null;
+  const walls = scene?.hasBuildings ? buildFootprintMask({ b: scene.b }, n, res, half, WALL_ECHO_M) : null;
+  // the preview's deck blocks go where a bridge is drawn; its ragged rim, one cell out, too
+  const spans = bridgeSpans(scene, n, res, half);
+  return (k, cls, h) => {
+    if (h < 0.75 || cls === 1 || cls === 2) return false;
+    if (cls === 4) return !scene?.hasTrees && h >= 1.6;
+    if (cls === 5) return !scene?.hasBuildings;
+    if (cls === 6) return !(spans && besideSpan(spans, k, n));
+    return !footprint?.[k] && !(h >= 2.5 && (walls?.[k] || scene?.blk));
+  };
+}
+
+/** What the map draws as sea and is beach at half tide becomes ground. Returns a new array, or cls. */
+export function dryBeach(cls, scene, n) {
+  if (!scene?.dry?.length) return cls;
+  const out = cls.slice();
+  eachCell(scene.dry, n, (k) => { if (out[k] === 1) out[k] = 0; });
+  return out;
+}
+
+/** The map's whole water (`water`: runs [row, first column, columns]): a preview has one class per cell, and a deck, a crown or a
+ * pier in the river made it dry there. Only where the scene draws that thing itself. Returns a new array, or cls. */
+export function fillWater(cls, scene, n, spans) {
+  if (!scene?.water?.length) return cls;
+  const out = cls.slice();
+  const drawn = (k, c) => (c === 4 ? scene.hasTrees : c === 5 ? scene.hasBuildings : c === 6 ? Boolean(spans && besideSpan(spans, k, n)) : c === HARD ? Boolean(scene.blk) : c === 0);
+  eachCell(scene.water, n, (k) => { if (out[k] !== 1 && drawn(k, out[k])) out[k] = 1; });
+  return out;
+}
+
+export function sceneLumpCells(scene, n, res, half, cls) {
+  const lumps = new Map();
+  for (let q = 0; scene?.blk && q < scene.blk.length; q += 3) {
+    const j = Math.floor((scene.blk[q] + half) / res);
+    const i = Math.floor((scene.blk[q + 1] + half) / res);
+    const k = i * n + j;
+    if (i >= 0 && j >= 0 && i < n && j < n && cls[k] !== 6 && (cls[k] !== 5 || scene.hasBuildings)) {
+      lumps.set(k, Math.max(lumps.get(k) || 0, scene.blk[q + 2]));
+    }
+  }
+  return lumps;
 }

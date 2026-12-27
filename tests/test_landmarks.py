@@ -1,0 +1,116 @@
+import unittest
+
+import numpy as np
+import shapely
+
+from spotfinder import landmarks as L
+
+
+class Landmarks(unittest.TestCase):
+    def setUp(self):
+        self.all = {a.name: a for a in L.newcastle()}
+
+    def test_every_mesh_is_sound(self):
+        for a in (k for k in self.all.values() if k.build):
+            for kind, (v, f) in a.mesh().items():
+                self.assertIn(kind, L.KINDS)
+                self.assertTrue(np.isfinite(v).all(), a.name)
+                self.assertTrue((f >= 0).all() and (f < len(v)).all(), a.name)
+            top = max(v[:, 2].max() for v, _ in a.mesh().values())
+            self.assertLess(top, 160, a.name)
+
+    def test_heights_are_the_laser_points(self):
+        for name, top in (("angel", 109.15), ("penshaw", 154.65), ("stmarys", 43.75), ("souter", 52.0), ("monument", 82.8), ("tyne", 62.0), ("wearmouth", 51.5), ("millennium", 50.7)):
+            self.assertAlmostEqual(max(v[:, 2].max() for v, _ in self.all[name].mesh().values()), top, delta=0.8, msg=name)
+
+    def square(self, name):
+        x, y = self.all[name].clear.centroid.coords[0]
+        return int(x // 320), int(y // 320)
+
+    def test_into_a_square_and_again(self):
+        i, j = self.square("angel")
+        cx, cy = i * 320 + 160.0, j * 320 + 160.0
+        x, z = (L.ANGEL[0] - cx) * 100, (cy - L.ANGEL[1]) * 100
+        s = {"size": 32000, "trees": [round(x), round(z), 1800, 200, 900, 0, 0, 900, 200, 300], "tk": [0, 1], "g": [8900] * 65 * 65, "br": [{"k": "deck", "v": [0] * 9, "f": [0, 1, 2]}]}
+        self.assertTrue(L.put(s, list(self.all.values()), cx, cy, 0.0))
+        self.assertEqual(len(s["trees"]), 5 if abs(x) < 16000 else 10)
+        self.assertEqual(s["tk"], [1])
+        self.assertEqual([p["k"] for p in s["br"]], ["deck", "rust"])
+        v = np.asarray(s["br"][1]["v"]).reshape(-1, 3)
+        self.assertLessEqual(np.abs(v[:, [0, 2]]).max(), 16000)
+        once = [dict(p) for p in s["br"]]
+        L.put(s, list(self.all.values()), cx, cy, 0.0)
+        self.assertEqual(s["br"], once)
+
+    def test_squares_share_a_bridge_without_a_gap(self):
+        a = self.all["tyne"]
+        pts = np.concatenate([v[:, :2] for v, _ in a.mesh().values()])
+        area = 0.0
+        full = sum(_area(v, f) for v, f in a.mesh().values())
+        for i in range(int(pts[:, 0].min() // 320), int(pts[:, 0].max() // 320) + 1):
+            for j in range(int(pts[:, 1].min() // 320), int(pts[:, 1].max() // 320) + 1):
+                s = {"size": 32000}
+                L.put(s, [a], i * 320 + 160.0, j * 320 + 160.0, 0.0)
+                area += sum(_area(np.asarray(p["v"], float).reshape(-1, 3) / 100, np.asarray(p["f"]).reshape(-1, 3)) for p in s.get("br", []))
+        self.assertAlmostEqual(area / full, 1, delta=0.01)
+
+    def test_far_away_nothing_changes(self):
+        s = {"size": 32000, "trees": [0, 0, 500, 100, 100], "br": [{"k": "side", "v": [0] * 9, "f": [0, 1, 2]}]}
+        self.assertFalse(L.put(s, list(self.all.values()), 400160.0, 500160.0, 0.0))
+
+    def test_what_stands_under_a_bridge_stays(self):
+        a = self.all["tyne"]
+        c = L.TYNE
+        house = lambda top: {"k": "", "v": [-300, top, -300, 300, top, -300, 300, top, 300], "f": [0, 1, 2], "w": [[-300, -300, top, 300, -300, top, 300, 300, top]], "base": 300}  # noqa: E731
+        s = {"size": 32000, "b": [house(2000), house(4200)]}
+        L.put(s, [a], float(c[0]), float(c[1]), 0.0)
+        self.assertEqual([p["v"][1] for p in s["b"]], [2000])
+
+    def test_a_tree_on_a_hill_counts_from_the_ground(self):
+        a = self.all["tyne"]
+        s = lambda: {"size": 32000, "trees": [0, 0, 600, 100, 100]}  # noqa: E731
+        low, high = s(), s()
+        L.put(low, [a], *map(float, L.TYNE), 0.0, np.zeros((160, 160)))
+        L.put(high, [a], *map(float, L.TYNE), 0.0, np.full((160, 160), 30.0))
+        self.assertEqual((len(low["trees"]), len(high["trees"])), (5, 0))
+
+    def test_a_pier_is_no_row_of_houses(self):
+        sq = lambda x0, z0, x1, z1, tall: {"k": "", "m": "brick", "t": "flat", "base": 100, "eave": 100 + tall, "v": [x0, tall, z0, x1, tall, z0, x1, tall, z1, x0, tall, z1], "f": [0, 1, 2, 0, 2, 3], "w": []}  # noqa: E731
+        s = {"size": 32000, "b": [sq(-500, -500, 500, 500, 270), sq(-500, -500, 500, 500, 900), sq(5000, 0, 6000, 900, 270)], "trees": [0, 0, 600, 200, 100, 5500, 0, 600, 200, 100], "tk": [1, 0], "bush": [80, 80, 9, 120, 80, 9]}
+        a = [L.Landmark("p", None, shapely.Point(), pier=shapely.box(990, 990, 1010, 1010))]
+        self.assertTrue(L.put(s, a, 1000, 1000, 0.0))
+        self.assertEqual([p["k"] for p in s["b"]], ["pier", "", ""])
+        self.assertEqual((s["trees"], s["tk"], s["bush"]), ([5500, 0, 600, 200, 100], [0], [120, 80, 9]))
+        self.assertFalse(L.put(s, a, 1000, 1000, 0.0))
+        ship = {"size": 32000, "b": [{**sq(-500, -500, 500, 500, 270), "k": "ship"}]}
+        self.assertFalse(L.put(ship, a, 1000, 1000, 0.0))
+        self.assertEqual(ship["b"][0]["k"], "ship")
+
+    def test_an_old_place_is_stone_and_ruins_have_no_chimneys(self):
+        def house(x, k=""):
+            return {"k": k, "m": "brick", "t": "flat", "base": 0, "eave": 500, "v": [x, 500, 0, x + 400, 500, 0, x + 400, 500, 400], "f": [0, 1, 2], "o": [1, 2, 3]}
+        s = {"size": 32000, "b": [house(0), house(2000), house(9000), house(0, "rock")]}
+        a = [L.Landmark("p", None, shapely.Point(), old=((shapely.box(1000, 990, 1010, 1001), "ruin"), (shapely.box(1000, 990, 1040, 1001), "stone")))]
+        self.assertTrue(L.put(s, a, 1000, 1000, 0.0))
+        self.assertEqual([p["m"] for p in s["b"]], ["ruin", "stone", "brick", "brick"])
+        self.assertEqual(["o" in p for p in s["b"]], [False, True, True, True])
+        self.assertFalse(L.put(s, a, 1000, 1000, 0.0))
+
+    def test_the_staiths_leave_the_burnt_gap_and_stand_in_the_river(self):
+        m = L.Mesh()
+        L.staiths(m)
+        v, f = m.parts()["timber"]
+        gap = (v[:, 0] > 423701) & (v[:, 0] < 423738)
+        self.assertLess(v[gap, 2].max(), 4.0)
+        self.assertAlmostEqual(v[~gap, 2].min(), L.STAITHS_FOOT, delta=0.2)
+        self.assertLess(len(f), 40000)
+        a = L._staiths_area()
+        self.assertGreater(shapely.contains_xy(a, v[:, 0], v[:, 1]).mean(), 0.99)
+
+
+def _area(v, f):
+    return float(np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1).sum() / 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

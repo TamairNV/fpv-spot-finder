@@ -3,11 +3,16 @@
 // - Static /data/*.json and /data/*.geojson use instant stale-while-revalidate.
 // - External map/terrain/satellite tiles (Esri, AWS Terrarium, OpenFreeMap) cache in a bounded store.
 // - HTML navigation & /mine/ copies use network-first with a short timeout fallback.
-const CACHE = 'fpv-spots-v7';
+const CACHE = 'fpv-spots-v9';
+const SCENE_CACHE = 'fpv-scenes-v1';
+const MAX_SCENES = 60;
 const TILE_CACHE = 'fpv-tiles-v1';
 const MAX_TILES = 300;
 const SLOW_MS = 2500;
 let tileWrites = 0;
+let sceneWrites = Promise.resolve();
+
+const isScene = (url) => url.pathname.split('/').includes('scene');
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html'])).then(() => self.skipWaiting()));
@@ -15,14 +20,17 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== TILE_CACHE).map((k) => caches.delete(k))))
+    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== TILE_CACHE && k !== SCENE_CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
 self.addEventListener('message', (e) => {
   const list = e.data?.precache;
   if (typeof list !== 'string') return;
-  const urls = (e.data.urls || []).filter((u) => new URL(u).origin === self.location.origin);
+  const urls = (e.data.urls || []).filter((u) => {
+    const url = new URL(u, self.location.href);
+    return url.origin === self.location.origin && !isScene(url);
+  });
   e.waitUntil(Promise.all([
     caches.open(CACHE).then((c) => Promise.all(urls.map((u) => c.match(u).then((hit) => hit || c.add(u).catch(() => {}))))),
     precache(new URL(list, self.location.href)),
@@ -30,13 +38,14 @@ self.addEventListener('message', (e) => {
 });
 
 async function precache(listUrl) {
+  if (isScene(listUrl)) return;
   const cache = await caches.open(CACHE);
   const res = await fetch(listUrl).catch(() => null);
   if (!res?.ok) return;
   cache.put(listUrl, res.clone());
   const { files = [], generated_at: version } = await res.json();
   const core = files.filter((f) => !f.startsWith('buildings/') && !f.startsWith('tiles/') && !f.startsWith('previews/') && !f.endsWith('.gpx'));
-  const urls = core.map((f) => new URL(f, listUrl).href);
+  const urls = core.map((f) => new URL(f, listUrl)).filter((url) => !isScene(url));
   const stamp = `${listUrl.href.split('?')[0]}?stamp`;  // refetch everything once per pipeline run
   const fresh = (await cache.match(stamp).then((r) => r?.text()).catch(() => null)) === version;
   for (let i = 0; i < urls.length; i += 6) {
@@ -78,6 +87,28 @@ async function cacheTile(req) {
   }
 }
 
+// Check upstream first so a removed scene cannot be served indefinitely. Keep a bounded offline fallback.
+async function cacheScene(req) {
+  const cache = await caches.open(SCENE_CACHE).catch(() => null);
+  const res = await fetch(req, { cache: 'no-cache' }).catch(() => null);
+  if (cache && (res?.ok || res?.status === 404)) {
+    const copy = res.ok ? res.clone() : null;
+    sceneWrites = sceneWrites.then(async () => {
+      if (!copy) {
+        await cache.delete(req);
+        return;
+      }
+      await cache.put(req, copy);
+      const keys = await cache.keys();
+      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_SCENES))) await cache.delete(old);
+    }).catch(() => {});
+    await sceneWrites;
+    return res;
+  }
+  if (res?.ok || res?.status === 404) return res;
+  return await cache?.match(req).catch(() => null) || res || Response.error();
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -90,6 +121,12 @@ self.addEventListener('fetch', (e) => {
 
   // the server's API is always live, except flight photos, which never change and should work offline
   if (url.pathname.includes('/api/') && !url.pathname.includes('/api/photos/')) return;
+  // the simulator's map squares: thousands of them, so the browser's own cache (a week) looks after them
+  if (/^\/data\/[^/]+\/world\//.test(url.pathname)) return;
+  if (isScene(url)) {
+    e.respondWith(cacheScene(req));
+    return;
+  }
   const immutable = /\/assets\/[^/]+-[\w-]{8,}\.\w+$/.test(url.pathname);
 
   if (req.mode === 'navigate' || url.pathname.startsWith('/mine/')) {

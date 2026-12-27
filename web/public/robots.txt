@@ -1,4 +1,4 @@
-# Allow search engines and AI search crawlers; keep private/API routes unindexed
+# Cloudflare adds its own section above this one
 User-agent: *
 Allow: /
 Disallow: /api/

@@ -1,4 +1,46 @@
 {
   "version": 1,
-  "bugs": []
+  "bugs": [
+    {
+      "error_message": "Missing guard clause",
+      "file": "web/src/main.js",
+      "root_cause": "No early return/throw for edge case: terrainSyncQueued || !map",
+      "fix": "Added guard clause: if (terrainSyncQueued || !map)",
+      "tags": [
+        "auto-detected",
+        "guard-clause",
+        "js"
+      ],
+      "status": "candidate",
+      "observed_worktree": "/home/tnv/apps/fpv-spotter",
+      "id": "bug-001",
+      "timestamp": "2026-12-09T09:56:05.701Z",
+      "last_seen": "2026-12-09T09:56:05.701Z",
+      "occurrences": 1,
+      "related_bugs": []
+    },
+    {
+      "error_message": "Significant refactor of main.js",
+      "file": "web/src/main.js",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 11→14 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "js"
+      ],
+      "status": "candidate",
+      "observed_worktree": "/home/tnv/apps/fpv-spotter",
+      "id": "bug-002",
+      "timestamp": "2026-12-09T09:56:15.219Z",
+      "last_seen": "2026-12-09T09:56:15.219Z",
+      "occurrences": 1,
+      "related_bugs": []
+    }
+  ],
+  "applied_observations": {
+    "82826ed6-018e-4275-8091-38aaeca53ec6": true,
+    "4447bcad-fd87-4f66-b863-9ef839fb87d8": true
+  },
+  "next_id": 3
 }

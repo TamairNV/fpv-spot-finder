@@ -28,4 +28,6 @@ services:
       - ${SPOTTER_DATA_DIR:-../../../data/fpv-spot-finder-data}:/data
       # the pipeline's sources, caches and features for each region (a full `spotfinder run`)
       - ${SPOTTER_PIPELINE_DIR:-../../../data/fpv-spot-finder-data/pipeline}:/data/pipeline
+      # England regions' pipeline data lives on the USB disk; pipeline/cache/<key> and out/<key> are symlinks to it
+      - /mnt/fpv2tb/spotter-pipeline:/mnt/fpv2tb/spotter-pipeline
       - ../web/public/data:/data/web_data:ro

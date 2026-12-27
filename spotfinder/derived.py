@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage
 
+from . import lines
 from .config import Region
 
 CELL = 50
@@ -21,7 +22,8 @@ def add_derived(cells: dict[str, np.ndarray], region: Region) -> dict[str, np.nd
     out.update(field_size(cells))
     out.update(sunset_view(cells))
     out["dist_access"] = np.minimum.reduce([cells["dist_path"], cells["dist_road_minor"], cells["dist_parking"]])
-    out.update(gap_quality(region, cells["gaps"].shape))
+    if "gq5" not in cells:  # scoring with a halo (seams.with_halo) brings each region's own
+        out.update(gap_quality(region, cells["gaps"].shape))
     for k in ("dist_road_busy", "dist_beach", "dist_sea"):
         out.setdefault(k, np.full(cells["gaps"].shape, 1e6, dtype="float32"))
     for k in ("public_frac", "farm_frac", "beach_frac", "treeline_m", "edge_w_m", "line5", "line5_m", "line5_n",
@@ -86,8 +88,9 @@ def gap_quality(region: Region, shape) -> dict[str, np.ndarray]:
     keep = (r >= 0) & (r < shape[0]) & (c >= 0) & (c < shape[1])
     w, f = g["width_m"].to_numpy(), g["flank_h_m"].to_numpy()
     tall = np.clip((f - 5) / 8, 0, 1)  # 5 m sides barely count, 13 m+ full marks
-    q5 = tall * np.where((w >= 3) & (w <= 9), 1.0, 0.3)
-    qw = np.clip((f - 3) / 6, 0, 1) * np.where((w >= 2) & (w <= 5), 1.0, 0.25)
+    mult = np.where(g["gtype"].to_numpy() == "tree_pair", lines.TREE_PAIR_Q, 1.0) if "gtype" in g else 1.0
+    q5 = tall * np.where((w >= 3) & (w <= 9), 1.0, 0.3) * mult
+    qw = np.clip((f - 3) / 6, 0, 1) * np.where((w >= 2) & (w <= 5), 1.0, 0.25) * mult
     np.add.at(out["gq5"], (r[keep], c[keep]), q5[keep])
     np.add.at(out["gqw"], (r[keep], c[keep]), qw[keep])
     return out

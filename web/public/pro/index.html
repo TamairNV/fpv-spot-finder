@@ -53,6 +53,8 @@
     .card:has(input:checked) { border-color: var(--signal); }
     .card b { display: block; font-family: var(--font-display); font-size: 18px; margin-bottom: 4px; }
     .card span { color: var(--muted); font-size: 14px; }
+    .tag { display: inline-block; vertical-align: 2px; margin-left: 6px; padding: 2px 8px; border-radius: 999px; font: 700 11px/1.4 var(--font-sans, inherit); font-style: normal; letter-spacing: .02em; border: 1.5px solid var(--line); color: var(--muted); }
+    .tag.live { background: var(--signal); border-color: var(--signal); color: #14110f; }
     .hint { color: var(--muted); font-size: 14px; margin: 0 0 12px; }
     form.join { background: var(--sunken); border: 1.5px solid var(--line); border-radius: 20px; padding: 20px; margin-top: 18px; }
     .row { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -93,14 +95,14 @@
       </ul>
 
       <h2>What Pro would add</h2>
-      <p class="hint">Pick any that you'd use.</p>
+      <p class="hint">Pick any that you'd use. The two marked <b>Try it now</b> are in the app as a Pro preview, free during launch: sign in and tap the map.</p>
       <form class="join" id="join" novalidate>
         <div class="grid">
-          <label class="card"><input type="checkbox" name="want" value="signal-pro" /><b>Signal Pro</b><span>Your own VTX power and antennas, several stand points, and saved setups for each quad.</span></label>
-          <label class="card"><input type="checkbox" name="want" value="offline" /><b>Offline packs</b><span>Take a region's spots, 3D models and rules with you into fields with no signal.</span></label>
-          <label class="card"><input type="checkbox" name="want" value="alerts" /><b>Good-weather alerts</b><span>A ping when the wind and light line up at any of your saved spots.</span></label>
-          <label class="card"><input type="checkbox" name="want" value="export" /><b>GPX / KML export</b><span>Spots, take-offs and flight lines into your goggles' map or Google Earth.</span></label>
-          <label class="card"><input type="checkbox" name="want" value="regions" /><b>New regions first</b><span>Early access as new areas of the UK are scanned and scored.</span></label>
+          <label class="card"><input type="checkbox" name="want" value="build" /><b>Build any spot <em class="tag live">Try it now</em></b><span>Tap anywhere on the map and get a score, the rules, a 3D model and a line for that exact place.</span></label>
+          <label class="card"><input type="checkbox" name="want" value="stand" /><b>Where to stand <em class="tag live">Try it now</em></b><span>The places with the best signal, a clear view of the line, or the shortest walk from a path.</span></label>
+          <label class="card"><input type="checkbox" name="want" value="video-clean" /><b>Branding-free video</b><span>Save a line as a video with no Spotter mark on it.</span></label>
+          <label class="card"><input type="checkbox" name="want" value="more-lines" /><b>More saved lines</b><span>Keep many lines for each spot, on every device you sign in on.</span></label>
+          <label class="card"><input type="checkbox" name="want" value="flight-log" /><b>Flight log upload <em class="tag">Coming soon</em></b><span>Put a GPS log from your quad into the 3D view, next to the planned line.</span></label>
           <label class="card"><input type="checkbox" name="want" value="support" /><b>Just support it</b><span>You like the free tool and want it to keep going.</span></label>
         </div>
         <h2 style="margin-top:26px">Get one email when Pro launches</h2>

@@ -1,0 +1,97 @@
+// Parked cars. The laser sees them as lumps a metre or two high, just like bushes; the satellite picture tells them apart:
+// what stands on tarmac in car-sized pieces is a car. Pure, but for carGeometry().
+import * as THREE from 'three';
+
+/** cells: [x, z, h][] on a `res` grid; rgb(x, z) -> [r, g, b] 0..1. Returns { cars: [x, z, yaw, len, wide, h][], rest: index[] } */
+export function findCars(cells, res, rgb) {
+  const at = new Map(), key = (i, j) => i * 100003 + j, ij = cells.map(([x, z]) => [Math.floor(z / res + 1e-6), Math.floor(x / res + 1e-6)]);
+  ij.forEach(([i, j], q) => at.set(key(i, j), q));
+  const seen = new Uint8Array(cells.length), cars = [], rest = [];
+  const paved = (x, z) => { const [r, g, b] = rgb(x, z), hi = Math.max(r, g, b), lo = Math.min(r, g, b); return (2 * g - r - b) / (r + g + b + 0.01) < 0.05 && (hi - lo) / (hi + 0.02) < 0.3; };
+  for (let s = 0; s < cells.length; s++) {
+    if (seen[s]) continue;
+    const got = [s]; seen[s] = 1;
+    for (let q = 0; q < got.length; q++) for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const k = at.get(key(ij[got[q]][0] + a, ij[got[q]][1] + b)); if (k != null && !seen[k]) { seen[k] = 1; got.push(k); } }
+    const n = got.length, hs = got.map((k) => cells[k][2]).sort((a, b) => a - b), top = hs[Math.floor(n * 0.8)];
+    let grey = 0, all = 0;
+    if (n >= 2 && top > 1 && top < 2.7) {
+      const ring = new Set();
+      for (const k of got) for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const v = key(ij[k][0] + a, ij[k][1] + b); if (!at.has(v) && !ring.has(v)) { ring.add(v); all++; if (paved((ij[k][1] + b + 0.5) * res, (ij[k][0] + a + 0.5) * res)) grey++; } }
+    }
+    if (!all || grey < all * 0.6) { rest.push(...got); continue; }
+    let mx = 0, mz = 0; for (const k of got) { mx += cells[k][0] / n; mz += cells[k][1] / n; }
+    let xx = 0, zz = 0, xz = 0; for (const k of got) { const dx = cells[k][0] - mx, dz = cells[k][1] - mz; xx += dx * dx; zz += dz * dz; xz += dx * dz; }
+    const yaw = 0.5 * Math.atan2(2 * xz, xx - zz), c = Math.cos(yaw), d = Math.sin(yaw);
+    let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+    const uv = got.map((k) => { const u = (cells[k][0] - mx) * c + (cells[k][1] - mz) * d, v = -(cells[k][0] - mx) * d + (cells[k][1] - mz) * c; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); return [u, v]; });
+    const L = u1 - u0 + res * 0.7, W = v1 - v0 + res * 0.7;
+    if (W > 13 || n > 260) { rest.push(...got); continue; }
+    const across = W > 3.9 && L > 5.5, rows = across ? Math.max(1, Math.round(W / 5.2)) : 1, gap = across ? 2.55 : 5.6, many = Math.max(1, Math.round(L / gap));
+    for (let r = 0; r < rows; r++) for (let q = 0; q < many; q++) {
+      const u = u0 - res * 0.35 + (L * (q + 0.5)) / many, v = v0 - res * 0.35 + (W * (r + 0.5)) / rows;
+      let near = 1e9, h = 1.5; uv.forEach(([a, b], k) => { const e = Math.hypot(a - u, b - v); if (e < near) { near = e; h = cells[got[k]][2]; } });
+      if (near > res * 1.1) continue;            // an empty bay
+      cars.push([mx + u * c - v * d, mz + u * d + v * c, across ? yaw + Math.PI / 2 : yaw, top > 2.05 ? 5 : 4.3, top > 2.05 ? 1.95 : 1.78, Math.min(2.4, Math.max(1.42, Math.min(h, top)))]);
+    }
+  }
+  return { cars, rest };
+}
+
+const STEEPEST = 0.3;        // nobody parks on a slope like this: 17 degrees
+
+/** Quay walls, rocks and mud are as high and as grey as cars, and so is what lies under a bridge (the picture shows its deck). Beside
+ * water and under a deck only what stands where the map has room for a car is one. wet(x, z), under(x, z), room(x, z) -> boolean; ground(x, z) -> height */
+export function realCar([x, z, yaw = 0, len = 4.3, wide = 1.8], { wet, under, room, ground }) {
+  if (ground) {                                      // under its own wheels: a bank beside the bay doesn't count
+    const c = Math.cos(yaw), d = Math.sin(yaw), l = len / 2, w = wide / 2;
+    if (Math.hypot((ground(x + c * l, z + d * l) - ground(x - c * l, z - d * l)) / len, (ground(x - d * w, z + c * w) - ground(x + d * w, z - c * w)) / wide) > STEEPEST) return false;
+  }
+  if (room(x, z)) return !wet(x, z);
+  if (under(x, z) || wet(x, z)) return false;
+  for (const d of [4, 8, 12]) for (let a = 0; a < 16; a++) if (wet(x + Math.cos(a * 0.3927) * d, z + Math.sin(a * 0.3927) * d)) return false;
+  return true;
+}
+
+export const PAINT = [0xc4c6c7, 0xcccdcc, 0x868b90, 0x595e64, 0x25282c, 0x141518, 0x1b3357, 0x28527f, 0x851b1e, 0x4f1618, 0x2a3e33, 0xa39c8d];
+
+// One metre long, wide and high, nose along +x; paint is white for the instance's own colour
+export function carGeometry() {
+  const pos = [], col = [], idx = [];
+  const loop = (pts, w0, w1, tint) => {          // a shape seen from the side, pulled out to both sides
+    const b = pos.length / 3, n = pts.length;
+    for (const s of [-1, 1]) for (const [x, y, k = 0] of pts) { pos.push(x, y, s * (k ? w1 : w0)); col.push(...tint); }
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; idx.push(b + i, b + j, b + n + i, b + j, b + n + j, b + n + i); }
+    for (let i = 1; i < n - 1; i++) idx.push(b, b + i + 1, b + i, b + n, b + n + i, b + n + i + 1);
+  };
+  const paint = [1, 1, 1], glass = [0.035, 0.045, 0.055], tyre = [0.02, 0.02, 0.02], light = [0.9, 0.9, 0.85], tail = [0.5, 0.02, 0.02];
+  loop([[-0.49, 0.16], [0.48, 0.14], [0.5, 0.34], [0.46, 0.5], [0.24, 0.6], [-0.44, 0.62], [-0.5, 0.52]], 0.48, 0.48, paint);
+  loop([[-0.4, 0.61], [0.23, 0.6], [0.07, 0.95, 1], [-0.3, 0.96, 1]], 0.455, 0.37, glass);
+  loop([[-0.31, 0.95, 1], [0.08, 0.945, 1], [0.05, 1, 1], [-0.27, 1, 1]], 0.38, 0.38, paint);
+  for (const x of [-0.31, 0.31]) loop(Array.from({ length: 10 }, (_, i) => [x + Math.cos(i * 0.6283) * 0.075, 0.2 + Math.sin(i * 0.6283) * 0.21]), 0.5, 0.5, tyre);
+  loop([[0.47, 0.36], [0.503, 0.36], [0.485, 0.46], [0.46, 0.46]], 0.44, 0.44, light);
+  loop([[-0.503, 0.42], [-0.48, 0.42], [-0.48, 0.54], [-0.505, 0.52]], 0.46, 0.46, tail);
+  let g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  const f = g.toNonIndexed(); g.dispose(); f.computeVertexNormals();
+  return f;
+}
+
+/** Breaking waves come back from the laser as a line of low lumps: at tide level, not leaf green, open water close by.
+ * y: metres above the sea; rgb: the picture there, 0..1; wet(x, z): see byWater */
+export function isSurf(x, z, y, [r, g, b], wet) {
+  if (y > 2 || (g > r * 0.98 && g > b * 1.35)) return false;
+  return wet(x, z);
+}
+
+/** Is there water within 160 m (the map's water stops at low tide)? water(x, z) -> boolean. Worked out once per 16 m block. */
+export function byWater(water) {
+  const known = new Map();
+  return (x, z) => {
+    const i = Math.floor(x / 16), j = Math.floor(z / 16), k = `${i},${j}`;
+    if (known.has(k)) return known.get(k);
+    let hit = false;
+    for (let d = 0; d <= 160 && !hit; d += 10) for (let a = 0; a < 16 && !hit; a++) hit = water(i * 16 + 8 + Math.cos(a * 0.3927) * d, j * 16 + 8 + Math.sin(a * 0.3927) * d);
+    known.set(k, hit);
+    return hit;
+  };
+}

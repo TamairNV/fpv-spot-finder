@@ -1,0 +1,1209 @@
+// Three.js mesh & material builder for scene3d files:
+// - Merged buildings (one roof mesh + one wall mesh, plus shared-geometry transparent ghosts for fading)
+// - Procedural antialiased windows shader (onBeforeCompile) + metal roof ribs + ruin weathering
+// - Satellite texture mapping on roofs (shared texture, no copy) + roof-tinted walls
+// - Instanced lattice pylons, wood power poles, fat LineSegments2 wires with hazard glow & dashed est
+// - Ground-following stone walls, post+rail fences, lumpy flat-shaded hedges, and instanced poles
+import * as THREE from 'three';
+import { uSat, uSatNear, uLift, SAT_ROOF } from './satmix.js';
+import { ROAD_TOP, uRoad, uRoadAt } from './terraindetail.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import {
+  buildRoofArrays,
+  buildWallArrays,
+  buildBarrierArrays,
+  buildBridgeArrays,
+  buildCableSegments,
+  buildBuildingCollider,
+  rayHitsBuildings,
+  srgbToLinear,
+} from './scene3d.js';
+import { occluderFadeStep } from './linemotion.js';
+
+// Warning amber from Spotter design tokens (--partly dark: #f0a830)
+export const HAZARD_HEX = 0xf0a830;
+const NATURAL_WIRE_HEX = 0x2c3238;
+const NATURAL_PYLON_HEX = 0x7b858e;
+const NATURAL_WOOD_HEX = 0x5c4432;
+const MAX_BLD_FADES = 8;
+const PLAIN_DECK_M = 10;
+export const BRIDGE_LOOK = {
+  deck: { color: 0x66666a, roughness: 0.92, metalness: 0 },
+  plain: { color: 0x66666a, roughness: 0.92, metalness: 0 },
+  side: { color: 0xaaa499, roughness: 0.88, metalness: 0.02 },
+  stone: { color: 0x8f8069, roughness: 0.95, metalness: 0 },
+  pier: { color: 0x9b958a, roughness: 0.92, metalness: 0 },
+  steel: { color: 0x6f8580, roughness: 0.6, metalness: 0.25 },
+  canopy: { color: 0xa9afb5, roughness: 0.55, metalness: 0.15 },
+  jetty: { color: 0x75695a, roughness: 0.95, metalness: 0 },
+  hull: { color: 0xe4e6e4, roughness: 0.35, metalness: 0 },
+  cabin: { color: 0x39444d, roughness: 0.25, metalness: 0.1 },
+  seats: { color: 0x59606a, roughness: 0.9, metalness: 0 },
+  // landmarks (spotfinder/landmarks.py)
+  green: { color: 0x4a7f62, roughness: 0.55, metalness: 0.1 },
+  white: { color: 0xe9e9e4, roughness: 0.5, metalness: 0 },
+  red: { color: 0xa62a20, roughness: 0.5, metalness: 0 },
+  rust: { color: 0x7d4a30, roughness: 0.9, metalness: 0.1 },
+  ashlar: { color: 0x6b6457, roughness: 0.95, metalness: 0 },
+  timber: { color: 0x6b6156, roughness: 0.95, metalness: 0 },
+  quay: { color: 0xa19b90, roughness: 0.92, metalness: 0 },
+  granite: { color: 0xa39d90, roughness: 0.9, metalness: 0 },
+  shell: { color: 0xc2ced6, roughness: 0.25, metalness: 0.35 },
+};
+
+const POLE_STYLE = {
+  lamp: { r: 0.11, hex: 0x4b525a },
+  floodlight: { r: 0.14, hex: 0x505860 },
+  mast: { r: 0.17, hex: 0x9aa4ad },
+  chimney: { r: 0.55, hex: 0x8b5c4a },
+};
+
+// ---------- shader helpers
+
+const FADE_PARS = `
+uniform float uFadeIds[${MAX_BLD_FADES}];
+uniform float uFadeAlphas[${MAX_BLD_FADES}];
+uniform float uHasFades;
+varying float vBldId;
+float spotBldFade(float id) {
+  if (uHasFades < 0.5) return 1.0;
+  for (int i = 0; i < ${MAX_BLD_FADES}; i++) {
+    if (abs(id - uFadeIds[i]) < 0.25) return uFadeAlphas[i];
+  }
+  return 1.0;
+}
+`;
+
+/** 1 in the simulator: slates, ribs and felt on roofs near you, where the satellite picture is a blur (0: the picture as it is) */
+export const uRoofNear = { value: 0 };
+/** 0 by day, 1 at night: lights in the windows (simulator only) */
+export const uNight = { value: 0 };
+const NOISE = /* glsl */`
+float rfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float rfNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(rfHash(i), rfHash(i + vec2(1.0, 0.0)), f.x), mix(rfHash(i + vec2(0.0, 1.0)), rfHash(i + 1.0), f.x), f.y); }
+`;
+const ROCK = /* glsl */`
+// beds of stone seen from the side, as on steep ground (terraindetail.js)
+vec3 rockFace(vec3 p, vec3 n, float lum) {
+  vec2 side = abs(n.xz) / max(0.001, abs(n.x) + abs(n.z));
+  float crag = side.y * rfNoise(p.xy * vec2(0.5, 0.9) + 90.0) + side.x * rfNoise(p.zy * vec2(0.5, 0.9) + 95.0);
+  float bed = rfNoise(vec2(dot(p.xz, vec2(0.11, 0.09)) + 50.0, p.y * 2.6 + crag * 1.6 + 50.0)) * 0.6 + (side.y * rfNoise(p.xy * vec2(2.1, 4.3) + 70.0) + side.x * rfNoise(p.zy * vec2(2.1, 4.3) + 70.0)) * 0.4;
+  return mix(vec3(0.120, 0.098, 0.072), vec3(0.400, 0.345, 0.262), smoothstep(0.22, 0.72, bed)) * clamp(0.55 + lum * 2.6, 0.75, 1.35);
+}
+`;
+const ROOF_NEAR = NOISE + ROCK + /* glsl */`
+// photo: the picture here, near and wide: averaged over about a metre and about five
+vec3 roofNear(vec3 photo, vec3 near, vec3 wide, vec3 far, vec3 p, vec3 n, float kind, float d, vec2 wx, vec2 wy) {
+  float k = 1.0 - smoothstep(50.0, 130.0, d);
+  if (k <= 0.0) return photo;
+  if (n.y < 0.0) n = -n;
+  if (kind > 2.5) return photo * mix(1.0, 0.82 + 0.36 * (0.6 * rfNoise(p.xz * 1.3) + 0.4 * rfNoise(p.xz * 5.1)), k);
+  float lum = dot(near, vec3(0.3, 0.55, 0.15)), broad = dot(wide, vec3(0.3, 0.55, 0.15)), slope = length(n.xz);
+  // the picture leans: a tree or a lawn next door ends up on the roof. No roof is green
+  vec3 hue = wide / max(0.02, broad); float lh = dot(far, vec3(0.3, 0.55, 0.15)); hue = mix(far / max(0.02, lh), hue, 0.35);          // rusty smears: the chimney's or the wall's, not the slates'
+  hue = mix(hue, vec3(1.04, 1.0, 0.95), smoothstep(-0.02, 0.10, hue.g - max(hue.r, hue.b)));
+  vec3 base = hue * clamp(mix(broad, lum, 0.55), 0.045, 0.55);
+  float shade = 0.9 + 0.2 * rfNoise(p.xz * 0.7 + p.y);
+  if (kind > 1.5) shade *= 0.75 + 0.5 * rfNoise(p.xz * 2.3 + p.y * 1.7);                          // a ruin: rubble and stain
+  else if (slope < 0.12) shade *= mix(1.0, 0.93 + 0.14 * rfNoise(p.xz * 9.0), 1.0 - smoothstep(10.0, 40.0, d));       // felt and chippings
+  else {
+    vec2 down = n.xz / slope, side = vec2(-down.y, down.x);
+    float u = dot(p.xz, side), v = dot(p.xz, down) / max(0.2, n.y), fu = abs(dot(wx, side)) + abs(dot(wy, side)), fv = (abs(dot(wx, down)) + abs(dot(wy, down))) / max(0.2, n.y);
+    if (kind > 0.5) {          // ribbed metal, ribs down the slope
+      float rib = abs(fract(u / 0.33) - 0.5) * 2.0;
+      shade *= mix(1.0, 0.84 + 0.26 * smoothstep(0.25, 0.75, rib), 1.0 - smoothstep(0.08, 0.2, fu));
+    } else {                   // slates or tiles: rows down the slope, every other one half a tile along
+      float row = floor(v / 0.24), a = u / 0.3 + 0.5 * mod(row, 2.0), col = floor(a), fine = 1.0 - smoothstep(0.05, 0.16, max(fu, fv));
+      float lip = smoothstep(0.0, 0.12 + fv * 4.0, fract(v / 0.24)), gap = smoothstep(0.0, 0.05 + fu * 3.0, min(fract(a), 1.0 - fract(a)));
+      shade *= mix(1.0, (0.92 + 0.16 * rfHash(vec2(col, row))) * (0.62 + 0.38 * lip) * (0.8 + 0.2 * gap), fine);
+      shade *= mix(1.0, 0.95 + 0.1 * rfHash(vec2(row, 7.0)), 1.0 - smoothstep(0.12, 0.3, fv));
+    }
+  }
+  return mix(photo, base * shade, k);
+}
+`;
+
+// Bridges close to: worn tarmac on top, plates and rivets on steel, courses of stone. Same uniform as the roofs.
+const BRIDGE_NEAR = /* glsl */`
+// m: square to the face itself (n may be rounded off), any length
+vec3 bridgeNear(vec3 c, vec3 p, vec3 n, vec3 m, float d, float fw, bool mapped) {
+  float k = 1.0 - smoothstep(50.0, 130.0, d);
+  if (k <= 0.0) return c;
+  float fine = 1.0 - smoothstep(0.008, 0.05, fw), big = rfNoise(p.xz * 0.23 + p.y * 0.4), mid = rfNoise(p.xz * 1.9 + p.y * 1.3);
+  vec3 o = c;
+#if BRIDGE_KIND == 2
+  {                                         // rows of seats on concrete steps, 45 cm up each
+    float r = fract(p.y / 0.45), show = 1.0 - smoothstep(0.12, 0.45, fw), seat = smoothstep(0.3, 0.38, r) * (1.0 - smoothstep(0.86, 0.94, r));
+    o = mix(c, mix(vec3(0.34, 0.335, 0.32), c * 0.72, seat), show) * (0.9 + 0.16 * big);
+    return mix(c, o, k);
+  }
+#endif
+#if BRIDGE_KIND == 3
+  o *= 0.93 + 0.12 * big;                   // sheet roofing: ribs along the slope's lie
+  { float q = abs(fract((p.x + p.z) * 0.7) - 0.5); o *= 1.0 - 0.16 * (1.0 - smoothstep(0.03, 0.03 + fw, q)) * fine;
+    float g = abs(fract((p.x - p.z) / 9.0) - 0.5) * 9.0, a = 1.0 - smoothstep(0.3, 1.2, fw);          // girders: a line on top, dark steel underneath
+    o *= 1.0 + (n.y < -0.5 ? -0.5 : 0.16) * (1.0 - smoothstep(0.22, 0.22 + fw * 1.5, g)) * a;
+    if (n.y > 0.5) o *= 0.9 + 0.16 * mid * fine + 0.08 * big; if (n.y < -0.5) o *= 0.62; return mix(c, o, k); }
+#endif
+#if BRIDGE_KIND == 4
+  {                                         // timber: planks with gaps on top, grain down the posts
+    float a = fract(p.x / 0.16), row = floor(p.x / 0.16), show = 1.0 - smoothstep(0.02, 0.09, fw);
+    if (abs(n.y) > 0.75) o *= mix(1.0, (0.8 + 0.36 * rfHash(vec2(row, floor(p.z / 3.1 + rfHash(vec2(row, 3.0)))))) * (0.45 + 0.55 * smoothstep(0.0, 0.1, min(a, 1.0 - a))), show);
+    else o *= 0.72 + 0.4 * rfNoise(vec2((p.x + p.z) * 14.0, p.y * 0.7));
+    o *= (0.86 + 0.24 * big) * (n.y < -0.5 ? 0.6 : 1.0); return mix(c, o, k);
+  }
+#endif
+#if BRIDGE_KIND == 5
+  return c * (0.95 + 0.07 * mid);
+#endif
+#if BRIDGE_KIND == 6
+  {                                         // a shell of steel panels; where it stands upright, glass between bars
+    // bars run straight in each of 16 directions: following the bend exactly would smear them
+    float turn = floor(atan(m.z, m.x + 1e-9) / 0.3927 + 0.5) * 0.3927, u = dot(p.xz, vec2(-sin(turn), cos(turn))), show = 1.0 - smoothstep(0.05, 0.4, fw), up = abs(m.y) / max(1e-9, length(m));
+    vec2 g = abs(fract(vec2(p.x * 0.89 + p.z * 0.45, p.x * -0.45 + p.z * 0.89) / vec2(1.3, 2.9)) - 0.5) * vec2(1.3, 2.9);
+    vec2 cell = floor(vec2(p.x * 0.89 + p.z * 0.45, p.x * -0.45 + p.z * 0.89) / vec2(1.3, 2.9));
+    float seam = max(1.0 - smoothstep(0.02, 0.02 + fw * 1.5, 0.65 - g.x), 1.0 - smoothstep(0.02, 0.02 + fw * 1.5, 1.45 - g.y));
+    vec3 roof = c * (0.92 + 0.14 * rfHash(cell)) * (1.0 - 0.4 * seam);
+    vec2 w = abs(fract(vec2(u / 1.5, p.y / 2.4)) - 0.5) * vec2(1.5, 2.4);
+    float bar = max(1.0 - smoothstep(0.05, 0.05 + fw * 1.5, 0.75 - w.x), 1.0 - smoothstep(0.05, 0.05 + fw * 1.5, 1.2 - w.y));
+    vec3 glass = mix(vec3(0.045, 0.07, 0.085) * (0.8 + 0.5 * rfHash(floor(vec2(u / 1.5, p.y / 2.4)))), vec3(0.34, 0.36, 0.38), bar);
+    float over = smoothstep(0.2, 0.34, up);
+    return mix(mix(vec3(0.10, 0.125, 0.14), c, over), mix(glass, roof, over), k * show);          // from afar it's still glass
+  }
+#endif
+#if BRIDGE_KIND == 8
+  {                                         // a quay: paving on top, big blocks with a dark, weedy foot down the wall
+    float show = 1.0 - smoothstep(0.06, 0.3, fw);
+    if (abs(n.y) > 0.6) {
+      vec2 q = vec2(p.x * 0.8 + p.z * 0.6, p.z * 0.8 - p.x * 0.6) / vec2(0.9, 0.6); q.x += 0.5 * mod(floor(q.y), 2.0);
+      vec2 f = (0.5 - abs(fract(q) - 0.5)) * vec2(0.9, 0.6); float joint = 1.0 - smoothstep(0.008, 0.008 + fw * 1.5, min(f.x, f.y));
+      o = c * (0.88 + 0.2 * big) * mix(1.0, (0.92 + 0.16 * rfHash(floor(q))) * (1.0 - 0.4 * joint), show) * (0.94 + 0.12 * mid);
+    } else {
+      vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x)); vec2 b = vec2(1.3, 0.5), q = vec2(u, p.y) / b; q.x += 0.5 * mod(floor(q.y), 2.0);
+      vec2 f = (0.5 - abs(fract(q) - 0.5)) * b; float joint = 1.0 - smoothstep(0.015, 0.015 + fw * 1.5, min(f.x, f.y)), drip = rfNoise(vec2(u * 1.1, p.y * 0.25));
+      o = c * 0.72 * mix(1.0, (0.84 + 0.3 * rfHash(floor(q))) * (1.0 - 0.45 * joint), show) * (0.9 + 0.2 * mid) * (1.0 - 0.4 * smoothstep(0.45, 0.9, drip));
+      return o;
+    }
+    return mix(c * (0.88 + 0.2 * big), o, k);
+  }
+#endif
+#if BRIDGE_KIND == 7
+  {                                         // weathering steel: brown and orange, darker where the rain runs
+    vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x));
+    float run = rfNoise(vec2(u * 3.7, p.y * 0.35)), spot = rfNoise(vec2(u, p.y) * 9.0);
+    o = c * mix(vec3(0.72, 0.66, 0.62), vec3(1.22, 1.08, 0.92), 0.6 * run + 0.4 * mid) * (0.93 + 0.14 * spot * fine);
+    return mix(c, o, k);
+  }
+#endif
+  if (abs(n.y) > 0.75) {                    // tarmac, or the walkway on a girder
+    float l = dot(c, vec3(0.3, 0.55, 0.15));
+    if (n.y < 0.0) { if (mapped) o = vec3(0.26, 0.25, 0.23); }          // from below: concrete, not the picture of the road on top
+    else if (mapped) o = mix(c, vec3(l) * vec3(0.98, 1.0, 1.03), 0.45);
+    o *= (0.86 + 0.2 * big) * (0.93 + 0.14 * mid) * mix(1.0, 0.78 + 0.44 * rfNoise(p.xz * 27.0), fine);
+  } else {
+    vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); float u = dot(p.xz, vec2(-h.y, h.x)), v = p.y;
+    float drip = rfNoise(vec2(u * 2.3, v * 0.22));
+#if BRIDGE_KIND == 1
+    vec2 q = vec2(u / 2.4, v / 1.2), f = abs(fract(q) - 0.5) * vec2(2.4, 1.2);          // plates, and a row of rivets inside each seam
+    float e = min(1.2 - f.x, 0.6 - f.y), seam = 1.0 - smoothstep(0.012, 0.012 + fw * 1.5, e);
+    vec2 r = fract(vec2(u, v) / 0.12) - 0.5; float rivet = step(0.05, e) * (1.0 - step(0.13, e)) * (1.0 - smoothstep(0.2, 0.3, length(r)));
+    o *= (0.92 + 0.16 * mid) * (1.0 - 0.45 * seam * (1.0 - smoothstep(0.02, 0.12, fw))) * (1.0 + 0.3 * rivet * fine);
+    o = mix(o, vec3(0.16, 0.075, 0.035), smoothstep(0.62, 0.92, drip) * 0.55);          // rust runs
+#else
+    vec2 b = vec2(0.9, 0.38); vec2 q = vec2(u, v) / b; q.x += 0.5 * mod(floor(q.y), 2.0);
+    vec2 f = (0.5 - abs(fract(q) - 0.5)) * b; float joint = 1.0 - smoothstep(0.012, 0.012 + fw * 1.5, min(f.x, f.y)), show = 1.0 - smoothstep(0.03, 0.16, fw);
+    o *= mix(1.0, (0.86 + 0.28 * rfHash(floor(q))) * (1.0 - 0.35 * joint), show) * (0.94 + 0.12 * mid);
+    o *= 1.0 - 0.32 * smoothstep(0.5, 0.9, drip);          // soot and damp
+#endif
+  }
+  return mix(c, o, k);
+}
+`;
+
+// Hedges and stone walls, near and far: clumps and leaves, courses of rough stone
+const BARRIER = /* glsl */`
+vec3 barrier(vec3 c, vec3 p, vec3 n, float fw, out vec3 bump) {
+  vec2 h = normalize(n.xz + vec2(1e-5, 0.0)); vec2 q = abs(n.y) > 0.8 ? p.xz : vec2(dot(p.xz, vec2(-h.y, h.x)), p.y);
+  bump = vec3(0.0);
+#ifdef HEDGE
+  float clump = rfNoise(q * 1.7 + 31.0), mid = rfNoise(q * 6.0 + 7.0), leaf = rfNoise(q * 23.0), a = 1.0 - smoothstep(0.05, 0.22, fw), b = 1.0 - smoothstep(0.012, 0.05, fw);
+  bump = (vec3(rfNoise(q * 7.0 + 3.0), rfNoise(q * 7.0 + 40.0), rfNoise(q * 7.0 + 80.0)) - 0.5) * 1.5 * a + (vec3(rfHash(floor(q * 24.0)), rfHash(floor(q * 24.0) + 9.0), 0.5) - 0.5) * 1.1 * b;
+  return c * mix(vec3(0.86, 0.9, 0.8), vec3(1.16, 1.1, 0.95), clump) * mix(1.0, 0.42 + 1.12 * mid, 0.85 * a) * mix(1.0, 0.62 + 0.76 * leaf, b);
+#else
+  float show = 1.0 - smoothstep(0.03, 0.16, fw), fine = 1.0 - smoothstep(0.008, 0.05, fw), row, along;
+  vec2 f;
+  if (abs(n.y) > 0.8) { row = 3.0; along = (q.x + q.y) / 0.3; f = vec2(min(fract(along), 1.0 - fract(along)) * 0.3, 0.1); }          // coping stones
+  else { float v = q.y / 0.17 + 0.35 * rfNoise(q * vec2(0.8, 0.5)); row = floor(v); float w = 0.26 + 0.22 * rfHash(vec2(row, 5.0)); along = q.x / w + rfHash(vec2(row, 1.0)) * 7.0; f = vec2(min(fract(along), 1.0 - fract(along)) * w, min(fract(v), 1.0 - fract(v)) * 0.17); }
+  float own = rfHash(vec2(floor(along), row)), gap = smoothstep(0.006, 0.026 + fw, min(f.x, f.y));
+  bump = (vec3(rfHash(vec2(floor(along), row + 20.0)), 0.5, rfHash(vec2(floor(along), row + 50.0))) - 0.5) * 0.4 * show;
+  vec3 o = c * mix(vec3(0.95, 1.0, 1.05), vec3(1.07, 1.0, 0.88), rfHash(vec2(row, floor(along) + 3.0))) * mix(1.0, (0.72 + 0.5 * own) * (0.35 + 0.65 * gap), show);
+  o *= (0.86 + 0.24 * rfNoise(q * 0.9)) * mix(1.0, 0.85 + 0.3 * rfNoise(q * 38.0), fine);
+  return mix(o, vec3(0.2, 0.22, 0.12), 0.35 * smoothstep(0.6, 0.85, rfNoise(q * 1.3 + 60.0)));          // moss
+#endif
+}
+`;
+
+/** Fence panels: pales with sky between them, or wire. Far off they thin out to the share they cover */
+export function panelMaterial() {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide, alphaToCoverage: true });
+  mat.customProgramCacheKey = () => 'spotter-panel';
+  const uDots = { value: 0 };          // where the picture has one sample a pixel, half there = every other pixel
+  mat.onBeforeRender = (r) => { const t = r.getRenderTarget(); uDots.value = (t ? t.samples > 0 : r.getContextAttributes()?.antialias) ? 0 : 1; };
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uDots = uDots;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNor;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vWPos, vWNor; uniform float uDots;
+        float wire(float q, float pitch, float w) { float f = max(fwidth(q), 1e-5), d = abs(fract(q / pitch) - 0.5) * pitch; return mix(clamp((w * 0.5 - d) / f + 0.5, 0.0, 1.0) * min(1.0, w / f + 0.35), w / pitch, smoothstep(0.35, 0.9, f / pitch)); }`)
+      .replace('#include <alphatest_fragment>', `{ vec2 h = normalize(vWNor.xz + vec2(1e-5, 0.0)); float u = dot(vWPos.xz, vec2(-h.y, h.x));
+          diffuseColor.a = vColor.r < 0.1 ? max(wire(u, 0.05, 0.007), wire(vWPos.y, 0.2, 0.009)) : wire(u, 0.155, 0.07);          // dark paint: welded mesh
+          if (uDots > 0.5) { if (diffuseColor.a <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard; diffuseColor.a = 1.0; }
+          else if (diffuseColor.a < 0.04) discard; }`);
+  };
+  return mat;
+}
+
+export function patchBarrierMaterial(mat, hedge) {
+  if (hedge) mat.defines = { ...mat.defines, HEDGE: 1 };
+  mat.customProgramCacheKey = () => 'spotter-barrier';
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNor;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWPos, vWNor;\n${NOISE}${BARRIER}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 barrierBump; diffuseColor.rgb = barrier(diffuseColor.rgb, vWPos, normalize(vWNor), max(length(dFdx(vWPos)), length(dFdy(vWPos))), barrierBump);`)
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal + mat3(viewMatrix) * barrierBump);');
+  };
+  return mat;
+}
+
+export function patchBridgeMaterial(mat, kind) {
+  mat.defines = { ...mat.defines, BRIDGE_KIND: { steel: 1, seats: 2, canopy: 3, jetty: 4, hull: 5, cabin: 5, green: 1, white: 5, red: 5, shell: 6, rust: 7, quay: 8, timber: 4 }[kind] || 0 };
+  mat.customProgramCacheKey = () => 'spotter-bridge';
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uSat = uSat; sh.uniforms.uSatNear = uSatNear; sh.uniforms.uRoofNear = uRoofNear;
+    if (kind === 'quay') { sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; }
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNor;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vWPos, vWNor;
+        uniform float uRoofNear, uSat, uSatNear;
+        ${kind === 'quay' ? `uniform sampler2D uRoad; uniform vec4 uRoadAt;${ROAD_TOP}` : ''}
+        ${NOISE}${BRIDGE_NEAR}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { vec3 bx = dFdx(vWPos), by = dFdy(vWPos), bn = vWNor; float bl = length(bn);
+          if (dot(bn, cross(bx, by)) < 0.0) bn = -bn;          // towards us
+          #ifdef USE_MAP
+            diffuseColor.rgb = mix(vec3(0.17, 0.17, 0.173), diffuseColor.rgb, uSat * mix(uSatNear, 1.0, smoothstep(14.0, 120.0, distance(vWPos, cameraPosition))));
+          #endif
+          if (uRoofNear > 0.5 && bl > 1e-6) {
+            #ifdef USE_MAP
+              bool mapped = true;
+            #else
+              bool mapped = false;
+            #endif
+            diffuseColor.rgb = bridgeNear(diffuseColor.rgb, vWPos, bn / bl, cross(bx, by), distance(vWPos, cameraPosition), max(length(bx), length(by)), mapped);
+            #if BRIDGE_KIND == 8
+              vec2 ru = (vWPos.xz - uRoadAt.xy) / uRoadAt.z;          // a road along the quay runs over its paving, as it does over the ground
+              float rk = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru))) * smoothstep(0.88, 0.935, bn.y / bl);
+              if (rk > 0.0) {
+                vec3 rd = textureGrad(uRoad, ru + 0.5, bx.xz / uRoadAt.z, by.xz / uRoadAt.z).rgb;
+                rd = mix(rd, smoothstep(0.22, 0.78, rd), 1.0 - smoothstep(12.0, 40.0, distance(vWPos, cameraPosition)));
+                float hard = min(1.0, rd.r + rd.g);
+                if (hard > 0.002) diffuseColor.rgb = mix(diffuseColor.rgb, roadTop(rd, hard, 1.0, rfNoise(vWPos.xz * 0.31) * 0.6 + rfNoise(vWPos.xz * 1.7) * 0.4), hard * rk);
+              }
+            #endif
+          } }`);
+  };
+  return mat;
+}
+
+export function patchRoofMaterial(mat, uniforms, ghost) {
+  mat.customProgramCacheKey = () => (ghost ? 'spotter-roof-ghost' : 'spotter-roof-opaque');
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uFadeIds = uniforms.uFadeIds;
+    sh.uniforms.uFadeAlphas = uniforms.uFadeAlphas;
+    sh.uniforms.uHasFades = uniforms.uHasFades;
+    sh.uniforms.uSatMode = uniforms.uSatMode;
+    sh.uniforms.uSat = uSat;
+    sh.uniforms.uSatNear = uSatNear; sh.uniforms.uLift = uLift;
+    sh.uniforms.uRoofNear = uRoofNear;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute float aBldId;
+        attribute float aRoofKind;
+        attribute float aRibCoord;
+        varying float vBldId;
+        varying float vRoofKind;
+        varying float vRibCoord;
+        varying vec3 vWPos, vWNor;`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vBldId = aBldId;
+        vRoofKind = aRoofKind;
+        vRibCoord = aRibCoord;
+        vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNor = mat3(modelMatrix) * normal;`);
+
+    const fadeCheck = ghost
+      ? 'float spotFa = spotBldFade(vBldId); if (spotFa >= 0.995) discard; diffuseColor.a *= spotFa;'
+      : 'if (spotBldFade(vBldId) < 0.995) discard;';
+
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        ${FADE_PARS}
+        uniform float uSatMode;
+        varying float vRoofKind;
+        varying float vRibCoord;
+        varying vec3 vWPos, vWNor;
+        uniform float uRoofNear;
+        ${SAT_ROOF}
+        ${ROOF_NEAR}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float spotRibPh = vRibCoord / 0.60;
+        float spotRibFw = fwidth(spotRibPh);
+        // every derivative before the discard: after it they may be anything
+        #ifdef USE_MAP
+          vec3 rwx = dFdx(vWPos), rwy = dFdy(vWPos); vec2 rmx = dFdx(vMapUv), rmy = dFdy(vMapUv);
+          vec3 plain = vec3(0.0);
+          float shown = uSat * mix(0.4 + 0.6 * uSatNear, 1.0, smoothstep(90.0, 320.0, distance(vWPos, cameraPosition)));
+          if (shown < 0.995 || uLift > 0.0) {
+            float pl = length(vWNor);
+            vec3 wide = satWide(map, vMapUv, rmx, rmy, rwx, rwy, 6.0); float wl = dot(wide, vec3(0.3, 0.55, 0.15));
+            diffuseColor.rgb = satLift(diffuseColor.rgb, wl);
+            plain = satRoof(satLift(wide, wl), vRoofKind, pl > 1e-6 ? length(vWNor.xz) / pl : 0.0);
+            diffuseColor.rgb = mix(plain, diffuseColor.rgb, shown);
+          }
+          if (uRoofNear > 0.5) {
+            vec3 rn = vWNor; float rl = length(rn), far = distance(vWPos, cameraPosition);
+            if (rl > 1e-6 && far < 130.0) {
+              // about a metre and about five, whatever the angle and distance: the picture's own scale over the ground
+              vec2 tex = vec2(textureSize(map, 0)); float per = max(length(rwx), length(rwy)), grow = max(length(rmx * tex), length(rmy * tex)) / max(1e-5, per);       // dots a metre
+              vec2 one = vec2(grow, 0.0) / tex.x, two = vec2(0.0, grow) / tex.y;
+              diffuseColor.rgb = roofNear(diffuseColor.rgb, mix(plain, textureGrad(map, vMapUv, one, two).rgb, shown), mix(plain, textureGrad(map, vMapUv, one * 5.0, two * 5.0).rgb, shown), mix(plain, textureGrad(map, vMapUv, one * 14.0, two * 14.0).rgb, shown), vWPos, rn / rl, vRoofKind, far, rwx.xz, rwy.xz);
+            }
+          }
+        #endif
+        ${fadeCheck}
+        if (vRoofKind > 2.5) {
+          vec3 kn = vWNor / max(1e-6, length(vWNor));
+          diffuseColor.rgb = mix(diffuseColor.rgb, rockFace(vWPos, kn, dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), 1.0 - smoothstep(0.55, 0.8, abs(kn.y)));
+        } else if (uSatMode < 0.5) {
+          if (vRoofKind > 0.5 && vRoofKind < 1.5) {
+            float ribFade = 1.0 - smoothstep(0.28, 0.78, spotRibFw);
+            float rib = sin(spotRibPh * 6.2831853) * 0.09 * ribFade;
+            diffuseColor.rgb *= (1.0 + rib);
+          } else if (vRoofKind > 1.5) {
+            float rw = sin(vWPos.x * 0.43 + vWPos.z * 0.31) * cos(vWPos.z * 0.57 - vWPos.x * 0.23);
+            diffuseColor.rgb *= (0.93 + 0.14 * rw);
+          }
+        }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        if (uSatMode < 0.5 && vRoofKind > 0.5 && vRoofKind < 1.5) {
+          roughnessFactor = 0.44;
+        }`);
+  };
+}
+
+export function patchWallMaterial(mat, uniforms, ghost) {
+  mat.customProgramCacheKey = () => (ghost ? 'spotter-wall-ghost' : 'spotter-wall-opaque');
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uFadeIds = uniforms.uFadeIds;
+    sh.uniforms.uFadeAlphas = uniforms.uFadeAlphas;
+    sh.uniforms.uHasFades = uniforms.uHasFades;
+    sh.uniforms.uRoofNear = uRoofNear; sh.uniforms.uNight = uNight;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute float aBldId;
+        attribute vec4 aWallUV;
+        attribute vec4 aWallStyle;
+        varying float vBldId;
+        varying vec4 vWallUV;
+        varying vec4 vWallStyle;
+        varying vec3 vWPos;`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vBldId = aBldId;
+        vWallUV = aWallUV;
+        vWallStyle = aWallStyle;
+        vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+
+    const fadeCheck = ghost
+      ? 'float spotFa = spotBldFade(vBldId); if (spotFa >= 0.995) discard; diffuseColor.a *= spotFa;'
+      : 'if (spotBldFade(vBldId) < 0.995) discard;';
+
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        ${FADE_PARS}
+        varying vec4 vWallUV;
+        varying vec4 vWallStyle;
+        varying vec3 vWPos;
+        uniform float uRoofNear, uNight;
+        ${NOISE}${ROCK}
+        float spotWinHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }`)
+      // a street sees less of the sky at the bottom than at the top
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nif (uRoofNear > 0.5) reflectedLight.indirectDiffuse *= 0.6 + 0.4 * smoothstep(-0.5, 7.0, vWallUV.z);')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 wallN = cross(dFdx(vWPos), dFdy(vWPos));
+        ${fadeCheck}
+        float spotWinGlass = 0.0; vec3 spotLamp = vec3(0.0);
+        {
+          float u = vWallUV.x;
+          float wallW = vWallUV.y;
+          float h = vWallUV.z;
+          float eaveH = vWallUV.w;
+          float wMode = vWallStyle.x;
+          float spacing = max(2.2, vWallStyle.y);
+          float seed = floor(vWallStyle.z + 0.5);
+
+          // Compute screen-space derivatives outside branches so 2x2 quads never artefact
+          float fwU = max(fwidth(u), 0.004);
+          float fwH = max(fwidth(h), 0.004);
+
+          // Subtle ground contact AO & eave shadow
+          float gAo = mix(0.84, 1.0, smoothstep(-0.1, 0.65, h));
+          float eaveAo = 1.0 - 0.11 * smoothstep(eaveH - 0.5, eaveH, h) * step(h, eaveH + 0.06);
+          diffuseColor.rgb *= gAo * eaveAo;
+
+          // Ruin weathered masonry mottling
+          if (wMode > 2.5 && wMode < 3.5) {
+            float m1 = sin(vWPos.x * 0.65 + vWPos.z * 0.51 + vWPos.y * 0.37);
+            float m2 = cos(vWPos.z * 0.93 - vWPos.x * 0.42 + vWPos.y * 0.81);
+            diffuseColor.rgb *= (0.90 + 0.14 * m1 * m2);
+          }
+
+          // What the wall is made of, close to: brick courses where it's brick-coloured, blocks and stains elsewhere
+          float wallNear = 1.0 - smoothstep(0.012, 0.045, max(fwU, fwH));
+          float reddish = smoothstep(1.35, 1.9, diffuseColor.r / max(diffuseColor.g, 0.001));
+          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5)) {
+            vec2 bs = mix(vec2(0.45, 0.225), vec2(0.225, 0.075), step(0.5, reddish));
+            vec2 bq = vec2(u, h) / bs; bq.x += 0.5 * mod(floor(bq.y), 2.0);
+            vec2 bf = fract(bq) * bs; float bh = spotWinHash(floor(bq) + seed);
+            float joint = max(1.0 - smoothstep(0.004, 0.004 + fwU * 1.2, min(bf.x, bs.x - bf.x)), 1.0 - smoothstep(0.004, 0.004 + fwH * 1.2, min(bf.y, bs.y - bf.y)));
+            vec3 laid = diffuseColor.rgb * mix(0.93 + 0.14 * bh, 0.7 + 0.6 * bh, reddish);
+            laid = mix(laid, mix(diffuseColor.rgb * 0.8, vec3(0.36, 0.33, 0.29), reddish), joint * mix(0.35, 0.7, reddish));
+            diffuseColor.rgb = mix(diffuseColor.rgb, laid, wallNear);
+          } else if (wMode < 1.5) {          // profiled metal sheet
+            diffuseColor.rgb *= 1.0 + 0.13 * sin(u * 25.1) * (1.0 - smoothstep(0.03, 0.12, fwU));
+          }
+          if (wMode < 0.5 || (wMode > 2.5 && wMode < 4.5)) {          // no wall is one colour: patches of other bricks, streaks down from the top. Seen from further off than the bricks
+            float patchy = rfNoise(vec2(u * 0.55 + seed, h * 0.8)) * 0.6 + rfNoise(vec2(u * 2.1, h * 2.9 + seed)) * 0.4, streak = rfNoise(vec2(u * 3.3 + seed * 1.7, h * 0.22));
+            diffuseColor.rgb *= 1.0 + (mix(0.13, 0.24, reddish) * (patchy - 0.5) - 0.10 * streak * smoothstep(0.3, 1.0, h / max(eaveH, 1.0))) * (1.0 - smoothstep(0.35, 1.2, max(fwU, fwH)));
+          }
+          { float st = spotWinHash(vec2(floor(u * 1.7), seed)) * 0.6 + sin(u * 0.9 + seed) * 0.4;          // rain stains, damp at the foot
+            diffuseColor.rgb *= 1.0 - 0.10 * st * smoothstep(0.35, 1.0, h / max(eaveH, 1.0)) - 0.14 * (1.0 - smoothstep(0.0, 1.1, h + 0.25 * st)); }
+
+          if (wMode > 5.5) {
+            diffuseColor.rgb = rockFace(vWPos, wallN / max(1e-9, length(wallN)), 0.17);
+          } else if (wMode > 4.5) {          // a football ground: concourse behind glass at the foot, cladding above it between steel columns, bands of glazing
+            float fu = 1.0 - smoothstep(0.15, 0.7, fwU), fh = 1.0 - smoothstep(0.2, 0.9, fwH);
+            float cu = abs(fract(u / 7.2 + 0.5) - 0.5) * 7.2, column = (1.0 - smoothstep(0.28, 0.28 + fwU * 1.5, cu)) * fu;
+            float foot = 1.0 - smoothstep(4.0, 4.0 + fwH, h), fascia = (1.0 - foot) * (1.0 - smoothstep(5.0, 5.0 + fwH, h));
+            float band = 0.0;
+            if (eaveH > 13.0) band = smoothstep(8.6, 8.6 + fwH, h) * (1.0 - smoothstep(11.2, 11.2 + fwH, h));
+            if (eaveH > 24.0) band = max(band, smoothstep(17.0, 17.0 + fwH, h) * (1.0 - smoothstep(18.6, 18.6 + fwH, h)));
+            vec2 pq = vec2(u / 2.4, h / 0.9), pf = abs(fract(pq) - 0.5); float panel = spotWinHash(floor(pq) + 3.0);
+            float seam = max(1.0 - smoothstep(0.02, 0.02 + fwU * 1.5, (0.5 - pf.x) * 2.4), 1.0 - smoothstep(0.02, 0.02 + fwH * 1.5, (0.5 - pf.y) * 0.9)) * (1.0 - smoothstep(0.05, 0.22, max(fwU, fwH)));
+            diffuseColor.rgb *= (0.95 + 0.09 * panel * fu) * (1.0 - 0.3 * seam);
+            float mull = max(1.0 - smoothstep(0.04, 0.04 + fwU, abs(fract(u / 1.2) - 0.5) * 1.2), 1.0 - smoothstep(0.04, 0.04 + fwH, abs(fract(h / 1.3) - 0.5) * 1.3)) * (1.0 - smoothstep(0.08, 0.4, max(fwU, fwH)));
+            float bay = floor(u / 7.2 + 0.5), shut = step(0.62, spotWinHash(vec2(bay, seed)));          // some bays are roller shutters
+            vec3 glass = mix(vec3(0.030, 0.045, 0.060), vec3(0.10, 0.12, 0.14), spotWinHash(floor(vec2(u / 1.2, h / 1.3))) * 0.5);
+            vec3 low = mix(glass, vec3(0.20, 0.22, 0.24) * (0.9 + 0.12 * sin(h * 42.0) * (1.0 - smoothstep(0.03, 0.1, fwH))), shut);
+            low = mix(low, vec3(0.30), step(h, 0.35));
+            float glazed = max(foot * (1.0 - shut) * step(0.35, h), band) * (1.0 - column);
+            diffuseColor.rgb = mix(diffuseColor.rgb, low, foot);
+            diffuseColor.rgb = mix(diffuseColor.rgb, glass, band);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.40, 0.42, 0.44), mull * glazed * 0.8);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.05, 0.055), fascia);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.65, 0.68), column);
+            spotWinGlass = glazed * (1.0 - mull);
+          }
+          if (wMode < 0.5 && eaveH > 9.0 && wallW > 9.0) {          // floor lines, panel joints and a coping on big blocks
+            float far = 1.0 - smoothstep(0.10, 0.5, fwH), sh = max(2.2, wMode * 10.0), fl = fract((h - 0.15) / sh) * sh;
+            float lineH = 1.0 - smoothstep(0.05, 0.05 + fwH * 1.5, min(fl, sh - fl)), jx = fract(u / 6.0) * 6.0, lineU = 1.0 - smoothstep(0.02, 0.02 + fwU * 1.5, min(jx, 6.0 - jx));
+            diffuseColor.rgb *= 1.0 - 0.22 * lineH * far - 0.16 * lineU * (1.0 - smoothstep(0.05, 0.25, fwU));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.16 + 0.03, smoothstep(eaveH - 0.55, eaveH - 0.55 + fwH, h) * (1.0 - smoothstep(0.2, 0.8, fwH)));
+          } else if (wMode < 0.5 && wallW > 4.0) {          // a drainpipe by the corner of a house
+            float pipe = 1.0 - smoothstep(0.045, 0.045 + fwU * 1.2, abs(u - 0.35 - 0.2 * fract(seed * 0.71)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), pipe * 0.8 * (1.0 - smoothstep(0.04, 0.15, fwU)) * step(h, eaveH - 0.1));
+          }
+          if (fract(vWallStyle.z) > 0.1 && fract(vWallStyle.z) < 0.4) {          // fascia board, gutter and the shade under them
+            float at = eaveH + (fract(vWallStyle.z) - 0.25) / 0.3 - h, board = (1.0 - smoothstep(0.23 - fwH * 0.5, 0.23 + fwH * 0.5, at)) * step(-0.05, at), pipe = (1.0 - smoothstep(0.10 - fwH * 0.5, 0.10 + fwH * 0.5, at)) * step(-0.05, at);
+            float under = smoothstep(0.2, 0.24, at) * (1.0 - smoothstep(0.24, 0.6, at)), sort = fract(seed * 0.613);
+            vec3 wood = sort < 0.68 ? vec3(0.62, 0.62, 0.59) : sort < 0.86 ? vec3(0.035) : vec3(0.10, 0.055, 0.035);
+            diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.38 * under * (1.0 - smoothstep(0.2, 0.7, fwH))), wood, board * (1.0 - smoothstep(0.25, 0.8, fwH)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, sort < 0.3 ? wood * 0.75 : vec3(0.03), pipe * 0.9 * (1.0 - smoothstep(0.08, 0.35, fwH)));
+          }
+          float winFrame = 0.0, winShade = 0.0, winDoor = 0.0, winPanel = 0.0, winY = 0.0; vec3 winRoom = vec3(0.0);
+          // Windows: none on walls < 1.7 m wide (a bay's front is about 2), none above the eave (gable triangles stay plain)
+          if (wMode < 3.5 && wallW >= (wMode < 0.5 ? 1.7 : 3.0) && eaveH >= 2.2 && h >= 0.65 && h <= eaveH - (eaveH < 9.0 ? 0.3 : 0.1)) {
+            float winMask = 0.0;
+            float frameMask = 0.0;
+            float wSeed = 0.5, litShare = 0.2, seen = 1.0; vec3 lampTint = vec3(0.86, 0.95, 1.0);
+            float isRuin = step(2.5, wMode);
+
+            if (wMode > 0.5 && wMode < 1.5) {
+              // Metal shed: sparse high clerestory strip near eave only
+              if (eaveH >= 3.2 && wallW >= 6.0) {
+                float sp = 5.8;
+                float nCols = max(1.0, floor((wallW - 2.0) / sp));
+                float colSpan = nCols * sp;
+                float uc = u - 0.5 * (wallW - colSpan);
+                if (uc >= 0.0 && uc <= colSpan) {
+                  float colM = fract(uc / sp) * sp;
+                  float dx = abs(colM - sp * 0.5) - 0.95;
+                  float dy = abs(h - (eaveH - 0.95)) - 0.30;
+                  float distFade = (1.0 - smoothstep(0.28, 0.72, fwU / sp)) * (1.0 - smoothstep(0.28, 0.72, fwH / 2.8));
+                  winMask = (1.0 - smoothstep(-fwU, fwU, dx)) * (1.0 - smoothstep(-fwH, fwH, dy)) * distFade * 0.78;
+                }
+              }
+            } else {
+              // Storey rows (~2.8 m) from base to eave
+              // big blocks: taller floors, and one of four sorts of front for the whole building
+              float storeyH = wMode < 0.5 ? wMode * 10.0 : 2.8;          // the building's own (storeyHeight in scene3d.js)
+              float tallOne = step(9.0, eaveH) * step(wMode, 0.5) * step(2.94, storeyH), narrow = step(wallW, 3.0), fit = eaveH < 4.6 ? 1.0 : mix(storeyH / 2.8, 1.0, tallOne);          // a low wall has its one row whatever the rest of the building has
+              float big = tallOne * step(9.0, wallW), sort = fract(seed * 0.377) * 4.0;
+              float rowF = (h - 0.15) / storeyH;
+              float rowIdx = floor(rowF);
+              float rowM = fract(rowF) * storeyH;
+              if (rowIdx >= 0.0 && rowIdx * storeyH + mix(2.30 * fit, 2.93, tallOne) <= eaveH - mix(0.20, 0.05, step(4.6, eaveH) * step(wMode, 0.5))) {          // 2.93: the highest sort of window, a bay
+                float isGlass = step(1.5, wMode) * (1.0 - isRuin);
+                float marginX = mix(0.65, 0.40, isGlass);
+                float nCols = max(1.0, floor((wallW - marginX * 2.0) / spacing));
+                float colSpan = nCols * spacing;
+                float uc = u - 0.5 * (wallW - colSpan);
+                if (uc >= 0.0 && uc <= colSpan) {
+                  float colIdx = floor(uc / spacing);
+                  float colM = fract(uc / spacing) * spacing;
+                  wSeed = spotWinHash(vec2(colIdx + seed * 3.1, rowIdx + seed * 7.3));
+
+                  float wW = mix(min(1.18, spacing * 0.42), spacing * 0.76, isGlass);
+                  float winCY = mix(1.52, 1.44, isGlass) * fit + 0.2 * tallOne * (1.0 - isGlass);
+                  float winHH = mix(0.66, 0.88, isGlass) * min(1.0, fit);
+                  wW = min(wW, wallW - 0.6);
+                  float shop = big * step(rowIdx, 0.5) * step(1.0, sort);          // glazed ground floor
+                  if (big > 0.5) {
+                    if (sort < 1.0) { wW = min(1.5, spacing * 0.5); winHH = 0.8; }                 // flats: tall windows
+                    else if (sort < 2.0) { wW = spacing * 0.66; winHH = 0.78; winCY = 1.75; }     // offices: wide ones
+                    else if (sort < 3.0) { wW = spacing * 1.02; winHH = 0.7; winCY = 1.8; }       // bands of glass right along
+                    else { wW = spacing * 0.8; winHH = 1.12; winCY = 1.66; }                      // bays, floor to ceiling
+                    if (shop > 0.5) { wW = spacing * 0.9; winHH = 1.2; winCY = 1.45; }
+                  }
+
+                  // Ruin: broken/dark irregular openings, ~35% missing/walled-up
+                  float keep = 1.0 - narrow * step(eaveH, 9.0) * step(spotWinHash(vec2(seed, floor(wallW * 10.0))), 0.3);          // some narrow bits of a house are blank
+                  if (isRuin > 0.5) {
+                    keep = step(0.35, wSeed);
+                    winHH *= (0.72 + 0.35 * fract(wSeed * 13.7));
+                    winCY += (fract(wSeed * 7.1) - 0.5) * 0.14;
+                  }
+
+                  // a front door in some houses' ground floor, in place of a window
+                  float door = step(rowIdx, 0.5) * step(eaveH, 9.5) * (1.0 - isGlass) * (1.0 - isRuin) * step(0.72, fract(wSeed * 5.7)) * step(1.5, nCols);
+                  wW = mix(wW, 0.95, door); winCY = mix(winCY, 1.0, door); winHH = mix(winHH, 1.02, door);
+                  float cx = colM - spacing * 0.5;
+                  float dx = abs(cx) - wW * 0.5;
+                  float dy = abs(rowM - winCY) - winHH;
+                  float mx = 1.0 - smoothstep(-fwU, fwU, dx);
+                  float my = 1.0 - smoothstep(-fwH, fwH, dy);
+                  float distFade = (1.0 - smoothstep(0.26, 0.72, fwU / spacing)) * (1.0 - smoothstep(0.26, 0.72, fwH / storeyH));
+                  float areaFrac = (wW / spacing) * (winHH * 2.0 / storeyH);
+                  winMask = mix(areaFrac * 0.42, mx * my, distFade) * keep;
+                  seen = distFade;
+                  float office = big * step(1.0, sort);
+                  litShare = mix(mix(0.4, 0.3, office), 0.75, shop) * mix(1.0, step(0.16, spotWinHash(vec2(seed, 4.0))), 1.0 - shop);          // some houses are dark altogether
+                  lampTint = mix(mix(vec3(1.0, 0.52, 0.2), vec3(1.0, 0.74, 0.44), fract(wSeed * 23.7)), vec3(0.86, 0.95, 1.0), max(office, shop) * 0.8);
+                  float nearBy = distFade * (1.0 - smoothstep(0.03, 0.12, max(fwU, fwH)));
+
+                  // frame, glazing bars, the lintel's shade on the top of the glass, sill and lintel
+                  float bar = max(1.0 - smoothstep(0.022, 0.022 + fwU * 1.5, abs(cx)) * step(0.85, wW), 1.0 - smoothstep(0.022, 0.022 + fwH * 1.5, abs(rowM - winCY - winHH * 0.34)));
+                  float rim = clamp(0.55 * max(fwU, fwH), 0.065, 0.13);          // white frames are what you see of a British window from afar: never thinner than half a dot
+                  float frame = max(smoothstep(-rim - fwU, -rim + fwU, dx), smoothstep(-rim - fwH, -rim + fwH, dy));
+                  frame = max(frame, bar * (1.0 - isGlass * 0.6));
+                  winFrame = mix(0.26, frame, 1.0 - smoothstep(0.1, 0.34, max(fwU, fwH))) * distFade * (1.0 - isRuin) * (1.0 - door);
+                  winShade = smoothstep(winCY + winHH - 0.3, winCY + winHH - 0.05, rowM) * nearBy;
+                  winDoor = door * nearBy;
+                  winPanel = nearBy * door * (step(abs(abs(cx) - 0.19), 0.13) * step(abs(abs(rowM - 0.95) - 0.42), 0.3));
+                  winRoom = vec3(fract(wSeed * 31.3), fract(wSeed * 17.9), fract(wSeed * 11.1));
+                  winY = (rowM - winCY) / winHH;
+                  float sill = (1.0 - smoothstep(-fwU, fwU, dx - 0.09)) * (1.0 - smoothstep(-fwH, fwH, abs(rowM - (winCY - winHH - 0.06)) - 0.055));
+                  float lintel = (1.0 - smoothstep(-fwU, fwU, dx - 0.13)) * (1.0 - smoothstep(-fwH, fwH, abs(rowM - (winCY + winHH + 0.1)) - 0.09));
+                  frameMask = max(sill * (1.0 - door), lintel * step(0.4, seed / 98.0)) * distFade * (1.0 - isRuin) * (1.0 - isGlass) * keep;
+                }
+              }
+            }
+
+            if (winMask > 0.001) {
+              vec3 glassCol = isRuin > 0.5
+                ? vec3(0.014, 0.014, 0.015)
+                : mix(vec3(0.03, 0.04, 0.052), vec3(0.075, 0.085, 0.09), wSeed);
+              // curtains or a blind in about half of them
+              if (isRuin < 0.5) glassCol = mix(glassCol, mix(vec3(0.34, 0.31, 0.27), vec3(0.46, 0.45, 0.42), winRoom.y), step(0.5, winRoom.x) * step(winRoom.z * 1.6 - 0.7, winY) * 0.75);
+              glassCol *= 1.0 - 0.55 * winShade;
+              glassCol = mix(glassCol, vec3(0.72, 0.72, 0.7) * mix(1.0, 0.28, step(0.86, winRoom.z)), winFrame);
+              vec3 paint = winRoom.x < 0.3 ? vec3(0.3, 0.028, 0.03) : winRoom.x < 0.55 ? vec3(0.02, 0.05, 0.11) : winRoom.x < 0.75 ? vec3(0.02, 0.085, 0.05) : vec3(0.62, 0.62, 0.6);
+              glassCol = mix(glassCol, paint * (1.0 - 0.3 * winPanel), winDoor);
+              diffuseColor.rgb = mix(diffuseColor.rgb, glassCol, winMask * 0.94);
+              if (uNight > 0.0) spotLamp = lampTint * mix(litShare * 1.6, step(1.0 - litShare, fract(wSeed * 47.3)) * (0.45 + 0.8 * fract(wSeed * 71.9)) * (0.75 + 0.25 * winY), seen);
+              spotWinGlass = winMask * (1.0 - isRuin) * (1.0 - winFrame) * (1.0 - winDoor);
+            }
+            if (frameMask > 0.001) {
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.48, 0.43), frameMask * 0.6);
+            }
+          }
+        }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.22, spotWinGlass * 0.85);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        if (spotWinGlass > 0.01) {          // glass shows the sky, more of it the flatter you look along it
+          vec3 V = normalize(vWPos - cameraPosition), N = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+          vec3 r = reflect(V, N); float f = 0.1 + 0.75 * pow(1.0 - abs(dot(V, N)), 4.0);
+          vec3 sky = r.y > 0.0 ? mix(vec3(0.5, 0.62, 0.72), vec3(0.1, 0.22, 0.45), min(1.0, r.y * 1.6)) : mix(vec3(0.3, 0.32, 0.3), vec3(0.07, 0.075, 0.06), min(1.0, -r.y * 5.0));
+          totalEmissiveRadiance += (sky * f * (1.0 - 0.96 * uNight) + spotLamp * 0.7 * uNight) * spotWinGlass;
+        }`);
+  };
+}
+
+// ---------- lattice pylon & wood pole geometry builders
+
+function addStrut(pos, norm, a, b, r) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 1e-6) return;
+  const ux = dx / len, uy = dy / len, uz = dz / len;
+  // Pick an orthonormal basis (p, q) perpendicular to u
+  let px, py, pz;
+  if (Math.abs(uy) < 0.9) {
+    px = uz; py = 0; pz = -ux;
+  } else {
+    px = 1; py = 0; pz = 0;
+  }
+  const pl = Math.hypot(px, py, pz) || 1;
+  px = (px / pl) * r; py = (py / pl) * r; pz = (pz / pl) * r;
+  const qx = (uy * pz - uz * py) / r * r;
+  const qy = (uz * px - ux * pz) / r * r;
+  const qz = (ux * py - uy * px) / r * r;
+
+  const corners = [
+    [px + qx, py + qy, pz + qz],
+    [-px + qx, -py + qy, -pz + qz],
+    [-px - qx, -py - qy, -pz - qz],
+    [px - qx, py - qy, pz - qz],
+  ];
+  const faceN = [
+    [qx / r, qy / r, qz / r],
+    [-px / r, -py / r, -pz / r],
+    [-qx / r, -qy / r, -qz / r],
+    [px / r, py / r, pz / r],
+  ];
+
+  for (let f = 0; f < 4; f++) {
+    const c0 = corners[f], c1 = corners[(f + 1) % 4], fn = faceN[f];
+    const a0 = [a[0] + c0[0], a[1] + c0[1], a[2] + c0[2]];
+    const a1 = [a[0] + c1[0], a[1] + c1[1], a[2] + c1[2]];
+    const b1 = [b[0] + c1[0], b[1] + c1[1], b[2] + c1[2]];
+    const b0 = [b[0] + c0[0], b[1] + c0[1], b[2] + c0[2]];
+    pos.push(
+      a0[0], a0[1], a0[2], a1[0], a1[1], a1[2], b1[0], b1[1], b1[2],
+      a0[0], a0[1], a0[2], b1[0], b1[1], b1[2], b0[0], b0[1], b0[2],
+    );
+    for (let k = 0; k < 6; k++) norm.push(fn[0], fn[1], fn[2]);
+  }
+}
+
+// Unit-height lattice transmission pylon (y = -0.05..1.0): wire travel along +X, cross-arms along +-Z.
+function makePylonGeometry() {
+  const pos = [], norm = [];
+  const levels = [
+    { y: -0.05, w: 0.165 },
+    { y: 0.08, w: 0.145 },
+    { y: 0.28, w: 0.105 },
+    { y: 0.48, w: 0.078 },
+    { y: 0.64, w: 0.058 },
+    { y: 0.78, w: 0.045 },
+    { y: 0.91, w: 0.032 },
+  ];
+  const ringPts = (lv) => [
+    [-lv.w, lv.y, -lv.w],
+    [lv.w, lv.y, -lv.w],
+    [lv.w, lv.y, lv.w],
+    [-lv.w, lv.y, lv.w],
+  ];
+
+  const rings = levels.map(ringPts);
+  const peak = [0, 1.0, 0];
+
+  // 4 corner legs + bay rings + X-bracing
+  for (let li = 0; li < rings.length - 1; li++) {
+    const r0 = rings[li], r1 = rings[li + 1];
+    const legR = li < 2 ? 0.015 : 0.012;
+    const brR = 0.0085;
+    for (let c = 0; c < 4; c++) {
+      const nc = (c + 1) % 4;
+      addStrut(pos, norm, r0[c], r1[c], legR);
+      if (li > 0) {
+        addStrut(pos, norm, r0[c], r0[nc], brR);
+        addStrut(pos, norm, r0[c], r1[nc], brR);
+        addStrut(pos, norm, r0[nc], r1[c], brR);
+      }
+    }
+  }
+  // Top ring + spire to earth-wire peak
+  const topR = rings[rings.length - 1];
+  for (let c = 0; c < 4; c++) {
+    addStrut(pos, norm, topR[c], topR[(c + 1) % 4], 0.0085);
+    addStrut(pos, norm, topR[c], peak, 0.011);
+  }
+
+  // 3 pairs of cross-arms sticking out along +-Z (perpendicular to +X wire travel)
+  const arms = [
+    { y: 0.64, w: 0.058, span: 0.24, tieY: 0.72 },
+    { y: 0.78, w: 0.045, span: 0.28, tieY: 0.85 },
+    { y: 0.91, w: 0.032, span: 0.20, tieY: 0.96 },
+  ];
+  for (const arm of arms) {
+    for (const s of [-1, 1]) {
+      const tip = [0, arm.y, s * arm.span];
+      addStrut(pos, norm, [-arm.w, arm.y, s * arm.w], tip, 0.011);
+      addStrut(pos, norm, [arm.w, arm.y, s * arm.w], tip, 0.011);
+      addStrut(pos, norm, [0, arm.tieY, s * arm.w * 0.85], tip, 0.0095);
+      // Hanging insulator string at tip
+      addStrut(pos, norm, tip, [0, arm.y - 0.045, s * arm.span], 0.008);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+// Unit-height wood power pole (scaled X/Z by ~max(0.8, h*0.1), Y by h): cross-arm along +-Z.
+function makeWoodPoleGeometry() {
+  const pos = [], norm = [];
+  // Main upright timber pole
+  addStrut(pos, norm, [0, -0.06, 0], [0, 1.0, 0], 0.14);
+  // Horizontal cross-arm along +-Z
+  addStrut(pos, norm, [0, 0.93, -1.6], [0, 0.93, 1.6], 0.09);
+  // Two diagonal braces
+  addStrut(pos, norm, [0, 0.83, 0], [0, 0.93, 0.85], 0.05);
+  addStrut(pos, norm, [0, 0.83, 0], [0, 0.93, -0.85], 0.05);
+  // Three insulator pins
+  for (const z of [-1.4, 0, 1.4]) {
+    addStrut(pos, norm, [0, 0.93, z], [0, 0.985, z], 0.06);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+// ---------- main scene mesh builder
+
+export function buildSceneMeshes(sceneData, { n, res, half, groundAt, groundMinAlongWall, resolution }) {
+  const group = new THREE.Group();
+  const losMeshes = [];
+  const fadeUniforms = {
+    uFadeIds: { value: new Float32Array(MAX_BLD_FADES).fill(-1) },
+    uFadeAlphas: { value: new Float32Array(MAX_BLD_FADES).fill(1) },
+    uHasFades: { value: 0 },
+    uSatMode: { value: 0 },
+  };
+
+  let roofMesh = null, roofGhostMesh = null, roofMat = null, roofGhostMat = null;
+  let wallMesh = null, wallGhostMesh = null, wallMat = null, wallGhostMat = null;
+  let wallGeo = null, wallMeta = [];
+  let collider = null;
+
+  // 1. Buildings (merged roofs + merged walls + shared-geometry transparent fade ghosts)
+  if (sceneData.hasBuildings && sceneData.b.length) {
+    const roofData = buildRoofArrays(sceneData.b, { n, res, half });
+    const wallData = buildWallArrays(sceneData.b, groundMinAlongWall, { n, res, half });
+    wallMeta = wallData.wallMeta;
+    collider = buildBuildingCollider(roofData, wallData, sceneData.b.length);
+
+    if (roofData.vertexCount > 0) {
+      const rGeo = new THREE.BufferGeometry();
+      rGeo.setAttribute('position', new THREE.BufferAttribute(roofData.position, 3));
+      rGeo.setAttribute('normal', new THREE.BufferAttribute(roofData.normal, 3));
+      rGeo.setAttribute('color', new THREE.BufferAttribute(roofData.color, 3));
+      rGeo.setAttribute('uv', new THREE.BufferAttribute(roofData.uv, 2));
+      rGeo.setAttribute('aBldId', new THREE.BufferAttribute(roofData.aBldId, 1));
+      rGeo.setAttribute('aRoofKind', new THREE.BufferAttribute(roofData.aRoofKind, 1));
+      rGeo.setAttribute('aRibCoord', new THREE.BufferAttribute(roofData.aRibCoord, 1));
+      rGeo.computeBoundingSphere();
+
+      roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, metalness: 0.04 });
+      patchRoofMaterial(roofMat, fadeUniforms, false);
+      roofMesh = new THREE.Mesh(rGeo, roofMat);
+      roofMesh.castShadow = true;
+      roofMesh.receiveShadow = true;
+      group.add(roofMesh);
+
+      roofGhostMat = new THREE.MeshStandardMaterial({
+        vertexColors: true, roughness: 0.84, metalness: 0.04, transparent: true, depthWrite: false,
+      });
+      patchRoofMaterial(roofGhostMat, fadeUniforms, true);
+      roofGhostMesh = new THREE.Mesh(rGeo, roofGhostMat);
+      roofGhostMesh.visible = false;
+      roofGhostMesh.renderOrder = 2;
+      group.add(roofGhostMesh);
+    }
+
+    if (wallData.vertexCount > 0) {
+      wallGeo = new THREE.BufferGeometry();
+      wallGeo.setAttribute('position', new THREE.BufferAttribute(wallData.position, 3));
+      wallGeo.setAttribute('normal', new THREE.BufferAttribute(wallData.normal, 3));
+      wallGeo.setAttribute('color', new THREE.BufferAttribute(wallData.color, 3));
+      wallGeo.setAttribute('aWallUV', new THREE.BufferAttribute(wallData.aWallUV, 4));
+      wallGeo.setAttribute('aWallStyle', new THREE.BufferAttribute(wallData.aWallStyle, 4));
+      wallGeo.setAttribute('aBldId', new THREE.BufferAttribute(wallData.aBldId, 1));
+      wallGeo.computeBoundingSphere();
+
+      wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.04 });
+      patchWallMaterial(wallMat, fadeUniforms, false);
+      wallMesh = new THREE.Mesh(wallGeo, wallMat);
+      wallMesh.castShadow = true;
+      wallMesh.receiveShadow = true;
+      group.add(wallMesh);
+
+      wallGhostMat = new THREE.MeshStandardMaterial({
+        vertexColors: true, roughness: 0.88, metalness: 0.04, transparent: true, depthWrite: false,
+      });
+      patchWallMaterial(wallGhostMat, fadeUniforms, true);
+      wallGhostMesh = new THREE.Mesh(wallGeo, wallGhostMat);
+      wallGhostMesh.visible = false;
+      wallGhostMesh.renderOrder = 2;
+      group.add(wallGhostMesh);
+    }
+  }
+
+  // 2. Power (pylons, wood poles, fat LineSegments2 wires + hazard halo)
+  const lineMats = [];
+  let pylonMat = null, woodPoleMat = null;
+  let solidCoreMat = null, solidHalo = null;
+  let estCoreMat = null, estHalo = null;
+  const resVec = new THREE.Vector2(resolution?.x || 800, resolution?.y || 600);
+
+  if (sceneData.hasPower) {
+    const towers = sceneData.power.towers.filter((t) => t.k === 'tower');
+    const woodPoles = sceneData.power.towers.filter((t) => t.k === 'pole');
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), eul = new THREE.Euler();
+    const pos = new THREE.Vector3(), sc = new THREE.Vector3();
+
+    if (towers.length) {
+      const geo = makePylonGeometry();
+      pylonMat = new THREE.MeshStandardMaterial({
+        color: HAZARD_HEX,
+        emissive: HAZARD_HEX,
+        emissiveIntensity: 0.45,
+        roughness: 0.55,
+        metalness: 0.35,
+      });
+      const inst = new THREE.InstancedMesh(geo, pylonMat, towers.length);
+      towers.forEach((t, idx) => {
+        pos.set(t.x, t.y, t.z);
+        eul.set(0, -t.a, 0);
+        q.setFromEuler(eul);
+        sc.set(t.h, t.h, t.h);
+        m.compose(pos, q, sc);
+        inst.setMatrixAt(idx, m);
+      });
+      inst.castShadow = true;
+      inst.computeBoundingSphere();
+      group.add(inst);
+      losMeshes.push(inst);
+    }
+
+    if (woodPoles.length) {
+      const geo = makeWoodPoleGeometry();
+      woodPoleMat = new THREE.MeshStandardMaterial({
+        color: HAZARD_HEX,
+        emissive: HAZARD_HEX,
+        emissiveIntensity: 0.38,
+        roughness: 0.85,
+        metalness: 0.05,
+      });
+      const inst = new THREE.InstancedMesh(geo, woodPoleMat, woodPoles.length);
+      woodPoles.forEach((t, idx) => {
+        pos.set(t.x, t.y, t.z);
+        eul.set(0, -t.a, 0);
+        q.setFromEuler(eul);
+        const xz = Math.max(0.8, t.h * 0.1);
+        sc.set(xz, t.h, xz);
+        m.compose(pos, q, sc);
+        inst.setMatrixAt(idx, m);
+      });
+      inst.castShadow = true;
+      inst.computeBoundingSphere();
+      group.add(inst);
+    }
+
+    const segs = buildCableSegments(sceneData.power.cables);
+    if (segs.solidPositions.length) {
+      const geo = new LineSegmentsGeometry().setPositions(segs.solidPositions);
+      solidCoreMat = new LineMaterial({
+        color: HAZARD_HEX, linewidth: 2.4, worldUnits: false, resolution: resVec.clone(),
+      });
+      const haloMat = new LineMaterial({
+        color: HAZARD_HEX, linewidth: 7.5, worldUnits: false, transparent: true, opacity: 0.34,
+        depthWrite: false, resolution: resVec.clone(),
+      });
+      lineMats.push(solidCoreMat, haloMat);
+      const core = new LineSegments2(geo, solidCoreMat);
+      solidHalo = new LineSegments2(geo, haloMat);
+      solidHalo.renderOrder = 1;
+      group.add(solidHalo, core);
+    }
+
+    if (segs.estPositions.length) {
+      const geo = new LineSegmentsGeometry().setPositions(segs.estPositions);
+      const distBuf = new THREE.InstancedInterleavedBuffer(segs.estDistances, 2, 1);
+      geo.setAttribute('instanceDistanceStart', new THREE.InterleavedBufferAttribute(distBuf, 1, 0));
+      geo.setAttribute('instanceDistanceEnd', new THREE.InterleavedBufferAttribute(distBuf, 1, 1));
+
+      estCoreMat = new LineMaterial({
+        color: HAZARD_HEX, linewidth: 2.4, worldUnits: false, dashed: true,
+        dashSize: 4.5, gapSize: 3.0, dashScale: 1, resolution: resVec.clone(),
+      });
+      const haloMat = new LineMaterial({
+        color: HAZARD_HEX, linewidth: 7.5, worldUnits: false, dashed: true,
+        dashSize: 4.5, gapSize: 3.0, dashScale: 1, transparent: true, opacity: 0.32,
+        depthWrite: false, resolution: resVec.clone(),
+      });
+      lineMats.push(estCoreMat, haloMat);
+      const core = new LineSegments2(geo, estCoreMat);
+      estHalo = new LineSegments2(geo, haloMat);
+      estHalo.renderOrder = 1;
+      group.add(estHalo, core);
+    }
+  }
+
+  let leafy = null;
+  // 3. Barriers (walls stone, fences posts+rails, hedges lumpy green strip)
+  if (sceneData.hasBarriers && sceneData.bar.length) {
+    const bars = buildBarrierArrays(sceneData.bar, groundAt);
+    leafy = bars.leafy;
+    const addBarMesh = (data, matOpts, dress = (m) => m) => {
+      if (!data.vertexCount) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(data.position, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(data.normal, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(data.color, 3));
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, dress(new THREE.MeshStandardMaterial({ vertexColors: true, ...matOpts })));
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      losMeshes.push(mesh);
+    };
+    addBarMesh(bars.stone, { roughness: 0.92, metalness: 0.02 }, (m) => patchBarrierMaterial(m, false));
+    addBarMesh(bars.fence, { roughness: 0.85, metalness: 0.12 });
+    if (bars.panel.vertexCount) {          // see-through: neither shadow nor line of sight stops at it
+      const geo = new THREE.BufferGeometry();
+      for (const k of ['position', 'normal', 'color']) geo.setAttribute(k, new THREE.BufferAttribute(bars.panel[k], 3));
+      const o = new THREE.Mesh(geo, panelMaterial()); o.receiveShadow = true; group.add(o);
+    }
+    addBarMesh(bars.hedge, { roughness: 0.9, metalness: 0.0, flatShading: true }, (m) => patchBarrierMaterial(m, true));
+  }
+
+  // 3b. Bridges: smooth decks (satellite picture on top), sides and parapets, arches, piers
+  let deckMat = null;
+  // satellite pictures lean: what they show at a high deck's place is the river beside it, so those stay plain
+  const high = (r) => {
+    const up = [];
+    for (let q = 0; q < r.v.length; q += 3) up.push(r.v[q + 1] - groundAt(r.v[q], r.v[q + 2]));
+    return up.sort((a, b) => a - b)[up.length >> 1] > PLAIN_DECK_M;
+  };
+  const kind = (r) => (r.k === 'deck' && high(r) ? 'plain' : r.k);
+  for (const [k, look] of Object.entries(BRIDGE_LOOK)) {
+    const parts = (sceneData.br || []).filter((r) => kind(r) === k);
+    if (!parts.length) continue;
+    const data = buildBridgeArrays(parts, { n, res, half }), geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(data.position, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(data.normal, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2));
+    geo.computeBoundingSphere();
+    const mat = patchBridgeMaterial(new THREE.MeshStandardMaterial({ ...look, side: THREE.DoubleSide }), k);
+    if (k === 'deck') deckMat = mat;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+    losMeshes.push(mesh);
+  }
+
+  // 4. Poles (thin instanced cylinders)
+  if (sceneData.hasPoles && sceneData.poles.length) {
+    const poleGeo = new THREE.CylinderGeometry(0.85, 1.0, 1, 6);
+    poleGeo.translate(0, 0.5, 0);
+    const poleMat = new THREE.MeshStandardMaterial({ roughness: 0.65, metalness: 0.3 });
+    const inst = new THREE.InstancedMesh(poleGeo, poleMat, sceneData.poles.length);
+    const m = new THREE.Matrix4(), c = new THREE.Color();
+    sceneData.poles.forEach((pl, idx) => {
+      const st = POLE_STYLE[pl.k] || POLE_STYLE.lamp;
+      const g = groundAt(pl.x, pl.z);
+      m.makeScale(st.r, pl.h + 0.4, st.r);
+      m.setPosition(pl.x, g - 0.4, pl.z);
+      inst.setMatrixAt(idx, m);
+      inst.setColorAt(idx, c.setHex(st.hex));
+    });
+    inst.castShadow = sceneData.poles.length <= 200;
+    inst.computeBoundingSphere();
+    group.add(inst);
+    losMeshes.push(inst);
+  }
+
+  // ---------- runtime controls
+
+  // Per-building fade tracking for see-through occluders
+  const activeFades = []; // [{ id, alpha, seen }]
+  const _dir = new THREE.Vector3();
+
+  const syncFadeUniforms = () => {
+    const ids = fadeUniforms.uFadeIds.value;
+    const alphas = fadeUniforms.uFadeAlphas.value;
+    let anyGhost = false;
+    for (let i = 0; i < MAX_BLD_FADES; i++) {
+      if (i < activeFades.length) {
+        ids[i] = activeFades[i].id;
+        alphas[i] = activeFades[i].alpha;
+        if (activeFades[i].alpha < 0.995) anyGhost = true;
+      } else {
+        ids[i] = -1;
+        alphas[i] = 1;
+      }
+    }
+    fadeUniforms.uHasFades.value = anyGhost ? 1 : 0;
+    if (roofGhostMesh) roofGhostMesh.visible = anyGhost;
+    if (wallGhostMesh) wallGhostMesh.visible = anyGhost;
+  };
+
+  function updateBuildingFades(camPos, quadPos, dt, near = 0.05) {
+    if (!collider || !collider.count) return false;
+    _dir.subVectors(quadPos, camPos);
+    const dist = _dir.length();
+    const far = dist - 0.6;
+    for (let i = 0; i < activeFades.length; i++) activeFades[i].seen = false;
+
+    let hitAny = false;
+    if (far > near) {
+      _dir.divideScalar(dist);
+      const hitIds = rayHitsBuildings(camPos, _dir, near, far, collider);
+      if (hitIds.length) {
+        hitAny = true;
+        for (const id of hitIds) {
+          let entry = activeFades.find((e) => e.id === id);
+          if (entry) {
+            entry.seen = true;
+          } else if (activeFades.length < MAX_BLD_FADES) {
+            activeFades.push({ id, alpha: 1, seen: true });
+          }
+        }
+      }
+    }
+
+    if (!activeFades.length) return hitAny;
+    for (let i = activeFades.length - 1; i >= 0; i--) {
+      const e = activeFades[i];
+      e.alpha = occluderFadeStep(e.alpha, e.seen, dt);
+      if (!e.seen && e.alpha >= 0.995) activeFades.splice(i, 1);
+    }
+    syncFadeUniforms();
+    return hitAny;
+  }
+
+  function resetBuildingFades() {
+    if (!activeFades.length && fadeUniforms.uHasFades.value === 0) return;
+    activeFades.length = 0;
+    syncFadeUniforms();
+  }
+
+  function setSatMode(sat, on) {
+    if (deckMat) {
+      deckMat.map = on && sat ? sat.texture : null;
+      deckMat.color.set(deckMat.map ? 0xffffff : BRIDGE_LOOK.deck.color);
+      deckMat.needsUpdate = true;
+    }
+    fadeUniforms.uSatMode.value = on && sat ? 1 : 0;
+    if (roofMat) {
+      roofMat.map = on && sat ? sat.texture : null;
+      roofMat.vertexColors = !(on && sat);
+      roofMat.needsUpdate = true;
+    }
+    if (roofGhostMat) {
+      roofGhostMat.map = on && sat ? sat.texture : null;
+      roofGhostMat.vertexColors = !(on && sat);
+      roofGhostMat.needsUpdate = true;
+    }
+    // Walls keep their material tinted subtly by the satellite roof colour
+    if (wallGeo && wallMeta.length) {
+      const colAttr = wallGeo.attributes.color;
+      const arr = colAttr.array;
+      for (const wm of wallMeta) {
+        let [sr, sg, sb] = wm.baseSrgb;
+        if (on && sat) {
+          const [rr, rg, rb] = sat.sampleRGB(wm.u, wm.v);
+          sr = sr * 0.72 + rr * 0.28;
+          sg = sg * 0.72 + rg * 0.28;
+          sb = sb * 0.72 + rb * 0.28;
+        }
+        const lr = srgbToLinear(sr), lg = srgbToLinear(sg), lb = srgbToLinear(sb);
+        for (let v = wm.startVert; v < wm.endVert; v++) {
+          arr[v * 3] = lr;
+          arr[v * 3 + 1] = lg;
+          arr[v * 3 + 2] = lb;
+        }
+      }
+      colAttr.needsUpdate = true;
+    }
+  }
+
+  function setHazards(on) {
+    if (pylonMat) {
+      pylonMat.color.setHex(on ? HAZARD_HEX : NATURAL_PYLON_HEX);
+      pylonMat.emissive.setHex(on ? HAZARD_HEX : 0x000000);
+      pylonMat.emissiveIntensity = on ? 0.45 : 0;
+    }
+    if (woodPoleMat) {
+      woodPoleMat.color.setHex(on ? HAZARD_HEX : NATURAL_WOOD_HEX);
+      woodPoleMat.emissive.setHex(on ? HAZARD_HEX : 0x000000);
+      woodPoleMat.emissiveIntensity = on ? 0.38 : 0;
+    }
+    if (solidCoreMat) {
+      solidCoreMat.color.setHex(on ? HAZARD_HEX : NATURAL_WIRE_HEX);
+      solidCoreMat.linewidth = on ? 2.4 : 1.8;
+    }
+    if (solidHalo) solidHalo.visible = Boolean(on);
+    if (estCoreMat) {
+      estCoreMat.color.setHex(on ? HAZARD_HEX : NATURAL_WIRE_HEX);
+      estCoreMat.linewidth = on ? 2.4 : 1.8;
+    }
+    if (estHalo) estHalo.visible = Boolean(on);
+  }
+
+  function setResolution(w, h) {
+    if (!(w > 0 && h > 0)) return;
+    for (const mat of lineMats) mat.resolution.set(w, h);
+  }
+
+  return {
+    group,
+    leafy,          // rows of hedge (buildBarrierArrays)
+    losMeshes,
+    roofMesh,
+    roofGhostMesh,
+    wallMesh,
+    wallGhostMesh,
+    hasPower: sceneData.hasPower,
+    setSatMode,
+    setHazards,
+    setResolution,
+    updateBuildingFades,
+    resetBuildingFades,
+  };
+}

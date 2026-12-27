@@ -19,6 +19,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
@@ -26,6 +27,7 @@ import pandas as pd
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
 from scipy import ndimage
+from shapely.geometry import box
 
 from .config import BNG, Region
 try:
@@ -37,6 +39,10 @@ from .sources import airspace, osm, overture
 log = logging.getLogger(__name__)
 
 RES = 5.0  # metres
+# The legal and context grids are worked out over the region's box plus this much (the OSM and Overture
+# extracts already carry a 1 km pad) and cropped back, so a house or a path just across a region's edge
+# still counts: without it every distance was cut off at the seam between two regions.
+SEAM_PAD_M = 1000.0
 
 A3_AREA_M = 150.0
 A3_BUILDING_M = 50.0
@@ -79,6 +85,8 @@ FLAG_CROWDS = 1024
 FLAG_QUARRY = 2048
 FLAG_COMMON = 4096
 FLAG_ENGLISH_HERITAGE = 8192
+FLAG_COUNCIL_BAN = 16384
+FLAG_COUNCIL_LICENCE = 32768  # the last bit: legal_lookup.png keeps the flags in two bytes
 
 FLAG_TEXT = {
     FLAG_NATIONAL_TRUST: "National Trust land: they ban drone take-off without a permit",
@@ -95,7 +103,15 @@ FLAG_TEXT = {
     FLAG_QUARRY: "Quarry: private site with workers and vehicles; needs the operator's OK",
     FLAG_COMMON: "Common land / town moor: public open space, so it counts as a recreational area for A3",
     FLAG_ENGLISH_HERITAGE: "English Heritage site: no taking off or landing there, and they ask you not to fly over it",
+    FLAG_COUNCIL_BAN: "North Tyneside open space: the council bans drones on its land, and that's most parks and beaches here",
+    FLAG_COUNCIL_LICENCE: "County Durham open space: if it's council land, you need a drone licence from the council first",
 }
+
+# Public open space that is usually the council's. The map hardly ever records the owner, hence "most" and "if" above.
+COUNCIL_LEISURE = {"park", "common", "recreation_ground", "nature_reserve", "dog_park"}
+COUNCIL_RULE_FLAG = {"ban": FLAG_COUNCIL_BAN, "licence": FLAG_COUNCIL_LICENCE}
+# Only councils with a written policy we've read. Add one = a feature with rule, source and date checked.
+COUNCIL_RULES = Path(__file__).with_name("council_rules.geojson")
 
 NOFLY_FRZ = 1
 NOFLY_PROHIBITED = 2
@@ -162,10 +178,18 @@ def load_airspace(region: Region) -> tuple[gpd.GeoDataFrame, str]:
     return gdf.cx[xmin - pad: xmax + pad, ymin - pad: ymax + pad].reset_index(drop=True), label
 
 
-def grid(region: Region):
+def grid(region: Region, pad_m: float = 0.0):
+    """The region's 5 m grid (shape, transform), optionally padded by pad_m on every side."""
     xmin, ymin, xmax, ymax = region.bbox
+    xmin, ymin, xmax, ymax = xmin - pad_m, ymin - pad_m, xmax + pad_m, ymax + pad_m
     w, h = int((xmax - xmin) / RES), int((ymax - ymin) / RES)
     return (h, w), from_origin(xmin, ymax, RES, RES)
+
+
+def crop_pad(a: np.ndarray, pad_m: float, res: float = RES) -> np.ndarray:
+    """A grid computed with grid(region, pad_m) cut back to the region's own box."""
+    p = int(round(pad_m / res))
+    return a[p:a.shape[0] - p, p:a.shape[1] - p] if p else a
 
 
 def burn(geoms, shape_, transform, value=1, dtype="uint8", all_touched=True) -> np.ndarray:
@@ -235,8 +259,38 @@ def classify_areas(areas: gpd.GeoDataFrame) -> pd.DataFrame:
     }, index=areas.index)
 
 
+def council_open_space(areas: gpd.GeoDataFrame) -> pd.Series:
+    """Public open space that isn't known to belong to someone else."""
+    cls = classify_areas(areas)
+    other_owner = cls.national_trust | cls.english_heritage | cls.forestry | cls.woodland_trust | cls.military | cls.golf
+
+    def public(d: dict) -> bool:
+        if d.get("access") in {"private", "no", "customers"}:
+            return False
+        if any(d.get(k) and "council" not in str(d[k]).lower() for k in ("operator", "owner")):
+            return False
+        return (d.get("leisure") in COUNCIL_LEISURE or d.get("landuse") in RECREATION_LANDUSE
+                or d.get("natural") == "beach" or osm.is_country_park(d))
+
+    return areas["tags"].map(public).astype(bool) & ~other_owner
+
+
+def council_flags(areas: gpd.GeoDataFrame, shape_, transform) -> np.ndarray:
+    """Flag bits for open space in councils with a written drone policy (council_rules.geojson)."""
+    out = np.zeros(shape_, dtype="uint16")
+    west, north = transform.c, transform.f
+    here = box(west, north + transform.e * shape_[0], west + transform.a * shape_[1], north)
+    space = areas[council_open_space(areas)]
+    for _, rule in gpd.read_file(COUNCIL_RULES).set_crs(BNG, allow_override=True).iterrows():
+        edge = rule.geometry.intersection(here)
+        if edge.is_empty or space.empty:
+            continue
+        out[burn(space.geometry.intersection(edge), shape_, transform).astype(bool)] |= COUNCIL_RULE_FLAG[rule["rule"]]
+    return out
+
+
 def build_legal(region: Region) -> LegalGrids:
-    shape_, transform = grid(region)
+    shape_, transform = grid(region, SEAM_PAD_M)  # cropped back at the end
     o = osm.extract(region)
     areas = o["areas"][o["areas"].geom_type.isin(["Polygon", "MultiPolygon"])]
     cls = classify_areas(areas)
@@ -285,6 +339,7 @@ def build_legal(region: Region) -> LegalGrids:
         (FLAG_ENGLISH_HERITAGE, "english_heritage"),
     ]:
         flags[burn(areas[cls[col]].geometry, shape_, transform).astype(bool)] |= bit
+    flags |= council_flags(areas, shape_, transform)
     pedestrian = lu[lu["subtype"] == "pedestrian"]
     flags[burn(pedestrian.geometry, shape_, transform).astype(bool)] |= FLAG_CROWDS
 
@@ -296,10 +351,11 @@ def build_legal(region: Region) -> LegalGrids:
     flags[dist(burn(power.geometry, shape_, transform).astype(bool)) <= 30] |= FLAG_POWER_LINE
 
     log.info("legal grids: computing distances")
+    c = lambda a: np.ascontiguousarray(crop_pad(a, SEAM_PAD_M))
     return LegalGrids(
-        nofly=nofly, nofly_id=nofly_id, nofly_name=names, airspace_label=air_label, zones=air,
-        dist_res=dist(res_mask), dist_com=dist(com_mask), dist_rec=dist(rec_mask),
-        dist_bld=dist(bld_mask), dist_road=dist(road_mask), flags=flags, transform=transform,
+        nofly=c(nofly), nofly_id=c(nofly_id), nofly_name=names, airspace_label=air_label, zones=air,
+        dist_res=c(dist(res_mask)), dist_com=c(dist(com_mask)), dist_rec=c(dist(rec_mask)),
+        dist_bld=c(dist(bld_mask)), dist_road=c(dist(road_mask)), flags=c(flags), transform=grid(region)[1],
     )
 
 

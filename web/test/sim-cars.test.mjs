@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { findCars, carGeometry } from '../src/sim/cars.js';
+const grey = () => [0.45, 0.45, 0.46], green = () => [0.3, 0.42, 0.22];
+const block = (x0, z0, nx, nz, h = 1.5) => { const o = []; for (let i = 0; i < nz; i++) for (let j = 0; j < nx; j++) o.push([x0 + j * 2 + 1, z0 + i * 2 + 1, h]); return o; };
+test('one car on tarmac, the same lump on grass stays a bush', () => {
+  const c = block(10, 10, 2, 1);
+  assert.equal(findCars(c, 2, grey).cars.length, 1);
+  const g = findCars(c, 2, green); assert.equal(g.cars.length, 0); assert.equal(g.rest.length, 2);
+});
+test('a full row of bays is cars side by side, a line along the kerb nose to tail', () => {
+  const bay = findCars(block(0, 0, 13, 3), 2, grey).cars, kerb = findCars(block(0, 40, 14, 1), 2, grey).cars;
+  assert.ok(bay.length >= 9 && bay.length <= 11, `${bay.length}`); assert.ok(Math.abs(Math.cos(bay[0][2])) < 0.1);
+  assert.ok(kerb.length >= 4 && kerb.length <= 6, `${kerb.length}`); assert.ok(Math.abs(Math.sin(kerb[0][2])) < 0.1);
+});
+test('tall or huge things are not cars; negative coordinates work', () => {
+  assert.equal(findCars(block(0, 0, 2, 1, 4), 2, grey).cars.length, 0);
+  assert.equal(findCars(block(0, 0, 20, 20), 2, grey).cars.length, 0);
+  assert.equal(findCars(block(-30, -30, 2, 1), 2, grey).cars.length, 1);
+  assert.ok(carGeometry().getAttribute('position').count > 100);
+});
+test('surf is not a hedge; a hedge is not surf', async () => {
+  const { isSurf, byWater } = await import('../src/sim/cars.js'), sea = byWater((x) => x > 120), dry = byWater(() => false);
+  assert.equal(sea(-200, 0), false);
+  assert.equal(isSurf(0, 0, -1.9, [0.28, 0.38, 0.35], sea), true); assert.equal(isSurf(0, 0, 1, [0.6, 0.65, 0.66], sea), true);
+  assert.equal(isSurf(0, 0, -1, [0.25, 0.36, 0.18], sea), false);       // green, by the water
+  assert.equal(isSurf(0, 0, 1, [0.2, 0.21, 0.2], dry), false);          // a shaded hedge on low ground, no water about
+  assert.equal(isSurf(0, 0, 3, [0.2, 0.21, 0.2], sea), false);          // above the tide
+});
+
+test('beside water and under a bridge a car needs a road or a car park', async () => {
+  const { realCar } = await import('../src/sim/cars.js'), { carRoom, MINOR, WALK, PARK } = await import('../src/sim/roads.js');
+  const room = carRoom([{ kind: MINOR, w: 5.6, p: [-100, 0, 100, 0] }, { kind: WALK, w: 2, p: [-100, 40, 100, 40] }, { kind: PARK, w: 0, p: [20, 20, 60, 20, 60, 36, 20, 36] }], 320);
+  const at = { room, wet: (x, z) => z > 45, under: (x) => x < -80 };
+  assert.ok(realCar([0, 3], at)); assert.ok(realCar([-90, 3], at));          // at the kerb, also under the bridge
+  assert.ok(realCar([40, 34], at));                                          // a car park by the river
+  assert.ok(!realCar([0, 40], at)); assert.ok(!realCar([0, 50], at));        // the river path, the river
+  assert.ok(!realCar([-90, -30], at)); assert.ok(realCar([0, -30], at));     // under the bridge; a yard the map lacks
+});
+
+test('a road is cut where it runs into the river', async () => {
+  const { dryRoads } = await import('../src/sim/roads.js');
+  assert.deepEqual(dryRoads([{ kind: 1, w: 5, p: [0, 0, 20, 0, 40, 0, 60, 0, 80, 0] }], (x) => x > 45 && x < 55).map((r) => r.p), [[0, 0, 20, 0, 40, 0, 45, 0], [55, 0, 60, 0, 80, 0]]);
+  assert.deepEqual(dryRoads([{ p: [0, 0, 160, 0] }], (x) => x > 157).map((r) => r.p), [[0, 0, 157, 0]]);
+});
+
+test('without a road map the laser decides, but not in the water', async () => {
+  const { realCar } = await import('../src/sim/cars.js'), { carRoom } = await import('../src/sim/roads.js'), at = { room: carRoom([], 320), wet: (x) => x > 10, under: () => true };
+  assert.ok(realCar([5, 0], at)); assert.ok(!realCar([12, 0], at));
+});
+
+test('nobody parks on a cliff', async () => {
+  const { realCar } = await import('../src/sim/cars.js'), at = { room: () => true, wet: () => false, under: () => false };
+  assert.ok(realCar([0, 0], { ...at, ground: (x) => x * 0.2 })); assert.ok(!realCar([0, 0], { ...at, ground: (x, z) => z * 0.5 }));
+  assert.ok(realCar([0, 0, 0, 4.3, 1.8], { ...at, ground: (x, z) => (z > 2 ? 2 : 0) }));          // a bank beside the bay
+});

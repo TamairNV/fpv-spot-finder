@@ -4,9 +4,11 @@
 // - Physical sky dome + visible sun disc driven by real SunCalc azimuth/altitude
 // - Banking 3D FPV quad with spinning props & glowing race gates
 // - Signal planner (signal3d.js): pilot, heading and antennas -> where you keep video; movable take-off pad
-// - Watch line flythrough (quad-like attitude, smoothed chase camera) + WebM Clip Recorder
+// - Watch line flythrough (quad-like attitude, smoothed chase camera), saved as a vertical video (linevideo.js)
+//   or, for a cine shot, a WebM clip
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { viewTime } from './viewtime.js';
 import SunCalc from 'suncalc';
 import { el, SANDBOXED, store, save } from './util.js';
 import { svgMarkup } from './icons.js';
@@ -15,23 +17,43 @@ import { SignalPlanner, ZONE_HEX, savedSignalSettings } from './signal3d.js';
 import { moveCards, lineSummary } from './movecards.js';
 import { marginJob, runJob, zonesOf, zonesToRuns, worstZoneIn, PILOT_EYE } from './linesignal.js';
 import {
-  damp,
   dampFactor,
   CAM_META,
   validCamMode,
   nextCamMode,
   fpvCameraBasis,
   occluderFadeStep,
-  placeChaseCamera,
 } from './linemotion.js';
+import { buildCameraPath } from './chasecam.js';
 import { clampLinePoints, sampleCurveAtStep } from './lineclamp.js';
 import { planWaypoints, STYLE_ORDER, STYLE_LABEL, layoutScrubTicks } from './lineplan.js';
 import { buildFlightPath } from './flightpath.js';
-import { waterLevels, waterGeometry } from './water3d.js';
+import { LineEditor } from './lineeditor.js';
+import { toCustom, encodeLine } from './lineedit.js';
+import { myLine, saveMyLine, forgetSharedLink } from './mylines.js';
+import { videoSupport } from './videoplan.js';
+import { waterLevels, tideBed, waterGeometry, shoreBeyond, SURF_M } from './water3d.js';
 import { sendSpotFlag, hasServer } from './server.js';
-import { decodeCls, HARD } from './previewcls.js';
+import { bridgeSpans, DECK, DECK_T, topFor } from './spans.js';
+import { quayFloor, quayTops } from './quayfloor.js';
+import { decodeCls, fillWater, dryBeach, HARD, previewObjectFilter, sceneLumpCells, SCENE_LUMP_WIDTH } from './previewcls.js';
+import {
+  sceneUrlFor,
+  groundUrlFor,
+  sceneTreeDimensions,
+  selectTrees,
+  worldToTerrainUv,
+} from './scene3d.js';
+import { buildTrees, leafLight } from './trees3d.js';
+import { FrameBudget, treeTriangleBudget } from './detailbudget.js';
+import { buildSceneMeshes } from './scenemesh.js';
+import { buildSignalGrid } from './signalgrid.js';
+import { nearDetail } from './terraindetail.js';
+import { uSat, setSatMix, setPaint, dropPaint } from './satmix.js';
+import { loadScene } from './sceneload.js';
+import { precompile } from './precompile.js';
 
-const CLASS_COLOUR = {
+export const CLASS_COLOUR = {
   0: new THREE.Color('#6f8a5a'),
   1: new THREE.Color('#1d5e82'),
   2: new THREE.Color('#44484d'),
@@ -39,15 +61,11 @@ const CLASS_COLOUR = {
   4: new THREE.Color('#4f7a3f'),
   5: new THREE.Color('#8a8a86'),
 };
-const TREE = new THREE.Color('#3b7a36');
-const TREE_TALL = new THREE.Color('#214f24');
 const BUILDING = new THREE.Color('#ded9ce');
 const DECK_COL = new THREE.Color('#b3a99b');
 const OTHER = new THREE.Color('#8f8678');
 const BUSH = new THREE.Color('#4d7a36');
 
-const DECK = 6;
-const DECK_T = 2.5;
 const LINE_SPEED = { freestyle5: 17, cine5: 11, cine85: 6 };
 const CLEAR_RING = [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, 3], [3, -3], [-3, -3]];
 const CAM_KEY = 'fpvspots:linecam';
@@ -57,6 +75,7 @@ const LINE_SIG_CACHE_MAX = 12;
 const CARD_HANDS_OFF_MS = 2500; // after a swipe on the move cards, playback leaves the strip alone this long
 const OCC_MAX_GHOST = 32;
 const OCC_MAX_FADES = OCC_MAX_GHOST * 4;
+const OCC_MAX_GROUPS = 12; // eight crown groups, vegetation and buildings
 const COARSE = matchMedia('(pointer: coarse)');
 const PIXEL_CACHE_MAX = 6;
 const pixelCache = new Map();
@@ -90,11 +109,13 @@ function acquireRenderer(owner) {
       antialias: !COARSE.matches && dpr < 2,
       powerPreference: 'default',
     });
+    sharedRenderer.debug.checkShaderErrors = !!import.meta.env?.DEV;  // asking for the log waits for the compiler
     sharedRenderer.shadowMap.enabled = true;
     sharedRenderer.shadowMap.type = THREE.PCFShadowMap;
     sharedRenderer.shadowMap.autoUpdate = false;
     sharedRenderer.toneMapping = THREE.ACESFilmicToneMapping;
     sharedRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    sharedCanvas._renderer = sharedRenderer;
   }
   activePreview = owner;
   sharedRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, COARSE.matches ? 1.25 : 1.5));
@@ -142,8 +163,9 @@ const REDUCED_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-r
 
 // Moving ripples on the water: the normal is tilted by a few travelling sine waves in world space, so the
 // sun's highlight glints and drifts across the surface; a faint brightness swell rides along with it.
-function shimmer(mat, uniforms) {
-  mat.customProgramCacheKey = () => 'spotter-water-shimmer';
+// sky (simulator): the sky's own uniforms; the water then mirrors it, sun and all
+export function shimmer(mat, uniforms, { sky = null, sea = null } = {}) {
+  mat.customProgramCacheKey = () => `spotter-water-shimmer${sky ? '-mirror' : ''}`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = uniforms.uTime;
     sh.vertexShader = sh.vertexShader
@@ -167,11 +189,70 @@ function shimmer(mat, uniforms) {
           float dx = sin(p.x * 0.55 + t * 1.3) * 0.6 + sin((p.x + p.y) * 1.1 - t * 1.9) * 0.3 + sin(p.y * 2.3 + t * 2.7) * 0.15;
           float dz = cos(p.y * 0.6 - t * 1.1) * 0.6 + cos((p.x - p.y) * 1.3 + t * 1.7) * 0.3 + cos(p.x * 2.1 - t * 2.3) * 0.15;
           normal = normalize(normal + (viewMatrix * vec4(dx * 0.1, 0.0, dz * 0.1, 0.0)).xyz); }`);
+    if (!sky) return;
+    if (sea) {
+      sh.uniforms.uSea = sea.map; sh.uniforms.uSeaAt = sea.at; sh.uniforms.uTide = sea.tide;
+      sh.vertexShader = sh.vertexShader.replace('varying vec3 vWPos;', 'varying vec3 vWPos; attribute float aShore; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; varying vec2 vSurf;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvSurf = vec2(aShore, smoothstep(0.12, 0.42, texture2D(uSea, uSeaAt.xy + (modelMatrix * vec4(transformed, 1.0)).xz * vec2(1.0, -1.0) * uSeaAt.zw).r) * step((modelMatrix * vec4(transformed, 1.0)).y, uTide - 0.6));          // a lake behind the beach lies higher');
+    }
+    sh.uniforms.uSunDir = sky.uSunDir; sh.uniforms.uZenith = sky.uZenith; sh.uniforms.uHorizon = sky.uHorizon;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('uniform float uTime;', `uniform float uTime; uniform vec3 uSunDir, uZenith, uHorizon;
+        float wh(vec2 p) { p = fract(p * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13 + p.y * 3.7); }
+        // slope of smooth noise drifting along v: ripples with no pattern to them
+        vec2 wv(vec2 p, float f, vec2 v) {
+          p = p * f + v * uTime; vec2 i = mod(floor(p), 1024.0), t = fract(p), u = t * t * (3.0 - 2.0 * t), d = 6.0 * t * (1.0 - t);
+          float a = wh(i), b = wh(i + vec2(1.0, 0.0)), c = wh(i + vec2(0.0, 1.0)), e = wh(i + 1.0), k = a - b - c + e;
+          return d * vec2(b - a + k * u.y, c - a + k * u.x);
+        }
+        float wn(vec2 p) { vec2 i = mod(floor(p), 1024.0), t = fract(p); t = t * t * (3.0 - 2.0 * t); return mix(mix(wh(i), wh(i + vec2(1.0, 0.0)), t.x), mix(wh(i + vec2(0.0, 1.0)), wh(i + 1.0), t.x), t.y); }
+        ${sea ? 'varying vec2 vSurf;' : ''}
+        float ruffled(vec2 p) { return 0.5 + 0.5 * sin(p.x * 0.013 + uTime * 0.05) * sin(p.y * 0.017 - p.x * 0.006 - uTime * 0.04); }`)
+      .replace('#include <normal_fragment_begin>', `{          // river water: brown-green at the edge, nearly black in the middle
+          float edge = 0.0;
+          #ifdef USE_COLOR
+            edge = smoothstep(0.02, 0.3, vColor.g);
+          #endif
+          diffuseColor.rgb = mix(vec3(0.024, 0.032, 0.026), vec3(0.075, 0.075, 0.042), edge);
+        }
+        #include <normal_fragment_begin>`)
+      .replace('#include <opaque_fragment>', `{
+          vec3 V = normalize(vWPos - cameraPosition); float away = length(vWPos - cameraPosition); vec2 p = vWPos.xz;
+          // ripples of several lengths; the short ones melt into a rougher shine further off
+          vec2 s = wv(mat2(0.8, 0.6, -0.6, 0.8) * p, 0.35, vec2(0.25, 0.1)) * 0.5;
+          if (away < 420.0) s += wv(p.yx, 0.9, vec2(-0.3, 0.42)) * 0.55 * (1.0 - smoothstep(120.0, 420.0, away));
+          if (away < 160.0) s += wv(mat2(0.6, -0.8, 0.8, 0.6) * p, 2.3, vec2(0.8, 0.3)) * 0.5 * (1.0 - smoothstep(40.0, 160.0, away));
+          if (away < 50.0) s += wv(p, 6.1, vec2(-1.1, 1.4)) * 0.35 * (1.0 - smoothstep(10.0, 50.0, away));
+          s *= 0.04 + 0.13 * ruffled(p);
+          vec3 N = normalize(vec3(-s.x, 1.0, -s.y)), r = reflect(V, N); r.y = abs(r.y);
+          float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(-V, N), 0.0, 1.0), 5.0);
+          vec3 low = pow(uHorizon, vec3(2.2)) * 1.6, high = pow(uZenith, vec3(2.2)) * 1.6;
+          vec3 mirror = mix(low, high, pow(clamp(r.y, 0.0, 1.0), 0.55)) * mix(0.55, 1.0, max(smoothstep(0.02, 0.16, r.y), ${sea ? 'vSurf.y' : '0.0'}));      // banks and trees along the edge of the sky, not out at sea
+          mirror = mix(mirror, dot(mirror, vec3(0.25, 0.6, 0.15)) * vec3(1.0, 1.02, 0.98), ${sea ? 'mix(0.6, 0.25, vSurf.y)' : '0.6'});          // rivers carry silt: the sky in them is greyer
+          float glint = pow(max(dot(r, uSunDir), 0.0), mix(900.0, 160.0, smoothstep(20.0, 400.0, away)));
+          outgoingLight = mix(outgoingLight * 0.62, mirror, f) + vec3(1.0, 0.9, 0.72) * glint * mix(9.0, 2.2, smoothstep(20.0, 400.0, away)) * step(0.0, uSunDir.y);
+          float rim = 0.0;
+          #ifdef USE_COLOR
+            rim = smoothstep(0.02, 0.3, vColor.g) * (1.0 - smoothstep(25.0, 48.0, away));      // see-through only at the edge and close by
+          #endif
+          diffuseColor.a = mix(mix(1.0, ${sea ? 'mix(0.96, 0.8, vSurf.y)' : '0.96'}, rim), 1.0, f);          // rivers here are murky
+          ${sea ? `if (vSurf.y > 0.01 && vSurf.x < 23.5 && away < 700.0) {          // surf: rows of it roll in, break and run out as lace on the sand
+            float d = vSurf.x + (wn(p * 0.11) - 0.5) * 6.0, k = fract(d / 9.0 + uTime * 0.12 + wn(p * 0.027) * 1.6);
+            float lace = wn(p * 1.7 + vec2(uTime * 0.25, 0.0)) * 0.55 + wn(p * 4.3 - vec2(0.0, uTime * 0.4)) * 0.45;
+            lace = mix(lace, 0.5, smoothstep(60.0, 260.0, away));
+            float row = smoothstep(0.0, 0.07, k) * (1.0 - smoothstep(0.07, 0.42, k)) * (1.0 - smoothstep(9.0, 20.0, d)) * smoothstep(0.3, 0.62, wn(p * 0.05 + 9.0) * 0.6 + 0.35);
+            float wash = (1.0 - smoothstep(0.5, 4.5, d + 1.3 * sin(uTime * 0.75 + wn(p * 0.027) * 10.0)));
+            float foam = vSurf.y * max(row * smoothstep(0.30, 0.62, lace + row * 0.35), wash * smoothstep(0.42, 0.66, lace) * 0.85);
+            outgoingLight = mix(outgoingLight, mix(low, vec3(dot(low, vec3(0.34))), 0.65) * 0.62 + 0.07, foam);
+            diffuseColor.a = max(diffuseColor.a, foam);
+          }` : ''}
+        }
+        #include <opaque_fragment>`);
   };
 }
 
 export class Preview3D {
-  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose }) {
+  constructor(host, { spot, preview, center, profile, radiusM, autoPlay = false, explore = false, onClose, sharedLine = null, shareUrl = null, legalSrc = null, rise = false, onRisen = null, scene3d = false, world = false }) {
     this.host = host;
     this.onClose = onClose;
     this.spot = spot;
@@ -180,8 +261,28 @@ export class Preview3D {
     this.profile = profile;
     this.radiusM = radiusM;
     this.autoPlay = autoPlay;
+    this.sharedLine = sharedLine;   // someone else's line, from a link
+    this.shareUrl = shareUrl;       // (code) -> address that opens this spot with that line
+    this.legalSrc = legalSrc;       // { meta, url } of the region's legal lookup, for Where to stand
+    this.rise = rise;               // a freshly built spot: the ground grows out of the flat (buildui.js)
+    this.onRisen = onRisen;
+    this.scene3d = Boolean(scene3d);
+    this.world = Boolean(world);        // the region has the country around its spots (docs/world-contract.md)
+    this.sceneData = null;
+    this.sceneMeshes = null;
+    this.sigGrid = null;
+    this.sigGridRes = 1;
+    this.hazardsOn = true;
+    this.terrainVertsY = null;
+    this.terrainM = 0;
+    this.terrainStep = 1;
+    this.stand = null;              // Where to stand (standui.js), loaded on first use
+    this.sim = null;                // Fly it (sim/flysim.js) while it's open; it does its own drawing
+    this.standPilot = null;         // where Where to stand has the pilot, while it's open
     this.disposed = false;
     this.rec = null;
+    this.vid = null;       // filming the line: what to put back afterwards
+    this.vidPanel = null;
     this.sat = null;
     this.satMode = false;
     this.movingPad = false;
@@ -189,9 +290,6 @@ export class Preview3D {
     this.occluders = [];
     this.occMeshes = [];
     this.losMeshes = [];
-    this.crownGroupIdx = -1;
-    this.lobeGroupIdx = -1;
-    this.lobeToCrown = null;
     this._occRay = new THREE.Raycaster();
     this._occDir = new THREE.Vector3();
     this._occHits = [];
@@ -200,9 +298,10 @@ export class Preview3D {
     this._occGroupByMesh = new Map();
     this._fadePool = Array.from({ length: OCC_MAX_FADES }, () => ({ gIdx: -1, id: -1, alpha: 1, seen: false }));
     this._fadeCount = 0;
-    this._groupFades = new Int32Array(8);
-    this._ghostSlots = new Int32Array(8);
-    this._alphaDirty = new Uint8Array(8);
+    this._groupFades = new Int32Array(OCC_MAX_GROUPS);
+    this._ghostSlots = new Int32Array(OCC_MAX_GROUPS);
+    this._alphaDirty = new Uint8Array(OCC_MAX_GROUPS);
+    this.frameBudget = new FrameBudget();
     this._pickRay = new THREE.Raycaster();
     this._pickNdc = new THREE.Vector2();
     this._tapDown = null;
@@ -225,8 +324,12 @@ export class Preview3D {
   setCamMode(mode) {
     this.closeGapPop();
     const next = validCamMode(mode);
-    this.camMode = next;
     try { localStorage.setItem(CAM_KEY, next); } catch { /* private mode */ }
+    this.showCamMode(next);
+  }
+
+  showCamMode(next) {
+    this.camMode = next;
     if (this.camBtn) {
       this.camBtn.innerHTML = `${svgMarkup('camera')}<span>${CAM_META[next].label}</span>`;
       this.camBtn.setAttribute('aria-label', `Camera: ${CAM_META[next].label} (press C to switch)`);
@@ -251,6 +354,7 @@ export class Preview3D {
 
   build() {
     this.wrap = el('div', { class: 'p3d-wrap' });
+    this.wrap._p3d = this;
     this.canvas = el('div', { class: 'p3d' });
     this.tag = el('div', { class: 'p3d-tag' }, 'Loading 3D…');
     this.tools = el('div', { class: 'p3d-tools' },
@@ -269,12 +373,24 @@ export class Preview3D {
     this.wrap.append(this.stage, close);
     this.host.append(this.wrap);
     this.onKey = (e) => {
+      if (this.sim) return;         // the simulator has the keyboard
+      if (this.vidPanel) {
+        if (e.key === 'Escape') this.vidPanel.close();
+        return;
+      }
       if (e.key === 'Escape') {
         if (this.gapPop) return this.closeGapPop();
+        if (this.editor) return this.editor.adding ? this.editor.setAdding(null) : this.stopEdit();
+        if (this.stand?.on && !this.play) return this.stand.close();
         if (this.movingPad) return this.toggleMovePad(false);
         if (this.planner?.placing) return this.planner.setPlacing(false);
         if (this.play) this.stopLine();
         else if (this.wrap.classList.contains('full')) this.toggleFull(false);
+        return;
+      }
+      if (this.editor && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) this.editor.redo(); else this.editor.undo();
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || e.target?.closest?.('input, select, textarea')) return;
@@ -299,35 +415,120 @@ export class Preview3D {
   }
 
   async load(url) {
-    const px = await loadPixels(url);
     if (this.disposed) return;
+    this.sceneRequest?.release();
+    this.srcUrl = url;
+    this.worldUrl = this.world && url.includes('previews/') ? `${url.slice(0, url.indexOf('previews/'))}world/` : null;
+    const sceneUrl = sceneUrlFor(url, this.scene3d);
+    const request = this.sceneRequest = sceneUrl ? loadScene(sceneUrl) : { promise: null, release() {} };
+    let px, loaded;
+    try {
+      [px, loaded] = await Promise.all([loadPixels(url), request.promise]);
+    } finally {
+      request.release();
+    }
+    if (this.disposed || this.sceneRequest !== request) return;
+    if (loaded?.failed) {
+      this.stage.append(el('div', { class: 'p3d-haz-tag p3d-scene-note', role: 'status' }, 'Power lines not loaded'));
+    }
     const n = px.w, res = this.preview.res, half = (n * res) / 2;
     this.n = n;
     this.res = res;
     this.half = half;
-    this.cls = px.cls;
     this.h = px.h;
     this.g = px.g;
-    this.initThree();
-    this.buildSky();
-    this.buildTerrain();
-    this.buildWater();
-    this.startShimmer();
-    this.buildObjects();
-    this.buildMarkers();
-    this.initLines();
-    this.buildLine();
-    this.buildUI();
-    this.setTime(this.defaultTime());
-    this.markShadowsDirty();
-    this.updateTag();
-    this.render();
+    this.sceneData = loaded?.scene ?? null;
+    this.cls = dryBeach(px.cls, this.sceneData, n);
+    this.paved = quayFloor(quayTops(this.sceneData?.br));
+    this.spans = bridgeSpans(this.sceneData, this.n, this.res, this.half);        // what the bridges fill
+    this.wet = fillWater(this.cls, this.sceneData, n, this.spans);           // for the water and its banks only: what stands there stays in cls
+    // In slices, so the page can paint and take taps in between; nothing is drawn until it's all there.
+    this.building = true;
+    for (const part of [
+      () => { this.initThree(); this.buildSky(); this.buildTerrain(); },
+      () => { this.buildWater(); this.startShimmer(); this.buildScene(); this.buildObjects(); this.buildMarkers(); },
+      () => {
+        if (this.sceneData) {
+          this.sigGrid = buildSignalGrid({ w: this.n, res: this.res, g: this.g, h: this.h, cls: this.cls }, this.sceneData, { res: this.sigGridRes });
+        }
+        this.initLines();
+        this.buildLine();
+      },
+      () => { this.buildUI(); this.setTime(this.defaultTime()); this.markShadowsDirty(); this.updateTag(); },
+    ]) {
+      part();
+      await new Promise((r) => setTimeout(r, 0));
+      if (this.disposed) return;
+    }
+    await this.compileShaders();
+    if (this.disposed) return;
+    if (this.rise) await this.riseUp();
+    if (this.disposed) return;
 
-    if (!SANDBOXED && navigator.onLine !== false) this.loadSat();
+    this.loadGround(url);
+    if (!SANDBOXED && navigator.onLine !== false) this.satLoad = this.loadSat();
     if (this.autoPlay && this.line) {
       this.autoPlay = false;
       this.playLine(false);
     }
+  }
+
+  // A freshly built spot: everything grows up out of a flat plate over ~1 s (lowest ground stays put).
+  async riseUp() {
+    this.rise = false;
+    const parts = this.scene.children.filter((o) => !o.isLight && o !== this.skyMesh && o !== this.sun?.target);
+    if (!REDUCED_MOTION.matches && parts.length) {
+      let base = Infinity;
+      for (let k = 0; k < this.g.length; k++) if (this.g[k] < base) base = this.g[k];
+      const was = parts.map((o) => ({ o, y: o.position.y, s: o.scale.y }));
+      const set = (k) => {
+        for (const w of was) {
+          w.o.scale.y = w.s * Math.max(0.002, k);
+          w.o.position.y = base + (w.y - base) * k;
+        }
+      };
+      this.wrap.classList.add('rising');
+      await new Promise((done) => {
+        const t0 = performance.now(), dur = 1100;
+        const tick = (now) => {
+          if (this.disposed || !this.renderer || contextLost || activePreview !== this) { set(1); return done(); }
+          const t = Math.min(1, (now - t0) / dur);
+          // a soft overshoot at the end, like ground settling
+          const k = t < 1 ? 1 - (1 - t) ** 3 * Math.cos(t * 2.2) : 1;
+          set(Math.min(1.035, k));
+          this.renderer.render(this.scene, this.camera);
+          if (t < 1) requestAnimationFrame(tick);
+          else { set(1); done(); }
+        };
+        set(0.002);
+        requestAnimationFrame(tick);
+      });
+      this.wrap.classList.remove('rising');
+      this.markShadowsDirty();
+    }
+    this.render();
+    this.onRisen?.();
+  }
+
+  // Let the graphics driver compile the scene's shaders in the background, then draw. Drawing first would
+  // freeze the page until they're done (0.1 s on a fast laptop, most of a second on a phone).
+  async compileShaders() {
+    this.building = true;
+    try {
+      const { renderer } = this;
+      const waiting = renderer.compile(this.scene, this.camera);
+      const until = performance.now() + 4000;
+      while (!this.disposed && activePreview === this && !contextLost && performance.now() < until) {
+        for (const mat of waiting) {
+          const prog = renderer.properties.get(mat).currentProgram;
+          if (!prog || prog.isReady()) waiting.delete(mat);
+        }
+        if (!waiting.size) break;
+        await new Promise((r) => setTimeout(r, 12));
+      }
+    } catch { /* the first draw compiles them instead */ }
+    this.building = false;
+    this.render();
   }
 
   updateTag(extra = '') {
@@ -336,42 +537,73 @@ export class Preview3D {
     this.tag.textContent = extra ? `${base} · ${extra}` : base;
   }
 
+  // The plain view's ground, painted from the laser's brightness, where a spot has one. Arrives on its own time;
+  // until then (or if it fails) the ground keeps its flat colours.
+  loadGround(url) {
+    if (!this.sceneData?.hasGround) return;
+    new THREE.TextureLoader().load(groundUrlFor(url, this.sceneData.groundVersion), async (tex) => {
+      while (this.vid && !this.disposed) await this.vid.done;
+      if (this.disposed) { tex.dispose(); return; }
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      this.groundTex = tex;
+      tex.userData.painted = true;
+      setPaint(tex, this.half);
+      if (!this.satMode) this.paintGround();
+      else if (!this.play && !this.sim) this.render();
+    }, undefined, () => {});
+  }
+
+  paintGround() {
+    const map = this.satMode ? this.sat.texture : this.groundTex || null;
+    this.terrainMat.map = map;
+    this.terrainMat.vertexColors = !map;
+    this.terrainMat.needsUpdate = true;
+    if (this.play || this.sim) return;        // its loop draws
+    this.compileShaders();        // a textured ground is a different shader
+  }
+
   async loadSat() {
     try {
       const sat = await loadSatelliteTexture(this.center, this.half);
       if (!sat || this.disposed) return;
+      while (this.vid) await this.vid.done;      // not halfway through a video
+      if (this.disposed) return;
       this.sat = sat;
       if (this.satBtn) this.satBtn.hidden = false;
       this.setSatMode(true);
     } catch { /* stay in LiDAR mode */ }
   }
 
+  // How much of the satellite picture shows over the painted version
+  syncMix() {
+    if (!this.mixRow) return;
+    this.mixRow.hidden = !this.satMode;
+    this.mix.value = String(Math.round(uSat.value * 100));
+    this.mixOut.textContent = `${this.mix.value}%`;
+  }
+
   setSatMode(on) {
     if (!this.sat || !this.terrainMat) return;
     this.satMode = on;
-    this.terrainMat.map = on ? this.sat.texture : null;
-    this.terrainMat.vertexColors = !on;
-    this.terrainMat.needsUpdate = true;
-    if (this.crownInst && this.treeData?.length) {
+    this.sceneMeshes?.setSatMode(this.sat, on);
+    if (this.crownInsts?.length && this.treeData?.length) {
       const c = new THREE.Color(), satC = new THREE.Color();
-      this.treeData.forEach((td, idx) => {
+      for (const { u, v, ref } of this.treeData) {
+        c.copy(ref.col);
         if (on) {
-          const [r, g, b] = this.sat.sampleRGB(td.u, td.v);
-          satC.setRGB(r, g, b);
-          c.copy(td.baseCol).lerp(satC, 0.52);
-        } else {
-          c.copy(td.baseCol);
+          const [r, g, b] = this.sat.sampleRGB(u, v);
+          c.lerp(satC.setRGB(r, g, b), 0.4);
         }
-        this.crownInst.setColorAt(idx, c);
-        if (td.lobe >= 0 && this.lobeInst) this.lobeInst.setColorAt(td.lobe, c.offsetHSL(0, 0.02, 0.035));
-      });
-      if (this.crownInst.instanceColor) this.crownInst.instanceColor.needsUpdate = true;
-      if (this.lobeInst?.instanceColor) this.lobeInst.instanceColor.needsUpdate = true;
+        ref.mesh.setColorAt(ref.i, c);
+      }
+      for (const m of this.crownInsts) m.instanceColor.needsUpdate = true;
     }
     this.satBtn?.classList.toggle('on', on);
+    this.syncMix();
     if (this.satBtn) this.satBtn.innerHTML = `${svgMarkup('sat')}<span>${on ? 'Sat 3D' : 'LiDAR'}</span>`;
     this.updateTag();
-    this.render();
+    this.paintGround();
   }
 
   // ---------- scene
@@ -382,12 +614,32 @@ export class Preview3D {
 
   setPlayPixelRatio(flying) {
     if (!this.renderer) return;
+    this.resetFrameSamples();
     const dpr = window.devicePixelRatio || 1;
-    this.renderer.setPixelRatio(Math.min(dpr, flying ? (COARSE.matches ? 1.0 : 1.25) : (COARSE.matches ? 1.25 : 1.5)));
+    this.renderer.setPixelRatio(Math.min(dpr, this.frameBudget.cap,
+      flying ? (COARSE.matches ? 1.0 : 1.25) : (COARSE.matches ? 1.25 : 1.5)));
     this.resize();
   }
 
+  resetFrameSamples() {
+    cancelAnimationFrame(this.frameSampleRaf);
+    this.frameBudget.reset();
+  }
+
+  sampleFrame(now, duration) {
+    if (this.disposed || this.building || this.vid || document.hidden || contextLost || activePreview !== this) {
+      this.frameBudget.reset();
+      return;
+    }
+    if (this.frameBudget.sample(now, duration, this.renderer.getPixelRatio())) {
+      this.renderer.setPixelRatio(this.frameBudget.cap);
+    }
+  }
+
   onContextLost() {
+    this.sim?.close();
+    this.resetFrameSamples();
+    this.vid?.end();
     if (this.play) this.stopLine();
     if (this.tag) this.tag.textContent = '3D paused (GPU reset)';
   }
@@ -395,6 +647,7 @@ export class Preview3D {
   onContextRestored() {
     this.updateTag();
     this.markShadowsDirty();
+    this.resize();
     this.render();
   }
 
@@ -443,6 +696,10 @@ export class Preview3D {
       uZenith: { value: new THREE.Color(0x2d6aa6) },
       uHorizon: { value: new THREE.Color(0xaed3ee) },
       uSunColor: { value: new THREE.Color(0xfff1c9) },
+      uLinear: { value: 0 },        // 1 while the simulator draws into its own linear-light picture
+      uClouds: { value: 0 }, uDrift: { value: new THREE.Vector2() }, uStars: { value: 0 },      // uDrift: which part of the sky, moved by the wind
+      // the simulator's own light (sim/skies.js): glow round a low sun, what lights the clouds, how much of the sky they fill
+      uGlow: { value: new THREE.Color(0, 0, 0) }, uCloudLit: { value: new THREE.Color().setRGB(0.97, 0.97, 0.97) }, uCover: { value: 0 }, uThick: { value: 0 }, uLift: { value: 0 },
     };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.skyUniforms,
@@ -461,27 +718,64 @@ export class Preview3D {
         uniform vec3 uZenith;
         uniform vec3 uHorizon;
         uniform vec3 uSunColor;
+        uniform float uLinear, uClouds, uCover, uThick, uLift, uStars;
+        uniform vec3 uGlow, uCloudLit;
+        uniform vec2 uDrift;
         varying vec3 vDir;
+        float cHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+        float cNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(cHash(i), cHash(i + vec2(1.0, 0.0)), f.x), mix(cHash(i + vec2(0.0, 1.0)), cHash(i + 1.0), f.x), f.y); }
+        float cSum(vec2 q, int k) { float n = 0.0, a = 0.5; for (int i = 0; i < 6; i++) { if (i >= k) break; n += a * cNoise(q); q = mat2(1.6, 1.2, -1.2, 1.6) * q * 1.06 + 17.3; a *= 0.5; } return n; }
         void main() {
           vec3 d = normalize(vDir);
           float h = clamp(d.y, 0.0, 1.0);
           vec3 sky = mix(uHorizon, uZenith, pow(h, 0.55));
           float sdot = max(dot(d, normalize(uSunDir)), 0.0);
-          sky += uSunColor * pow(sdot, 12.0) * 0.42;
+          float lowSun = pow(max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-5), normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + 1e-5)) * 0.5 + 0.5, 1e-4), 4.0);
+          sky += uGlow * (lowSun * exp(-h * 5.5) * 0.75 + pow(sdot, 5.0) * 0.5);
+          sky += uSunColor * pow(sdot, mix(12.0, 160.0, uStars)) * mix(0.42, 0.16, uStars);
+          if (uStars > 0.0 && d.y > 0.0) {          // stars in a grid of cells on the sky, a few of them bright; the glow of the city low down
+            vec2 st = vec2(atan(d.z, d.x) * 62.0 * sqrt(max(0.05, 1.0 - d.y * d.y)), asin(d.y) * 62.0), si = floor(st); float sr = cHash(si + 0.5);
+            vec2 so = vec2(cHash(si + 11.3), cHash(si + 27.9)) * 0.7 + 0.15; float sd = length(fract(st) - so), wide = 0.055 + 0.05 * step(0.985, sr);
+            sky += vec3(0.8, 0.87, 1.0) * uStars * step(0.86, sr) * (1.0 - smoothstep(wide * 0.3, wide, sd)) * (0.25 + 0.75 * cHash(si + 3.1)) * smoothstep(0.03, 0.3, d.y);
+            sky += vec3(0.17, 0.11, 0.06) * uStars * exp(-h * 9.0);
+          }
           sky += uSunColor * smoothstep(0.9991, 0.9997, sdot) * 1.45;
+          if (uClouds > 0.0 && d.y > 0.0) {      // fair-weather clouds, simulator only: something to judge the horizon by
+            vec2 q = d.xz / (d.y + 0.16) * 1.15 + uDrift;
+            // high thin streaks, stretched along the wind
+            float ci = smoothstep(0.42, 0.85, cSum(vec2(q.x * 0.35 + q.y * 0.2, q.y * 1.5 - q.x * 0.55) + 40.0, 4)) * (1.0 - uCover);
+            sky = mix(sky, uCloudLit, ci * 0.3 * smoothstep(0.02, 0.25, d.y));
+            q += (vec2(cNoise(q * 1.7 + 5.0), cNoise(q * 1.7 + 31.0)) - 0.5) * 0.35;
+            float where = (cNoise(q * 0.42 + 9.0) - 0.5) * 0.24 * (1.0 - uCover);          // they come in groups, with clear sky between
+            float n = cSum(q, 6) + where;
+            float c = smoothstep(0.5 - 0.6 * uCover, 0.66 - 0.42 * uCover, n) * uClouds * smoothstep(0.0, 0.14, d.y);
+            vec3 lit = uCloudLit + uGlow * pow(sdot, 3.0) * 0.8;
+            if (c > 0.004) {
+              // thick towards the sun = in its own shade
+              float sh = clamp((cSum(q + normalize(uSunDir.xz + 1e-4) * 0.16, 4) + where - n) * 2.6 + smoothstep(0.55, 0.85, n) * 0.55, 0.0, 1.0) * (1.0 - uCover);
+              sky = mix(sky, mix(lit, mix(uHorizon, uZenith, uCover * 0.6) * 0.86, max(sh * 0.75, smoothstep(0.6 - 0.35 * uCover, 0.95 - 0.25 * uCover, n) * 0.8)) * mix(0.55 + 0.45 * smoothstep(0.0, 0.3, uSunDir.y), 1.0, step(0.001, uGlow.r)), c * 0.88);
+            }
+          }
+          sky = mix(sky, uHorizon, uThick * (1.0 - smoothstep(0.0, 0.2, h)));      // thick air: far hills end in the colour behind them
+          if (uLift > 0.5) sky = pow(max(sky, 0.0), vec3(0.72));
+          if (uLinear > 0.5) sky = pow(max(sky, 0.0), vec3(2.2)) * 1.6;
           gl_FragColor = vec4(sky, 1.0);
         }
       `,
     });
     this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1800, 32, 20), mat);
+    this.skyMesh.renderOrder = 1000;          // after everything solid: no clouds worked out behind a hill
     this.scene.add(this.skyMesh);
   }
 
   resize() {
+    if (this.vid) return;      // the canvas has the video's size; endVideo() comes back here
     if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
+    this.sceneMeshes?.setResolution(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     if (this.scrubEl && !this.scrubEl.hidden) {
@@ -499,14 +793,78 @@ export class Preview3D {
 
   groundAt(x, z) {
     const k = this.idx(x, z);
-    return k < 0 ? 0 : this.g[k];
+    return k < 0 ? 0 : Math.max(this.g[k], this.paved(x, z));
+  }
+
+  /** Where you stand: the drawn ground, or a quay's paving over it */
+  drawnGroundAt(x, z) { return Math.max(this.earthAt(x, z), this.paved(x, z)); }
+
+  // Exact height of the drawn terrain triangle at (x, z) (follows downsampled mesh & lowered banks).
+  earthAt(x, z) {
+    const ys = this.terrainVertsY;
+    const idxs = this.meshIdxs;
+    if (!ys || !idxs || this.terrainM < 2) { const k = this.idx(x, z); return k < 0 ? 0 : this.g[k]; }
+    const m = this.terrainM, step = this.terrainStep;
+    const fx = Math.max(0, Math.min(this.n - 1, (x + this.half) / this.res - 0.5));
+    const fz = Math.max(0, Math.min(this.n - 1, (z + this.half) / this.res - 0.5));
+    const rj = Math.max(0, Math.min(m - 2, Math.floor(fx / step)));
+    const ri = Math.max(0, Math.min(m - 2, Math.floor(fz / step)));
+    const tx = Math.max(0, Math.min(1, (fx - idxs[rj]) / Math.max(1, idxs[rj + 1] - idxs[rj])));
+    const tz = Math.max(0, Math.min(1, (fz - idxs[ri]) / Math.max(1, idxs[ri + 1] - idxs[ri])));
+    const a = ri * m + rj, b = a + 1, d = a + m, e = d + 1;
+    if (tx + tz <= 1) return ys[a] + tx * (ys[b] - ys[a]) + tz * (ys[d] - ys[a]);
+    return ys[e] + (1 - tx) * (ys[d] - ys[e]) + (1 - tz) * (ys[b] - ys[e]);
+  }
+
+  drawnGroundMinAlongWall(x0, z0, x1, z1) {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const segs = Math.max(2, Math.ceil(len / 0.75));
+    const lim = Math.max(0, this.half - 0.01);
+    let lo = Infinity;
+    for (let s = 0; s <= segs; s++) {
+      const t = s / segs;
+      const x = Math.max(-lim, Math.min(lim, x0 + (x1 - x0) * t));
+      const z = Math.max(-lim, Math.min(lim, z0 + (z1 - z0) * t));
+      const y = Math.min(this.earthAt(x, z), this.g[this.idx(x, z)] ?? Infinity);
+      if (y < lo) lo = y;
+    }
+    return lo < Infinity ? lo : 0;
+  }
+
+  getSignalGrid() {
+    return this.sigGrid || this;
+  }
+
+  buildScene() {
+    if (!this.sceneData) return;
+    const w = this.canvas?.clientWidth || 800;
+    const h = this.canvas?.clientHeight || 600;
+    this.sceneMeshes = buildSceneMeshes(this.sceneData, {
+      n: this.n,
+      res: this.res,
+      half: this.half,
+      groundAt: (x, z) => this.drawnGroundAt(x, z),
+      groundMinAlongWall: (x0, z0, x1, z1) => this.drawnGroundMinAlongWall(x0, z0, x1, z1),
+      resolution: { x: w, y: h },
+    });
+    this.hazardsOn = this.sceneMeshes.hasPower;
+    this.sceneMeshes.setHazards(this.hazardsOn);
+    this.scene.add(this.sceneMeshes.group);
+  }
+
+  toggleHazards(want) {
+    if (!this.sceneMeshes?.hasPower) return;
+    this.hazardsOn = want ?? !this.hazardsOn;
+    this.sceneMeshes.setHazards(this.hazardsOn);
+    this.hazBtn?.classList.toggle('on', this.hazardsOn);
+    this.hazBtn?.setAttribute('aria-pressed', String(this.hazardsOn));
+    this.render();
   }
 
   topAt(x, z, y = Infinity) {
     const k = this.idx(x, z);
     if (k < 0) return -Infinity;
-    const h = this.h[k] >= 0.75 ? this.h[k] : 0;
-    return this.cls[k] === DECK && y < this.g[k] + h - DECK_T ? this.g[k] : this.g[k] + h;
+    return topFor(this, k, y, true);
   }
 
   buildTerrain() {
@@ -518,11 +876,14 @@ export class Preview3D {
     idxs.push(n - 1);
     const m = idxs.length;
     this.meshIdxs = idxs;
+    this.terrainM = m;
+    this.terrainStep = step;
+    const vertsY = (this.terrainVertsY = new Float32Array(m * m));
 
     const pos = new Float32Array(m * m * 3);
     const col = new Float32Array(m * m * 3);
     const uv = new Float32Array(m * m * 2);
-    const wl = this.waterLevel = waterLevels(this.cls, this.g, n);
+    const wl = this.waterLevel = waterLevels(this.wet, tideBed(this.g, this.sceneData?.tide, n), n);
     const c = new THREE.Color();
     for (let ri = 0; ri < m; ri++) {
       const i = idxs[ri];
@@ -543,10 +904,11 @@ export class Preview3D {
           if (lo < Infinity) y = Math.min(y, lo - 0.45);
         }
         pos[vk * 3 + 1] = y;
+        vertsY[vk] = y;
         pos[vk * 3 + 2] = (i + 0.5) * res - half;
         uv[vk * 2] = j / Math.max(1, n - 1);
         uv[vk * 2 + 1] = 1 - i / Math.max(1, n - 1);
-        c.copy(CLASS_COLOUR[this.cls[k]] || CLASS_COLOUR[0]);
+        c.copy(CLASS_COLOUR[this.wet[k]] || CLASS_COLOUR[0]);
         c.offsetHSL(0, 0, ((k * 2654435761) % 1000) / 1000 * 0.04 - 0.02);
         col[vk * 3] = c.r;
         col[vk * 3 + 1] = c.g;
@@ -567,6 +929,7 @@ export class Preview3D {
     geo.setIndex(index);
     geo.computeVertexNormals();
     this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.0 });
+    nearDetail(this.terrainMat, this.detailU = { value: 0 });
     this.terrainMesh = new THREE.Mesh(geo, this.terrainMat);
     this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
@@ -603,6 +966,7 @@ export class Preview3D {
     geo.setIndex(index);
     geo.computeVertexNormals();
     const base = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x1d2328, roughness: 0.95, side: THREE.DoubleSide }));
+    base.userData.plinth = true;
     this.scene.add(base);
   }
 
@@ -612,7 +976,7 @@ export class Preview3D {
     const { n, res, half } = this;
     const wl = this.waterLevel;
     if (!wl) return;
-    const geo = waterGeometry(this.cls, wl, n, res, half);
+    const geo = waterGeometry(this.wet, wl, n, res, half);
     if (!geo) return;
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
@@ -621,11 +985,33 @@ export class Preview3D {
     const water = new THREE.Mesh(geo, mat);
     water.receiveShadow = true;
     water.renderOrder = 1;
-    this.scene.add(water);
+    this.scene.add(this.waterMesh = water);
+  }
+
+  // The simulator knows the water next door too: then surf and shallows carry on across the spot's edge. wet(x, z) -> boolean
+  carryShore(wet) {
+    const { n, res, half } = this;
+    if (!this.waterMesh) return;
+    const beyond = shoreBeyond((i, j) => (i >= 0 && j >= 0 && i < n && j < n ? this.wet[i * n + j] === 1 : wet((j + 0.5) * res - half, (i + 0.5) * res - half)), n, Math.ceil(SURF_M / res));
+    if (!beyond.length) return;
+    const geo = waterGeometry(this.wet, this.waterLevel, n, res, half, { beyond });
+    if (geo) { this.waterMesh.geometry.dispose(); this.waterMesh.geometry = geo; }
   }
 
   buildObjects() {
     const { n, res, half } = this;
+    const scData = this.sceneData;
+    const triangleBudget = treeTriangleBudget({
+      coarse: COARSE.matches,
+      screenWidth: Math.min(window.screen?.width ?? Infinity, window.screen?.height ?? Infinity),
+      deviceMemory: navigator.deviceMemory,
+      hardwareConcurrency: navigator.hardwareConcurrency,
+    });
+    const budgetedTrees = Number.isFinite(triangleBudget);
+    const useSceneTrees = Boolean(scData?.hasTrees);
+    const keepObject = previewObjectFilter(scData, n, res, half);
+    const lumpH = sceneLumpCells(scData, n, res, half, this.cls);
+
     const rawBoxCells = [];
     const peakTrees = [];
     const strideTrees = [];
@@ -635,9 +1021,8 @@ export class Preview3D {
       for (let j = 0; j < n; j++) {
         const k = i * n + j;
         const h = this.h[k], cls = this.cls[k];
-        if (h < 0.75 || cls === 1 || cls === 2) continue;
+        if (!keepObject(k, cls, h)) continue;
         if (cls === 4) {
-          if (h < 1.6) continue;
           // Local 3x3 peak check preserves lone trees and prominent canopy tops
           let isPeak = true;
           for (let di = -1; di <= 1 && isPeak; di++) {
@@ -677,8 +1062,9 @@ export class Preview3D {
     // Low unclassified clutter on open ground (hedges, shrubs, walls, parked cars) used to be 2 m grey cubes
     // that read as rocks. Under 5 m it becomes bushes (lines of them read as hedges); taller stays a slim box.
     const isClutter = (k) => (this.cls[k] === 0 || this.cls[k] === 3);
-    const bushCells = boxCells.filter((k) => isClutter(k) && this.h[k] < 5);
+    const bushCells = boxCells.filter((k) => !lumpH.has(k) && isClutter(k) && this.h[k] < 5);
     boxCells = boxCells.filter((k) => !(isClutter(k) && this.h[k] < 5));
+    boxCells = boxCells.filter((k) => !lumpH.has(k)).concat([...lumpH.keys()]);
     if (bushCells.length) {
       const MAX_BUSH = COARSE.matches ? 900 : 1800;
       const stride = Math.max(1, Math.ceil(bushCells.length / MAX_BUSH));
@@ -703,7 +1089,8 @@ export class Preview3D {
         eul.set(0, rnd * 6.28, 0);
         q.setFromEuler(eul);
         sc.set(w, h / 1.35, w);
-        pos.set((j + 0.5) * res - half, this.g[k] - 0.15, (i + 0.5) * res - half);
+        pos.set((j + 0.5) * res - half, 0, (i + 0.5) * res - half);
+        pos.y = this.groundAt(pos.x, pos.z) - 0.15;
         m.compose(pos, q, sc);
         inst.setMatrixAt(idx, m);
         inst.setColorAt(idx, c.copy(BUSH).offsetHSL(rnd * 0.03 - 0.015, 0, rnd * 0.06 - 0.03));
@@ -723,12 +1110,15 @@ export class Preview3D {
       const inst = new THREE.InstancedMesh(geo, mat, boxCells.length);
       const m = new THREE.Matrix4(), c = new THREE.Color();
       boxCells.forEach((k, idx) => {
-        const i = Math.floor(k / n), j = k % n, h = this.h[k];
+        const i = Math.floor(k / n), j = k % n, h = lumpH.get(k) ?? this.h[k];
         const slab = this.cls[k] === DECK ? Math.min(h, DECK_T) : h;
         // unclassified clutter: not a full 2 m block; a VOM-known hard thing (wall, van, shed) a bit fuller
-        const slim = isClutter(k) ? 0.45 : this.cls[k] === HARD ? 0.7 : 1;
-        m.makeScale(res * slim, slab, res * slim);
-        m.setPosition((j + 0.5) * res - half, this.g[k] + h - slab, (i + 0.5) * res - half);
+        // (with a scene, tall ones are structures nobody mapped: whole blocks, not a clump of pillars)
+        const slim = scData?.hasBuildings && h >= 2.5 ? 1 : isClutter(k) ? 0.45 : this.cls[k] === HARD ? 0.7 : 1;
+        const width = lumpH.has(k) ? SCENE_LUMP_WIDTH : res * slim;
+        m.makeScale(width, slab, width);
+        const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half;
+        m.setPosition(x, this.groundAt(x, z) + h - slab, z);
         inst.setMatrixAt(idx, m);
         if (this.cls[k] === 5) c.copy(BUILDING).offsetHSL(0, 0, Math.min(h, 30) / 320);
         else if (this.cls[k] === DECK) c.copy(DECK_COL);
@@ -742,102 +1132,58 @@ export class Preview3D {
       this.setupOccluder(inst);
     }
 
-    // Stylized multi-tiered organic trees (peaks first, then stride fill up to MAX_TREES)
-    let treeCells = peakTrees.slice(0, MAX_TREES);
-    if (treeCells.length < MAX_TREES && strideTrees.length) {
-      const need = MAX_TREES - treeCells.length;
-      const step = Math.max(1, Math.floor(strideTrees.length / need));
-      for (let q = 0; q < strideTrees.length && treeCells.length < MAX_TREES; q += step) treeCells.push(strideTrees[q]);
-    }
-
-    if (treeCells.length) {
-      const trunkGeo = new THREE.CylinderGeometry(0.16, 0.34, 1, 5);
-      trunkGeo.translate(0, 0.5, 0);
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.95 });
-      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCells.length);
-
-      // Low-poly crown. The geometry is non-indexed (each face has its own copy of a corner), so the lumps
-      // are keyed by position, not vertex index: every copy moves the same way and the crown stays closed.
-      const crownGeo = new THREE.IcosahedronGeometry(1, 1);
-      const pAttr = crownGeo.attributes.position;
-      for (let vi = 0; vi < pAttr.count; vi++) {
-        const vx = pAttr.getX(vi), vy = pAttr.getY(vi), vz = pAttr.getZ(vi);
-        const lump = 1 + 0.13 * Math.sin(vx * 5.1 + vz * 3.7) * Math.cos(vy * 4.3 + vx * 1.7);
-        pAttr.setXYZ(vi, vx * lump, vy * (vy > 0 ? 1.05 : 0.82) * lump, vz * lump);
+    // Measured scene trees when available, otherwise peaks + stride fill from the preview PNG.
+    // The phone budget changes detail, so it can keep the whole measured tree list.
+    const treeSpecs = [];
+    if (useSceneTrees) {
+      const picked = budgetedTrees ? scData.trees : selectTrees(scData.trees, 1500);
+      for (const tr of picked) {
+        const dims = sceneTreeDimensions(tr);
+        const g = this.drawnGroundAt(tr.x, tr.z);
+        const [u, v] = worldToTerrainUv(tr.x, tr.z, n, res, half);
+        treeSpecs.push({ x: tr.x, z: tr.z, g, ...dims, kind: tr.kind, u, v });
       }
-      crownGeo.computeVertexNormals();
-      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.0, flatShading: true });
-      const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCells.length);
-      // a second, smaller lobe on bigger trees so canopies read as foliage, not single balls
-      const bigTrees = treeCells.filter((k) => this.h[k] >= 7).length;
-      const lobes = bigTrees ? new THREE.InstancedMesh(crownGeo.clone(), crownMat, bigTrees) : null;
-      this.lobeToCrown = bigTrees ? new Int32Array(bigTrees) : null;
-      let lobeIdx = 0;
-
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
-      const eul = new THREE.Euler();
-      this.treeData = [];
-      treeCells.forEach((k, idx) => {
+    } else {
+      let treeCells = peakTrees.slice(0, MAX_TREES);
+      if (treeCells.length < MAX_TREES && strideTrees.length) {
+        const need = MAX_TREES - treeCells.length;
+        const step = Math.max(1, Math.floor(strideTrees.length / need));
+        for (let q = 0; q < strideTrees.length && treeCells.length < MAX_TREES; q += step) treeCells.push(strideTrees[q]);
+      }
+      for (const k of treeCells) {
         const i = Math.floor(k / n), j = k % n, h = this.h[k];
-        const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half, g = this.g[k];
-        const rnd = ((k * 2654435761) % 1000) / 1000;           // stable per-tree variety
+        const x = (j + 0.5) * res - half, z = (i + 0.5) * res - half, g = this.groundAt(x, z);
+        const rnd = ((k * 2654435761) % 1000) / 1000;
         const rad = Math.max(1.8, Math.min(5.2, 1.3 + h * 0.22)) * (0.9 + rnd * 0.2);
-        const crownH = Math.max(1.8, h * 0.58);
-        const cy = g + h - crownH * 0.45;                         // crown centre
-        // the trunk runs from just under the ground (slopes) up into the middle of the crown, so it always joins
-        const base = g - 0.6;
-        m.makeScale(0.85 + h * 0.012, cy - base, 0.85 + h * 0.012);
-        m.setPosition(x, base, z);
-        trunks.setMatrixAt(idx, m);
-
-        const yaw = (k * 1.618) % 6.28;
-        eul.set(0, yaw, 0);
-        q.setFromEuler(eul);
-        sc.set(rad, crownH * 0.55, rad);
-        pos.set(x, cy, z);
-        m.compose(pos, q, sc);
-        crowns.setMatrixAt(idx, m);
-
-        const baseCol = TREE.clone().lerp(TREE_TALL, Math.min(h / 25, 1)).offsetHSL(0, 0, ((k * 40503) % 100) / 100 * 0.06 - 0.03);
-        crowns.setColorAt(idx, baseCol);
-        let lobe = -1;
-        if (lobes && h >= 7) {
-          lobe = lobeIdx++;
-          this.lobeToCrown[lobe] = idx;
-          const a = yaw * 2.3, off = rad * 0.5;
-          eul.set(0, yaw + 1.1, 0);
-          q.setFromEuler(eul);
-          sc.set(rad * 0.62, crownH * 0.36, rad * 0.62);
-          pos.set(x + Math.cos(a) * off, cy + crownH * 0.12, z + Math.sin(a) * off);
-          m.compose(pos, q, sc);
-          lobes.setMatrixAt(lobe, m);
-          lobes.setColorAt(lobe, baseCol.clone().offsetHSL(0, 0.02, 0.035));
-        }
-        this.treeData.push({ u: j / Math.max(1, n - 1), v: 1 - i / Math.max(1, n - 1), baseCol, lobe });
-      });
-      trunks.castShadow = trunks.receiveShadow = false;
-      trunks.geometry.computeBoundingSphere();
-      trunks.computeBoundingSphere();
-      crowns.castShadow = crowns.receiveShadow = true;
-      this.scene.add(trunks, crowns);
-      this.trunkInst = trunks;
-      this.crownInst = crowns;
-      this.crownGroupIdx = this.setupOccluder(crowns);
-      if (lobes) {
-        lobes.castShadow = lobes.receiveShadow = true;
-        this.scene.add(lobes);
-        this.lobeInst = lobes;
-        this.lobeGroupIdx = this.setupOccluder(lobes);
+        treeSpecs.push({
+          x, z, g, h, r: rad, c: Math.min(h * 0.42, h - 1),
+          u: j / Math.max(1, n - 1), v: 1 - i / Math.max(1, n - 1),
+        });
       }
     }
-    this.losMeshes = [this.terrainMesh, this.trunkInst, ...this.occMeshes].filter(Boolean);
+
+    this.treeSpecs = treeSpecs;
+    if (treeSpecs.length) {
+      const built = buildTrees(treeSpecs, { coarse: COARSE.matches, triangleBudget, ghostSlots: OCC_MAX_GHOST });
+      this.scene.add(...built.trunks, ...built.crowns);
+      this.trunkInsts = built.trunks;
+      this.crownInsts = built.crowns;
+      this.treeData = treeSpecs.map((t, i) => ({ u: t.u, v: t.v, ref: built.ref[i] }));
+      for (const crown of built.crowns) {
+        const grp = this.occluders[this.setupOccluder(crown, budgetedTrees)];
+        leafLight(crown.material);
+        leafLight(grp.ghost.material);
+      }
+    }
+    this.losMeshes = [this.terrainMesh, ...(this.trunkInsts ?? []), ...this.occMeshes,
+      ...(this.sceneMeshes?.losMeshes ?? [])].filter(Boolean);
   }
 
   // Per-instance see-through fading for InstancedMeshes without breaking opaque depth sorting:
   // opaque instances keep normal depthWrite; any instance currently fading (<0.995) discards in the
   // opaque pass and is drawn in a small companion transparent ghost InstancedMesh at its eased alpha.
-  setupOccluder(inst) {
-    inst.geometry.computeBoundingSphere();
+  setupOccluder(inst, singlePass = false) {
+    if (!inst.geometry.boundingSphere) inst.geometry.computeBoundingSphere();
     inst.computeBoundingSphere();
     const ghostGeo = inst.geometry.clone();
     const alphas = new Float32Array(inst.count).fill(1);
@@ -846,8 +1192,10 @@ export class Preview3D {
 
     if (!inst.material.userData._occOpaque) {
       inst.material.userData._occOpaque = true;
+      const originalCompile = inst.material.onBeforeCompile;
       inst.material.customProgramCacheKey = () => 'spotter-occ-opaque';
-      inst.material.onBeforeCompile = (sh) => {
+      inst.material.onBeforeCompile = (sh, renderer) => {
+        originalCompile.call(inst.material, sh, renderer);
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vOccAlpha;')
           .replace('#include <project_vertex>', '#include <project_vertex>\nvOccAlpha = aAlpha;');
@@ -862,17 +1210,20 @@ export class Preview3D {
     ghostGeo.setAttribute('aAlpha', ghostAlphaAttr);
     const ghostMat = inst.material.clone();
     ghostMat.transparent = true;
+    if (singlePass) ghostMat.forceSinglePass = true;
     ghostMat.depthWrite = false;
     ghostMat.opacity = 1;
     ghostMat.userData = {};
-    ghostMat.customProgramCacheKey = () => 'spotter-occ-ghost';
+    ghostMat.customProgramCacheKey = () => singlePass ? 'spotter-occ-ghost-tree' : 'spotter-occ-ghost';
+    // Apply the instance fade after the material cutout, including the leaf atlas cutout.
+    const fadeChunk = '#include <alphatest_fragment>';
     ghostMat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vOccAlpha;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvOccAlpha = aAlpha;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float vOccAlpha;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vOccAlpha;');
+        .replace(fadeChunk, `${fadeChunk}\ndiffuseColor.a *= vOccAlpha;`);
     };
     const ghost = new THREE.InstancedMesh(ghostGeo, ghostMat, OCC_MAX_GHOST);
     ghost.setMatrixAt(0, this._occMat.identity());
@@ -919,6 +1270,7 @@ export class Preview3D {
     const targets = checkLos ? this.losMeshes : this.occMeshes;
     const rayNear = this.camera?.near ?? 0.05;
     const rayFar = dist - 0.6;
+    if (this.sceneMeshes?.updateBuildingFades(camPos, quadPos, dt, rayNear)) losBlocked = true;
     if (rayFar > rayNear && targets.length) {
       this._occDir.divideScalar(dist);
       this._occRay.set(camPos, this._occDir);
@@ -932,13 +1284,6 @@ export class Preview3D {
         const gIdx = this._occGroupByMesh.get(hit.object);
         if (gIdx !== undefined && hit.instanceId !== undefined) {
           this._markOccluderHit(gIdx, hit.instanceId);
-          if (hit.object === this.crownInst && this.lobeGroupIdx >= 0) {
-            const lobe = this.treeData?.[hit.instanceId]?.lobe ?? -1;
-            if (lobe >= 0) this._markOccluderHit(this.lobeGroupIdx, lobe);
-          } else if (hit.object === this.lobeInst && this.crownGroupIdx >= 0) {
-            const crown = this.lobeToCrown?.[hit.instanceId] ?? -1;
-            if (crown >= 0) this._markOccluderHit(this.crownGroupIdx, crown);
-          }
         }
       }
     }
@@ -1009,6 +1354,7 @@ export class Preview3D {
   }
 
   resetOccluders() {
+    this.sceneMeshes?.resetBuildingFades();
     if (!this.occluders?.length) return;
     for (let k = 0; k < this._fadeCount; k++) {
       const e = this._fadePool[k];
@@ -1198,7 +1544,7 @@ export class Preview3D {
       if (!down || e.pointerId !== down.id) return;
       this._tapDown = null;
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 8 || performance.now() - down.t >= 450) return;
-      if (this.movingPad || this.planner?.placing || this.planner?.drag) return;
+      if (this.editor || this.movingPad || this.planner?.placing || this.planner?.drag) return;
       if (this.play && !this.play.paused) {
         this.closeGapPop();
         return;
@@ -1346,9 +1692,42 @@ export class Preview3D {
     setTimeout(() => this.tipDone && tip.isConnected && this.tipDone(false), 14000);
   }
 
+  // Where to stand needs a line; without one the button opens the line editor to draw it
+  toggleStand() {
+    this.tipDone?.();
+    if (!this.flightPath) return this.startEdit();
+    if (this.stand?.on) return this.stand.close();
+    if (this.standLoading) return;
+    this.standLoading = import('./standui.js').then(({ StandFinder }) => {
+      this.standLoading = null;
+      if (this.disposed) return;
+      (this.stand ||= new StandFinder(this)).open();
+    }).catch(() => { this.standLoading = null; });
+  }
+
   toggleSignal() {
     this.tipDone?.();
     (this.planner ||= new SignalPlanner(this)).toggle();
+  }
+
+  // The simulator (sim/), loaded on tap
+  flyIt() {
+    this.tipDone?.();
+    if (this.sim || this.simLoading || !this.renderer) return;
+    if (this.play) this.stopLine();
+    if (this.editor) this.stopEdit();
+    if (this.movingPad) this.toggleMovePad(false);
+    if (!this.wrap.classList.contains('full')) this.toggleFull(true);
+    this.flyBtn?.classList.add('busy');
+    this.simLoading = import('./sim/flysim.js').then(async ({ FlySim }) => {
+      while (this.building && !this.disposed) await new Promise((r) => setTimeout(r, 50));   // still compiling the view
+      if (this.disposed || !this.wrap.classList.contains('full')) return;
+      new FlySim(this).open();
+    }).catch((e) => {
+      console.warn('sim:', e);
+      this.sim?.close();
+      this.updateTag('The simulator didn\u2019t load. Try again.');
+    }).finally(() => { this.simLoading = null; this.flyBtn?.classList.remove('busy'); });
   }
 
   get signalOn() {
@@ -1421,7 +1800,32 @@ export class Preview3D {
       this.props.push(p);
     }
     g.scale.setScalar(1.35);
+    this.dressQuad(g);
     return g;
+  }
+
+  // The simulator's model of the drone you picked takes the plain one's place once it's here, blown up to the same size
+  // (a real one would be a dot from the chase camera)
+  async dressQuad(g) {
+    try {
+      const [{ DroneModel }, { QUADS, quadForProfile }] = await Promise.all([import('./sim/dronemodel.js'), import('./sim/quads.js')]);
+      if (this.disposed || this.quad !== g) return;
+      const key = quadForProfile(this.profile), spec = QUADS[key], model = new DroneModel(key, spec, this.renderer);
+      model.group.rotation.y = Math.PI;          // here the nose is +z
+      model.group.scale.setScalar(0.55 / spec.arm[0]);
+      model.spin([0.4, 0.4, 0.4, 0.4], 0.1);
+      // it has to stand out against dark woods at dusk as well: lit a little from within, props you can't miss
+      const { solid, print } = model.mats, bright = { freestyle5: 0xc6ff33, cine5: 0x38bdf8, whoop85: 0x6cc4ff }[key];
+      solid.emissive.set(0x39404c); print.emissive.set(0xffffff); print.emissiveMap = print.map; print.emissiveIntensity = 0.45;
+      for (const q of model.props) { q.disc.material.color.set(bright); q.disc.material.opacity = 2.4; }
+      const plain = [...g.children];
+      if (!await precompile(this.renderer, model.group, this.camera, this.scene, () => !this.disposed && this.quad === g)) { model.dispose(); return; }
+      g.add(model.group);
+      for (const o of plain) { o.removeFromParent(); o.geometry.dispose(); o.material.dispose(); }
+      this.quadModel = model;
+      this.props = model.props.map((q) => q.disc);
+      this.render();
+    } catch (e) { console.warn('drone model', e); }
   }
 
   buildLosRing() {
@@ -1445,6 +1849,10 @@ export class Preview3D {
       ? this.spot.lines
       : (this.spot.line ? [this.spot.line] : []);
     this.availableLines = raw.filter((l) => l?.moves?.length);
+    this.padHome = this.takeoff ? { x: this.takeoff.x, z: this.takeoff.z } : null;
+    this.editable = !this.spot.shot && Boolean(this.spot.id) && Boolean(this.takeoff);
+    const mine = this.editable ? this.sharedLine || myLine(this.profile, this.center) : null;
+    if (mine?.moves?.length) this.availableLines.unshift(mine);
     this.activeLineIdx = 0;
     this.lineSigOn = store(LINE_SIG_KEY, true) !== false;
     this.lineSigCache = new Map();
@@ -1463,7 +1871,7 @@ export class Preview3D {
       list.push({
         idx,
         style,
-        label: STYLE_LABEL[style] || `Line ${idx + 1}`,
+        label: style === 'custom' && this.sharedLine ? 'Shared' : STYLE_LABEL[style] || `Line ${idx + 1}`,
         order: order >= 0 ? order : 99 + idx,
       });
     }
@@ -1499,6 +1907,7 @@ export class Preview3D {
       g.normal.copy(g.baseNormal);
     }
     this.line = null;
+    this.linePlan = null;
     this.flightPath = null;
     this.lineSprites = [];
     this.lineMoves = [];
@@ -1509,6 +1918,14 @@ export class Preview3D {
     const activeLine = this.availableLines?.[this.activeLineIdx] || null;
     if (!activeLine && this.spot.shot) return this.buildShot(this.spot.shot);
     if (!activeLine) return;
+    // an edited line brings its own take-off; going back to a suggested one puts the pad back
+    if (activeLine.takeoff) {
+      this.placeTakeoffPad(activeLine.takeoff[0], -activeLine.takeoff[1]);
+      this.padMoved = true;
+    } else if (this.padMoved && this.padHome) {
+      this.placeTakeoffPad(this.padHome.x, this.padHome.z);
+      this.padMoved = false;
+    }
 
     const plan = planWaypoints(activeLine, {
       takeoff: { x: this.takeoff.x, y: this.takeoff.y, z: this.takeoff.z },
@@ -1564,6 +1981,8 @@ export class Preview3D {
     if (fp.positions.length < 2) return;
 
     this.flightPath = fp;
+    this.linePlan = plan;
+    if (activeLine.style === 'custom') activeLine.length_m = Math.round(fp.totalLength);
 
     // Subsample every ~1 m by arc length (fp.s) so tube density stays uniform regardless of fp sample spacing
     const tubePts = [];
@@ -1624,6 +2043,138 @@ export class Preview3D {
     });
     if (this.lineSumEl) this.lineSumEl.textContent = lineSummary(activeLine, this.half);
     this.colourLine();
+  }
+
+  // ---------- editing the line
+
+  startEdit() {
+    if (this.editor || !this.editable || !this.controls) return;
+    this.toggleFull(true);
+    this.stand?.close();
+    if (this.play) this.stopLine();
+    if (this.signalOn) this.toggleSignal();
+    if (this.movingPad) this.toggleMovePad(false);
+    this.closeGapPop();
+    this.tipDone?.(false);
+    const active = this.availableLines[this.activeLineIdx] || null;
+    const pad = [this.takeoff.x, -this.takeoff.z];
+    const suggested = this.availableLines.find((l) => l.style !== 'custom') || null;
+    const home = active?.style === 'custom' && this.padHome ? [this.padHome.x, -this.padHome.z] : pad;
+    const line = toCustom(active, active?.takeoff || pad, this.half);
+    if (active?.style === 'custom') this.availableLines.shift();
+    this.availableLines.unshift(line);
+    this.activeLineIdx = 0;
+    this.wrap.classList.add('editing');
+    const { mouseButtons: mb, touches: tc } = this.controls;
+    this.dragBefore = { LEFT: mb.LEFT, RIGHT: mb.RIGHT, ONE: tc.ONE };
+    mb.LEFT = THREE.MOUSE.PAN;
+    mb.RIGHT = THREE.MOUSE.ROTATE;
+    tc.ONE = THREE.TOUCH.PAN;
+    let touched = false;
+    this.editor = new LineEditor(this, {
+      line,
+      original: active?.style === 'custom' && suggested ? toCustom(suggested, home, this.half) : line,
+      onChange: (l) => {
+        touched = true;
+        if (this.sharedLine) forgetSharedLink();
+        this.sharedLine = null;        // changed, so it's yours now
+        saveMyLine(this.profile, this.center, l);
+      },
+      onDone: (l, { watch }) => this.stopEdit({ watch }),
+      onShare: (l) => this.shareLine(l),
+    });
+    if (this.sharedLine && myLine(this.profile, this.center)) this.editor.say('You already have a line here. Changing this one replaces it.');
+    this.editor.untouched = () => !touched && active?.style !== 'custom';
+  }
+
+  // Where to stand -> "Stand here": the line becomes yours, taking off at (x, z), kept like an edited line.
+  standHere(x, z) {
+    const active = this.availableLines?.[this.activeLineIdx];
+    if (!active || !this.editable) return false;
+    const line = toCustom(active, [x, -z], this.half);
+    if (active.style === 'custom') this.availableLines.splice(this.activeLineIdx, 1);
+    this.availableLines.unshift(line);
+    this.activeLineIdx = 0;
+    this.sharedLine = null;
+    saveMyLine(this.profile, this.center, line);
+    this.buildLine();
+    this.refreshLineUI();
+    this.render();
+    return true;
+  }
+
+  // Called by the editor on every change: swap the line in, fly it, hand back the solved path.
+  showEdited(line) {
+    this.availableLines[0] = line;
+    this.buildLine();
+    for (const sp of this.lineSprites) sp.visible = false;
+    if (!this.linePlan && line.takeoff) this.placeTakeoffPad(line.takeoff[0], -line.takeoff[1]);
+    return this.linePlan ? { plan: this.linePlan, fp: this.flightPath } : null;
+  }
+
+  stopEdit({ watch = false } = {}) {
+    const ed = this.editor;
+    if (!ed) return;
+    // opened and closed without a change, or everything removed: leave the suggested lines as they were
+    const drop = ed.untouched() || !ed.line.moves.length;
+    ed.dispose();
+    this.editor = null;
+    this.wrap.classList.remove('editing');
+    const { mouseButtons: mb, touches: tc } = this.controls;
+    mb.LEFT = this.dragBefore.LEFT;
+    mb.RIGHT = this.dragBefore.RIGHT;
+    tc.ONE = this.dragBefore.ONE;
+    if (drop) this.availableLines.shift();
+    this.activeLineIdx = 0;
+    this.buildLine();
+    this.refreshLineUI();
+    if (watch && this.line) this.playLine(false);
+    else this.render();
+  }
+
+  // the set of lines changed: chips, the play button and the cached scrubber follow
+  refreshLineUI() {
+    this.styleChipEls = [];
+    this.scrubEl?.remove();
+    this.scrubEl = null;
+    for (const host of [this.rowStyles, this.fullStylesEl]) {
+      const chips = this.makeStyleChips();
+      host?.replaceChildren(...(chips ? [chips] : []));
+      if (host) host.hidden = !chips;
+    }
+    this.syncLineBtns();
+    if (this.editBtn) this.editBtn.lastChild.textContent = this.editLabel();
+    if (this.lineSumEl) {
+      this.lineSumEl.textContent = this.line ? lineSummary(this.availableLines[this.activeLineIdx], this.half) : '';
+    }
+  }
+
+  syncLineBtns() {
+    for (const b of [this.playBtn, this.clipBtn]) if (b) b.hidden = !this.line;
+    if (this.standBtn) {
+      this.standBtn.lastChild.textContent = this.flightPath ? 'Where to stand' : 'Draw a line first';
+      this.standBtn.title = this.flightPath ? 'Find the best places to stand for this line' : 'Where to stand works out from a line: draw one first';
+    }
+    if (this.vidBtn) this.vidBtn.hidden = !this.line || !this.canFilm;
+  }
+
+  editLabel() {
+    return this.availableLines?.length ? 'Edit line' : 'Draw a line';
+  }
+
+  async shareLine(line) {
+    const url = this.shareUrl?.(encodeLine(line, this.center));
+    if (!url) return 'Sharing isn\u2019t available here';
+    try {
+      if (navigator.share && COARSE.matches) {
+        await navigator.share({ title: `My line at ${this.spot.title || 'this spot'} (Spotter)`, url });
+        return 'Shared';
+      }
+      await navigator.clipboard.writeText(url);
+      return 'Link copied. Anyone who opens it sees your line.';
+    } catch (e) {
+      return e?.name === 'AbortError' ? '' : `Copy this link: ${url}`;
+    }
   }
 
   selectLine(idx) {
@@ -1737,6 +2288,11 @@ export class Preview3D {
   // otherwise stands at the take-off pad (eye height 1.7 m) with saved/planner kit settings.
   lineSigSource() {
     if (!this.flightPath || this.shotLook) return null;
+    if (this.standPilot) {
+      const p = this.standPilot, st = this.planner?.settings || savedSignalSettings();
+      const key = ['stand', this.activeLineIdx, this.profile, p.x.toFixed(1), p.z.toFixed(1), st.antenna, st.powerMw, st.system].join('|');
+      return { key, pilot: { ...p }, settings: { ...st } };
+    }
     if (this.signalOn && this.planner) {
       const p = this.planner.pilotPos();
       const st = this.planner.settings;
@@ -1755,6 +2311,8 @@ export class Preview3D {
   // Whether signal colouring is active on the current Watch line (chip controls playback; outside
   // playback opening the Signal planner also colours the line).
   wantLineSig() {
+    if (this.vid) return false;      // the colours mean nothing without the app round them
+    if (this.standPilot && !this.play) return true;
     return this.play ? !!this.lineSigOn : (!!this.lineSigOn || this.signalOn);
   }
 
@@ -1839,7 +2397,7 @@ export class Preview3D {
     this.lineSigTask?.cancel();
     this.lineSigPendingKey = key;
     const fp = this.flightPath;
-    const job = marginJob(fp, pilot, settings, this);
+    const job = marginJob(fp, pilot, settings, this.getSignalGrid());
     const task = (this.lineSigTask = runJob(job));
     task.promise.then(() => {
       if (this.disposed || this.lineSigTask !== task) return;
@@ -2037,29 +2595,20 @@ export class Preview3D {
       moveIdx: -1,
       trick: null,
     };
-    const _sampleS = {
-      s: 0,
-      t: 0,
-      position: { x: 0, y: 0, z: 0 },
-      velocity: { x: 0, y: 0, z: 0 },
-      speed: 0,
-    };
-    const atS = (sM, out) => {
-      const sp = fp.sampleAtS(sM, _sampleS);
-      return out.set(sp.position.x, sp.position.y, sp.position.z);
-    };
     const cam = new THREE.Vector3(), look = new THREE.Vector3(), want = new THREE.Vector3();
-    const _p = new THREE.Vector3(), _ahead = new THREE.Vector3(), _behind = new THREE.Vector3();
+    const _p = new THREE.Vector3();
     const right = new THREE.Vector3(), upV = new THREE.Vector3(), fwdV = new THREE.Vector3();
     const _camR = new THREE.Vector3(), _camU = new THREE.Vector3(), _camB = new THREE.Vector3();
     const fpvHeading = new THREE.Vector3(0, 0, 1);
-    const sideDir = new THREE.Vector3(1, 0, 0), sideSmooth = new THREE.Vector3(1, 0, 0);
-    const pilotEye = new THREE.Vector3(), sideLook = new THREE.Vector3(), chaseBack = new THREE.Vector3(0, 0, 1);
+    const pilotEye = new THREE.Vector3(), sideLook = new THREE.Vector3();
     const basis = new THREE.Matrix4();
-    const _chaseOut = { x: 0, y: 0, z: 0 };
-    const chaseGroundAt = (x, z) => this.groundAt(x, z);
-    const chaseTopAt = (x, z, y) => this.topAt(x, z, y);
-    let first = true, last = performance.now();
+    const camPaths = {};
+    const camPath = (mode) => (camPaths[mode] ||= buildCameraPath(fp, {
+      mode,
+      groundAt: (x, z) => this.groundAt(x, z),
+      topAt: (x, z, y) => this.topAt(x, z, y),
+    }));
+    let first = true, last = null;
     this.setPlayPixelRatio(true);
 
     const step = (dt, snap = false) => {
@@ -2127,23 +2676,7 @@ export class Preview3D {
           }
         } else if (mode === 'side') {
           this.camera.up.set(0, 1, 0);
-          const hlen = Math.hypot(vel.x, vel.z);
-          if (hlen > 0.5) sideDir.set(-vel.z / hlen, 0, vel.x / hlen);
-          if (cut) {
-            sideSmooth.copy(sideDir);
-          } else if (!reduced) {
-            sideSmooth.lerp(sideDir, dampFactor(2.0, dt));
-            if (sideSmooth.lengthSq() > 1e-4) sideSmooth.normalize();
-            else sideSmooth.copy(sideDir);
-          }
-          const bx = hlen > 0.5 ? (vel.x / hlen) * 3 : 0;
-          const bz = hlen > 0.5 ? (vel.z / hlen) * 3 : 0;
-          want.set(p.x + sideSmooth.x * 14 - bx, p.y + 4.5, p.z + sideSmooth.z * 14 - bz);
-          const floor = Math.max(this.groundAt(want.x, want.z) + 2.5, this.topAt(want.x, want.z, want.y) + 2.5);
-          if (want.y < floor) want.y = floor;
-          sideLook.copy(p).lerp(atS(sample.s + 6, _ahead), 0.3);
-          if (snapCam) { cam.copy(want); look.copy(sideLook); }
-          else { cam.lerp(want, dampFactor(4, dt)); look.lerp(sideLook, dampFactor(6, dt)); }
+          camPath('side').sampleAt(t, cam, look);
           this.camera.position.copy(cam);
           this.camera.lookAt(look);
         } else if (mode === 'top') {
@@ -2155,58 +2688,16 @@ export class Preview3D {
           this.camera.position.copy(cam);
           this.camera.lookAt(look);
         } else {
-          // chase camera: behind and above, keeps horizontal standoff during vertical loops/Split-S,
-          // and shifts sideways/up out of tree crowns using the obstacle height grid
+          // chase camera: behind and above, round and over trees, on a path planned before playback
           this.camera.up.set(0, 1, 0);
-          const hVel = Math.hypot(vel.x, vel.z);
-          if (hVel > 1.0) chaseBack.set(-vel.x / hVel, 0, -vel.z / hVel);
-          want.copy(atS(sample.s - 8.5, _behind));
-          const bhDist = Math.hypot(want.x - p.x, want.z - p.z);
-          if (bhDist < 5.0) {
-            const cdx = cam.x - p.x;
-            const cdz = cam.z - p.z;
-            const cDist = cut ? 0 : Math.hypot(cdx, cdz);
-            const ox = cDist > 2 ? cdx / cDist : chaseBack.x;
-            const oz = cDist > 2 ? cdz / cDist : chaseBack.z;
-            want.set(p.x + ox * 9.5, p.y + 3.2, p.z + oz * 9.5);
-          } else {
-            want.y += 3.2;
-          }
-          placeChaseCamera({
-            pos: want,
-            quad: p,
-            vel,
-            groundAt: chaseGroundAt,
-            topAt: chaseTopAt,
-            clearM: 2.5,
-            sideRadius: 3.5,
-            out: _chaseOut,
-          });
-          want.set(_chaseOut.x, _chaseOut.y, _chaseOut.z);
-          const isVerticalTrick = sample.trick === 'power_loop' || sample.trick === 'split_s';
-          if (isVerticalTrick) sideLook.copy(p);
-          else sideLook.copy(p).lerp(atS(sample.s + 6, _ahead), 0.45);
-          if (snapCam) { cam.copy(want); look.copy(sideLook); }
-          else { cam.lerp(want, dampFactor(6, dt)); look.lerp(sideLook, dampFactor(8, dt)); }
-          // Guard the damped camera position too so corner-cutting lerps never enter a crown
-          placeChaseCamera({
-            pos: cam,
-            quad: p,
-            vel,
-            groundAt: chaseGroundAt,
-            topAt: chaseTopAt,
-            clearM: 2.5,
-            sideRadius: 3.5,
-            out: _chaseOut,
-          });
-          cam.set(_chaseOut.x, _chaseOut.y, _chaseOut.z);
+          camPath('chase').sampleAt(t, cam, look);
           this.camera.position.copy(cam);
           this.camera.lookAt(look);
         }
 
         // Single camera -> quad raycast: see-through occluders + Pilot LOS blocked indicator
         if (mode === 'fpv') {
-          if (this._fadeCount > 0) this.resetOccluders();
+          this.resetOccluders();
           if (this.losRing) this.losRing.visible = false;
         } else {
           const checkLos = mode === 'pilot';
@@ -2227,15 +2718,17 @@ export class Preview3D {
 
       first = false;
       this.play.camInit = false;
-      this.syncScrubber(u);
+      if (!this.vid) this.syncScrubber(u);
       this.renderer.render(this.scene, this.camera);
     };
 
     this.play.step = step;
 
-    const loop = () => {
+    // `now` is the frame's own timestamp: steady, where performance.now() wobbles with how busy the page is
+    const loop = (now) => {
       if (!this.play || this.disposed || contextLost || activePreview !== this) return;
-      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+      if (last !== null) this.sampleFrame(now, now - last);
+      const dt = last == null ? 0 : Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       const advancing = !this.play.paused && !this.play.scrubbing;
       const beforeEnd = this.play.t < dur;
@@ -2251,7 +2744,12 @@ export class Preview3D {
       }
       this.raf = requestAnimationFrame(loop);
     };
-    this.raf = requestAnimationFrame(loop);
+    this.play.start = () => {
+      last = null;
+      cancelAnimationFrame(this.raf);
+      this.raf = requestAnimationFrame(loop);
+    };
+    this.play.start();
   }
 
   // ---------- Watch line timeline scrubber (move ticks, play/pause, drag to seek, 0.5x/1x/2x)
@@ -2781,12 +3279,121 @@ export class Preview3D {
     this.setPlayPixelRatio(false);
   }
 
+  // ---------- save the line as a video (linevideo.js: the panel, the text and the file)
+
+  async saveVideo() {
+    if (this.vidPanel || !this.flightPath || !this.wrap.classList.contains('full')) return;
+    this.closeGapPop();
+    const job = this.vidPanel = { close: () => { this.vidPanel = null; } };      // until the code is here
+    try {
+      const { saveLineVideo } = await import('./linevideo.js');
+      if (this.vidPanel !== job || this.disposed || !this.flightPath) return;
+      this.vidPanel = saveLineVideo(this, { onClose: () => { this.vidPanel = null; } });
+    } catch {
+      this.vidPanel = null;
+      this.vidBtn.lastChild.textContent = 'Couldn\u2019t load, try again';
+    }
+  }
+
+  // The satellite picture, if it's still on its way, so it doesn't pop in after the video
+  satReady(ms) {
+    return Promise.race([this.satLoad, new Promise((r) => setTimeout(r, ms))]);
+  }
+
+  // Hand the renderer to a video of w x h: Chase camera, plain line, its own clock. Nothing here is saved as a
+  // preference. Returns the function that puts the view back as it was (safe to call twice).
+  beginVideo(w, h) {
+    const { camera: c, play: p, renderer: r } = this;
+    if (this.vid || this.disposed || contextLost || activePreview !== this || !this.flightPath) throw new Error('the 3D view is busy');
+    const v = {
+      play: p && { t: p.t, paused: p.paused },
+      camMode: this.camMode, fov: c.fov, near: c.near,
+      pos: c.position.clone(), quat: c.quaternion.clone(), up: c.up.clone(), target: this.controls.target.clone(),
+      planner: Boolean(this.planner?.group?.visible),
+      water: this.waterU?.uTime.value,
+    };
+    v.done = new Promise((r2) => { v.finished = r2; });
+    v.end = () => this.endVideo(v);
+    this.vid = v;
+    if (!p) this.playLine(false);
+    cancelAnimationFrame(this.raf);
+    this.play.paused = false;      // or the props hardly turn
+    this.showCamMode('chase');
+    this.resetOccluders();
+    this.colourLine();
+    v.tubeOpacity = this.tube.material.opacity;
+    this.tube.material.opacity = 0.45;      // the quad flies inside it: in a tall frame the solid line hides it
+    const g = this.tube.geometry.parameters;  // and half as wide: from the chase camera it filled the lower half
+    if (g?.path) {
+      v.tube = this.tube;
+      v.tubeGeo = this.tube.geometry;
+      this.tube.geometry = new THREE.TubeGeometry(g.path, g.tubularSegments, g.radius / 2, g.radialSegments, g.closed);
+    }
+    // lit like a summer midday: a winter afternoon came out as dusk (and December noon still grey), and videos are for posting
+    v.time = this.time;
+    if (this.center) {
+      const june = new Date((this.date || new Date()).getFullYear(), 5, 21, 12);
+      this.setTime(SunCalc.getTimes(june, this.center[1], this.center[0]).solarNoon);
+    }
+    if (v.planner) this.planner.group.visible = false;
+    // without antialiasing (phones, sharp screens) draw bigger and let the copy to w x h smooth the edges
+    r.setPixelRatio(r.getContext().getContextAttributes()?.antialias ? 1 : 1.5);
+    r.setSize(w, h, false);
+    this.sceneMeshes?.setResolution(w, h);
+    c.aspect = w / h;
+    c.updateProjectionMatrix();
+    return v.end;
+  }
+
+  // Draw the line at flight time t, dt after the last frame. The canvas is only good until the next await.
+  videoFrame(t, dt, first) {
+    if (!this.vid || !this.play || this.disposed || contextLost) throw new Error('the 3D view stopped');
+    this.play.t = t;
+    if (this.waterU) this.waterU.uTime.value = this.vid.water + t;
+    this.play.step(first ? 0 : dt, first);
+    return this.canvas;
+  }
+
+  endVideo(v) {
+    if (this.vid !== v) return;
+    this.vid = null;
+    v.finished();
+    if (this.disposed || !this.renderer) return;
+    const { camera: c, play: p } = this;
+    if (v.planner && this.planner?.group) this.planner.group.visible = true;
+    if (this.tube) this.tube.material.opacity = v.tubeOpacity;
+    if (v.tubeGeo && this.tube === v.tube) {  // the line wasn't rebuilt while filming
+      this.tube.geometry.dispose();
+      this.tube.geometry = v.tubeGeo;
+    } else if (v.tubeGeo) v.tubeGeo.dispose();
+    if (v.time) this.setTime(v.time);
+    this.resetOccluders();
+    if (v.play && p) {
+      p.t = v.play.t;
+      p.paused = v.play.paused;
+      this.setPlayPixelRatio(true);
+      this.showCamMode(v.camMode);      // draws it too
+      p.start();
+    } else {
+      this.camMode = v.camMode;
+      if (p) this.stopLine();
+      else this.setPlayPixelRatio(false);
+      c.position.copy(v.pos);
+      c.quaternion.copy(v.quat);
+      c.up.copy(v.up);
+      c.fov = v.fov;
+      c.near = v.near;
+      c.updateProjectionMatrix();
+      this.controls.target.copy(v.target);
+      this.render();
+    }
+    this.colourLine();
+  }
+
   // ---------- sun & physical sky dome
 
   defaultTime() {
-    const t = SunCalc.getTimes(this.date, this.center[1], this.center[0]);
-    const now = new Date();
-    return now > t.sunrise && now < t.sunset ? now : t.goldenHour;
+    return viewTime(new Date(), this.date, this.center[1], this.center[0]);
   }
 
   setTime(d) {
@@ -2811,7 +3418,7 @@ export class Preview3D {
       this.skyUniforms.uSunColor.value.copy(this.sun.color);
     }
     this.scene.fog.color.copy(horizon);
-    this.hemi.intensity = night ? 0.25 : 0.72 + 0.4 * (1 - warm);
+    this.hemi.intensity = night ? 0.25 : 0.72 + 0.4 * (1 - warm) + (this.sim ? 0 : 0.75 * warm * Math.min(1, p.altitude / 0.1));          // a low sun: a camera opens up. The simulator has its own light
     if (this.timeLabel) {
       this.timeLabel.textContent = `${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${Math.round((p.altitude * 180) / Math.PI)}°`;
       const t0 = this.dayStart.getTime();
@@ -2833,6 +3440,9 @@ export class Preview3D {
     const mid = (a, b) => new Date((a.getTime() + b.getTime()) / 2);
     const sunIco = el('span', { class: 'p3d-sun-ico', html: svgMarkup('sun'), 'aria-hidden': 'true' });
     const rowSun = el('div', { class: 'p3d-row' }, sunIco, this.slider, this.timeLabel);
+    this.mix = el('input', { type: 'range', class: 'p3d-mix-slider', min: 0, max: 100, step: 5, 'aria-label': 'Satellite picture, percent', oninput: () => { setSatMix(this.mix.value / 100); this.syncMix(); this.render(); } });
+    this.mixOut = el('span', { class: 'p3d-time' });
+    this.mixRow = el('label', { class: 'p3d-row', hidden: true, title: 'All the way left: painted. All the way right: the satellite picture' }, el('span', {}, 'Satellite'), this.mix, this.mixOut);
 
     this.satBtn = el('button', {
       class: 'p3d-pill',
@@ -2854,23 +3464,57 @@ export class Preview3D {
       onclick: () => this.toggleMovePad(),
     });
     this.tools.prepend(this.moveBtn);
+    if (!this.shotLook && (this.line || this.editable)) {
+      this.standBtn = el('button', {
+        class: 'p3d-pill p3d-stand-btn',
+        title: 'Find the best places to stand for this line',
+        html: `${svgMarkup('pin')}<span>Where to stand</span>`,
+        onclick: () => this.toggleStand(),
+      });
+      this.tools.prepend(this.standBtn);
+    }
     this.tools.prepend(this.signalBtn);
+    if (this.sceneMeshes?.hasPower) {
+      this.hazBtn = el('button', {
+        class: `p3d-pill p3d-haz-btn${this.hazardsOn ? ' on' : ''}`,
+        title: 'Highlight power lines and pylons',
+        'aria-pressed': String(this.hazardsOn),
+        html: `${svgMarkup('warn')}<span>Hazards</span>`,
+        onclick: () => this.toggleHazards(),
+      });
+      this.tools.prepend(this.hazBtn);
+      this.hazTag = el('div', { class: 'p3d-haz-tag' },
+        el('span', { class: 'p3d-haz-ico', html: svgMarkup('warn'), 'aria-hidden': 'true' }),
+        el('span', {}, 'Power lines here'));
+      this.stage.append(this.hazTag);
+    }
     this.tools.prepend(this.satBtn);
     if (this.wrap.classList.contains('full')) this.signalTip();
 
 
-    if (this.line) {
+    if (this.line || this.editable) {
       this.playLabel = this.shotLook ? 'Watch shot' : 'Watch line';
-      if (!SANDBOXED && typeof MediaRecorder !== 'undefined' && this.canvas.captureStream) {
+      if (this.shotLook && !SANDBOXED && typeof MediaRecorder !== 'undefined' && this.canvas.captureStream) {
         this.clipBtn = el('button', {
           class: 'p3d-pill hero-clip',
-          title: 'Record a WebM video clip of this line',
+          title: 'Record a WebM video clip of this shot',
           html: `${svgMarkup('record')}<span>Clip</span>`,
           onclick: () => (this.rec ? this.stopLine() : this.playLine(true)),
         });
         this.tools.prepend(this.clipBtn);
       }
       if (!this.shotLook) {
+        if (!SANDBOXED) {
+          this.vidBtn = el('button', {
+            class: 'p3d-pill p3d-vid-btn',
+            hidden: true,
+            title: 'Save this line as a vertical video to post',
+            html: `${svgMarkup('film')}<span>Save video</span>`,
+            onclick: () => this.saveVideo(),
+          });
+          this.tools.prepend(this.vidBtn);
+          videoSupport().then((can) => { this.canFilm = Boolean(can); if (!this.disposed) this.syncLineBtns(); });
+        }
         this.camBtn = el('button', {
           class: 'p3d-pill p3d-cam-btn',
           hidden: true,
@@ -2886,7 +3530,27 @@ export class Preview3D {
         html: `${svgMarkup('play')}<span>${this.playLabel}</span>`,
         onclick: () => this.playLine(false),
       });
+      if (this.editable) {
+        this.editBtn = el('button', {
+          class: 'p3d-pill p3d-edit-btn',
+          title: 'Move, add or remove the moves of this line',
+          html: `${svgMarkup('move')}<span>${this.editLabel()}</span>`,
+          onclick: () => this.startEdit(),
+        });
+        this.tools.prepend(this.editBtn);
+      }
       this.tools.prepend(this.playBtn);
+      this.syncLineBtns();
+    }
+    // Needs a radio, a gamepad or keys, so not on phones
+    if (!COARSE.matches || navigator.getGamepads?.()?.[0]) {
+      this.flyBtn = el('button', {
+        class: 'p3d-pill p3d-fly-btn',
+        title: 'Fly this spot in a simulator, with your own radio',
+        html: `${svgMarkup('quad')}<span>Simulator</span>`,
+        onclick: () => this.flyIt(),
+      });
+      this.tools.prepend(this.flyBtn);
     }
     // Explore leads the small view's tool row (on a phone that row scrolls sideways; it was off-screen at the end)
     const openBtn = this.tools.querySelector('.p3d-open');
@@ -2894,19 +3558,21 @@ export class Preview3D {
 
     const uiStyles = this.makeStyleChips();
     const sumTxt = this.line && !this.shotLook ? lineSummary(this.availableLines?.[this.activeLineIdx], this.half) : '';
-    this.lineSumEl = sumTxt ? el('span', { class: 'p3d-line-sum' }, sumTxt) : null;
+    this.lineSumEl = sumTxt || this.editable ? el('span', { class: 'p3d-line-sum' }, sumTxt) : null;
+    this.rowStyles = el('div', { class: 'p3d-line-styles-host', hidden: !uiStyles }, uiStyles);
     const rowLines = (uiStyles || this.lineSumEl)
-      ? el('div', { class: 'p3d-row p3d-line-row' }, el('span', { class: 'p3d-line-lbl' }, 'Line'), this.lineSumEl, uiStyles)
+      ? el('div', { class: 'p3d-row p3d-line-row' }, el('span', { class: 'p3d-line-lbl' }, 'Line'), this.lineSumEl, this.rowStyles)
       : null;
     const fullStyles = this.makeStyleChips();
-    if (fullStyles) {
-      this.fullStylesEl = el('div', { class: 'p3d-full-styles' }, fullStyles);
+    if (fullStyles || this.editable) {
+      this.fullStylesEl = el('div', { class: 'p3d-full-styles', hidden: !fullStyles }, fullStyles);
       this.stage.append(this.fullStylesEl);
     }
     const rowJump = el('div', { class: 'p3d-row p3d-chips' },
       jump('Golden AM', mid(t.sunrise, t.goldenHourEnd)), jump('Midday', t.solarNoon),
       jump('Golden PM', mid(t.goldenHour, t.sunset)), jump('Now', new Date()));
     const keys = [
+      this.sceneMeshes?.hasPower ? el('span', { class: 'p3d-leg-haz' }, el('b', { style: 'color:#f0a830' }, '━'), ' Power lines here') : null,
       this.spot.gaps_list?.length ? el('span', {}, el('b', { style: 'color:#ff3b7f' }, '◯'), ' gaps') : null,
       this.spot.lone_list?.length ? el('span', {}, el('b', { style: 'color:#ffb800' }, '◯'), ' lone trees') : null,
       this.spot.takeoff ? el('span', {}, el('b', { style: 'color:#c6ff33' }, '●'), ' take-off') : null,
@@ -2914,7 +3580,7 @@ export class Preview3D {
       this.radiusM ? el('span', {}, '- - spot') : null,
     ].filter(Boolean);
     const legend = keys.length ? el('div', { class: 'p3d-legend' }, keys) : null;
-    this.ui = el('div', { class: 'p3d-ui' }, rowLines, rowSun, rowJump, legend);
+    this.ui = el('div', { class: 'p3d-ui' }, rowLines, rowSun, this.mixRow, rowJump, legend);
     this.wrap.append(this.ui);
   }
 
@@ -2929,6 +3595,10 @@ export class Preview3D {
     }
     this.wrap.classList.toggle('full', on);
     document.body.classList.toggle('p3d-full', on);
+    if (!on) this.sim?.close();
+    if (!on) this.vidPanel?.close();
+    if (!on && this.editor) this.stopEdit();
+    if (!on) this.stand?.close();
     if (!on && this.play) this.stopLine();
     if (!on && this.movingPad) this.toggleMovePad(false);
     this.closeGapPop();
@@ -2941,13 +3611,20 @@ export class Preview3D {
 
   render() {
     if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
-    if (this.play) return;
+    if (this.play || this.sim || this.building) return;
     cancelAnimationFrame(this.raf);
-    this.raf = requestAnimationFrame(() => {
-      if (this.disposed || !this.renderer || contextLost || activePreview !== this) return;
+    this.raf = requestAnimationFrame((now) => {
+      if (this.disposed || this.building || this.play || !this.renderer || contextLost || activePreview !== this) return;
       this.controls.update();
       this.planner?.frame();
       this.renderer.render(this.scene, this.camera);
+      this.editor?.frame();
+      this.stand?.frame();
+      // Water is deliberately throttled. Time the next browser frame rather than
+      // the interval between two water redraws.
+      if (!document.hidden && this.renderer?.getPixelRatio() > 1) {
+        this.frameSampleRaf = requestAnimationFrame((next) => this.sampleFrame(next, next - now));
+      }
     });
   }
 
@@ -2962,8 +3639,9 @@ export class Preview3D {
     const tick = (t) => {
       if (this.disposed) return;
       this.shimmerRaf = requestAnimationFrame(tick);
+      if (this.vid) return;
       this.waterU.uTime.value = t / 1000;       // the Watch line loop renders by itself and picks this up
-      if (this.play || document.hidden || this.onScreen === false || activePreview !== this) return;
+      if (this.play || this.sim || document.hidden || this.onScreen === false || activePreview !== this) return;
       if (t - (this.lastShimmer || 0) < 50) return;
       this.lastShimmer = t;
       this.render();
@@ -2973,18 +3651,28 @@ export class Preview3D {
 
   dispose() {
     if (this.disposed) return;
+    this.sim?.close();
     this.disposed = true;
+    this.sceneRequest?.release();
+    this.sceneRequest = null;
+    this.resetFrameSamples();
+    this.vidPanel?.close();
     this.lineSigTask?.cancel();
     this.lineSigTask = this.lineSigPendingKey = this.lineSig = null;
     this.lineSigCache?.clear();
     cancelAnimationFrame(this.shimmerRaf);
     this.shimmerIO?.disconnect();
     this.closeGapPop();
+    this.editor?.dispose();
+    this.editor = null;
+    this.stand?.close();
+    this.stand = null;
     this.stopLine();
     if (this.onPadClick) this.canvas?.removeEventListener('click', this.onPadClick);
     if (this.onGateDown) this.canvas?.removeEventListener('pointerdown', this.onGateDown);
     if (this.onGateUp) this.canvas?.removeEventListener('pointerup', this.onGateUp);
     this.sat?.texture.dispose();
+    if (this.groundTex) { dropPaint(this.groundTex); this.groundTex.dispose(); }
     this.planner?.dispose();
     this.sun?.shadow?.map?.dispose();
     window.removeEventListener('keydown', this.onKey);
@@ -2995,8 +3683,11 @@ export class Preview3D {
 
     const geos = new Set();
     const mats = new Set();
+    const instances = new Set();
     const collect = (root) => root?.traverse((o) => {
       if (o.geometry) geos.add(o.geometry);
+      if (o.isInstancedMesh) instances.add(o);
+      if (o.customDepthMaterial) mats.add(o.customDepthMaterial);
       if (o.material) {
         for (const m of [].concat(o.material)) mats.add(m);
       }
@@ -3011,8 +3702,11 @@ export class Preview3D {
     if (this.gateMats) {
       Object.values(this.gateMats).forEach((m) => mats.add(m));
     }
+    instances.forEach((mesh) => mesh.dispose());
     geos.forEach((g) => g.dispose());
-    mats.forEach((m) => { m.map?.dispose(); m.dispose(); });
+    const maps = new Set();
+    mats.forEach((m) => { if (m.map) maps.add(m.map); m.dispose(); });
+    maps.forEach((map) => map.dispose());
 
     if (activePreview === this) {
       sharedRenderer?.renderLists?.dispose();
@@ -3021,10 +3715,15 @@ export class Preview3D {
       activePreview = null;
     }
     this.renderer = null;
-    this.cls = this.h = this.g = this.treeData = this.gates = this.gateHits = this.quad = this.losRing = null;
+    this.sceneMeshes = this.sceneData = this.sigGrid = this.terrainVertsY = null;
+    this.hazBtn = this.hazTag = null;
+    this.cls = this.wet = this.h = this.g = this.treeData = this.gates = this.gateHits = this.quad = this.losRing = null;
+    this.trunkInsts = this.crownInsts = null;
+    this._occGroupByMesh.clear();
     this.occluders = this.occMeshes = this.losMeshes = this.lineMoves = null;
     this.flightPath = this.availableLines = this.styleChipEls = this.fullStylesEl = this.lineSumEl = null;
     this.lineCards = this.cardEls = this.lineSigCache = null;
+    if (this.wrap) this.wrap._p3d = null;
     this.wrap.remove();
   }
 }

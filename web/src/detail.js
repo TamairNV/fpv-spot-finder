@@ -9,6 +9,9 @@ import { flightBox, fetchModel, spotReviews, signedInAs, openAccount, canAccount
 import { svgIcon, svgMarkup } from './icons.js';
 import { legalStatusOf, legalShapeSvg, batteryCellsEl } from './shapes.js';
 import { lineSummary, trickName } from './movecards.js';
+import { ownerNote } from './ownernote.js';
+import { lookAroundButton, lookAroundCard } from './lookaround.js';
+import { resolveScene3d, scene3dFromMeta } from './scenemeta.js';
 
 const NICE = {
   gaps: 'Gaps', lone: 'Lone trees', edges: 'Tree lines / edges', space: 'Open space', mix: 'Obstacle mix',
@@ -24,7 +27,6 @@ const BACK_ICON = svgMarkup('back');
 const STEP_ICON = svgMarkup('step');
 
 let activeDrawerTab = 'overview';
-
 export function spotArchetype(p, a3) {
   const kinds = p.kinds || [];
   const s = p.stats || {};
@@ -95,11 +97,13 @@ export function legalBadge(p, a3, big = false) {
 function scoreBlock(p, label, total, isSeed) {
   const score = p.score;
   if (score == null) return null;
-  const context = isSeed ? 'Local favourite' : `#${p.rank}${total ? ` of ${total}` : ''} for ${label}`;
+  const context = p.built
+    ? `${p.build?.shared ? `Built by ${p.build.by || 'a pilot'} on Spotter` : 'Built by you'} \u00b7 ${label}`
+    : isSeed ? 'Local favourite' : `#${p.rank}${total ? ` of ${total}` : ''} for ${label}`;
   const parts = [];
   if (p.rules != null) parts.push({ label: 'Rules', value: p.rules });
   if (p.taste != null) parts.push({ label: 'Like local favourites', value: p.taste });
-  return el('section', { class: 'sp-score', 'aria-label': 'Spot score' },
+  return el('section', { class: `sp-score${p.built ? ' sp-score-built' : ''}`, 'aria-label': 'Spot score' },
     el('div', { class: 'sp-score-head' },
       el('div', { class: 'sp-score-num sp-osd' }, String(score)),
       el('div', { class: 'sp-score-of' },
@@ -281,7 +285,7 @@ function takeoffBox(p) {
       el('a', { href: `https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}`, target: '_blank', rel: 'noopener' }, 'Directions to take-off')));
 }
 
-export function renderSpot({ head, body, spot, meta, profile, ratings, base, isSeed = false, total, nav, nearBandos, onRate, onLike, onBack, onNote, onBando, onSave, compact = false, autoPlay = false, explore = false, detailsReady = null, onOpen, backLabel = 'Back to the list' }) {
+export function renderSpot({ head, body, spot, meta, profile, ratings, base, isSeed = false, total, nav, nearBandos, onRate, onLike, onBack, onNote, onBando, onSave, compact = false, autoPlay = false, explore = false, sharedLine = null, detailsReady = null, onOpen, backLabel = 'Back to the list', rise = false }) {
   const p = spot.properties;
   const [lon, lat] = spot.geometry.coordinates;
   let rating = ratings.get(profile, p.id);
@@ -314,9 +318,32 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
   const topKids = [];
   const p3dHost = el('div');
   const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 820px)').matches;
+  const owner = ownerNote(p.legal?.flags);
+  if (owner) {
+    topKids.push(el('p', { class: 'owner-note', role: 'note' },
+      el('span', { html: legalShapeSvg('partly', 14) }),
+      el('span', {}, owner.text, owner.more ? ` (+${owner.more} more)` : '')));
+  }
   if (phone) topKids.push(p3dHost);
   topKids.push(scoreBlock(p, label, total, isSeed));
+  if (p.built && p.score != null && p.score < 45) {
+    // a poor built spot says plainly why, so a number on its own never oversells it
+    const low = el('p', { class: 'built-low', role: 'note' });
+    topKids.push(low);
+    import('./builds.js').then(({ lowReasons }) => {
+      const r = lowReasons(p);
+      low.replaceChildren(el('b', {}, 'Why it scores low: '), r.length ? `${r.join('. ')}.` : 'not much here suits this drone.');
+    }).catch(() => low.remove());
+  }
+  if (p.built && p.build?.shared) {
+    topKids.push(el('div', { class: 'built-cta' },
+      el('span', {}, el('b', {}, 'Want one for your own patch?'), ' Tap anywhere on the map and Spotter builds a spot there.'),
+      el('button', { class: 'sp-btn sp-btn-sm sp-btn-primary', onclick: () => dispatchEvent(new CustomEvent('fpvspots:build-own')) }, 'Build your own spot')));
+  }
   if (p.legal) topKids.push(verdictStrip(p, a3, lon, lat, profile));
+  // Apple's street picture of the spot, only where Apple has imagery (the card stays out otherwise)
+  const laCard = SANDBOXED ? null : lookAroundCard(lon, lat, p.title || 'this spot');
+  topKids.push(laCard);
   if (!phone) topKids.push(p3dHost);
 
   if (!isSeed) {
@@ -359,9 +386,18 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
       class: 'act-mini',
       onclick: async () => {
         try {
-          if (navigator.share) await navigator.share({ title: `${p.title} (Spotter)`, url });
+          // a built spot is shared by its own link (/s/b/<token>): yours is made on the first tap
+          let link = url;
+          if (p.built) {
+            const { builds } = await import('./builds.js');
+            const token = p.build?.share || (p.build?.shared ? null : (await builds.share(p.build?.id))?.token);
+            if (!token) { shareBtn.lastChild.textContent = 'Can\u2019t share now'; return; }
+            if (p.build) p.build.share = token;
+            link = new URL(`/s/b/${encodeURIComponent(token)}`, location.origin).href;
+          }
+          if (navigator.share) await navigator.share({ title: `${p.title} (Spotter)`, url: link });
           else {
-            await navigator.clipboard.writeText(url);
+            await navigator.clipboard.writeText(link);
             shareBtn.lastChild.textContent = 'Copied';
             setTimeout(() => { if (shareBtn.isConnected) shareBtn.lastChild.textContent = 'Share'; }, 1600);
           }
@@ -386,14 +422,21 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
     why);
   const statTiles = p.stats ? factGrid(p.stats, a3) : null;
   const nearB = bandoBox(nearBandos, onBando, meta.profiles[profile].radius_m || 0);
-  const seeLinks = p.links ? el('div', { class: 'box' },
+  // the links come with the spot's details, which can land after the sheet opens: build them from the pin if not
+  const L = p.links || {
+    streetview: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat},${lon}`,
+    satellite: `https://www.google.com/maps/@${lat},${lon},250m/data=!3m1!1e3`,
+    osmaps: `https://explore.osmaps.com/pin?lat=${lat}&lon=${lon}&zoom=16`,
+  };
+  const seeLinks = el('div', { class: 'box' },
     el('h4', {}, 'See it for real'),
-    el('p', { class: 'muted small' }, 'Geograph has ground-level photos of this 1 km square: often the quickest way to judge a spot.'),
+    L.geograph ? el('p', { class: 'muted small' }, 'Geograph has ground-level photos of this 1 km square: often the quickest way to judge a spot.') : null,
     el('div', { class: 'links' },
-      el('a', { href: p.links.geograph, target: '_blank', rel: 'noopener' }, 'Geograph photos'),
-      el('a', { href: p.links.streetview, target: '_blank', rel: 'noopener' }, 'Street View'),
-      el('a', { href: p.links.satellite, target: '_blank', rel: 'noopener' }, 'Satellite'),
-      el('a', { href: p.links.osmaps, target: '_blank', rel: 'noopener' }, 'OS map'))) : null;
+      L.geograph ? el('a', { href: L.geograph, target: '_blank', rel: 'noopener' }, 'Geograph photos') : null,
+      lookAroundButton(lon, lat, p.title || 'this spot', 'btn la-btn'),
+      el('a', { href: L.streetview, target: '_blank', rel: 'noopener' }, 'Street View'),
+      el('a', { href: L.satellite, target: '_blank', rel: 'noopener' }, 'Satellite'),
+      el('a', { href: L.osmaps, target: '_blank', rel: 'noopener' }, 'OS map')));
   const src = p.stats?.lidar_pct >= 50 ? 'EA LiDAR (1 m)' : 'a 1 m tree-height model and building heights (no LiDAR here yet)';
   const foot = el('div', { class: 'd-foot' },
     'Check the rules and any land-owner permission before you fly. ',
@@ -453,7 +496,8 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
     ].filter(Boolean));
   }
 
-  return load3D();
+  const d3 = load3D();
+  return { dispose: () => { laCard?.destroy(); d3?.dispose?.(); } };
 
   function load3D() {
     let preview = null;
@@ -475,7 +519,7 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
         if (w) whyHost.replaceChildren(el('div', { class: 'muted small' }, 'Why it stands out'), w);
       }
       const model = p.preview
-        ? Promise.resolve({ preview: p.preview, url: `${base}/${p.preview.file}` })
+        ? Promise.resolve({ preview: p.preview, url: p.preview.url || `${base}/${p.preview.file}` })
         : fetchModel(meta.region?.key, profile, p.id).then((m) => {
           if (!m) return null;
           p.preview = m.preview;
@@ -496,10 +540,16 @@ export function renderSpot({ head, body, spot, meta, profile, ratings, base, isS
           note('No 3D model for this spot yet.');
           return;
         }
+        const hasScene3d = scene3dFromMeta(base, meta);
         p3dHost.replaceChildren();
         preview = new Preview3D(p3dHost, {
           spot: p, preview: m.preview, center: m.preview.center, profile,
-          radiusM: meta.profiles[profile].radius_m, autoPlay, explore,
+          radiusM: meta.profiles[profile].radius_m, autoPlay, explore, sharedLine,
+          legalSrc: base && meta.region?.legal_corners ? { meta, url: `${base}/legal_lookup.png` } : null,
+          rise,
+          scene3d: hasScene3d,
+          world: Boolean(meta?.sources?.world),
+          shareUrl: SANDBOXED || isSeed ? null : (code) => spotShareUrl(profile, p.id, code),
         });
         return preview.load(m.url);
       }));
@@ -608,7 +658,7 @@ const BANDO_LONG = {
   '-1': () => 'Not checked: no LiDAR here, so it may or may not still be standing.',
 };
 
-export function renderBando({ head, body, bando, profile, ratings, base, near, onBack, onSpot, onSave, compact = false, onOpen, backLabel = 'Back to the list' }) {
+export function renderBando({ head, body, bando, meta = null, profile, ratings, base, near, onBack, onSpot, onSave, compact = false, onOpen, backLabel = 'Back to the list' }) {
   const p = bando.properties;
   const [lon, lat] = bando.geometry.coordinates;
   const id = bandoId(bando);
@@ -638,6 +688,7 @@ export function renderBando({ head, body, bando, profile, ratings, base, near, o
   kids.push(el('div', { class: 'ms-rate' },
     link(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`, 'go', 'Directions', true),
     link(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat},${lon}`, 'street', 'Street View'),
+    lookAroundButton(lon, lat, title, 'sp-btn sp-btn-sm la-btn'),
     p.osm ? link(p.osm, 'osm', 'OSM') : null));
 
   kids.push(el('p', {}, BANDO_LONG[p.s](p.h)));
@@ -663,11 +714,13 @@ export function renderBando({ head, body, bando, profile, ratings, base, near, o
   let preview = null, gone = false;
   if (p.p) {
     p3dHost.append(el('div', { class: 'p3d-wrap' }, el('div', { class: 'p3d' }), el('div', { class: 'p3d-tag' }, 'Loading 3D…')));
-    import('./preview3d.js').then(({ Preview3D }) => {
+    Promise.all([import('./preview3d.js'), resolveScene3d(base, meta)]).then(([{ Preview3D }, hasScene3d]) => {
       if (gone) return;
       p3dHost.replaceChildren();
       preview = new Preview3D(p3dHost, {
         spot: { title }, preview: { ...p.p, center: [lon, lat] }, center: [lon, lat], profile, radiusM: 0,
+        scene3d: hasScene3d,
+        world: Boolean(meta?.sources?.world),
       });
       return preview.load(`${base}/${p.p.file}`);
     }).catch((e) => {

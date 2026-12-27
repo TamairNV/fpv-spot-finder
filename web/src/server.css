@@ -5,13 +5,14 @@
   padding: 8px 12px; border-radius: var(--radius-md); border: 1.5px solid var(--line);
   background: var(--surface-raised); font-size: 12.5px; color: var(--ink-muted);
 }
+.srv-fc { min-height: 38px; }
 .srv-fc b { color: var(--ink); font-weight: 700; }
 .srv-fc:hover { border-color: var(--ink); }
 .srv-fc > span:nth-child(2) { flex: 1; min-width: 0; }
 .srv-fc .chev { font-size: 18px; color: var(--ink-muted); }
 .srv-ico svg { width: 14px; height: 14px; color: var(--clear); }
 .srv-fc .srv-ico svg { width: 16px; height: 16px; color: var(--partly); }
-.srv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; padding: 0 4px; font-size: 12px; }
+.srv-row { min-height: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; padding: 0 4px; font-size: 12px; }
 .srv-row .sep { color: var(--ink-muted); }
 .srv-link-btn { display: inline-flex; align-items: center; gap: 5px; }
 
@@ -152,3 +153,13 @@ dialog.srv-dialog.wide { max-width: 860px; }
 .srv-pro b { font-family: var(--font-display, inherit); font-size: 16px; }
 .srv-pro span { font-size: 13px; color: var(--ink-muted); }
 .srv-pro:hover { background: color-mix(in srgb, var(--signal) 18%, transparent); }
+
+/* Sign in with Apple / Google */
+.oauth-row { display: grid; gap: 8px; margin: 10px 0 14px; }
+.oauth-btn { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; border-radius: 10px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid transparent; }
+.oauth-btn:hover { text-decoration: none; filter: brightness(1.08); }
+.oauth-apple { background: #000; color: #fff; }
+[data-theme="dark"] .oauth-apple { background: #fff; color: #000; }
+.oauth-google { background: #fff; color: #1f1f1f; border-color: #747775; }
+.oauth-logo { display: inline-flex; }
+.oauth-or { text-align: center; margin-top: 2px; }

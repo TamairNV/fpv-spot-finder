@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { el, store, save } from './util.js';
 import { svgMarkup } from './icons.js';
-import { ANTENNAS, SYSTEMS, POWERS_MW, DEFAULTS, linkMargin, hasPatch, pathSamples } from './signal.js';
+import { dressPilot } from './pilotfig.js';
+import { ANTENNAS, SYSTEMS, POWERS_MW, DEFAULTS, gridLink, hasPatch, zoneOf } from './signal.js';
 
 const KEY = 'fpvspots:signal';
 const PILOT_H = 1.7;
@@ -66,11 +67,12 @@ export class SignalPlanner {
 
   // zone (0 green, 1 amber, 2 red) for the quad at a 3D point, from where the pilot stands now
   signalAt(x, y, z) {
-    return linkMargin(this.settings, this.pilotPos(), { x, y, z }, this.samplesTo(x, z, y)).zone;
+    return zoneOf(gridLink(this.p.getSignalGrid(), this.settings, this.pilotPos(), { x, y, z }).margin);
   }
 
   dispose() {
     this.removeListeners();
+    this.person?.dispose();
     this.tex?.dispose();
     this.wedgeMat?.dispose();
     this.puckTex?.dispose();
@@ -86,10 +88,6 @@ export class SignalPlanner {
   pilotPos() {
     const { x, z, heading } = this.pilot;
     return { x, z, heading, y: this.p.groundAt(x, z) + PILOT_H };
-  }
-
-  samplesTo(tx, tz) {
-    return pathSamples(this.p, this.pilotPos(), tx, tz);
   }
 
   ensureScene() {
@@ -145,6 +143,7 @@ export class SignalPlanner {
     goggles.position.set(0, 1.58, -0.2);
     fig.add(torso, head, goggles);
     fig.scale.setScalar(2.5);
+    this.person = dressPilot(fig, [torso, head, goggles], { marker: 0xffffff, onReady: () => p.render() });
     this.group.add(fig);
     this.buildGizmo();
     this.wedgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
@@ -294,14 +293,15 @@ export class SignalPlanner {
     const p = this.p, { n, res, half } = p, m = this.m, idxs = this.idxs;
     const ctx = this.cv.getContext('2d');
     const img = (this.img ||= ctx.createImageData(m, m));
-    const pilot = this.pilotPos(), alt = this.settings.altM;
+    const pilot = this.pilotPos(), alt = this.settings.altM, grid = p.getSignalGrid();
     let green = 0;
     for (let ri = 0; ri < m; ri++) {
       for (let rj = 0; rj < m; rj++) {
         const k = idxs[ri] * n + idxs[rj];
         const tx = (idxs[rj] + 0.5) * res - half, tz = (idxs[ri] + 0.5) * res - half;
         const ty = p.g[k] + alt;
-        const zone = linkMargin(this.settings, pilot, { x: tx, y: ty, z: tz }, this.samplesTo(tx, tz, ty)).zone;
+        const { margin } = gridLink(grid, this.settings, pilot, { x: tx, y: ty, z: tz });
+        const zone = zoneOf(margin);
         if (zone === 0) green++;
         const c = ZONE_RGBA[zone], o = (ri * m + rj) * 4;
         img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = c[3];

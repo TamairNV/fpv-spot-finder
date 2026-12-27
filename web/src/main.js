@@ -1,4 +1,5 @@
 import { nudge } from './nudge.js';
+import { host as simHost, readDare } from './simplaces.js';
 import { mapSettled, markMapSettled, pfetch, slowNet, whenForegroundIdle } from './settle.js';
 // MapLibre (~215 KB gzipped) loads alongside, not ahead of, the first screen: on a slow phone link the
 // spot list renders from the head-prefetched data seconds before the map engine has arrived.
@@ -38,15 +39,17 @@ import './style.css';
 import { $, $$, el, esc, circlePolygon, scoreColour, haversine, metres, store, save, SANDBOXED } from './util.js';
 import { LegalLookup, verdicts } from './legal.js';
 import { Ratings, learnTaste, likeThis, savedList } from './ratings.js';
+import { decodeLine } from './lineedit.js';
+import { fitLine, forgetSharedLink } from './mylines.js';
 import { renderSpot, renderBando, bandoId, nice, BANDO_STATE, starsText, savedIcon } from './detail.js';
-import { nowConditions, sunTimes } from './conditions.js';
-import { watchThumbs } from './thumbs.js';
+import { nowConditions, sunTimes, weatherCredit } from './conditions.js';
+import { holdThumbs, watchThumbs } from './thumbs.js';
 import { guardRenderQueue } from './mapguard.js';
-import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal } from './server.js';
+import { attachServer, reviewSummary, canAccount, signedInAs, openAccount, openFlights, openForecast, hasServer, openFeedbackModal, hasFeature, toast } from './server.js';
 import { toggleTheme, themePref, setTheme } from './theme.js';
 import { National, asGeojson, bandosGeojson, FULL_ZOOM } from './national.js';
 import { svgIcon, svgMarkup } from './icons.js';
-import { legalStatusOf, legalShapeSvg, LEGAL_LABEL, raceGatesSvg } from './shapes.js';
+import { legalStatusOf, legalShapeSvg, LEGAL_LABEL } from './shapes.js';
 import { registerHeatProtocol, setHeatContext, heatBounds } from './heat.js';
 import { registerLegalProtocol, setLegalContext, legalTileUrl } from './legalfx.js';
 
@@ -104,6 +107,7 @@ function setRegionVars(key) {
 }
 setRegionVars(params.get('region') || (SANDBOXED ? null : store(LAST_REGION, null)) || 'newcastle');
 let national = null;  // every region, once regions.json is in
+let nationalHeat = null;  // national_heat.json: the country-wide heat image's corners
 const PREFS_KEY = 'fpvspots:prefs';
 let lastSavedN = null;  // saved count last seen by updateSavedCount (account nudge)
 const PHONE = matchMedia('(max-width: 820px)');
@@ -115,6 +119,12 @@ const abs = (path) => new URL(path, location.href).href;
 // The basemap stays light in both themes: the dark one paints buildings near-black, which hides them
 // and reads as clutter (Tamair, 8 Nov). Only the panels and pages follow the theme.
 const basemapUrl = () => 'https://tiles.openfreemap.org/styles/positron';
+// The basemap's own icon sheet is 121 KB and no label shows until it's in; the style uses 8 of its icons
+// (road shields, airport, the town dot). Ours has just those: 4 KB.
+function lightBasemap(style) {
+  style.sprite = new URL('./sprites/basemap-1', document.baseURI).href;
+  return oneLabelFont(style);
+}
 function oneLabelFont(style) {
   for (const l of style.layers || []) {
     const f = l.layout?.['text-font'];
@@ -375,7 +385,9 @@ function useRegion(entry) {
   bandosData = entry.bandosData;
   bandosLoad = entry.bandosLoad;
   ratings = new Ratings(REGION);
-  $('#region-name').textContent = national?.regions[national.index.get(REGION)]?.name || entry.meta.region.name;
+  const name = national?.regions[national.index.get(REGION)]?.name || entry.meta.region.name;
+  $('#region-name').textContent = name;
+  save('fpvspots:region-name', [REGION, name]);  // index.html shows it straight away next time
   if (!state.spots[state.profile]) {
     state.profile = state.meta.profiles[state.profile] ? state.profile : profiles()[0];
   }
@@ -411,13 +423,19 @@ async function boot() {
   { const k = state.profile, e = activeEntry; mapSettled.then(() => { if (!slowNet()) loadDetails(k, e); }); }
 
   applySheet();
+  holdThumbs(maplibreReady);  // on a slow link the list's small pictures wait for the map engine
   renderList();  // the list first; the map follows when its engine has downloaded
+  // and the map's letters (42 KB), which MapLibre would only ask for after its first tiles
+  if (!SANDBOXED && navigator.onLine !== false) fetch('https://tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/0-255.pbf').catch(() => {});
   updateSavedCount();
   const qParam = params.get('q')?.trim();
   if (!SANDBOXED && qParam && !params.get('region')) {
     geocodeUK(qParam);
-  } else if (!SANDBOXED && !store('fpvspots:onboarded', false) && !params.get('region') && location.hash.length <= 1) {
+  } else if (!SANDBOXED && !store('fpvspots:onboarded', false) && !params.get('region') && !params.get('b') && location.hash.length <= 1) {
     showOnboard();
+  } else {  // index.html may have put the card up already
+    $('#onboard').hidden = true;
+    $('#onboard').replaceChildren();
   }
   await maplibreReady;
   initMap();
@@ -439,11 +457,16 @@ async function boot() {
     },
     pageHost,
   }).then((s) => {
+    $('#tab-account').classList.remove('boot-wait');
     $('#tab-account').hidden = !s;
+    if (!s) { $('#btn-account').hidden = true; $('#srv-bar')?.remove(); }
     // a link straight to #/account or #/flights waits for the server
     if (s && /^#\/(account|flights)/.test(location.hash)) route();
     server = s;
     if (s) renderList();
+    serverUp();
+    if (s) loadMyBuilds();
+    if (s) addMySpotsButton();
   });
 }
 
@@ -520,7 +543,8 @@ async function renderNow() {
     }
     box.replaceChildren(
       el('span', { class: w.cls }, el('b', {}, 'Now: '), `wind ${Math.round(w.wind)} mph, gusts ${Math.round(w.gust)} mph, rain ${w.rain}% · `, el('b', { class: 'v' }, verdict)),
-      el('span', {}, lightFull));
+      el('span', {}, lightFull),
+      weatherCredit(w.source));
   } catch {
     /* no forecast: light still shows */
   }
@@ -547,6 +571,11 @@ async function loadRegions() {
     if (!Array.isArray(regions) || regions.length < 2) return;
     national = new National(DATA, regions);
     if (!national.index.has(REGION) && !params.get('region')) setRegionVars(regions[0].key);
+    pfetch(`${DATA}/national_heat.json`).then((r) => (r.ok ? r.json() : null)).then((h) => {
+      if (!h?.corners) return;
+      nationalHeat = h;
+      if (map?.isStyleLoaded?.()) addNationalHeat();
+    }).catch(() => { /* no country-wide heat: the region's own still shows */ });
   } catch {
     /* one region only */
   }
@@ -761,7 +790,7 @@ function initMap() {
   });
   // Positron labels use Noto Sans Regular and Italic (water names): one font = one 42 KB glyph file
   // fewer before the first labels show on a slow link.
-  if (!offline) map.setStyle(basemapUrl(), { transformStyle: (_prev, next) => oneLabelFont(next) });
+  if (!offline) map.setStyle(basemapUrl(), { transformStyle: (_prev, next) => lightBasemap(next) });
   map.once('idle', () => setTimeout(markMapSettled, 400));  // first screen drawn: background data may start (settle.js)
   mapSettled.then(() => setTimeout(() => import('./preview3d.js').catch(() => {}), 1500));  // the 3D view, ready before the first tap
   guardRenderQueue(map, reportError);
@@ -957,10 +986,67 @@ function legalTiles(profile) {
   return legalTileUrl(setLegalContext({ url: profile ? `${BASE}/legal_${profile}.png` : null, corners: m.legal_corners }));
 }
 
-function heatOpacityExpr() {
-  return state.base === 'satellite'
-    ? ['interpolate', ['linear'], ['zoom'], 12, 0.95, 16, 0.8]
-    : ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 0.85];
+// The heat map says which areas to look at. Zoomed in, the spots themselves do that, so it fades away.
+const HEAT_OPACITY = ['interpolate', ['linear'], ['zoom'], 9.5, 0, 10.5, 1, 12, 1, 13.5, 0.6, 15, 0];
+// Zoomed out, the whole country's heat from one image (web/scripts/build_national_heat.py, ~1 km squares);
+// from zoom 10 the region's own finer heat takes over.
+const HEAT_NAT_OPACITY = ['interpolate', ['linear'], ['zoom'], 9.5, 1, 10.5, 0];
+const HEAT_NAT_MAX_ZOOM = 10.5;
+const HEAT_MAX_ZOOM = 15;
+
+function heatTiles() {
+  const m = state.meta.region;
+  const gen = setHeatContext({
+    base: BASE,
+    profile: state.profile,
+    corners: m.heat_corners,
+    loCorners: m.heat_lo_corners || m.heat_corners,
+    ink: state.base === 'satellite' ? 'satellite' : 'streets',
+  });
+  return [`spotter-heat://${gen}/{z}/{x}/{y}`];
+}
+
+function nationalHeatTiles() {
+  const gen = setHeatContext({
+    url: `${DATA}/national_heat_${state.profile}.png`,
+    corners: nationalHeat.corners,
+    ink: state.base === 'satellite' ? 'satellite' : 'streets',
+  });
+  return [`spotter-heat://${gen}/{z}/{x}/{y}`];
+}
+
+function addNationalHeat() {
+  if (!nationalHeat || !map || map.getSource('heat-nat')) return;
+  map.addSource('heat-nat', {
+    type: 'raster', tiles: nationalHeatTiles(), tileSize: 256, minzoom: 3, maxzoom: 11,
+    bounds: heatBounds(nationalHeat.corners),
+  });
+  map.addLayer({
+    id: 'heat-nat', type: 'raster', source: 'heat-nat', maxzoom: HEAT_NAT_MAX_ZOOM,
+    layout: { visibility: $('#lyr-heat')?.checked ? 'visible' : 'none' },
+    paint: { 'raster-opacity': HEAT_NAT_OPACITY, 'raster-fade-duration': 0 },
+  }, map.getLayer('others-dots') ? 'others-dots' : undefined);
+  placeHeat();
+}
+
+function refreshNationalHeat() {
+  if (map?.getSource('heat-nat')) map.getSource('heat-nat').setTiles(nationalHeatTiles());
+}
+
+// On the street map the heat goes under water, buildings and roads, so all of them stay crisp on top.
+// On satellite it has to sit above the photo.
+function placeHeat() {
+  const under = state.base !== 'satellite' && ['waterway', 'building'].find((id) => map.getLayer(id));
+  for (const id of ['heat-nat', 'heat']) {
+    if (!map.getLayer(id)) continue;
+    if (!under) {
+      if (map.getLayer('legal')) map.moveLayer(id, 'legal');
+      else if (map.getLayer('others-dots')) map.moveLayer(id, 'others-dots');
+      continue;
+    }
+    if (map.getLayer('water')) map.moveLayer('water', under);
+    map.moveLayer(id, map.getLayer('water') ? 'water' : under);
+  }
 }
 
 function addOverlays() {
@@ -982,15 +1068,9 @@ function addOverlays() {
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat', layout: { visibility: state.base === 'satellite' ? 'visible' : 'none' } }, before);
   }
   // Rounded lime-square heatmap tiles decoded from the region's heat raster.
-  const heatGen = setHeatContext({
-    base: BASE,
-    profile: state.profile,
-    corners: m.heat_corners,
-    loCorners: m.heat_lo_corners || m.heat_corners,
-  });
   map.addSource('heat', {
     type: 'raster',
-    tiles: [`spotter-heat://${heatGen}/{z}/{x}/{y}`],
+    tiles: heatTiles(),
     tileSize: 256,
     minzoom: 8,
     maxzoom: 16,
@@ -1000,8 +1080,9 @@ function addOverlays() {
     id: 'heat',
     type: 'raster',
     source: 'heat',
+    maxzoom: HEAT_MAX_ZOOM,
     layout: { visibility: $('#lyr-heat')?.checked ? 'visible' : 'none' },
-    paint: { 'raster-opacity': heatOpacityExpr(), 'raster-fade-duration': 0 },
+    paint: { 'raster-opacity': HEAT_OPACITY, 'raster-fade-duration': 0 },
   }, before);
   legalLoaded = legalWanted();
   // smooth outlined + hatched zones drawn per tile from legal_<profile>.png (legalfx.js), not the raw 20 m grid
@@ -1010,6 +1091,7 @@ function addOverlays() {
     tiles: [legalTiles(legalLoaded ? state.profile : null)],
   });
   map.addLayer({ id: 'legal', type: 'raster', source: 'legal', minzoom: 11.5, paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.5, 1], 'raster-fade-duration': 0 } }, before);
+  placeHeat();
   map.addSource('zones', { type: 'geojson', data: `${BASE}/zones.geojson` });
   map.addLayer({
     id: 'zones-fill', type: 'fill', source: 'zones',
@@ -1086,14 +1168,17 @@ function addOverlays() {
         // big enough at country scale to read as "lots here / nothing there"; the best spots a bit bigger
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['case', ['>=', ['get', 'score'], 85], 2.8, 1.9], 8, ['case', ['>=', ['get', 'score'], 85], 3.4, 2.4], 12, 3.5, 15, 6],
         'circle-color': ['interpolate', ['linear'], ['get', 'score'], 65, '#eef6c4', 80, '#dcf27f', 95, '#c6f432'],
-        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.78, 12, 0.92],
+        // zoomed right out the country-wide heat squares tell the story; the dots fade in from zoom 7 to 8
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0, 8, 0.85, 12, 0.92],
+        'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0, 8, 1],
         'circle-stroke-color': '#241f1a', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 12, 1.2],
       },
     });
     pointerOn('others-dots');
-    hoverTip('others-dots', (p) => `<b>${esc(p.title)}</b> · ${p.score}`);
+    hoverTip('others-dots', (p) => (map.getZoom() >= 7.4 ? `<b>${esc(p.title)}</b> · ${p.score}` : null));
     updateOthers();
   }
+  addNationalHeat();
   // Every other region's bandos, so they show across the country, not only once you're in a region.
   // The biggest still-standing ones are drawn larger, so the zoomed-out map says where the good ones are.
   if (national && !map.getSource('others-bandos')) {
@@ -1135,7 +1220,8 @@ function addOverlays() {
   } else if (state.bandoSel) showBandoSelection(state.bandoSel);
   if (!state.booted) {
     state.booted = true;
-    if (location.hash.length > 1) route();
+    if (params.get('b')) openSharedParam();
+    else if (location.hash.length > 1) route();
   }
   // Start with the attribution folded away; the (i) button opens it.
   $('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
@@ -1164,8 +1250,10 @@ function hoverTip(layer, html) {
     const k = `${p.region || ''}:${p.id || p.i || ''}`;
     if (k === lastKey) return;
     lastKey = k;
+    const body = html(p);
+    if (body == null) { hoverPop?.remove(); return; }  // e.g. a dot faded out at this zoom
     hoverPop ||= new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 9, className: 'hover-tip', maxWidth: '260px' });
-    hoverPop.setLngLat(f.geometry.coordinates).setHTML(html(p)).addTo(map);
+    hoverPop.setLngLat(f.geometry.coordinates).setHTML(body).addTo(map);
   });
   map.on('mouseleave', layer, () => {
     lastKey = null;
@@ -1218,7 +1306,7 @@ function applyTerrain() {
 function applyLayerToggles() {
   const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   vis('heat', $('#lyr-heat').checked);
-  if (map.getLayer('heat')) map.setPaintProperty('heat', 'raster-opacity', heatOpacityExpr());
+  vis('heat-nat', $('#lyr-heat').checked);
   vis('legal', $('#lyr-legal').checked);
   vis('zones-fill', $('#lyr-zones').checked);
   vis('zones-line', $('#lyr-zones').checked);
@@ -1258,7 +1346,7 @@ function renderMapLegend() {
   if ($('#lyr-heat')?.checked) {
     items.push(el('li', {},
       el('span', { class: 'sp-key' },
-        el('span', { class: 'sp-key-heat' }, el('i', { class: 'h1' }), el('i', { class: 'h2' }), el('i', { class: 'h3' }))),
+        el('span', { class: 'sp-key-heat' }, el('i', { class: 'h2' }), el('i', { class: 'h3' }))),
       el('span', {}, 'Better ground')));
   }
   if ($('#lyr-spots')?.checked) {
@@ -1305,16 +1393,8 @@ async function setProfile(key) {
   savePrefs();
   loadDetails(key);
   showList();
-  const m = state.meta.region;
-  if (map.getSource('heat')) {
-    const heatGen = setHeatContext({
-      base: BASE,
-      profile: key,
-      corners: m.heat_corners,
-      loCorners: m.heat_lo_corners || m.heat_corners,
-    });
-    map.getSource('heat').setTiles([`spotter-heat://${heatGen}/{z}/{x}/{y}`]);
-  }
+  map.getSource('heat')?.setTiles(heatTiles());
+  refreshNationalHeat();
   if (map.getSource('legal')) {
     if (legalLoaded && isA3(key) && $('#lyr-legal')?.checked) {
       map.getSource('legal').setTiles([legalTiles(key)]);
@@ -1617,6 +1697,11 @@ function renderList() {
   ul.replaceChildren();
   const initialCount = Math.min(LIST_BATCH, list.length);
   const frag = document.createDocumentFragment();
+  const mineBuilt = state.query || state.like ? [] : builtHere();
+  if (mineBuilt.length) {
+    frag.append(el('li', { class: 'built-head', 'aria-hidden': 'true' }, 'Built by you'), ...mineBuilt.map(builtRow),
+      el('li', { class: 'built-sep', 'aria-hidden': 'true' }));
+  }
   for (let i = 0; i < initialCount; i++) frag.append(spotRow(list[i], i));
   listState.rendered = initialCount;
   if (initialCount < list.length) {
@@ -1721,10 +1806,164 @@ function drawPins() {
     pinById.set(p.id, wrap);
     state.pins.push(new maplibregl.Marker({ element: wrap, anchor: 'center' }).setLngLat(f.geometry.coordinates).addTo(map));
   });
+  // your built spots: their own pin, no rank number
+  builtHere().forEach((f) => {
+    const p = f.properties;
+    const on = state.selected === p.id;
+    const btn = el('button', {
+      type: 'button', class: 'sp-pin sp-pin-built', title: `${p.title} (built by you)`,
+      'aria-label': `Your built spot, ${p.title}, score ${p.score}`, 'aria-pressed': String(on),
+    },
+    el('span', { class: 'sp-pin-disc' }, el('span', { class: 'sp-pin-yours', html: svgMarkup('spark') }), pinMark(ratings.savedItem(state.profile, p.id))),
+    el('span', { class: 'sp-pin-label' }, p.title));
+    const wrap = el('div', { class: `mk mk-built${on ? ' on' : ''}`, 'data-id': p.id }, btn);
+    if (on) prevSelectedPinEl = wrap;
+    wrap.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state.checking) return;
+      select(p.id, false);
+    });
+    if (!show) wrap.style.display = 'none';
+    pinById.set(p.id, wrap);
+    state.pins.push(new maplibregl.Marker({ element: wrap, anchor: 'center' }).setLngLat(f.geometry.coordinates).addTo(map));
+  });
+}
+
+function builtRow(f) {
+  const p = f.properties;
+  return el('li', { class: `row-item built-row${state.selected === p.id ? ' on' : ''}`, 'data-id': p.id },
+    el('span', { class: 'sp-row-rank sp-row-built', title: 'Built by you', html: svgMarkup('spark') }),
+    el('span', { class: 'thumb none built-thumb', 'aria-hidden': 'true' }),
+    el('div', { class: 'sp-row-main' },
+      el('span', { class: 'sp-row-name' }, p.title, ...savedMarks(ratings.savedItem(state.profile, p.id))),
+      el('span', { class: 'sp-row-meta' }, el('span', { class: 'sp-row-meta-txt' }, ['Built by you', p.locality].filter(Boolean).join(' \u00b7 ')))),
+    el('div', { class: 'row-side' }, el('span', { class: 'sp-row-score' }, p.score)));
 }
 
 function feature(id) {
-  return activeEntry?.byId?.[state.profile]?.get(id) || null;
+  return activeEntry?.byId?.[state.profile]?.get(id) || builtSpots.get(`${state.profile}/${id}`) || null;
+}
+
+// ---------------------------------------------------------------- built spots (Build a spot, Pro preview)
+
+// "<drone>/<id>" -> Feature for spots you built (id b<n>) or opened from someone's share link (s<token>)
+const builtSpots = new Map();
+let serverUp;
+const serverReady = new Promise((r) => { serverUp = r; });
+const isBuiltId = (id) => /^(b\d+|s[\w-]+)$/.test(id || '');
+
+// your ready builds in this region for this drone: pins on the map and rows at the top of the list
+function builtHere() {
+  const out = [];
+  for (const [k, f] of builtSpots) {
+    if (k.startsWith(`${state.profile}/b`) && f.properties.build?.region === REGION) out.push(f);
+  }
+  return out.sort((a, b) => (b.properties.build?.created || 0) - (a.properties.build?.created || 0));
+}
+
+let myBuildsLoad = null;
+function loadMyBuilds(fresh = false) {
+  if (!hasFeature('builds') || (canAccount() && !signedInAs())) return Promise.resolve();
+  if (myBuildsLoad && !fresh) return myBuildsLoad;
+  myBuildsLoad = import('./builds.js').then(async ({ builds }) => {
+    const info = await builds.list({ fresh });
+    if (!info) return;
+    const ready = (info.builds || []).filter((b) => b.status === 'ready' && b.spots);
+    for (const k of [...builtSpots.keys()]) {
+      const id = k.slice(k.indexOf('/') + 1);
+      if (/^b\d+$/.test(id) && !ready.some((b) => b.id === id)) builtSpots.delete(k);
+    }
+    await Promise.all(ready.map((b) => addBuilt(b)));
+    renderList();
+  }).catch((e) => reportError(e, 'my builds'));
+  return myBuildsLoad;
+}
+window.addEventListener('fpvspots:builds-changed', () => { if (state.meta) loadMyBuilds(true); });
+
+// a built spot's link (#<drone>.b<id>, or s<token> for one shared with you) opened cold
+async function loadBuiltById(drone, id) {
+  await serverReady;
+  if (!hasFeature('builds')) return null;
+  const { builds } = await import('./builds.js');
+  const b = id.startsWith('s') ? await builds.shared(id.slice(1)) : await builds.get(id);
+  if (b?.status !== 'ready') return null;
+  await addBuilt(b, drone);
+  return builtSpots.get(`${drone}/${id}`) || null;
+}
+
+function buildCtx() {
+  return {
+    map, maplibregl,
+    drone: () => state.profile,
+    mapBottom: () => (PHONE.matches ? $('#panel')?.getBoundingClientRect().top ?? innerHeight : innerHeight),
+    needsAccount: () => canAccount() && !signedInAs(),
+    openAccount: () => openAccount(),
+    toast: (t) => toast(t),
+    openSpot: (ex) => openListed(ex.drone, ex.id),
+    openBuilt: (b, opts) => openBuilt(b, opts),
+  };
+}
+
+async function openListed(drone, id) {
+  if (!state.meta?.profiles?.[drone]) return;
+  await ensureProfile(drone);
+  if (drone !== state.profile) await setProfile(drone);
+  if (feature(id)) select(id, true);
+}
+
+// Put a build's spots (one per drone) where feature() finds them; resolves to the one for `drone` (or the
+// first there is).
+async function addBuilt(b, drone = state.profile) {
+  const { builtFeature } = await import('./builds.js');
+  const drones = Object.keys(b?.spots || {}).filter((d) => state.meta.profiles?.[d]);
+  if (!drones.length) return null;
+  for (const d of drones) {
+    const f = builtFeature(b, d);
+    if (f) builtSpots.set(`${d}/${f.properties.id}`, f);
+  }
+  const d = drones.includes(drone) ? drone : drones[0];
+  return { drone: d, f: builtSpots.get(`${d}/${b.shared ? `s${b.share}` : b.id}`) };
+}
+
+// /?b=<token> (where /s/b/<token> sends people): someone's built spot, shared with you. It opens on the
+// drone it scores best for, unless the link names one; ?b= is then dropped, the spot's own hash keeps it.
+async function openSharedParam() {
+  const token = params.get('b');
+  await Promise.race([serverReady, new Promise((r) => setTimeout(r, 8000))]);
+  const { builds, bestDrone } = await import('./builds.js');
+  const b = /^[\w-]{1,64}$/.test(token) && hasFeature('builds') ? await builds.shared(token).catch(() => null) : null;
+  if (b?.region && b.region !== REGION && state.meta?.regions?.some?.((r) => r.key === b.region)) {
+    location.replace(`/?region=${encodeURIComponent(b.region)}&b=${encodeURIComponent(token)}`);
+    return;
+  }
+  params.delete('b');
+  try { history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : '') + location.hash); } catch { /* embeds */ }
+  if (!b) return sharedGone();
+  const want = /^#(\w+)\./.exec(location.hash)?.[1];
+  await openBuilt(b, { drone: want && b.spots?.[want] ? want : bestDrone(b), replace: true });
+}
+
+function sharedGone() {
+  const note = $('#taste-note');
+  note.hidden = false;
+  note.textContent = 'This spot is no longer shared. The person who built it has stopped sharing it. Here are the best spots nearby.';
+}
+
+// "Build your own spot" on a spot someone shared with you
+window.addEventListener('fpvspots:build-own', () => {
+  if (canAccount() && !signedInAs()) return openAccount();
+  goBack();
+  toast('Tap anywhere on the map to build a spot there.');
+});
+
+async function openBuilt(b, opts = {}) {
+  const got = await addBuilt(b, opts.drone || state.profile);
+  if (!got?.f) return;
+  closePage();
+  await ensureProfile(got.drone);
+  if (got.drone !== state.profile) await setProfile(got.drone);
+  // a fresh build rises out of the ground and flies its line once
+  select(got.f.properties.id, true, !opts.replace, opts.rise ? { rise: true, autoPlay: !!got.f.properties.line } : {});
 }
 
 // ---------------------------------------------------------------- seeds ("your spots")
@@ -1788,15 +2027,21 @@ function renderSeeds(label) {
   ].filter(Boolean));
 }
 
+// A marker with a name of its own: MapLibre calls every one "Map marker", and a plain div may not carry a label at all.
+// 'img', not 'button': the same places are in the list, where the keyboard gets to them.
+function namedMarker(label, inner, open, at, opts = {}) {
+  const node = el('div', { class: 'mk', title: label }, inner);
+  node.addEventListener('click', (e) => { e.stopPropagation(); if (!state.checking) open(); });
+  const marker = new maplibregl.Marker({ element: node, ...opts }).setLngLat(at).addTo(map);
+  node.setAttribute('role', 'img');
+  node.setAttribute('aria-label', label);
+  return marker;
+}
+
 function drawSeeds() {
   state.seedMarkers.forEach((m) => m.remove());
   state.seedMarkers = seedsFor(state.profile).map((s) => {
-    const node = el('div', { class: 'mk', title: `Local favourite: ${s.name}` }, el('div', { class: 'seed-pin' }));
-    node.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!state.checking) openSeed(s);
-    });
-    return new maplibregl.Marker({ element: node }).setLngLat([s.lon, s.lat]).addTo(map);
+    return namedMarker(`Local favourite: ${s.name}`, el('div', { class: 'seed-pin' }), () => openSeed(s), [s.lon, s.lat]);
   });
 }
 
@@ -1847,13 +2092,14 @@ function select(id, fromList, push = true, opts = {}) {
   closeCheck();  // one thing at a time: a new spot replaces whatever was open
   state.bandoSel = null;
   state.selected = id;
+  if (!opts.sharedLine) forgetSharedLink();
   setHash(`${state.profile}.${id}`, push && !wasOpen);
   markSelected(id);
   showSelection(f);
   const key = state.profile;
   // Just this spot's extras (a few KB) rather than waiting on the whole region's file; the whole file
   // still comes in the background on a fast link (rows and "more like this" use it).
-  const detailsReady = detailsDone.has(key) ? null : loadSpotDetails(key, f);
+  const detailsReady = f.properties.built || detailsDone.has(key) ? null : loadSpotDetails(key, f);
   if (!detailsDone.has(key) && !slowNet()) loadDetails(key);
   showSpot(f, false, { ...opts, detailsReady });
   if (detailsReady) {
@@ -1868,6 +2114,32 @@ function select(id, fromList, push = true, opts = {}) {
   }
   flyToSpot(f, fromList ? 15.5 : Math.max(map.getZoom(), 14.5));
 }
+
+// The simulator's Places tab, and links that open straight into it (?fly=1#freestyle5.440-264)
+simHost.list = () => ({ features: state.spots?.[state.profile]?.features || [], base: BASE, now: state.selected });
+simHost.go = async (id) => {
+  const f = feature(id), was = $('.p3d-wrap')?._p3d;
+  if (!f || (matchMedia('(pointer: coarse)').matches && !navigator.getGamepads?.()?.[0])) return false;       // touch only: no simulator, the page is as far as it goes
+  const cover = el('div', { class: 'sim-going', role: 'status' }, el('b', {}, f.properties.title || 'On the way'), el('span', {}, 'Building the place\u2026'));
+  const mine = (simHost.jump = {}), file = f.properties.preview?.file, still = () => simHost.jump === mine && state.selected === id, t0 = performance.now();
+  const rest = (ms) => new Promise((r) => setTimeout(r, ms));
+  document.body.append(cover);
+  try {
+    if (state.selected !== id || !was) select(id, true);
+    while (still() && performance.now() - t0 < 25000) {
+      // full screen moves the view out of the page, so look everywhere, for this place's own
+      const p = [...document.querySelectorAll('.p3d-wrap')].map((w) => w._p3d).find((x) => x && !x.disposed && file && x.srcUrl?.includes(file));
+      if (p && !p.building && p.flyBtn) {
+        p.flyIt();
+        await Promise.race([p.simLoading, rest(20000)]);
+        if (!still()) p.sim?.close();
+        return Boolean(p.sim);
+      }
+      await rest(100);
+    }
+  } catch (e) { console.warn('jump:', e); } finally { cover.remove(); }
+  return false;
+};
 
 function flyToSpot(f, zoom) {
   const H = sheetHeights();
@@ -1954,7 +2226,8 @@ function showSpot(f, isSeed, opts = {}) {
   state.detail = renderSpot({
     head: $('#spot-head'), body: $('#detail-body'),
     spot: f, meta: state.meta, profile: state.profile, ratings, base: BASE, isSeed,
-    compact: !isSeed, autoPlay: !!opts.autoPlay, explore: !!opts.explore, detailsReady: opts.detailsReady || null,
+    compact: !isSeed, autoPlay: !!opts.autoPlay, explore: !!opts.explore, sharedLine: opts.sharedLine || null, detailsReady: opts.detailsReady || null,
+    rise: !!opts.rise,
     onOpen: () => navigate(`#/spot/${state.profile}/${f.properties.id}`),
     total: state.spots[state.profile].features.length,
     nav: i < 0 ? null : { prev: stepTo(i - 1), next: stepTo(i + 1) },
@@ -1985,6 +2258,7 @@ function goBack() {
 
 function showList() {
   const last = state.selected;
+  forgetSharedLink();
   state.detail?.dispose();
   state.detail = null;
   state.selected = null;
@@ -2025,6 +2299,7 @@ function setHash(h, push) {
 }
 
 async function openFromHash() {
+  if (location.hash === '#me') return navigate('#/me', true);
   const [profile, id] = location.hash.slice(1).split(/[./]/);
   if (profile === 'bando' && id && hasBandos()) {
     loadBandos().then(() => {
@@ -2039,10 +2314,32 @@ async function openFromHash() {
   if (profile !== state.profile) await setProfile(profile);
   if (!id) return;
   if (state.selected === id && !$('#view-spot').hidden) return;
-  if (feature(id)) select(id, true, false);
-  else {
-    // an old link: the spot isn't in this ranking any more
+  // a shared line: opens on the spot it was drawn for, even if a re-score has changed that spot's id
+  const code = params.get('line');
+  const from = code ? decodeLine(code) : null;
+  const f = feature(id) || (isBuiltId(id) ? await loadBuiltById(profile, id) : null)
+    || (from && nearestSpot(state.spots[profile].features, from.centre, SAVED_MOVED_M));
+  if (f) {
+    const line = from && fitLine(code, f.geometry.coordinates);
+    params.delete('line');             // once: coming back to this spot shows your own line
+    if (!line) forgetSharedLink();
+    select(f.properties.id, true, false, line ? { sharedLine: line, explore: true, autoPlay: true } : undefined);
+    if (params.get('fly')) {
+      params.delete('fly');
+      simHost.dare = { id: f.properties.id, ...readDare(params.get('beat')) };
+      params.delete('beat');
+      const u = new URL(location.href);
+      u.searchParams.delete('fly');
+      u.searchParams.delete('beat');
+      history.replaceState(history.state, '', u);
+      simHost.go?.(f.properties.id);
+    }          // once, not on every step back
+  } else {
+    // an old link: the spot isn't in this ranking any more (or a built spot that's no longer shared)
+    for (const k of ['fly', 'beat']) params.delete(k);
+    { const u = new URL(location.href); u.searchParams.delete('fly'); u.searchParams.delete('beat'); history.replaceState(history.state, '', u); }      // or the next spot would be taken for the challenge
     setHash('', false);
+    if (/^s/.test(id) && isBuiltId(id)) return sharedGone();
     const note = $('#taste-note');
     note.hidden = false;
     note.textContent = 'That shared spot isn\'t in the latest ranking (the scores have been updated since). Here are the best ones now.';
@@ -2074,17 +2371,24 @@ function onMapClick(e) {
   }
   const hit = map.getLayer('spots-dots') && map.queryRenderedFeatures(e.point, { layers: ['spots-dots'] })[0];
   if (hit) return select(hit.properties.id, false);
-  const other = map.getLayer('others-dots') && map.queryRenderedFeatures(e.point, { layers: ['others-dots'] })[0];
+  // zoomed out the other regions' dots are faded away ('others-dots' opacity), so they can't be clicked
+  const other = map.getZoom() >= 7.4 && map.getLayer('others-dots') && map.queryRenderedFeatures(e.point, { layers: ['others-dots'] })[0];
   if (other) return openOther(other.properties);
   const ob = map.getLayer('others-bandos-dots') && map.getLayoutProperty('others-bandos-dots', 'visibility') !== 'none'
     && map.queryRenderedFeatures([[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]], { layers: ['others-bandos-dots'] })[0];
   if (ob) return openOtherBando(ob.properties);
   const b = bandoAt(e.point);
   if (b) return showBando(b);
-  // a tap on empty map puts away whatever was open
-  if (!$('#check-card').hidden) closeCheck();
+  // a tap on empty map puts away whatever was open; with nothing open it offers to build a spot there
+  if (buildUi?.chipOpen()) buildUi.closeChip();
+  else if (!$('#check-card').hidden) closeCheck();
   else if (!$('#view-spot').hidden) goBack();
+  else if (hasFeature('builds')) {
+    import('./buildui.js').then((m) => { buildUi = m; return m.showChip(buildCtx(), e.lngLat); })
+      .catch((err) => reportError(err, 'build chip'));
+  }
 }
+let buildUi = null;   // buildui.js once loaded
 
 // "Can I fly here?" and your own places take over from an open spot or bando, so the panel never
 // shows something other than what you last picked.
@@ -2193,12 +2497,7 @@ function drawPlaces() {
   if (!map) return;
   state.placeMarkers.forEach((m) => m.remove());
   state.placeMarkers = ratings.placeList().filter((p) => Array.isArray(p.ll)).map((p) => {
-    const node = el('div', { class: 'mk', title: p.name }, el('div', { class: 'place-pin', html: svgMarkup('pin') }));
-    node.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!state.checking) openPlace(p);
-    });
-    return new maplibregl.Marker({ element: node, anchor: 'bottom' }).setLngLat(p.ll).addTo(map);
+    return namedMarker(p.name, el('div', { class: 'place-pin', html: svgMarkup('pin') }), () => openPlace(p), p.ll, { anchor: 'bottom' });
   });
 }
 
@@ -2528,10 +2827,12 @@ function showOnboard() {
     }
   });
 
-  const card = el('div', { class: 'onboard-card sp-osd' },
-    el('div', { class: 'ob-art-wrap', html: raceGatesSvg() }),
-    el('h2', {}, 'Find somewhere fun to fly, and know it’s allowed.'),
-    el('p', { class: 'ob-sub' }, '1 m EA LiDAR across 123 England regions: fly-through gaps, standing bandos, A3/A1 checks and 3D line previews.'),
+  // index.html has already painted the card; its picture and text stay (painting them again counts as the page
+  // loading late), and the controls below them are swapped for working ones
+  const card = host.querySelector('.onboard-card');
+  const intro = card.querySelector('.ob-sub');
+  while (intro.nextSibling) intro.nextSibling.remove();
+  card.append(
     el('div', { class: 'ob-label' }, '1. Pick your quad'),
     el('div', { class: 'ob-drones' }, cards),
     el('div', { class: 'ob-label' }, '2. Where do you fly?'),
@@ -2539,8 +2840,7 @@ function showOnboard() {
     pcForm,
     locErr,
     el('button', { type: 'button', class: 'ob-skip', onclick: dismiss }, 'Or explore Newcastle demo →'));
-
-  host.replaceChildren(card);
+  card.inert = false;
   host.hidden = false;
 }
 
@@ -2614,7 +2914,7 @@ function showBando(f, push = true) {
     .map((s) => ({ f: s, d: haversine(f.geometry.coordinates, s.geometry.coordinates) }))
     .sort((a, b) => a.d - b.d).slice(0, 3);
   state.detail = renderBando({
-    head: $('#spot-head'), body: $('#detail-body'), bando: f, profile: state.profile, ratings, base: BASE, near,
+    head: $('#spot-head'), body: $('#detail-body'), bando: f, meta: state.meta, profile: state.profile, ratings, base: BASE, near,
     onBack: () => goBack(),
     onSpot: (s) => select(s.properties.id, true),
     onSave: savedChanged,
@@ -2678,6 +2978,9 @@ function wireUI() {
     savePrefs();
     syncControls();
     applyLayerToggles();
+    map?.getSource('heat')?.setTiles(heatTiles());
+    refreshNationalHeat();
+    if (map) placeHeat();
   }));
   $('#filters').addEventListener('wheel', (e) => {
     const box = e.currentTarget;
@@ -2904,7 +3207,8 @@ function setTab(t) {
 function route() {
   const h = location.hash;
   const top = h.startsWith('#/') ? h.slice(2).split('/')[0] : 'map';
-  setTab({ saved: 'saved', about: 'about', account: 'account', flights: 'account' }[top] || 'map');
+  setTab({ saved: 'saved', me: 'saved', about: 'about', account: 'account', flights: 'account' }[top] || 'map');
+  if (h === '#me') return navigate('#/me', true);
   if (!h.startsWith('#/')) {
     closePage();
     if (h.length > 1) openFromHash();
@@ -2915,6 +3219,7 @@ function route() {
   if (kind === 'bando') return bandoPage(a);
   if (kind === 'about') return aboutPage();
   if (kind === 'saved') return savedPage();
+  if (kind === 'me') return mySpotsPage();
   // no server (yet): leave the map up; attachServer routes again once it's there
   if (kind === 'account') return hasServer() ? openAccount(a) : closePage();
   if (kind === 'flights') return hasServer() ? openFlights() : closePage();
@@ -2969,7 +3274,7 @@ async function bandoPage(id) {
     .map((s) => ({ f: s, d: haversine(f.geometry.coordinates, s.geometry.coordinates) }))
     .sort((x, y) => x.d - y.d).slice(0, 3);
   state.page = renderBando({
-    head: $('#page-head'), body: $('#page-body'), bando: f, profile: state.profile, ratings, base: BASE, near,
+    head: $('#page-head'), body: $('#page-body'), bando: f, meta: state.meta, profile: state.profile, ratings, base: BASE, near,
     backLabel: 'Back to the map', onBack: pageBack,
     onSpot: (s) => navigate(`#/spot/${state.profile}/${s.properties.id}`),
     onSave: savedChanged,
@@ -3042,7 +3347,7 @@ function aboutHtml() {
   <p>Spots are suggestions to go and check. Each one says how it sits with the rules: the 800 g 5" flies Open <b>A3</b>
   (150 m from houses, businesses, schools and parks; 50 m from buildings and busy roads), so parks show up but are marked
   <b>sub-250 g only</b> unless they're A3-clear; the 85 mm flies <b>A1</b>. Airport and prison flight restriction zones and
-  MOD land are left out. Land-owner rules (National Trust, English Heritage, Forestry England, Woodland Trust, nature reserves) show as warnings.
+  MOD land are left out. Land-owner rules (National Trust, English Heritage, Forestry England, Woodland Trust, nature reserves) show as warnings, and so do parks and beaches in North Tyneside, where the council bans drones on its land, and County Durham, where you need its licence. Other councils may have rules we don't know about.
   Use <b>Can I fly here?</b>, right-click or long-press the map to check any point.</p>
   <h3>Be real about it</h3>
   <ul>
@@ -3054,7 +3359,7 @@ function aboutHtml() {
   <h3>Your ratings</h3>
   <p>Kept in this browser only. <a href="#" data-export>${SANDBOXED ? 'Copy them' : 'Download them'}</a> to keep or feed back into the pipeline, or
   load a file: <input type="file" accept="application/json" data-import /></p>
-  <p class="muted">Data: OpenStreetMap contributors (ODbL), Overture Maps, Meta/WRI canopy height, Environment Agency LiDAR (OGL),
+  <p class="muted">Data: OpenStreetMap contributors (ODbL), Overture Maps, Meta/WRI canopy height, Environment Agency LiDAR (OGL), ONS council boundaries (OGL, contains OS data © Crown copyright),
   NATS UAS restriction zones, Open-Meteo. Base map © OpenFreeMap, OpenMapTiles. Built ${esc(state.meta.generated_at || '')}.</p>`;
 }
 
@@ -3205,6 +3510,14 @@ function savedEntry(k, item) {
   const i = k.indexOf('/');
   const key = k.slice(0, i), id = k.slice(i + 1);
   const list = savedList(item);
+  if (isBuiltId(id) && state.meta.profiles[key]) {
+    // a built spot (b<id>) or one shared with you (s<token>): it opens by its id, never "the nearest spot"
+    const f = builtSpots.get(k);
+    return { k, key, id, item, list, f: f || { properties: {} }, title: item.title || f?.properties.title || 'Built spot',
+      kind: id.startsWith('s') ? 'Shared' : 'Built', score: f?.properties.score, preview: null, thumbUrl: f?.properties.preview?.url || null,
+      ll: item.ll || f?.geometry.coordinates,
+      open: () => { closePage(); setHash(`${key}.${id}`, true); openFromHash(); } };
+  }
   if (key === 'bando') {
     const f = findBando(id);
     return { k, key, id, item, list, f, title: item.title || f?.properties.n || f?.properties.k || 'Bando', kind: 'Bando',
@@ -3226,7 +3539,8 @@ function savedCard(e) {
   const open = e.f ? e.open : e.ll ? () => openSavedOnMap(e.ll) : null;
   return el('button', { class: 'card', onclick: open, disabled: !open, title: e.f ? `Open ${e.title}` : open ? `Show ${e.title} on the map` : '' },
     el('div', { class: 'cimg' },
-      e.preview ? el('img', { alt: '', 'data-thumb': `${BASE}/${e.preview.file}`, decoding: 'async' }) : iconSpan(e.item.fav ? 'fav' : e.list || 'want'),
+      e.thumbUrl || e.preview ? el('img', { alt: '', 'data-thumb': e.thumbUrl || `${BASE}/${e.preview.file}`, decoding: 'async' })
+        : e.picture?.() || iconSpan(e.item.fav ? 'fav' : e.list || 'want'),
       el('span', { class: 'ckind' }, e.kind),
       e.score != null ? el('span', { class: 'cscore', style: `--c:${scoreColour(e.score)}` }, e.score) : null),
     el('div', { class: 'cbody' },
@@ -3239,6 +3553,142 @@ function signedOutBanner() {
   return el('div', { class: 'saved-banner' },
     el('span', {}, 'These are kept on this device. Sign in to keep them on your phone and computer too.'),
     el('button', { class: 'btn', onclick: () => openAccount() }, 'Sign in'));
+}
+
+// ---------------------------------------------------------------- My spots (#/me): built, saved, your lines
+
+async function mySpotsPage() {
+  await Promise.race([serverReady, new Promise((r) => setTimeout(r, 5000))]);
+  const savedProfiles = [...new Set(Object.keys(ratings.saved).map((k) => k.slice(0, k.indexOf('/'))).filter((k) => k !== 'bando' && state.meta.profiles?.[k]))];
+  await Promise.all([
+    ...savedProfiles.map((k) => ensureProfile(k)),
+    hasBandos() && Object.keys(ratings.saved).some((k) => k.startsWith('bando/')) ? loadBandos() : null,
+    loadMyBuilds(),
+  ].filter(Boolean));
+  const { renderMySpots } = await import('./myspots.js');
+  if (location.hash !== '#/me') return;
+  showPage();
+  setTab('saved');
+  const back = el('button', { class: 'icon-btn', 'aria-label': 'Back to the map', title: 'Back to the map', onclick: pageBack });
+  back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg>';
+  const toMap = () => { closePage(); setHash('', false); };
+  state.page = renderMySpots({
+    head: $('#page-head'), body: $('#page-body'), back, meta: state.meta,
+    savedEntries: () => Object.entries(ratings.saved).map(([k, it]) => savedEntry(k, it)).filter(Boolean).sort((a, b) => (b.item.t || 0) - (a.item.t || 0)),
+    savedCard,
+    regionName: regionName(REGION),
+    otherSaved: otherRegionSaves,
+    drone: () => state.profile,
+    openBuilt: (b, drone) => openBuilt(b, { drone }),
+    openCard: (b) => { toMap(); import('./buildui.js').then((m) => { buildUi = m; m.openCard(buildCtx(), b); }); },
+    goMap: toMap,
+    needsAccount: () => hasFeature('builds') && canAccount() && !signedInAs(),
+    canBuild: () => hasFeature('builds') && !(canAccount() && !signedInAs()),
+    openAccount: () => openAccount(),
+    share: (b, redraw) => shareControls(b, redraw),
+    lineHome: (profile, centre) => {
+      const f = nearestSpot(state.spots[profile]?.features || [], centre, SAVED_MOVED_M);
+      return f ? { id: f.properties.id, title: f.properties.title } : null;
+    },
+    openLine: async (profile, centre, where) => {
+      toMap();
+      if (where) {
+        if (profile !== state.profile) await setProfile(profile);
+        select(where.id, true);
+      } else map?.flyTo({ center: centre, zoom: 16, essential: true });
+    },
+  });
+  document.title = 'My spots · FPV Spot Finder';
+}
+
+const regionName = (key) => national?.regions?.[national.index.get(key)]?.name
+  || (key === REGION ? state.meta?.region?.name : null) || key.replace(/(^|-)(\w)/g, (_, d, c) => (d ? ' ' : '') + c.toUpperCase());
+
+// Saved spots of the regions that aren't open (each region keeps its own in fpvspots:<region>:saved).
+// Listed spots get their score and picture from that region's published spot file (fetched only when
+// there's something saved there); they open by switching region.
+async function otherRegionSaves() {
+  const regions = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const m = /^fpvspots:(.+):saved$/.exec(localStorage.key(i) || '');
+    if (m && m[1] !== REGION && /^[\w-]+$/.test(m[1])) regions.push(m[1]);
+  }
+  const files = new Map();
+  const spotsOf = (r, drone) => {
+    const k = `${r}/${drone}`;
+    if (!files.has(k)) {
+      files.set(k, Promise.race([
+        fetch(`${DATA}/${r}/spots_${drone}.geojson`).then((res) => (res.ok ? res.json() : null)),
+        new Promise((ok) => setTimeout(() => ok(null), 6000)),
+      ]).catch(() => null));
+    }
+    return files.get(k);
+  };
+  const groups = await Promise.all(regions.sort().map(async (r) => {
+    const saved = store(`fpvspots:${r}:saved`, {});
+    const entries = await Promise.all(Object.entries(saved || {}).map(async ([k, item]) => {
+      const i = k.indexOf('/');
+      const key = k.slice(0, i), id = k.slice(i + 1), list = savedList(item);
+      const go = (hash) => () => location.assign(`${location.pathname}?region=${encodeURIComponent(r)}#${hash}`);
+      const base = { k, key, id, item, list, ll: item.ll, title: item.title || 'Saved spot', f: { properties: {} } };
+      if (key === 'bando') return { ...base, kind: 'Bando', open: go(`/bando/${id}`) };
+      const prof = state.meta.profiles?.[key];
+      if (!prof) return null;
+      if (isBuiltId(id)) return { ...base, kind: id.startsWith('s') ? 'Shared' : 'Built', open: go(`${key}.${id}`) };
+      const feats = (await spotsOf(r, key))?.features || [];
+      const f = feats.find((g) => g.properties.id === id) || (item.ll ? nearestSpot(feats, item.ll, SAVED_MOVED_M) : null);
+      return { ...base, kind: prof.short || prof.label, f: f || base.f, title: item.title || f?.properties.title || id,
+        score: f?.properties.score, ll: item.ll || f?.geometry.coordinates,
+        thumbUrl: f?.properties.preview?.file ? `${DATA}/${r}/${f.properties.preview.file}` : null,
+        open: go(`${key}.${f?.properties.id || id}`) };
+    }));
+    return { region: r, name: regionName(r), entries: entries.filter(Boolean).sort((a, b) => (b.item.t || 0) - (a.item.t || 0)) };
+  }));
+  return groups.filter((g) => g.entries.length);
+}
+
+// a build card's sharing buttons: Share (copies or shares the /s/b/ link) and, once shared, Stop sharing
+function shareControls(b, redraw) {
+  const shared = !!b.share;
+  const link = (t) => new URL(`/s/b/${encodeURIComponent(t)}`, location.origin).href;
+  const share = el('button', {
+    class: `ms-mini${shared ? ' on' : ''}`, 'aria-label': shared ? 'Shared: copy the link again' : 'Share this spot',
+    onclick: async (e) => {
+      e.stopPropagation();
+      share.disabled = true;
+      const { builds } = await import('./builds.js');
+      const t = b.share || (await builds.share(b.id))?.token;
+      share.disabled = false;
+      if (!t) return toast('Can\u2019t share it right now.');
+      try {
+        if (navigator.share) await navigator.share({ title: `${b.name || 'A spot'} (Spotter)`, url: link(t) });
+        else { await navigator.clipboard.writeText(link(t)); toast('Link copied'); }
+      } catch { /* closed */ }
+      if (!b.share) redraw();
+    },
+  }, shared ? 'Shared' : 'Share');
+  if (!shared) return share;
+  const stop = el('button', {
+    class: 'ms-mini',
+    onclick: async (e) => {
+      e.stopPropagation();
+      if (!confirm('Stop sharing? The link will stop working for everyone who has it.')) return;
+      stop.disabled = true;
+      const { builds } = await import('./builds.js');
+      await builds.unshare(b.id);
+      redraw();
+    },
+  }, 'Stop sharing');
+  return el('span', { class: 'ms-share' }, share, stop);
+}
+
+// the header's My spots button, once the server says builds are on
+function addMySpotsButton() {
+  if (!hasFeature('builds') || $('#btn-me')) return;
+  const b = el('button', { id: 'btn-me', class: 'sp-btn sp-btn-ghost sp-btn-sm tb-btn', title: 'My spots: what you\u2019ve built, saved and drawn', 'aria-label': 'My spots' },
+    el('span', { class: 'tb-me-ico', html: svgMarkup('spark') }), el('span', { class: 'lbl' }, 'My spots'));
+  b.addEventListener('click', () => (location.hash === '#/me' ? pageBack() : navigate('#/me')));
+  $('#btn-saved')?.after(b);
 }
 
 // ---------------------------------------------------------------- account and flights as pages

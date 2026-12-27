@@ -94,21 +94,27 @@ def bando_report(b: dict | None) -> str:
 
 
 def _score(region: Region) -> tuple[dict, dict]:
-    """score_and_export's results without touching web/public or config/score_scale.json."""
-    scale = CONFIG_DIR / "score_scale.json"
+    """score_and_export's results without touching web/public or config/score_scale.json. The reference
+    region is graded on its own best cells, as `score --set-scale` would scale it (the scale file is put
+    back after), so a change to the rules shows up in eval before the scale is re-frozen."""
+    scale = pipeline.SCALE_PATH
     saved = scale.read_text() if scale.exists() else None
+    ref = next(iter(pipeline.load_regions()))
     try:
         with mock.patch.object(export, "write_all"), mock.patch.object(export, "write_regions_index"):
-            results = pipeline.score_and_export(region, previews=0)
+            results = pipeline.score_and_export(region, previews=0, set_scale=region.key == ref)
     finally:
         if saved is not None:
             scale.write_text(saved)
+        elif scale.exists():
+            scale.unlink()
     return results, pipeline.derived.add_derived(pipeline.load_cells(region), region)
 
 
-def grade(region: Region, known: list[KnownSpot] | None = None) -> list[dict]:
+def grade(region: Region, known: list[KnownSpot] | None = None, scored: tuple[dict, dict] | None = None) -> list[dict]:
+    """One row per known spot inside this region and profile it should suit; spots outside are skipped."""
     known = load_known() if known is None else known
-    results, cells = _score(region)
+    results, cells = _score(region) if scored is None else scored
     H, W = next(iter(results.values()))["final"].shape
     rows = []
     for spot in known:
@@ -119,7 +125,7 @@ def grade(region: Region, known: list[KnownSpot] | None = None) -> list[dict]:
         for key in spot.profiles:
             res = results[key]
             p = scoring.PROFILES[key]
-            final, heat = res["final"], res["heat"]
+            final, heat = res["final"], res.get("pct", res["heat"])
             r, c = max(inside, key=lambda rc: final[rc])
             listed = [s for s in res["spots"] if s not in res["park_spots"]]
             reach = spot.radius_m + CLOSE_M + p.radius_cells * scoring.CELL
@@ -132,8 +138,8 @@ def grade(region: Region, known: list[KnownSpot] | None = None) -> list[dict]:
             rank = min(near)[0] if near else None
             park = any(math.hypot(*(np.subtract(export.cell_center(region, *s), (x, y)))) <= reach
                        for s in res["park_spots"])
-            pos = sum(w for w in p.weights.values() if w > 0)
-            contrib = {k: float(p.weights[k] * res["comps"][k][r, c] / pos) for k in p.weights}
+            parts = scoring.rule_parts({k: v[r, c] for k, v in res["comps"].items()}, p)
+            contrib = {k: float(v) / scoring.rule_total(p) for k, v in parts.items()}
             rows.append(dict(
                 spot=spot.name, profile=key, kinds=list(spot.kinds), source=spot.source,
                 status="found" if rank and rank <= TOP else "listed" if rank else "park" if park else "missed",
@@ -148,6 +154,49 @@ def grade(region: Region, known: list[KnownSpot] | None = None) -> list[dict]:
                       "a1_frac", "a3_frac", "water_frac") if k in cells},
             ))
     return rows
+
+
+def profile_metrics(rows: list[dict], top: int = TOP) -> dict[str, dict]:
+    """One number per profile: recall@top (share of known spots with a listed spot at that rank or better)
+    and MRR (mean of 1/rank of the nearest listed spot, 0 when none is near)."""
+    out = {}
+    for key in sorted({r["profile"] for r in rows}):
+        rs = [r for r in rows if r["profile"] == key]
+        out[key] = dict(n=len(rs), top_n=top, recall=round(sum(bool(r["rank"] and r["rank"] <= top) for r in rs) / len(rs), 3),
+                        mrr=round(sum(1 / r["rank"] for r in rs if r["rank"]) / len(rs), 4))
+    return out
+
+
+def grade_evidence(region: Region, results: dict) -> dict[str, dict]:
+    """What the app's users said (config/ratings, config/feedback): mean score percentile of the places they
+    rated or flagged good vs bad. A good scorer puts the first high and the second low."""
+    from . import feedback
+
+    good_bad: dict[str, tuple[set, set]] = {}
+    for src in (pipeline.load_ratings(region), feedback.load_evidence(region)):
+        for key, (up, down) in src.items():
+            g, b = good_bad.setdefault(key, (set(), set()))
+            g.update(map(tuple, up))
+            b.update(map(tuple, down))
+    out = {}
+    for key, (g, b) in good_bad.items():
+        if key not in results:
+            continue
+        heat = results[key]["heat"]
+        H, W = heat.shape
+        pct = lambda cells: [float(heat[rc]) for rc in cells if 0 <= rc[0] < H and 0 <= rc[1] < W]
+        pg, pb = pct(g), pct(b)
+        out[key] = dict(n_good=len(pg), n_bad=len(pb), good_pct=round(100 * np.mean(pg), 1) if pg else None,
+                        bad_pct=round(100 * np.mean(pb), 1) if pb else None)
+    return out
+
+
+def metrics_report(m: dict[str, dict], ev: dict[str, dict] | None = None) -> str:
+    out = ["per profile: " + "; ".join(f"{k} recall@{v['top_n']} {v['recall']:.2f} MRR {v['mrr']:.3f} (n={v['n']})"
+                                       for k, v in m.items())]
+    for k, v in (ev or {}).items():
+        out.append(f"app evidence {k}: {v['n_good']} good at pct {v['good_pct']}, {v['n_bad']} bad at pct {v['bad_pct']}")
+    return "\n".join(out)
 
 
 def report(rows: list[dict]) -> str:
@@ -171,12 +220,17 @@ def report(rows: list[dict]) -> str:
 
 
 def run(region: Region, json_out=None) -> list[dict]:
-    rows = grade(region)
+    scored = _score(region)
+    rows = grade(region, scored=scored)
     bandos = grade_bandos(region)
+    metrics, evidence = profile_metrics(rows), grade_evidence(region, scored[0])
     print(report(rows))
+    print()
+    print(metrics_report(metrics, evidence))
     print()
     print(bando_report(bandos))
     if json_out:
-        json_out.write_text(json.dumps({"spots": rows, "bandos": bandos}, indent=1))
+        json_out.write_text(json.dumps({"spots": rows, "bandos": bandos, "metrics": metrics, "evidence": evidence},
+                                       indent=1))
         log.info("wrote %s", json_out)
     return rows

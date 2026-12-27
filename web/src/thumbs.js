@@ -371,7 +371,12 @@ function drain() {
 function enqueue(key, url, ov, alwaysRun = false) {
   const mem = memGet(key);
   if (mem) return Promise.resolve(mem);
-  if (cache.has(key)) return cache.get(key);
+  if (cache.has(key)) {
+    // still queued for a row that has since been redrawn: it's wanted again, so it isn't stale
+    const waiting = queue.find((q) => q.key === key);
+    if (waiting) waiting.gen = generation;
+    return cache.get(key);
+  }
   const p = idbGet(key).then((hit) => {
     if (hit) {
       return memSet(key, hit.src, hit.isBlobUrl);
@@ -394,7 +399,14 @@ export function thumb(url, ov = null) {
 }
 
 // Fill in <img data-thumb="url"> elements under root as they come into view.
+let hold = null;
+// No thumbnail downloads until `ready` settles.
+export function holdThumbs(ready) {
+  hold = ready.catch(() => {}).then(() => { hold = null; });
+}
+
 export function watchThumbs(root, scroller, resetGen = true) {
+  if (hold) { hold.then(() => watchThumbs(root, scroller, resetGen)); return; }
   if (resetGen) generation++;
   if (resetGen) observer?.disconnect();
   observer ||= 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {

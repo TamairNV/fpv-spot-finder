@@ -122,7 +122,48 @@ CREATE TABLE IF NOT EXISTS feedback (
   ip_hash TEXT NOT NULL,
   created REAL NOT NULL
 );
+-- "Build a spot": one row per place someone asked us to build. owner is "a<profile id>" for an account,
+-- or "p<profile id>" where builds are open to any device (staging). The results live in
+-- DATA_DIR/builds/<id>/ (spot.json, preview.png).
+CREATE TABLE IF NOT EXISTS builds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner TEXT NOT NULL,
+  region TEXT NOT NULL,
+  lat REAL NOT NULL,
+  lon REAL NOT NULL,
+  r INTEGER NOT NULL,
+  c INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  step INTEGER NOT NULL DEFAULT 0,
+  name TEXT NOT NULL DEFAULT '',
+  error TEXT,
+  created REAL NOT NULL,
+  started REAL,
+  done REAL,
+  secret TEXT NOT NULL DEFAULT '',  -- in the preview picture's address, so <img> can load it without a key
+  share TEXT UNIQUE                 -- the public link's token while the owner shares it, else NULL
+);
+CREATE INDEX IF NOT EXISTS builds_owner ON builds (owner, created);
+CREATE INDEX IF NOT EXISTS builds_status ON builds (status, id);
+-- build credits per owner: what's left, and the UTC day (days since 1970) they were last topped up
+CREATE TABLE IF NOT EXISTS build_credits (
+  owner TEXT PRIMARY KEY,
+  left_n INTEGER NOT NULL,
+  day INTEGER NOT NULL
+);
+-- Sign in with Apple / Google: which provider account is which Spotter account
+CREATE TABLE IF NOT EXISTS oauth_ids (
+  provider TEXT NOT NULL,
+  sub TEXT NOT NULL,
+  profile_id INTEGER NOT NULL,
+  email TEXT,
+  created REAL NOT NULL,
+  PRIMARY KEY (provider, sub)
+);
+CREATE INDEX IF NOT EXISTS oauth_ids_profile ON oauth_ids (profile_id);
 """
+
+BUILD_FIELDS = {"status", "step", "name", "error", "started", "done", "region", "r", "c", "share"}
 
 
 def hash_key(key: str) -> str:
@@ -163,6 +204,9 @@ class DB:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.executescript(SCHEMA)
+        # pw_set: 0 = never chose a password (email-code / Apple / Google sign-up), 1 = chose one, NULL = older account
+        if "pw_set" not in {r[1] for r in self.conn.execute("PRAGMA table_info(accounts)")}:
+            self.conn.execute("ALTER TABLE accounts ADD COLUMN pw_set INTEGER")
         # One shared connection across FastAPI's threadpool: reads must hold the lock too, or two at once
         # raise sqlite3.InterfaceError ("bad parameter or other API misuse"). RLock so write(fn) can read.
         self.lock = threading.RLock()
@@ -234,7 +278,7 @@ class DB:
             if p is None:
                 p = c.execute("INSERT INTO profiles (created) VALUES (?)", (time.time(),)).lastrowid
                 key = self._add_key(c, p)
-            c.execute("INSERT INTO accounts (profile_id, username, email, pw, verified, created) VALUES (?, ?, ?, ?, 0, ?)",
+            c.execute("INSERT INTO accounts (profile_id, username, email, pw, verified, created, pw_set) VALUES (?, ?, ?, ?, 0, ?, 1)",
                       (p, username, email, pw_hash, time.time()))
             return p, key
         return self.write(go)
@@ -296,20 +340,25 @@ class DB:
             return None
 
         def go(c):
-            c.execute("UPDATE accounts SET pw = ?, verified = 1 WHERE profile_id = ?", (pw_hash, pid))
+            c.execute("UPDATE accounts SET pw = ?, verified = 1, pw_set = 1 WHERE profile_id = ?", (pw_hash, pid))
             c.execute("DELETE FROM keys WHERE profile_id = ?", (pid,))
             c.execute("DELETE FROM tokens WHERE profile_id = ? AND kind = 'reset'", (pid,))
             return self._add_key(c, pid)
         return self.write(go)
 
+    def has_password(self, pid: int) -> bool:
+        row = self.one("SELECT pw_set FROM accounts WHERE profile_id = ?", pid)
+        return bool(row) and row["pw_set"] != 0
+
     def set_password(self, pid: int, old: str, new: str, keep_key: str) -> bool:
-        row = self.one("SELECT pw FROM accounts WHERE profile_id = ?", pid)
-        if not row or not check_pw(old, row["pw"]):
+        """Change it (old must match), or set a first one when the account never had one."""
+        row = self.one("SELECT pw, pw_set FROM accounts WHERE profile_id = ?", pid)
+        if not row or (row["pw_set"] != 0 and not check_pw(old, row["pw"])):
             return False
         pw_hash = hash_pw(new)
 
         def go(c):
-            c.execute("UPDATE accounts SET pw = ? WHERE profile_id = ?", (pw_hash, pid))
+            c.execute("UPDATE accounts SET pw = ?, pw_set = 1 WHERE profile_id = ?", (pw_hash, pid))
             # every other device has to sign in again with the new one
             c.execute("DELETE FROM keys WHERE profile_id = ? AND key_hash != ?", (pid, hash_key(keep_key)))
         self.write(go)
@@ -318,7 +367,7 @@ class DB:
     def delete_account(self, pid: int) -> None:
         """The account and everything on its profile (photos' files are the caller's job)."""
         def go(c):
-            for t in ("accounts", "keys", "links", "items", "photos", "push_subs", "tokens"):
+            for t in ("accounts", "keys", "links", "items", "photos", "push_subs", "tokens", "oauth_ids"):
                 c.execute(f"DELETE FROM {t} WHERE profile_id = ?", (pid,))
             c.execute("DELETE FROM profiles WHERE id = ?", (pid,))
         self.write(go)
@@ -471,7 +520,22 @@ class DB:
 
         return self.write(go)
 
-    def login_or_create_by_email(self, email: str, current_pid: int | None) -> tuple[str, str, bool]:
+    def login_by_oauth(self, provider: str, sub: str, email: str, name: str, current_pid: int | None) -> tuple[str, str, bool]:
+        """Apple/Google sign-in: the account linked to this provider id, else the one with this
+        (provider-verified) email, else a new one. Links the provider id for next time."""
+        row = self.one("SELECT o.profile_id, a.username FROM oauth_ids o JOIN accounts a ON a.profile_id = o.profile_id "
+                       "WHERE o.provider = ? AND o.sub = ?", provider, sub)
+        if row:
+            return self.write(lambda c: self._add_key(c, row["profile_id"])), row["username"], False
+        if not email:
+            raise ValueError("no verified email from the provider")
+        key, username, created = self.login_or_create_by_email(email, current_pid, name_hint=name)
+        pid = self.one("SELECT profile_id FROM accounts WHERE email = ?", email.strip().lower())["profile_id"]
+        self.write(lambda c: c.execute("INSERT OR REPLACE INTO oauth_ids (provider, sub, profile_id, email, created) VALUES (?, ?, ?, ?, ?)",
+                                       (provider, sub, pid, email.strip().lower(), time.time())))
+        return key, username, created
+
+    def login_or_create_by_email(self, email: str, current_pid: int | None, name_hint: str = "") -> tuple[str, str, bool]:
         em = email.strip().lower()
         existing = self.one("SELECT profile_id, username FROM accounts WHERE email = ?", em)
         if existing:
@@ -480,7 +544,8 @@ class DB:
                 return self._add_key(c, existing["profile_id"])
             return self.write(go_existing), existing["username"], False
 
-        base = re.sub(r"[^A-Za-z0-9_.-]+", "", em.split("@")[0])[:18]
+        # a name from Apple/Google beats an email's first half (Apple's hidden addresses are random letters)
+        base = re.sub(r"[^A-Za-z0-9_.-]+", "", name_hint or "")[:18] or re.sub(r"[^A-Za-z0-9_.-]+", "", em.split("@")[0])[:18]
         while len(base) < 3:
             base = (base + "_fpv")[:6] if base else "pilot"
         pw_hash = hash_pw(secrets.token_urlsafe(32))
@@ -500,7 +565,7 @@ class DB:
             if p is None:
                 p = c.execute("INSERT INTO profiles (created) VALUES (?)", (time.time(),)).lastrowid
             c.execute(
-                "INSERT INTO accounts (profile_id, username, email, pw, verified, created) VALUES (?, ?, ?, ?, 1, ?)",
+                "INSERT INTO accounts (profile_id, username, email, pw, verified, created, pw_set) VALUES (?, ?, ?, ?, 1, ?, 0)",
                 (p, candidate, em, pw_hash, time.time()),
             )
             return self._add_key(c, p), candidate, True
@@ -557,6 +622,63 @@ class DB:
             if r["flag"] != "gap" and r["note"] and len(recent) < 5:
                 recent.append({"flag": r["flag"], "note": r["note"], "t": int(r["created"] * 1000)})
         return {"counts": counts, "total": sum(counts.values()), "recent": recent}
+
+    # ---- builds ("Build a spot")
+
+    def build_create(self, owner: str, region: str, lat: float, lon: float, r: int, c: int) -> int:
+        return self.write(lambda c_: c_.execute(
+            "INSERT INTO builds (owner, region, lat, lon, r, c, created, secret) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (owner, region, lat, lon, r, c, time.time(), secrets.token_urlsafe(12))).lastrowid)
+
+    def build_get(self, bid: int) -> dict | None:
+        row = self.one("SELECT * FROM builds WHERE id = ?", bid)
+        return dict(row) if row else None
+
+    def build_list(self, owner: str) -> list[dict]:
+        return [dict(r) for r in self.q("SELECT * FROM builds WHERE owner = ? ORDER BY id DESC", owner)]
+
+    def build_set(self, bid: int, **fields) -> None:
+        bad = set(fields) - BUILD_FIELDS
+        if bad:
+            raise ValueError(f"not a build field: {sorted(bad)}")
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self.write(lambda c: c.execute(f"UPDATE builds SET {cols} WHERE id = ?", (*fields.values(), bid)))
+
+    def build_share_set(self, bid: int, token: str) -> str | None:
+        """Give a build a share token unless it already has one; returns the token it ends up with."""
+        def go(c):
+            c.execute("UPDATE builds SET share = ? WHERE id = ? AND share IS NULL", (token, bid))
+            row = c.execute("SELECT share FROM builds WHERE id = ?", (bid,)).fetchone()
+            return row["share"] if row else None
+        return self.write(go)
+
+    def build_by_share(self, token: str) -> dict | None:
+        row = self.one("SELECT * FROM builds WHERE share = ?", token) if token else None
+        return dict(row) if row else None
+
+    def build_delete_owner(self, owner: str) -> list[int]:
+        """Every build of an owner (an account being deleted); returns their ids for the files."""
+        def go(c):
+            ids = [r["id"] for r in c.execute("SELECT id FROM builds WHERE owner = ?", (owner,)).fetchall()]
+            c.execute("DELETE FROM builds WHERE owner = ?", (owner,))
+            return ids
+        return self.write(go)
+
+    def build_next_queued(self) -> dict | None:
+        row = self.one("SELECT * FROM builds WHERE status = 'queued' ORDER BY id LIMIT 1")
+        return dict(row) if row else None
+
+    def build_requeue_running(self) -> int:
+        """After a restart: builds that were half done start again from the top."""
+        return self.write(lambda c: c.execute(
+            "UPDATE builds SET status = 'queued', step = 0, started = NULL WHERE status = 'building'").rowcount)
+
+    def build_delete(self, bid: int) -> None:
+        self.write(lambda c: c.execute("DELETE FROM builds WHERE id = ?", (bid,)))
+
+    def builds_queued_before(self, bid: int) -> int:
+        """How many queued builds are ahead of this one (the API's `ahead`)."""
+        return self.one("SELECT COUNT(*) AS n FROM builds WHERE status = 'queued' AND id < ?", bid)["n"]
 
     def add_feedback(self, kind: str, message: str, email: str, page: str, ip_hash: str) -> None:
         self.write(lambda c: c.execute(

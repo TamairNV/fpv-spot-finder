@@ -1,0 +1,150 @@
+import * as THREE from 'three';
+import { satUniforms, SAT_GROUND } from './satmix.js';
+
+// Fine grain on the ground close to the camera. The satellite picture is about half a metre per pixel, which is a blur
+// from a quad skimming the grass, and with nothing to look at there's no feeling of speed. Off (uDetail 0) outside the sim.
+// cut (simulator's country): { uHole: half the side of a square about the middle that isn't drawn, uMask, uMaskAt: a map
+// of the squares that aren't either }.
+const flat = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+flat.needsUpdate = true;
+/** The simulator puts its own picture in here (sim/grain.js) */
+export const uGrain = { value: flat };
+const none = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+none.needsUpdate = true;
+/** What the road picture's colours stand for (red tarmac, green pavement, both ballast, blue paint): on the ground here, on a quay in scenemesh.js */
+export const ROAD_TOP = `
+  vec3 roadTop(vec3 rd, float hard, float age, float worn) {
+    vec3 tar = vec3(0.128, 0.130, 0.136) * age * (0.86 + 0.28 * worn), slab = vec3(0.285, 0.275, 0.255) * age * (0.9 + 0.2 * worn), stone = vec3(0.135, 0.115, 0.098) * (0.7 + 0.6 * worn);
+    float both = min(rd.r, rd.g);
+    vec3 top = (tar * (rd.r - both) + slab * (rd.g - both) + stone * both * 2.0) / max(0.001, rd.r + rd.g);
+    return mix(top, mix(vec3(0.62, 0.62, 0.59), vec3(0.27, 0.255, 0.24), smoothstep(0.3, 0.6, both)), clamp(rd.b / hard, 0.0, 1.0) * (0.62 + 0.3 * worn));
+  }`;
+
+/** The roads round you (sim/roads.js, painted by sim/country.js): the picture, its middle [x, z], its width; how much of it shows */
+export const uRoad = { value: none }, uRoadAt = { value: new THREE.Vector4(0, 0, 1, 0) };
+/** What's open to the sky round you (sim/shadeground.js): dark along walls and under trees. Same layout */
+export const uShut = { value: none }, uShutAt = { value: new THREE.Vector4(0, 0, 1, 0) };
+/** The open sea round you (spotfinder/shore.py, set by sim/country.js): the map, where it lies, and how high the tide comes */
+export const uSea = { value: none }, uSeaAt = { value: new THREE.Vector4() }, uTide = { value: -1e6 };
+export function noRoads() { uRoad.value = uShut.value = uSea.value = none; uRoadAt.value.w = uShutAt.value.w = 0; uTide.value = -1e6; }
+
+export function nearDetail(mat, uDetail, cut = null) {
+  mat.customProgramCacheKey = () => `spotter-ground-detail${cut ? (cut.uMask ? '-hills' : '-hole') : ''}`;
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uDetail = uDetail;
+    sh.uniforms.uGrain = uGrain; sh.uniforms.uRoad = uRoad; sh.uniforms.uRoadAt = uRoadAt; sh.uniforms.uShut = uShut; sh.uniforms.uShutAt = uShutAt; sh.uniforms.uSea = uSea; sh.uniforms.uSeaAt = uSeaAt; sh.uniforms.uTide = uTide;
+    satUniforms(sh, mat); Object.assign(sh.uniforms, cut);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGPos; varying vec3 vGN;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvGPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vGN = mat3(modelMatrix) * normal;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vGPos; varying vec3 vGN;
+        uniform float uDetail; uniform sampler2D uGrain; uniform sampler2D uRoad; uniform vec4 uRoadAt; uniform sampler2D uShut; uniform vec4 uShutAt; uniform sampler2D uSea; uniform vec4 uSeaAt; uniform float uTide; vec3 gFine = vec3(0.5), gFineK = vec3(0.0), gWide = vec3(0.0), gWideK = vec3(0.0);${ROAD_TOP}
+        ${cut ? ' uniform float uHole;' : ''}${cut?.uMask ? ' uniform sampler2D uMask; uniform vec3 uMaskAt;' : ''}
+        ${SAT_GROUND}
+        float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+        float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + 1.0), f.x), f.y); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 gdx = dFdx(vGPos.xz), gdy = dFdy(vGPos.xz);
+        vec3 pic = diffuseColor.rgb;          // before anything is painted over it
+        #ifdef USE_MAP
+          vec2 mdx = dFdx(vMapUv) * 32.0, mdy = dFdy(vMapUv) * 32.0;
+        #endif
+        ${/* after the derivatives: past a discard they may be anything */ cut ? 'if (max(abs(vGPos.x), abs(vGPos.z)) < uHole) discard;' : ''}
+        ${cut?.uMask ? 'if (texture2D(uMask, (uMaskAt.xy + vec2(vGPos.x, -vGPos.z) / uMaskAt.z) / 64.0).r > 0.5) discard;' : ''}
+        #ifdef USE_MAP
+          float shown = uSat * mix(uSatNear, 1.0, smoothstep(14.0, 120.0, length(vGPos - cameraPosition)));
+          if (shown < 0.995 || uLift > 0.0) {
+            vec3 wide = satWide(map, vMapUv, mdx / 32.0, mdy / 32.0, vec3(gdx, 0.0), vec3(gdy, 0.0), 3.0);
+            float wl = dot(wide, vec3(0.3, 0.55, 0.15));
+            diffuseColor.rgb = satLift(diffuseColor.rgb, wl);
+            if (shown < 0.995) diffuseColor.rgb = mix(satGround(satLift(wide, wl), vGPos.xz, gdx, gdy), diffuseColor.rgb, shown);
+          }
+        #endif
+        if (uDetail > 0.0) {
+          float gd = length(vGPos - cameraPosition);
+          vec2 gp = vGPos.xz, ru = (gp - uRoadAt.xy) / uRoadAt.z;
+          // the beach below the high-tide mark: the picture often has the sea over it
+          if (vGPos.y < uTide + 1.5) {
+            float open = smoothstep(0.03, 0.2, textureLod(uSea, uSeaAt.xy + gp * vec2(1.0, -1.0) * uSeaAt.zw, 0.0).r), n1 = gNoise(gp * 0.07), n2 = gNoise(gp * 0.6 + 4.0);
+            float beach = open * (1.0 - smoothstep(-0.5, 0.9, vGPos.y - uTide + (n1 - 0.5) * 1.2)) * (1.0 - smoothstep(0.02, 0.07, pic.r - pic.b)) * smoothstep(0.62, 0.80, pic.b / (pic.g + 0.001));          // sea or grey, not sand already and not a field
+            float dry = smoothstep(-3.5, 0.0, vGPos.y - uTide);
+            vec3 sand = mix(vec3(0.200, 0.165, 0.122), vec3(0.400, 0.335, 0.240), dry) * (0.82 + 0.22 * n1 + 0.16 * n2) * clamp(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15)) * 1.2 + 0.72, 0.75, 1.15);
+            diffuseColor.rgb = mix(diffuseColor.rgb, sand, beach);
+          }
+          // too steep for a lawn or a road: a quay, a cutting, a sea cliff. Seen from the side, or it would be drawn out into streaks
+          vec3 gn = normalize(vGN);
+          float steep = gn.y < 0.84 ? 1.0 : 0.0, crag = 0.0, bed = 0.0;
+          if (steep > 0.0) {
+            vec2 side = abs(gn.xz) / max(0.001, abs(gn.x) + abs(gn.z));
+            crag = side.y * gNoise(vGPos.xy * vec2(0.5, 0.9)) + side.x * gNoise(vGPos.zy * vec2(0.5, 0.9) + 5.0);
+            bed = gNoise(vec2(dot(gp, vec2(0.11, 0.09)), vGPos.y * 2.6 + crag * 1.6)) * 0.6 + (side.y * gNoise(vGPos.xy * vec2(2.1, 4.3)) + side.x * gNoise(vGPos.zy * vec2(2.1, 4.3))) * 0.4;
+            steep = 1.0 - smoothstep(0.6, 0.76, gn.y + (crag - 0.5) * 0.14);
+          }
+          float rk = uRoadAt.w * (1.0 - smoothstep(0.27, 0.42, length(ru))) * smoothstep(0.88, 0.935, gn.y);
+          if (rk > 0.0) {
+            vec3 rd = textureGrad(uRoad, ru + 0.5, gdx / uRoadAt.z, gdy / uRoadAt.z).rgb;
+            rd = mix(rd, smoothstep(0.22, 0.78, rd), 1.0 - smoothstep(12.0, 40.0, gd));       // a firm edge where one dot of it fills many on screen
+            float hard = min(1.0, rd.r + rd.g);
+            if (hard > 0.002) {
+              float tone = 0.17;          // how light or dark it is hereabouts, parked cars averaged away
+              #ifdef USE_MAP
+                tone = dot(textureGrad(map, vMapUv, mdx, mdy).rgb, vec3(0.3, 0.55, 0.15));
+              #endif
+              float worn = gNoise(gp * 0.31) * 0.6 + gNoise(gp * 1.7) * 0.4, age = mix(1.0, clamp(tone / 0.17, 0.55, 1.6), 0.45);
+              vec3 top = roadTop(rd, hard, age, worn);
+              diffuseColor.rgb = mix(diffuseColor.rgb, top, hard * rk);
+            }
+          }
+          if (steep > 0.0) {
+            float lum = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15)), green = smoothstep(0.02, 0.12, (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) / (lum + 0.02));
+            vec3 rock = mix(vec3(0.120, 0.098, 0.072), vec3(0.400, 0.345, 0.262), smoothstep(0.22, 0.72, bed)) * clamp(0.55 + lum * 2.6, 0.75, 1.35);
+            float hold = green * smoothstep(0.42, 0.62, crag) * smoothstep(0.35, 0.6, gn.y);          // grass and ivy hold on here and there
+            diffuseColor.rgb = mix(diffuseColor.rgb, rock, steep * (1.0 - 0.8 * hold));
+          }
+          // green is grass; of the rest, grey is tarmac or concrete and brown is earth
+          float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+          float grassy = smoothstep(-0.02, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92);
+          float bare = smoothstep(0.16, 0.42, (hi - lo) / (hi + 0.01)) * (1.0 - grassy);
+          vec3 kind = vec3(grassy, (1.0 - grassy) * (1.0 - bare), bare);
+          float a1 = 0.5, a2 = 0.5, a3 = 0.5; vec3 mid = vec3(0.5);
+          mat2 t2 = mat2(0.8, -0.6, 0.6, 0.8) * 0.127, t3 = mat2(0.28, 0.96, -0.96, 0.28) * 0.031;
+          if (gd < 60.0) a1 = dot(textureGrad(uGrain, gp * 0.42, gdx * 0.42, gdy * 0.42).rgb, kind);
+          if (gd < 150.0) { mid = textureGrad(uGrain, t2 * gp, t2 * gdx, t2 * gdy).rgb; a2 = dot(mid, kind); }
+          if (gd < 320.0) a3 = dot(textureGrad(uGrain, t3 * gp, t3 * gdx, t3 * gdy).rgb, kind);       // no repeats to be seen from higher up
+          float far = 1.0 - smoothstep(90.0, 260.0, gd), tuft = 0.0, lush = (diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.98) / (hi + 0.01), turf = smoothstep(0.03, 0.12, lush);          // green itself, not tarmac that's a shade off grey
+          if (lush > -0.04 && far > 0.0) {          // a little past where it shows, so that its shape has no edge there          // tussocks and longer patches: what goes by under you from ten metres up
+            float p1 = gNoise(gp * 0.085), p2 = gNoise(gp * 0.27 + 7.3), t1 = gNoise(gp * 0.8 + 3.1), t2 = gNoise(gp * 1.9 + 11.7);
+            float rough = smoothstep(0.35, 0.75, p1 * 0.6 + p2 * 0.4);          // some of it long, some of it short
+            gWide.x = smoothstep(0.42, 0.9, t1 * 0.62 + t2 * 0.38) * (0.35 + 0.65 * rough);
+            tuft = gWide.x * turf * uDetail;
+            float show = far * turf * uDetail;
+            diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.90, 0.97, 0.90), vec3(1.16, 1.03, 0.98), p2 * 0.6 + p1 * 0.4), show);
+            diffuseColor.rgb *= 1.0 + show * (0.30 * tuft - 0.16 * (1.0 - smoothstep(0.2, 0.5, t1)) * (0.4 + 0.6 * rough));
+          }
+          float n = (a1 - 0.5) * (1.0 - smoothstep(20.0, 60.0, gd)) + (a2 - 0.5) * (0.8 + 0.75 * grassy * smoothstep(6.0, 22.0, gd)) * (1.0 - smoothstep(60.0, 150.0, gd)) + (a3 - 0.5) * (0.45 + 0.5 * grassy) * (1.0 - smoothstep(150.0, 320.0, gd));
+          diffuseColor.rgb *= max(0.2, 1.0 + n * uDetail * dot(kind, vec3(1.25, 0.55, 0.95)));
+          // Bumps: shapes, and apart from them how strong each is. Slopes are only taken of the shapes: strengths come from the colours of the
+          // picture, which go in steps, and the slope of a step is a black speck. The grain is softened to a few dots on screen for the same reason
+          if (gd < 26.0) gFine = textureGrad(uGrain, gp * 0.42, gdx * 1.5, gdy * 1.5).rgb + 0.6 * mid;
+          gFineK = kind * vec3(0.05, 0.008, 0.035) * uDetail * (1.0 - smoothstep(6.0, 26.0, gd)) * smoothstep(0.2, 0.9, length(gdx) * 215.0);      // not where one dot of the picture fills many on screen
+          gWideK.x = turf * uDetail * 0.16 * (1.0 - steep) * (1.0 - smoothstep(45.0, 130.0, gd));
+          gWide.y = bed; gWideK.y = steep * 0.55 * (1.0 - smoothstep(40.0, 140.0, gd));
+        }`)
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        if (uShutAt.w > 0.0) {          // light from the sky only: the sun casts its own shadows
+          vec2 su = (vGPos.xz - uShutAt.xy) / uShutAt.z;
+          reflectedLight.indirectDiffuse *= 1.0 - uShutAt.w * (1.0 - smoothstep(0.36, 0.48, length(su))) * textureGrad(uShut, su + 0.5, gdx / uShutAt.z, gdy / uShutAt.z).r;
+        }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {          // light and shade on it
+          vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
+          float det = dot(sx, r1), bx = dot(dFdx(gFine), gFineK) + dot(dFdx(gWide), gWideK), by = dot(dFdy(gFine), gFineK) + dot(dFdy(gWide), gWideK);
+          vec3 bent = abs(det) * normal - sign(det) * (bx * r1 + by * r2);
+          float bl = dot(bent, bent);
+          if (bl > 1e-20) normal = bent * inversesqrt(bl);
+        }`);
+  };
+}

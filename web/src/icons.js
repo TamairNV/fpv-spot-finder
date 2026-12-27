@@ -12,6 +12,7 @@ export const SVG_PATHS = {
   play: '<path d="M8 5v14l11-7-11-7Z"/>',
   pause: '<path d="M6 5h4v14H6V5Zm8 0h4v14h-4V5Z"/>',
   stop: '<path d="M6 6h12v12H6z"/>',
+  film: '<path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm1 2v2h2V6H5Zm0 5v2h2v-2H5Zm0 5v2h2v-2H5ZM17 6v2h2V6h-2Zm0 5v2h2v-2h-2Zm0 5v2h2v-2h-2ZM9 6v5h6V6H9Zm0 7v5h6v-5H9Z" fill-rule="evenodd"/>',
   record: '<circle cx="12" cy="12" r="7"/>',
   fly: '<path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5Z"/>',
   spark: '<path d="m12 2 2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2Z"/>',

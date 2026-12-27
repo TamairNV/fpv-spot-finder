@@ -1,0 +1,140 @@
+# The country around the spots (`data/<region>/world/`)
+
+Used by the simulator only, switched on by `sources.world` in the region's `meta.json`. Built by `python -m spotfinder.world`
+(`~/apps/fpv-spotter-wt/r3d/run-world.sh <region>`, two workers at most: each holds 2-3 GB).
+
+- `index.json`: `{ v, size: 320, gn: 65, bng: { o, e, n, lon, lat }, far, rev, tiles: ["tx_ty", ...] }` (`rev`: changes with every install; browsers keep squares for a week and ask again when it does). Square `tx_ty` covers
+  `tx*size .. +size` east and `ty*size .. +size` north on the British National Grid. `bng` holds the cubic fits between
+  longitude/latitude and grid metres (good to a millimetre inside the region).
+- `<tx>_<ty>.json`: a scene file (docs/scene3d-contract.md) for that square: cm, x east, z south from its middle, but **y is
+  height above sea level**. Extra keys: `g` ground heights (cm, 65 x 65 every 5 m, both edges included, row 0 north), `bush`
+  (`[col, row, h*10]` on the 2 m grid), `water` (runs `[row, first col, cols]`).
+- `far.png`: heights every `far.step` m for the hills, `(R*256 + G) / 10 + far.min`.
+
+No satellite picture is ever stored: they are loaded live, as everywhere else on the site.
+In the page: `atlas.js` (where things are), `tile.worker.js` + `tilebuild.js` (building), `country.js` (streaming and
+drawing), `wideworld.js` (hitting things), `wideradio.js` (video link), `cars.js`, `boughs.js`.
+Where water starts exactly on a square's border its two edges can differ by up to half a metre (each square carves only its own water).
+
+After a region's re-score the squares stay valid (they don't depend on spots), except round new spots with no square yet.
+
+## `rd`: roads for the ground close to you
+
+A list of `[kind, width, pavement, x, z, x, z, ...]`, decimetres from the square's middle (z south), whole numbers. kind: 0 road with
+markings, 1 road, 2 service road, 3 footway or cycleway, 4 car park (the points are its outline, width 0), 5 railway. pavement: 1 =
+houses along it, so it has pavements. Widths are typical British ones, the map has none; roads on bridges are left out (the deck is
+its own model). Written by `spotfinder/roads.py`, from the map alone: `python -m spotfinder.roads <region> <dir>` gives finished
+squares theirs. A square without `rd` just shows the satellite picture. Tunnels, railway bridges and lifted tracks are left out (`overture.load_off_ground`). Painted by `web/src/sim/roads.js` (worker) into one picture
+of 256 m that follows the camera, laid over the satellite picture in `terraindetail.js`; no grass grows on it, no car parks on rails.
+
+## `o` on a building part: what stands on its roof
+
+Rows of `[kind, x, z, turn, length, width, bottom, top]`, centimetres (same axes and heights as the part's `v`) and whole degrees
+(length runs along `turn`, from x towards z). kind: 0 chimney stack, 1 box (plant, lift housing), 2 dormer, with two more numbers: the
+direction its windows look and the roof's height there. All measured from laser points (`spotfinder/rooftops.py`), in spot scenes and
+squares alike; a stack the laser missed isn't there. Pots, coping and windows are drawn by `buildWallArrays` in `scene3d.js`. You can hit
+them; the radio link looks through them (its grid is 2 m). Added to finished files by `python -m spotfinder.rooftops <region> <dir>
+[--web <web data dir>]` (needs the raw laser files), after `nottrees` and `roads`; a rebuilt square loses it until that is run again.
+
+## Buildings across a square's border
+
+`world.py` builds a building whole, in the square its middle is in. The last step, `python -m spotfinder.borders <built> <publish>`,
+cuts it along the borders and hands every square its piece, so nothing in a published square reaches out of it. Pieces have `s`,
+`[x, z, height]`: the seed for the wall colours, the same for all of them. `x: 1` says it was cut (parts of the same building that weren't get `s` alone). The page draws no wall along a cut (`b.cut`), and where a
+building runs into a spot's own square it draws what's left outside (`web/src/sim/cutout.js`).
+
+ORDER: world -> nottrees -> roads -> rooftops -> stands -> wholebridges -> cliffs -> waterside -> borders (into an empty folder). Keep `<built>`: a rebuilt square goes in there, then borders runs again.
+
+## Bridges across squares
+
+`python -m spotfinder.wholebridges <region> <dir> --spots <scene dir> --web <web data dir> --points <dir> --write` fits every bridge once,
+over its whole length, and cuts it into the squares and spots it crosses (`br`). A square by itself only sees its own stretch: decks
+stopped at borders or stepped there. Buildings and lumps a square had made of a deck go.
+
+## Cliffs
+
+`python -m spotfinder.cliffs <region> <dir> [--web <web data dir>] --write`, after stands and before waterside: groups of small unmapped
+building pieces that end where the ground beside them does are rock faces (the ground model rounds cliffs off) and go, with the thin
+trees and lumps among them. A group that touches a mapped building stays whole. On slopes by the open sea (within 70 m, steeper ones to 150 m) lumps and trees go too, unless the trees stand in a wood the maps know: there they are cliff edges, sea walls and boulders.
+
+## Afloat
+
+In the water away from bridges (`spotfinder/afloat.py`, part of waterside): flat groups become `br` parts of kind `jetty` (planks on posts,
+open underneath; in the open sea they stay stone), boat-sized ones `hull` + `cabin`, big tall ones buildings of kind `ship`. Place, size
+and height are measured; hulls, posts and which end is the bow are typical ones. The simulator's coarse radio grid outside the spot leaves boats out.
+
+## Water, piers, sea walls
+
+The map draws a pier or quay as land: big low things nobody mapped at the sea or a river's edge, and all on a mapped pier, are kind `pier` (in the river a mapped pier becomes a jetty).
+
+`python -m spotfinder.waterside <region> <dir> [--web <web data dir>] --write`, after stands and before borders. `water` becomes the map's
+whole water, also under decks, crowns and piers (a grid cell has one class); spot files get the same key on the preview's grid. Building
+parts that hold a deck up, and unmapped ones in the water, get kind `pier`: plain masonry, no windows. Poles taken for trees there go.
+
+Building parts of kind `rock` (set by `cliffs.py`): crags and sea stacks nobody mapped, by the open sea. They keep the shape the laser
+measured; the page draws them as beds of stone, without windows, tiles or chimneys.
+
+## The tide
+
+`spotfinder/tide.py`, called by the waterside step. The ground model holds whatever tide the laser flew at (-2 to +0.6 m) and far out the
+seabed (-43 m), and the map's sea begins at the high-water mark. So the sea stands at half tide, 0.7 m above sea level: mapped sea that
+lies higher and hangs on to the land is beach or rock, all the rest is flat water, and the last 3 km of the rivers rise to meet it. A square
+gets it in `g` and `water`; `far.png` gets it too. A spot, whose ground is in its preview, gets `tide`: [[level in cm above the
+preview's zero, row, first, count, ...], ...] and `dry`: runs of cells the preview has as water. Its painted ground has to be painted again
+(`scripts/ground_textures.py paint ... --scenes <finished scenes>`, then `ground` one higher, or browsers keep the old one for a week).
+The Fens lie below sea level: only mapped sea and mapped rivers are touched, but look there before publishing.
+
+## The open sea
+
+`index.json` may carry `sea`: `{ x0, y0, w, h, v }`, h rows of w digits, south row first, `x0`/`y0` the first square's numbers. A digit is
+how much of the 480 m round a square's middle is open sea (0 none, 9 all). Estuaries and harbours narrower than ~500 m don't count.
+Made by `python -m spotfinder.shore <region> <published world dir>`, after borders. The page puts surf there, and wet
+sand below the spring-tide mark where the picture still shows the sea.
+
+## Landmarks
+
+`python -m spotfinder.landmarks <region> <published squares>`, and the same with the spots' scenes plus `--web <region's published folder>`:
+the very last step, after shore; safe to run again (it takes its own parts out first). Famous things the general rules can't draw
+(the Angel of the North is a tree to them, a lighthouse a block of flats) are built by hand in `spotfinder/landmarks.py`: placed, turned
+and sized from the laser points, finer detail (rivets, bands, lattice, statues) typical, not measured. What stood in their place is taken out.
+They are `br` parts of kind `green white red rust ashlar granite shell`; `green` counts as open steelwork to the radio, the rest as solid.
+`index.json` gets `famous`: `[{ n: name, e, y: metres on the national grid, at: [lon, lat] }]` for the simulator's Places tab, which leads to the
+nearest spot within 450 m; things the general rules do well enough can be listed too (`ALSO`).
+
+## Quays
+
+`python -m spotfinder.quays <region> <dir> [--web ..]`, after landmarks and safe to run again. Where the 2 m laser ground jumps 1.2-8 m at the
+mapped edge of a river or dock and is level behind it, in town, not wooded and not a green, the bank gets `br` parts of kind `quay`: a wall into the
+water and ~10 m of paving at the measured height (its back edge runs into the coarse ground). `quayfloor.js` makes the paving part of the page's
+ground: cars, bushes, pads and pilots stand on it. The ground underneath (`earthAt`) stays for what must not see it: house walls' feet, the collar
+round a spot, and the quad's own ground contact, which meets the quay's triangles instead. The stone and the paving pattern are typical, not measured.
+
+The same step makes plain buildings up to 10 m that stand mostly in a river kind `pier`, and drops trees over 4 m out from the bank.
+
+ORDER, whole: world -> nottrees -> roads -> rooftops -> stands -> wholebridges -> cliffs -> waterside -> nothouses -> borders (empty folder) -> shore -> landmarks -> quays -> lumps -> nottrees --crowns (again: it also finds slim poles at walls).
+
+A building cut at a square's border carries `s`, the name its colours come from; `towers()` in borders.py and in scene3d.js must stay the same rule.
+
+## Trees taken for buildings
+
+`spotfinder/nothouses.py`, on whole buildings (before borders). A group of touching parts over 5 m high that has no kind, is more than 4 m from any mapped
+building, and stands where the tree-height map has trees both on it (70%) and round it (10%) becomes trees of the same height. Lower ones are left alone: about a
+quarter of those are real garages, sheds and vans. Needs `lidar_vom_1m.tif` in the region's cache.
+
+## Poles that are cables, and thin crowns
+
+`nottrees.py` also takes out slim "trees" within 3 m of a high-voltage cable (kind `line`): the laser hits the cables. Under small lines there are no more of them than elsewhere, so those stay. `--crowns`, only in the very last run, gives trees over 10 m
+measured thinner than 0.16 of their height that much crown (a guess: 95% of trees have more), or as much as the nearest wall allows.
+
+## Tall lumps
+
+`spotfinder/lumps.py`: columns (`blk`) over 3 m, drawn as bare slabs, are sorted: among trees (tree-height map) -> tree; within 5 m of a wall and no higher -> gone;
+at a high-voltage cable or a pylon's foot -> gone; one or two in the open -> one pole of kind `mast`; bigger heaps stay. Newcastle: 17,549 -> ~2,400. Known: at a square's
+border two trees can end up 2 m apart, and a post can go missing where a cable is involved.
+
+`Landmark.old`: areas where buildings are old stone or ruins (Tynemouth Priory and Castle): material only, the shapes stay measured. The Glasshouse's roof is
+smoothed within ~6 m of its edge, where the laser frays. The Tyne Bridge towers' pilasters and mouldings are typical, not measured.
+
+### Extensions and huts (`nothouses.py`, before borders)
+What the laser saw against a house and no map has is an extension: it takes the house's `m`, and both carry `s` (the house's colour name), also uncut (no `x`).
+A free-standing building nobody measured (`est`) that is taller than 1.25 times the side of its mapped footprint is lowered to 3 m, homes from 25 m2 and tanks, towers and churches excepted.

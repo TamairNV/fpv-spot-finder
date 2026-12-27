@@ -1,0 +1,77 @@
+// Fetches and builds squares of the world, and stitches their satellite pictures, away from the page's own thread.
+import { buildTile, buffersOf } from './tilebuild.js';
+import { mapTiles } from './atlas.js';
+import { paint } from './roads.js';
+import { paintShut, SHUT_PX } from './shadeground.js';
+
+const SAT = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+const stop = new Map();
+
+async function tile({ url, uv, hole, box }, signal) {
+  const r = await fetch(url, { signal });
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  // the colour of the ground tells a parked car from a bush
+  const [raw, sat] = await Promise.all([r.json(), box ? stitch({ box, z: 17, px: 256, py: 256 }, signal).catch(() => null) : null]);
+  let rgb = null;
+  if (sat) { const d = sat.g.getImageData(0, 0, 256, 256).data; rgb = (u, v) => { const k = (Math.min(255, Math.max(0, Math.floor((1 - v) * 256))) * 256 + Math.min(255, Math.max(0, Math.floor(u * 256)))) * 4; return [d[k] / 255, d[k + 1] / 255, d[k + 2] / 255]; }; }
+  const t = buildTile(raw, { uv, hole, rgb });
+  if (rgb) { const n = 160, l = (t.land = new Uint8Array(n * n * 3)); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = (j + 0.5) * 2 - 160, z = (i + 0.5) * 2 - 160, c = rgb(uv[0] + uv[1] * x + uv[2] * z, uv[3] + uv[4] * x + uv[5] * z); for (let q = 0; q < 3; q++) l[(i * n + j) * 3 + q] = c[q] * 255; } }
+  return [t, [...buffersOf(t)]];
+}
+
+// A satellite picture over a box of the web map. A map tile that won't load leaves its place to the coarser picture before it.
+async function stitch({ box, z, px, py, under }, signal) {
+  // no willReadFrequently here: the picture then crosses to the graphics card in one lump and flying stalls 45-80 ms (measured 7 times out of 7)
+  const c = new OffscreenCanvas(px, py), g = c.getContext('2d', { alpha: false });
+  g.fillStyle = '#5b6650';
+  g.fillRect(0, 0, px, py);
+  if (under) { g.drawImage(under, 0, 0, px, py); under.close(); }
+  let got = 0;
+  const list = mapTiles(box, z, px, py);
+  await Promise.all(list.map(async (t) => {
+    try {
+      const r = await fetch(SAT(z, t.x, t.y), { signal });
+      if (!r.ok) return;
+      const im = await createImageBitmap(await r.blob());
+      g.drawImage(im, t.dx, t.dy, t.w + 0.6, t.h + 0.6);
+      im.close();
+      got++;
+    } catch { /* counted below */ }
+  }));
+  if (signal.aborted || !got) throw new Error('no picture');
+  return { c, g, whole: got === list.length };
+}
+
+async function picture(job, signal) {
+  const { c, whole } = await stitch(job, signal);
+  // flipped here: three.js can't flip a bitmap on its way to the card
+  const im = await createImageBitmap(c, { imageOrientation: 'flipY' });
+  return [{ im, whole }, [im]];
+}
+
+// The roads round a place, as a picture
+let road = null, dim = null;
+async function roads({ list, shut, x, z, px, span }) {
+  if (road?.canvas.width !== px) road = new OffscreenCanvas(px, px).getContext('2d', { alpha: false });
+  paint(road, list, x, z, px, span);
+  const im = await createImageBitmap(road.canvas);
+  dim ||= new OffscreenCanvas(SHUT_PX, SHUT_PX).getContext('2d', { alpha: false });
+  paintShut(dim, shut, x, z);
+  const sh = await createImageBitmap(dim.canvas);
+  return [{ im, sh }, [im, sh]];
+}
+
+const JOBS = { tile, picture, roads };
+self.onmessage = async ({ data }) => {
+  const { id, job } = data;
+  if (job === 'stop') { stop.get(id)?.abort(); return; }
+  const a = new AbortController();
+  stop.set(id, a);
+  try {
+    const [out, move] = await JOBS[job](data, a.signal);
+    self.postMessage({ id, out }, move);
+  } catch (e) {
+    self.postMessage({ id, err: String(e?.message || e) });
+  }
+  stop.delete(id);
+};

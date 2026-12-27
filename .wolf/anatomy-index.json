@@ -1,13 +1,13 @@
 {
   "version": 1,
   "meta": {
-    "lastScanned": "2026-11-23T20:27:28.349Z",
-    "fileCount": 517,
+    "lastScanned": "2026-12-13T16:14:25.182Z",
+    "fileCount": 528,
     "hits": 0,
     "misses": 0,
-    "renderedHash": "63d7e0b83aecfacecc4fcbcaa1fc047bdf6f7a67c9d0fe83a8a2a11c9e88d97e",
-    "storeUpdatedAt": "2026-11-30T18:00:00.361Z",
-    "rootHash": "976fb28667492780"
+    "renderedHash": "0a9e9341c590dace7cb4fa394bc7694f9259dc9d50285e8964cceab733cb78f2",
+    "storeUpdatedAt": "2026-12-13T16:14:25.190Z",
+    "rootHash": "0dda2d3f8cbd6fef"
   },
   "files": {
     ".github/workflows/ci.yml": {
@@ -8332,6 +8332,651 @@
       "updatedAt": "2026-11-30T18:00:00.020Z",
       "source": "scan",
       "importance": 0.0974
+    },
+    "server/spotter_api/ogcard.py": {
+      "description": "Share-preview images (1200x630 PNG) for /s/<region>/<profile>/<id> links.",
+      "tokens": 2175,
+      "hash": "5deeb4f0f948b9ee",
+      "size": 7623,
+      "mtimeMs": 1796744463502.6199,
+      "updatedAt": "2026-12-08T15:41:03.550Z",
+      "source": "hook",
+      "symbols": [
+        {
+          "name": "_display",
+          "kind": "fn",
+          "startLine": 33,
+          "endLine": 42,
+          "tokens": 84
+        },
+        {
+          "name": "_mono",
+          "kind": "fn",
+          "startLine": 43,
+          "endLine": 46,
+          "tokens": 36
+        },
+        {
+          "name": "_wrap",
+          "kind": "fn",
+          "startLine": 47,
+          "endLine": 68,
+          "tokens": 210
+        },
+        {
+          "name": "_brackets",
+          "kind": "fn",
+          "startLine": 69,
+          "endLine": 75,
+          "tokens": 109
+        },
+        {
+          "name": "_verdict",
+          "kind": "fn",
+          "startLine": 76,
+          "endLine": 86,
+          "tokens": 98
+        },
+        {
+          "name": "_radar",
+          "kind": "fn",
+          "startLine": 87,
+          "endLine": 133,
+          "tokens": 569
+        },
+        {
+          "name": "render",
+          "kind": "fn",
+          "startLine": 134,
+          "endLine": 203,
+          "tokens": 798
+        }
+      ]
+    },
+    "web/src/nudge.js": {
+      "description": "Small, dismissible one-line prompts (\"snack bar\") for the moments an account or a share actually",
+      "tokens": 426,
+      "hash": "e2b7b52be868283b",
+      "size": 1492,
+      "mtimeMs": 1796744511884.0146,
+      "updatedAt": "2026-12-08T15:41:51.944Z",
+      "source": "hook"
+    },
+    "web/public/pro/index.html": {
+      "description": "Spotter Pro: coming soon | FPV Spot Finder UK",
+      "tokens": 2780,
+      "hash": "3fe8ae74a04c0f59",
+      "size": 10430,
+      "mtimeMs": 1796745896868.4507,
+      "updatedAt": "2026-12-08T16:04:56.931Z",
+      "source": "hook"
+    },
+    "web/src/legalfx.js": {
+      "description": "\"Not A3-clear\" overlay as smooth zones instead of 20 m grey blocks.",
+      "tokens": 2386,
+      "hash": "bff410809d47f28e",
+      "size": 8349,
+      "mtimeMs": 1796767996053.9739,
+      "updatedAt": "2026-12-08T22:13:16.100Z",
+      "source": "hook",
+      "symbols": [
+        {
+          "name": "setLegalContext",
+          "kind": "fn",
+          "startLine": 23,
+          "endLine": 29,
+          "tokens": 76
+        },
+        {
+          "name": "legalTileUrl",
+          "kind": "fn",
+          "startLine": 30,
+          "endLine": 34,
+          "tokens": 74
+        },
+        {
+          "name": "buildMasks",
+          "kind": "fn",
+          "startLine": 35,
+          "endLine": 45,
+          "tokens": 116
+        },
+        {
+          "name": "blur",
+          "kind": "fn",
+          "startLine": 46,
+          "endLine": 63,
+          "tokens": 194
+        },
+        {
+          "name": "sample",
+          "kind": "fn",
+          "startLine": 64,
+          "endLine": 76,
+          "tokens": 169
+        },
+        {
+          "name": "drawLegalTile",
+          "kind": "fn",
+          "startLine": 77,
+          "endLine": 133,
+          "tokens": 792
+        },
+        {
+          "name": "loadMasks",
+          "kind": "fn",
+          "startLine": 134,
+          "endLine": 164,
+          "tokens": 335
+        },
+        {
+          "name": "registerLegalProtocol",
+          "kind": "fn",
+          "startLine": 165,
+          "endLine": 189,
+          "tokens": 303
+        }
+      ]
+    },
+    "web/src/main.js": {
+      "description": "MapLibre (~215 KB gzipped) loads alongside, not ahead of, the first screen: on a slow phone link the",
+      "tokens": 42190,
+      "hash": "22e529affb384c8c",
+      "size": 147833,
+      "mtimeMs": 1796810175124.487,
+      "updatedAt": "2026-12-09T09:56:15.197Z",
+      "source": "hook",
+      "symbols": [
+        {
+          "name": "reportError",
+          "kind": "fn",
+          "startLine": 62,
+          "endLine": 73,
+          "tokens": 182
+        },
+        {
+          "name": "showMapStuck",
+          "kind": "fn",
+          "startLine": 74,
+          "endLine": 83,
+          "tokens": 130
+        },
+        {
+          "name": "safe",
+          "kind": "fn",
+          "startLine": 84,
+          "endLine": 97,
+          "tokens": 148
+        },
+        {
+          "name": "setRegionVars",
+          "kind": "fn",
+          "startLine": 98,
+          "endLine": 112,
+          "tokens": 210
+        },
+        {
+          "name": "abs",
+          "kind": "fn",
+          "startLine": 113,
+          "endLine": 116,
+          "tokens": 70
+        },
+        {
+          "name": "basemapUrl",
+          "kind": "fn",
+          "startLine": 117,
+          "endLine": 117,
+          "tokens": 21
+        },
+        {
+          "name": "oneLabelFont",
+          "kind": "fn",
+          "startLine": 118,
+          "endLine": 129,
+          "tokens": 189
+        },
+        {
+          "name": "liteStyle",
+          "kind": "fn",
+          "startLine": 130,
+          "endLine": 165,
+          "tokens": 647
+        },
+        {
+          "name": "liteTiles",
+          "kind": "fn",
+          "startLine": 166,
+          "endLine": 215,
+          "tokens": 453
+        },
+        {
+          "name": "lookupReady",
+          "kind": "fn",
+          "startLine": 216,
+          "endLine": 224,
+          "tokens": 89
+        },
+        {
+          "name": "legalWanted",
+          "kind": "fn",
+          "startLine": 225,
+          "endLine": 234,
+          "tokens": 117
+        },
+        {
+          "name": "regionBounds",
+          "kind": "fn",
+          "startLine": 235,
+          "endLine": 239,
+          "tokens": 73
+        },
+        {
+          "name": "profiles",
+          "kind": "fn",
+          "startLine": 240,
+          "endLine": 240,
+          "tokens": 16
+        },
+        {
+          "name": "isA3",
+          "kind": "fn",
+          "startLine": 241,
+          "endLine": 248,
+          "tokens": 174
+        },
+        {
+          "name": "hasKind",
+          "kind": "fn",
+          "startLine": 249,
+          "endLine": 250,
+          "tokens": 42
+        },
+        {
+          "name": "kindsFor",
+          "kind": "fn",
+          "startLine": 251,
+          "endLine": 259,
+          "tokens": 90
+        },
+        {
+          "name": "liked",
+          "kind": "fn",
+          "startLine": 260,
+          "endLine": 260,
+          "tokens": 20
+        },
+        {
+          "name": "starred",
+          "kind": "fn",
+          "startLine": 261,
+          "endLine": 264,
+          "tokens": 80
+        },
+        {
+          "name": "gapsOf",
+          "kind": "fn",
+          "startLine": 265,
+          "endLine": 266,
+          "tokens": 25
+        },
+        {
+          "name": "dist",
+          "kind": "fn",
+          "startLine": 267,
+          "endLine": 267,
+          "tokens": 18
+        },
+        {
+          "name": "upper",
+          "kind": "fn",
+          "startLine": 268,
+          "endLine": 283,
+          "tokens": 566
+        },
+        {
+          "name": "moreOn",
+          "kind": "fn",
+          "startLine": 284,
+          "endLine": 284,
+          "tokens": 20
+        },
+        {
+          "name": "moreActive",
+          "kind": "fn",
+          "startLine": 285,
+          "endLine": 289,
+          "tokens": 58
+        },
+        {
+          "name": "getRegionCacheKey",
+          "kind": "fn",
+          "startLine": 290,
+          "endLine": 293,
+          "tokens": 26
+        },
+        {
+          "name": "indexProfileFeatures",
+          "kind": "fn",
+          "startLine": 294,
+          "endLine": 304,
+          "tokens": 92
+        },
+        {
+          "name": "ensureProfile",
+          "kind": "fn",
+          "startLine": 305,
+          "endLine": 322,
+          "tokens": 166
+        },
+        {
+          "name": "fetchRegion",
+          "kind": "fn",
+          "startLine": 323,
+          "endLine": 367,
+          "tokens": 492
+        },
+        {
+          "name": "useRegion",
+          "kind": "fn",
+          "startLine": 368,
+          "endLine": 396,
+          "tokens": 299
+        },
+        {
+          "name": "boot",
+          "kind": "fn",
+          "startLine": 397,
+          "endLine": 452,
+          "tokens": 621
+        },
+        {
+          "name": "loadDetails",
+          "kind": "fn",
+          "startLine": 453,
+          "endLine": 3283,
+          "tokens": 36040
+        }
+      ]
+    },
+    "docs/superpowers/specs/2026-12-12-stand-build-myspots-design.md": {
+      "description": "Where to stand, Build a spot, My spots: design",
+      "tokens": 2737,
+      "hash": "cd09678090477fc0",
+      "size": 10951,
+      "mtimeMs": 1797114479256.8076,
+      "updatedAt": "2026-12-12T22:27:59.301Z",
+      "source": "hook"
+    },
+    "docs/superpowers/plans/2026-12-12-stand-build-myspots.md": {
+      "description": "Where to stand, Build a spot, My spots: Implementation Plan",
+      "tokens": 3625,
+      "hash": "d4a443b2b6299d68",
+      "size": 14512,
+      "mtimeMs": 1797114584469.2605,
+      "updatedAt": "2026-12-12T22:29:44.511Z",
+      "source": "hook"
+    },
+    "web/scripts/build_national_heat.py": {
+      "description": "One heat image per drone for the whole map, for the zoomed-out view (web/src/main.js layer 'heat-nat",
+      "tokens": 1212,
+      "hash": "9f7471dc048d0863",
+      "size": 4240,
+      "mtimeMs": 1797165012217.4492,
+      "updatedAt": "2026-12-13T12:30:12.259Z",
+      "source": "hook",
+      "symbols": [
+        {
+          "name": "merc",
+          "kind": "fn",
+          "startLine": 26,
+          "endLine": 29,
+          "tokens": 33
+        },
+        {
+          "name": "unmerc",
+          "kind": "fn",
+          "startLine": 30,
+          "endLine": 33,
+          "tokens": 32
+        },
+        {
+          "name": "rect",
+          "kind": "fn",
+          "startLine": 34,
+          "endLine": 42,
+          "tokens": 80
+        },
+        {
+          "name": "main",
+          "kind": "fn",
+          "startLine": 43,
+          "endLine": 110,
+          "tokens": 794
+        }
+      ]
+    },
+    "server/spotter_api/apple.py": {
+      "description": "Apple developer services: WeatherKit (weather) and MapKit JS (Look Around street imagery).",
+      "tokens": 1236,
+      "hash": "4615d8c8700c36c1",
+      "size": 4325,
+      "mtimeMs": 1797176354094.67,
+      "updatedAt": "2026-12-13T15:39:14.138Z",
+      "source": "hook",
+      "symbols": [
+        {
+          "name": "_env",
+          "kind": "fn",
+          "startLine": 31,
+          "endLine": 34,
+          "tokens": 21
+        },
+        {
+          "name": "_b64",
+          "kind": "fn",
+          "startLine": 35,
+          "endLine": 38,
+          "tokens": 26
+        },
+        {
+          "name": "load_key",
+          "kind": "fn",
+          "startLine": 39,
+          "endLine": 47,
+          "tokens": 137
+        },
+        {
+          "name": "sign",
+          "kind": "fn",
+          "startLine": 48,
+          "endLine": 56,
+          "tokens": 121
+        },
+        {
+          "name": "_cached",
+          "kind": "fn",
+          "startLine": 57,
+          "endLine": 70,
+          "tokens": 117
+        },
+        {
+          "name": "weatherkit_ready",
+          "kind": "fn",
+          "startLine": 71,
+          "endLine": 74,
+          "tokens": 45
+        },
+        {
+          "name": "weatherkit_token",
+          "kind": "fn",
+          "startLine": 75,
+          "endLine": 85,
+          "tokens": 134
+        },
+        {
+          "name": "mapkit_ready",
+          "kind": "fn",
+          "startLine": 86,
+          "endLine": 89,
+          "tokens": 44
+        },
+        {
+          "name": "mapkit_token",
+          "kind": "fn",
+          "startLine": 90,
+          "endLine": 106,
+          "tokens": 224
+        }
+      ]
+    },
+    "web/src/lookaround.js": {
+      "description": "Apple Look Around (street-level imagery) for a spot, through MapKit JS (loaded only on tap).",
+      "tokens": 1160,
+      "hash": "18ca9c2ea70aac08",
+      "size": 4064,
+      "mtimeMs": 1797176492166.1494,
+      "updatedAt": "2026-12-13T15:41:32.211Z",
+      "source": "hook",
+      "symbols": [
+        {
+          "name": "lookAroundAvailable",
+          "kind": "fn",
+          "startLine": 10,
+          "endLine": 15,
+          "tokens": 55
+        },
+        {
+          "name": "loadMapKit",
+          "kind": "fn",
+          "startLine": 16,
+          "endLine": 43,
+          "tokens": 285
+        },
+        {
+          "name": "streetViewUrl",
+          "kind": "fn",
+          "startLine": 44,
+          "endLine": 45,
+          "tokens": 33
+        },
+        {
+          "name": "openLookAround",
+          "kind": "fn",
+          "startLine": 46,
+          "endLine": 89,
+          "tokens": 589
+        },
+        {
+          "name": "lookAroundButton",
+          "kind": "fn",
+          "startLine": 90,
+          "endLine": 96,
+          "tokens": 90
+        }
+      ]
+    },
+    "server/spotter_api/oauth.py": {
+      "description": "Sign in with Apple / Google for Spotter's own accounts (not Authentik).",
+      "tokens": 2136,
+      "hash": "4612bc286d6e1629",
+      "size": 7474,
+      "mtimeMs": 1797178465139.2036,
+      "updatedAt": "2026-12-13T16:14:25.182Z",
+      "source": "hook",
+      "symbols": [
+        {
+          "name": "Failed",
+          "kind": "class",
+          "startLine": 35,
+          "endLine": 38,
+          "tokens": 25
+        },
+        {
+          "name": "_env",
+          "kind": "fn",
+          "startLine": 39,
+          "endLine": 62,
+          "tokens": 234
+        },
+        {
+          "name": "ready",
+          "kind": "fn",
+          "startLine": 63,
+          "endLine": 66,
+          "tokens": 30
+        },
+        {
+          "name": "enabled",
+          "kind": "fn",
+          "startLine": 67,
+          "endLine": 70,
+          "tokens": 22
+        },
+        {
+          "name": "base_url",
+          "kind": "fn",
+          "startLine": 71,
+          "endLine": 76,
+          "tokens": 68
+        },
+        {
+          "name": "safe_then",
+          "kind": "fn",
+          "startLine": 77,
+          "endLine": 84,
+          "tokens": 71
+        },
+        {
+          "name": "_sweep",
+          "kind": "fn",
+          "startLine": 85,
+          "endLine": 90,
+          "tokens": 37
+        },
+        {
+          "name": "_apple_secret",
+          "kind": "fn",
+          "startLine": 91,
+          "endLine": 99,
+          "tokens": 123
+        },
+        {
+          "name": "start",
+          "kind": "fn",
+          "startLine": 100,
+          "endLine": 124,
+          "tokens": 365
+        },
+        {
+          "name": "take_state",
+          "kind": "fn",
+          "startLine": 125,
+          "endLine": 130,
+          "tokens": 50
+        },
+        {
+          "name": "_claims",
+          "kind": "fn",
+          "startLine": 131,
+          "endLine": 138,
+          "tokens": 72
+        },
+        {
+          "name": "finish",
+          "kind": "fn",
+          "startLine": 139,
+          "endLine": 185,
+          "tokens": 639
+        },
+        {
+          "name": "take_code",
+          "kind": "fn",
+          "startLine": 186,
+          "endLine": 190,
+          "tokens": 48
+        }
+      ]
     }
   },
   "preamble": [

@@ -1,0 +1,134 @@
+// Crowns to fly right up to (simulator only): sprays of leaves at their true size, whatever the tree's proportions, with
+// sky showing through and light coming through the leaves. The 3D view's own crowns (trees3d.js) are for looking at from
+// further off: they stretch with the tree, which up close reads as spikes, and have a solid middle.
+import { sway } from './sway.js';
+import * as THREE from 'three';
+import { rng, SHAPES } from '../trees3d.js';
+
+const CONIFER = SHAPES.indexOf('conifer');
+const OUTLINE = [
+  (t) => Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(t - 0.46) / 0.54, 2.3))),
+  (t) => (t < 0.3 ? 0.72 + 0.28 * Math.sin((t / 0.3) * 1.5708) : Math.pow(Math.max(0, 1 - Math.pow((t - 0.3) / 0.7, 2.2)), 0.55)),
+  (t) => Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t - 0.38) / (t < 0.38 ? 0.4 : 0.62), 2)), 0.62),
+  (t) => (1 - t) * 0.94 + 0.04,
+];
+
+// Fills the same unit space as crownGeometry (y 0..1, radius 1). aLean: a corner's offset from the middle of its spray,
+// which boughMaterial() un-stretches.
+export function boughGeometry(shape, { sprays = 150, seed = 3 } = {}) {
+  const R = rng(seed * 613 + shape * 97), cone = shape === CONIFER, line = OUTLINE[shape];
+  if (cone) sprays = Math.round(sprays * 1.5);
+  const pos = [], nor = [], uv = [], col = [], lean = [], idx = [];
+  const lumps = Array.from({ length: 11 }, () => { const a = R() * 6.283; return [Math.cos(a), Math.sin(a), 0.1 + R() * 0.8, 0.12 + R() * 0.16]; });
+  const radius = (a, t) => { let b = 0.76; for (const [x, z, at, k] of lumps) b += k * Math.exp(-((1 - Math.cos(a) * x - Math.sin(a) * z) * 3.4 + ((t - at) * 3) ** 2)); return line(t) * Math.min(1, b); };
+  const n = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < sprays; i++) {
+    const f = (i + 0.5) / sprays, inside = !cone && i % 4 === 3;                      // one in four fills the middle
+    const t = cone ? 1 - Math.pow(1 - f, 0.6) : 0.05 + 0.9 * f, a = i * 2.39996 + R() * 0.6, r = radius(a, t) * (inside ? 0.25 + R() * 0.35 : cone ? 0.6 : 0.8 + R() * 0.12);
+    const x = Math.cos(a) * r, z = Math.sin(a) * r, y = 0.03 + t * 0.93;
+    n.set(Math.cos(a) * (0.3 + r), cone ? 0.9 : (t - 0.4) * 1.6, Math.sin(a) * (0.3 + r)).normalize();
+    const ox = n.x, oy = n.y, oz = n.z, w = cone ? 0.35 : 1.5;
+    n.x += (R() - 0.5) * w; n.y += (R() - 0.5) * w; n.z += (R() - 0.5) * w; n.normalize();
+    u.crossVectors(Math.abs(n.y) > 0.95 ? u.set(1, 0, 0) : up, n).normalize(); v.crossVectors(n, u);
+    const spin = cone ? 0 : R() * 6.283, c = Math.cos(spin), s = Math.sin(spin), size = (cone ? 0.16 + 0.3 * (1 - t) : 0.2 + R() * 0.09) * (inside ? 1.25 : 1);
+    const shade = inside ? 0.34 + 0.2 * t : 0.62 + 0.38 * Math.min(1, 0.15 + t), flip = R() < 0.5 ? -1 : 1, base = pos.length / 3, [cu, cv] = cone ? [0, 0] : R() < 0.5 ? [0, 0.5] : [0.5, 0.5];
+    for (const [qx, qy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const ex = (qx * c * (cone ? 0.72 : 1) - qy * s) * size, ey = (qx * s + qy * c) * size, lx = u.x * ex + v.x * ey, ly = u.y * ex + v.y * ey, lz = u.z * ex + v.z * ey;
+      lean.push(lx, ly, lz); pos.push(x + lx, y + ly, z + lz);
+      const l = Math.hypot(ox + n.x * 0.35 + lx, oy + n.y * 0.35 + 0.2, oz + n.z * 0.35 + lz) || 1;
+      nor.push((ox + n.x * 0.35 + lx) / l, (oy + n.y * 0.35 + 0.2) / l, (oz + n.z * 0.35 + lz) / l);
+      uv.push(cu + 0.004 + (qx * flip * 0.5 + 0.5) * 0.492, cv + 0.004 + (qy * 0.5 + 0.5) * 0.492); col.push(shade, shade, shade * 0.97);
+    }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  for (const [k, a, m] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2], ['color', col, 3], ['aLean', lean, 3]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, m));
+  g.setIndex(idx);
+  return g;
+}
+
+// Two sprays of broad leaves on their twigs and a fir bough. Near-white: the tree's own colour multiplies it.
+export function sprayTexture(size = 1024) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = size;
+  const g = cv.getContext('2d'), H = size / 2, R = rng(77);
+  g.lineCap = 'round';
+  const leaf = (x, y, l, a, sh) => {
+    g.save(); g.translate(x, y); g.rotate(a);
+    g.fillStyle = `rgb(${sh * 0.98 | 0},${sh | 0},${sh * 0.8 | 0})`;
+    g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(l * 0.3, -l * 0.42, l * 0.75, -l * 0.3, l, 0); g.bezierCurveTo(l * 0.75, l * 0.3, l * 0.3, l * 0.42, 0, 0); g.fill();
+    g.strokeStyle = `rgba(${sh * 0.72 | 0},${sh * 0.78 | 0},${sh * 0.55 | 0},.7)`; g.lineWidth = size / 1100; g.beginPath(); g.moveTo(0, 0); g.lineTo(l * 0.9, 0); g.stroke();
+    g.restore();
+  };
+  for (const [cx, cy, l0, many] of [[0, 0, 0.052, 1], [H, 0, 0.038, 1.5]]) {
+    g.save(); g.beginPath(); g.rect(cx + 2, cy + 2, H - 4, H - 4); g.clip();
+    const twigs = [];
+    for (let k = 0; k < 15 * many; k++) {                 // twigs out from the middle, forking
+      const a = k * 2.4 + R() * 0.5, len = H * (0.26 + R() * 0.2), b = (R() - 0.5) * 0.9, x0 = cx + H / 2, y0 = cy + H / 2;
+      twigs.push([x0, y0, a, len, b]);
+      const m = 0.4 + R() * 0.3, x1 = x0 + Math.cos(a + b * m * 0.5) * len * m, y1 = y0 + Math.sin(a + b * m * 0.5) * len * m;
+      twigs.push([x1, y1, a + (R() < 0.5 ? 0.7 : -0.7), len * 0.55, b]);
+    }
+    for (const [x0, y0, a, len, b] of twigs) { g.strokeStyle = 'rgb(112,98,74)'; g.lineWidth = size / 420; g.beginPath(); g.moveTo(x0, y0); for (let q = 1; q <= 6; q++) { const f = q / 6; g.lineTo(x0 + Math.cos(a + b * f * 0.5) * len * f, y0 + Math.sin(a + b * f * 0.5) * len * f); } g.stroke(); }
+    const all = [];
+    for (const [x0, y0, a, len, b] of twigs) for (let q = 2; q <= 15; q++) { const f = q / 15, side = q % 2 ? 1 : -1; all.push([x0 + Math.cos(a + b * f * 0.5) * len * f, y0 + Math.sin(a + b * f * 0.5) * len * f, H * l0 * (1.25 - f * 0.4) * (0.8 + R() * 0.45), a + b * f + side * (0.5 + R() * 0.7)]); }
+    all.sort(() => R() - 0.5).forEach(([x, y, l, a], q) => leaf(x, y, l, a, 140 + (q / all.length) * 80 + R() * 35));
+    g.restore();
+  }
+  g.save(); g.beginPath(); g.rect(2, H + 2, H - 4, H - 4); g.clip();
+  // a spruce bough seen flat: a stem, side twigs that shorten towards the tip, every one a brush of needles with air between them
+  const twig = (x, y, a, l, w) => {
+    g.strokeStyle = 'rgb(104,84,62)'; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l * 0.94, y + Math.sin(a) * l * 0.94); g.stroke();
+    for (let q = 0, m = Math.ceil(l / (size / 520)); q < m; q++) {
+      const f = q / m, px = x + Math.cos(a) * l * f, py = y + Math.sin(a) * l * f, tip = 0.55 + 0.45 * f;
+      for (const side of [-1, 1]) {
+        const b = a + side * (0.95 - 0.55 * f + (R() - 0.5) * 0.4), n = H * 0.032 * (0.75 + R() * 0.5) * (f > 0.9 ? 0.8 : 1), sh = (118 + R() * 82) * tip + 38 | 0;
+        g.strokeStyle = `rgb(${sh * 0.93 | 0},${sh},${sh * 0.9 | 0})`; g.lineWidth = size / 560; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(b) * n, py + Math.sin(b) * n); g.stroke();
+      }
+    }
+  };
+  for (let k = 0; k < 15; k++) for (const side of [-1, 1]) {
+    const f = (k + (side > 0 ? 0.5 : 0) + R() * 0.3) / 15.5, y = H * (1.94 - 0.84 * f), l = H * 0.45 * Math.pow(1 - f, 0.72) * (0.8 + R() * 0.25), a = -Math.PI / 2 + side * (1.12 - 0.35 * f);
+    if (l < H * 0.03) continue;
+    twig(H / 2, y, a, l, size / 420);
+    for (const m of l > H * 0.2 ? [0.4, 0.66] : l > H * 0.1 ? [0.5] : []) for (const s2 of [-1, 1]) twig(H / 2 + Math.cos(a) * l * m, y + Math.sin(a) * l * m, a + s2 * 0.75, l * 0.36 * (1.1 - m * 0.5), size / 620);
+  }
+  twig(H / 2, H * 1.95, -Math.PI / 2, H * 0.89, size / 170);
+  g.restore();
+  const im = g.getImageData(0, 0, size, size), d = im.data;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 8) { d[i] = 176; d[i + 1] = 184; d[i + 2] = 142; }          // or the edges darken with distance
+  const flipped = new Uint8Array(d.length), row = size * 4;
+  for (let y = 0; y < size; y++) flipped.set(d.subarray(y * row, (y + 1) * row), (size - 1 - y) * row);
+  const t = new THREE.DataTexture(flipped, size, size, THREE.RGBAFormat);
+  t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+  return t;
+}
+
+export function boughMaterial(map) {
+  const mat = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.78 });
+  mat.customProgramCacheKey = () => 'spotter-boughs';
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aLean;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 bs = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+          transformed += aLean * (clamp(mix(bs.x, bs.y * 0.5, 0.3), 0.8, 5.5) / bs - 1.0);
+        #endif`);
+    // the crown leans, each spray nods on its own twig
+    sway(sh, '(0.05 + 0.6 * position.y * position.y) * gust * min(1.0, bs.y / 9.0)', `
+          float own = dot(position - aLean, vec3(17.0, 9.0, 23.0)) + at.x;
+          mvPosition.xyz += vec3(sin(t * 5.1 + own), sin(t * 6.3 + own * 1.7), cos(t * 4.4 + own)) * uWind.z * (0.35 + 0.65 * gust) * 0.055 * min(1.0, length(aLean) * 5.0);`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
+      .replace('#include <alphatest_fragment>', `{ vec2 px = fwidth(vMapUv) * 1024.0; float far = clamp(log2(max(1.0, max(px.x, px.y))) * 0.085, 0.0, 0.34);
+          float al = (diffuseColor.a - 0.5 + far) / max(fwidth(diffuseColor.a), 0.001) + 0.5;
+          // a spray seen edge-on is a streak: leave it out, there are others behind it
+          al = min(al, 1.0) * smoothstep(0.1, 0.32, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))));
+          if (al < 0.1) discard; diffuseColor.a = min(al, 1.0); }`)
+      .replace('#include <opaque_fragment>', `#if NUM_DIR_LIGHTS > 0
+          { float through = pow(max(dot(-normalize(vViewPosition), directionalLights[0].direction), 0.0), 3.0);      // sun behind the leaf
+            outgoingLight += diffuseColor.rgb * vec3(1.0, 1.05, 0.55) * directionalLights[0].color * (0.05 + 0.22 * through); }
+        #endif
+        #include <opaque_fragment>`);
+  };
+  return mat;
+}

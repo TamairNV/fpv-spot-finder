@@ -17,6 +17,9 @@ const today = () => new Date().toLocaleDateString('en-CA');
 
 let S = null;
 
+const APPLE_LOGO = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/></svg>';
+const GOOGLE_LOGO = '<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+
 async function call(path, { method = 'GET', body, form, auth = true, timeout = 15000 } = {}) {
   const headers = {};
   const key = store(KEY, null);
@@ -399,9 +402,8 @@ class Server {
   // ---- bar above the list (compact sync/flights + forecast link)
 
   mountBar() {
-    this.bar = el('div', { class: 'srv-bar' });
-    const now = $('#now-box');
-    now.after(this.bar);
+    this.bar = $('#srv-bar');  // index.html has an empty one, so the list doesn't jump down when this fills
+    if (!this.bar) $('#now-box').after(this.bar = el('div', { class: 'srv-bar' }));
     this.renderBar();
   }
 
@@ -522,7 +524,7 @@ class Server {
     const btn = $('#btn-account');
     if (!btn) return;
     const user = store(USER, null);
-    btn.hidden = false;
+    btn.classList.remove('boot-wait');
     btn.classList.toggle('signed-in', !!user);
     btn.title = user ? `Signed in as ${user}` : 'Sign in or make an account';
     const accounts = this.health?.features?.includes('accounts');
@@ -534,7 +536,10 @@ class Server {
     const user = store(USER, null);
     if (user) return this.openSignedIn(user);
     if (!this.health?.features?.includes('accounts')) {
-      return this.showDialog('account', [el('h2', {}, 'Your devices'), ...this.linkBits()]);
+      const quick = this.oauthButtons();
+      return this.showDialog('account', quick
+        ? [el('h2', {}, 'Sign in'), quick, el('details', { class: 'box' }, el('summary', {}, 'Or link another device with a code'), ...this.linkBits())]
+        : [el('h2', {}, 'Your devices'), ...this.linkBits()]);
     }
     const hasMagic = this.health?.features?.includes('magic');
     mode ||= hasMagic ? 'magic' : 'signup';
@@ -544,6 +549,7 @@ class Server {
     const signup = mode === 'signup';
     const body = [
       el('h2', {}, signup ? 'Create account' : 'Sign in'),
+      this.oauthButtons(),
       this.authTabs(mode, hasMagic),
       el('p', { class: 'muted' }, signup
         ? 'Syncs saved spots, ratings, notes & flight logs across every phone and laptop. Notes and email stay private.'
@@ -623,6 +629,44 @@ class Server {
     setTimeout(() => (email || name).focus(), 50);
   }
 
+  // Sign in with Apple / Google (server/spotter_api/oauth.py): a full-page trip, back with #oauth=<code>
+  oauthButtons() {
+    const on = ['apple', 'google'].filter((p) => this.health?.features?.includes(p));
+    if (!on.length) return null;
+    const then = encodeURIComponent(location.pathname + location.search);
+    const btn = (p, label, logo) => el('a', { class: `oauth-btn oauth-${p}`, href: `/api/account/${p}/start?then=${then}` },
+      el('span', { class: 'oauth-logo', html: logo }), el('span', {}, label));
+    return el('div', { class: 'oauth-row' },
+      on.includes('apple') ? btn('apple', 'Continue with Apple', APPLE_LOGO) : null,
+      on.includes('google') ? btn('google', 'Continue with Google', GOOGLE_LOGO) : null,
+      el('div', { class: 'oauth-or muted small' }, 'or use your email'));
+  }
+
+  async oauthLink(code) {
+    try {
+      const res = await call('account/oauth/complete', { method: 'POST', body: { code } });
+      this.signedIn(res);
+      await this.sync();
+      if (res.created) this.openCallsign(res.username, true);
+      else {
+        this.closeView();
+        this.toast(`Signed in as ${res.username}.`);
+      }
+    } catch (e) {
+      this.toast(e.message || 'That sign-in expired. Try again.');
+    }
+  }
+
+  oauthError(why) {
+    const msg = {
+      cancelled: 'Sign-in cancelled.',
+      expired: 'That sign-in took too long or came from another browser. Try again.',
+      'apple-off': 'Sign in with Apple isn’t switched on here yet.',
+      'google-off': 'Sign in with Google isn’t switched on here yet.',
+    }[why] || 'Sign-in didn’t work. Try again, or use your email.';
+    this.toast(msg);
+  }
+
   authTabs(active, hasMagic) {
     const items = [
       hasMagic ? ['magic', 'Quick email'] : null,
@@ -674,6 +718,7 @@ class Server {
 
     this.showDialog('account', [
       el('h2', {}, 'Sign in or join in seconds'),
+      this.oauthButtons(),
       this.authTabs('magic', true),
       el('p', { class: 'muted' }, 'Enter your email for a 6-digit code & 1-tap link. Works for both new and existing accounts — no password required.'),
       form,
@@ -697,8 +742,11 @@ class Server {
         const res = await call('account/magic/complete', { method: 'POST', body: { email: addr, code: codeIn.value } });
         this.signedIn(res);
         await this.sync();
-        this.closeView();
-        this.toast(res.created ? `Welcome! Signed in as ${res.username} (change callsign anytime).` : `Signed in as ${res.username}.`);
+        if (res.created) this.openCallsign(res.username, true);
+        else {
+          this.closeView();
+          this.toast(`Signed in as ${res.username}.`);
+        }
       } catch (ex) {
         err.textContent = ex.message;
       }
@@ -854,6 +902,46 @@ class Server {
     if (!gone) this.toast(wipe ? 'Signed out, and this device is cleared.' : 'Signed out. Your stuff is still on this device.');
   }
 
+  callsignForm(user, done) {
+    const csIn = el('input', { class: 'srv-input plain', value: user, minlength: 3, maxlength: 24, required: true, 'aria-label': 'Callsign', autocapitalize: 'none', spellcheck: 'false' });
+    const csErr = el('p', { class: 'srv-err', role: 'alert' });
+    const csGo = el('button', { class: 'btn', type: 'submit' }, 'Save callsign');
+    const form = el('form', { class: 'srv-acct' }, csIn, csErr, csGo);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const want = csIn.value.trim();
+      if (want === user) { done(user, false); return; }
+      csGo.disabled = true;
+      csErr.textContent = '';
+      try {
+        const res = await call('account/username', { method: 'POST', body: { username: want } });
+        save(USER, res.username);
+        this.renderAccountBtn();
+        done(res.username, true);
+      } catch (ex) {
+        csErr.textContent = ex.message;
+      }
+      csGo.disabled = false;
+    });
+    return { form, input: csIn };
+  }
+
+  // Straight after a new account: pick the name other pilots see on your reviews
+  openCallsign(user, welcome = false) {
+    const finish = (name, changed) => {
+      this.closeView();
+      this.toast(changed ? `You're ${name}. Your saved spots are in your account now.` : `Welcome, ${name}. Your saved spots are in your account now.`);
+    };
+    const { form, input } = this.callsignForm(user, finish);
+    this.showDialog('account', [
+      el('h2', {}, welcome ? 'Welcome to Spotter' : 'Your callsign'),
+      el('p', {}, 'Pick a callsign: it shows on your reviews instead of your name or email. You can change it later.'),
+      form,
+      el('button', { class: 'linklike', type: 'button', onclick: () => finish(user, false) }, `Keep ${user}`),
+    ]);
+    setTimeout(() => { input.focus(); input.select(); }, 50);
+  }
+
   openSignedIn(user) {
     const body = [el('h2', {}, user)];
     const stats = el('p', { class: 'muted small' }, '…');
@@ -863,6 +951,10 @@ class Server {
     const n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
     body.push(el('p', {}, `On here: ${n(saved, 'saved spot')}, ${n(places, 'place')} of your own, ${n(reviews, 'review')}, ${n(this.allFlights().length, 'flight')}.`));
     body.push(el('p', { class: 'muted small' }, 'Star reviews show to other pilots under your name. Notes, flights and photos are only yours.'));
+    if (this.health?.features?.includes('builds')) {
+      body.push(el('a', { class: 'srv-pro srv-me', href: '#/me' },
+        el('b', {}, 'My spots'), el('span', {}, 'Spots you\u2019ve built, saved and your own lines, in one place \u2192')));
+    }
     body.push(el('a', { class: 'srv-pro', href: '/pro/?from=account' },
       el('b', {}, 'Spotter Pro is coming'), el('span', {}, 'Everything here stays free. See what Pro adds and tell us what you\u2019d use \u2192')));
 
@@ -875,9 +967,10 @@ class Server {
       e.preventDefault();
       go.disabled = true;
       try {
+        const first = old.hidden;
         await call('account/password', { method: 'POST', body: { old: old.value, new: neu.value } });
         err.textContent = '';
-        this.toast('Password changed. Other devices need to sign in again.');
+        this.toast(first ? 'Password set. Other devices need to sign in again.' : 'Password changed. Other devices need to sign in again.');
         this.closeView();
       } catch (ex) {
         err.textContent = ex.message;
@@ -887,27 +980,15 @@ class Server {
     const statsBtn = el('button', { class: 'btn', hidden: true, html: `${svgMarkup('chart')}<span>Site stats</span>`, onclick: () => this.openStats() });
     body.push(statsBtn);
 
-    const csIn = el('input', { class: 'srv-input plain', value: user, minlength: 3, maxlength: 24, required: true, 'aria-label': 'Callsign' });
-    const csErr = el('p', { class: 'srv-err', role: 'alert' });
-    const csGo = el('button', { class: 'btn', type: 'submit' }, 'Save callsign');
-    const csForm = el('form', { class: 'srv-acct' }, csIn, csErr, csGo);
-    csForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      csGo.disabled = true;
-      csErr.textContent = '';
-      try {
-        const res = await call('account/username', { method: 'POST', body: { username: csIn.value.trim() } });
-        save(USER, res.username);
-        this.renderAccountBtn();
-        this.openSignedIn(res.username);
-        this.toast(`Callsign updated to ${res.username}.`);
-      } catch (ex) {
-        csErr.textContent = ex.message;
-      }
-      csGo.disabled = false;
+    const { form: csForm } = this.callsignForm(user, (name, changed) => {
+      this.openSignedIn(name);
+      if (changed) this.toast(`Callsign updated to ${name}.`);
     });
     body.push(el('details', { class: 'box' }, el('summary', {}, 'Change callsign'), csForm));
-    body.push(el('details', { class: 'box' }, el('summary', {}, 'Change password'), pwForm));
+    const pwSum = el('summary', {}, 'Change password');
+    const pwNote = el('p', { class: 'muted small', hidden: true }, 'You sign in with Apple, Google or an email code, so you don\u2019t need one. Add a password if you also want to sign in with your callsign or email and a password.');
+    pwForm.prepend(pwNote);
+    body.push(el('details', { class: 'box' }, pwSum, pwForm));
     body.push(el('details', { class: 'box' }, el('summary', {}, 'Link a device with a code'), ...this.linkBits()));
     const delPw = el('input', { class: 'srv-input plain', type: 'password', autocomplete: 'current-password', placeholder: 'Your password', required: true });
     const delErr = el('p', { class: 'srv-err', role: 'alert' });
@@ -933,6 +1014,16 @@ class Server {
     call('me').then((m) => {
       if (m.username) save(USER, m.username);
       statsBtn.hidden = !m.admin;
+      if (m.has_password === false) {
+        pwSum.textContent = 'Set a password (optional)';
+        pwNote.hidden = false;
+        old.hidden = true;
+        old.required = false;
+        go.textContent = 'Set password';
+        delPw.type = 'text';
+        delPw.autocomplete = 'off';
+        delPw.placeholder = 'Type DELETE to confirm';
+      }
       stats.textContent = `${n(m.devices, 'device')} signed in.`;
     }).catch((e) => { stats.textContent = e.status === 401 ? 'Signed out on the server: sign in again.' : 'Offline: changes sync when there’s signal.'; });
   }
@@ -1183,10 +1274,17 @@ export const openFlights = () => S?.openFlights();
 export const openForecast = () => S?.openForecast();
 export const hasServer = () => !!S;
 export const canAccount = () => !!S?.health?.features?.includes('accounts');
+export const hasFeature = (f) => !!S?.health?.features?.includes(f);
+export const toast = (text) => S?.toast(text);
 
-export function spotShareUrl(profile, id) {
-  if (S?.region && id) return `${location.origin}/s/${S.region}/${profile}/${id}`;
-  return `${location.origin}${location.pathname}${location.search}#${profile}.${id}`;
+// line: an edited line as a link code (lineedit.js encodeLine); the whole line travels in the address
+export function spotShareUrl(profile, id, line = '') {
+  if (S?.region && id) return `${location.origin}/s/${S.region}/${profile}/${id}${line ? `?l=${line}` : ''}`;
+  const q = new URLSearchParams(location.search);
+  q.delete('line');
+  if (line) q.set('line', line);
+  const qs = q.toString();
+  return `${location.origin}${location.pathname}${qs ? `?${qs}` : ''}#${profile}.${id}`;
 }
 
 export async function spotFlags(profile, id) {
@@ -1262,20 +1360,24 @@ export async function attachServer(opts) {
   S.renderAccountBtn();
   $('#btn-account')?.addEventListener('click', () => S.openAccount());
   S.loadForecast();
-  const m = location.hash.match(/^#(link|verify|reset|magic)=([\w-]+)$/i);
+  const m = location.hash.match(/^#(link|verify|reset|magic|oauth|oautherr)=([\w-]+)$/i);
   if (m) {
     history.replaceState(null, '', location.pathname + location.search);
-    if (m[1] === 'link') S.claim(m[2]);
+    if (m[1] === 'oauth') S.oauthLink(m[2]);
+    else if (m[1] === 'oautherr') S.oauthError(m[2]);
+    else if (m[1] === 'link') S.claim(m[2]);
     else if (m[1] === 'verify') S.verifyLink(m[2]);
     else if (m[1] === 'magic') S.magicLink(m[2]);
     else S.resetLink(m[2]);
     if (m[1] === 'reset') S.sync();
   } else S.sync();
   window.addEventListener('hashchange', () => {
-    const h = location.hash.match(/^#(verify|reset|magic)=([\w-]+)$/);
+    const h = location.hash.match(/^#(verify|reset|magic|oauth|oautherr)=([\w-]+)$/);
     if (!h) return;
     history.replaceState(null, '', location.pathname + location.search);
-    if (h[1] === 'verify') S.verifyLink(h[2]);
+    if (h[1] === 'oauth') S.oauthLink(h[2]);
+    else if (h[1] === 'oautherr') S.oauthError(h[2]);
+    else if (h[1] === 'verify') S.verifyLink(h[2]);
     else if (h[1] === 'magic') S.magicLink(h[2]);
     else S.resetLink(h[2]);
   });
