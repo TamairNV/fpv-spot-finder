@@ -609,6 +609,13 @@ def _rebuild(parts, fp):
     return out
 
 
+def _turned(c: np.ndarray, m: np.ndarray) -> np.ndarray:
+    """c @ m for points (x, y), but the same point always comes out as the same numbers. A matrix product rounds its last rows
+    differently on some processors (Apple's), and then a ring no longer ends where it began."""
+    x, y = c[:, 0], c[:, 1]
+    return np.column_stack((x * m[0, 0] + y * m[1, 0], x * m[0, 1] + y * m[1, 1]))
+
+
 def _triangles(g: Polygon) -> tuple[np.ndarray, np.ndarray]:
     """Corners (x, y, z) and counter-clockwise triangles of a polygon with heights."""
     pts = np.array([c for r in (g.exterior, *g.interiors) for c in r.coords[:-1]])
@@ -618,11 +625,11 @@ def _triangles(g: Polygon) -> tuple[np.ndarray, np.ndarray]:
     for a in (0.0, 0.3, 1.1, 2.0):      # GEOS now and then gives up on a surface with a hair-thin neck: turned a little, it manages
         m = np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
         try:
-            triangles = shapely.get_parts(shapely.constrained_delaunay_triangles(shapely.transform(flat, lambda c: c @ m) if a else flat))
+            triangles = shapely.get_parts(shapely.constrained_delaunay_triangles(shapely.transform(flat, lambda c: _turned(c, m)) if a else flat))
         except shapely.GEOSException:
             continue
         if a:
-            triangles = shapely.transform(triangles, lambda c: c @ m.T)
+            triangles = shapely.transform(triangles, lambda c: _turned(c, m.T))
         break
     else:
         triangles = shapely.get_parts(shapely.delaunay_triangles(flat))
@@ -693,7 +700,7 @@ def _mesh_polygon(pts, fp, frame, shift: tuple[float, float], rubble: bool = Tru
     turn = _wall_angle(fp)
     co, si = np.cos(turn), np.sin(turn)
     back = np.array([[co, si], [-si, co]])           # row vectors: turned @ back = as mapped
-    fp = shapely.transform(fp, lambda c: c @ back.T)
+    fp = shapely.transform(fp, lambda c: _turned(c, back.T))
     x, y = x * co + y * si, y * co - x * si
     x0, y0, x1, y1 = fp.buffer(4).bounds
     near = (x > x0) & (x < x1) & (y > y0) & (y < y1)
@@ -736,8 +743,8 @@ def _mesh_polygon(pts, fp, frame, shift: tuple[float, float], rubble: bool = Tru
     if not parts:
         return
     parts = _clip_heights(_rebuild(_square(parts, fp), fp), p)
-    p = np.c_[p[:, :2] @ back, p[:, 2]]
-    parts = [(shapely.transform(g, lambda c: np.c_[c[:, :2] @ back, c[:, 2]], include_z=True), np.array([*(np.asarray(w[:2]) @ back), w[2]])) for g, w in parts]
+    p = np.c_[_turned(p, back), p[:, 2]]
+    parts = [(shapely.transform(g, lambda c: np.c_[_turned(c, back), c[:, 2]], include_z=True), np.array([*(np.asarray(w[:2]) @ back), w[2]])) for g, w in parts]
     for g, w in parts:
         v, f = _triangles(g)
         if not len(f):

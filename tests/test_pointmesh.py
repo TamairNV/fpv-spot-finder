@@ -237,3 +237,18 @@ def test_crumbs_find_their_way_in_any_order():
     for crumbs in ([(near, w), (far, w)], [(far, w), (near, w)]):
         (g, _), = pm._sweep([(box(0, 0, 5, 5), w)], crumbs)
         assert abs(g.area - 26) < 1e-6
+
+
+def test_a_ring_that_is_turned_still_ends_where_it_began():
+    """On Apple's processors a matrix product rounds the last rows its own way: 645 of 2,800 rings came out open there."""
+    from spotfinder.pointmesh import _turned
+
+    rng = np.random.default_rng(1)
+    for n in range(4, 60):
+        p = rng.random((n, 2)) * 100
+        p[-1] = p[0]
+        a = rng.random() * 3
+        m = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        q = _turned(p, m)
+        assert (q[0] == q[-1]).all()
+        assert np.allclose(q, p @ m)
