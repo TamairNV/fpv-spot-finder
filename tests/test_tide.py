@@ -109,3 +109,22 @@ def test_a_bay_the_map_has_as_land_is_sea_but_not_low_land_behind_a_bank():
     sea, dry, _, h = t.at(*map(np.array, zip(at(50, 30), at(50, 70), at(80, 50), at(30, 30))))
     assert sea.tolist() == [True, False, True, False] and not dry[0] and h[0] < LEVEL_M
     assert t._is(t.more, *map(np.array, zip(at(50, 30), at(50, 70), at(80, 50)))).tolist() == [True, False, False]
+
+
+def test_a_rough_sea_at_high_tide_is_still_the_sea():
+    from spotfinder.tide import swell
+    y, x = np.mgrid[0:400, 0:400].astype("float32")          # cells of 5 m; land up to x = 20, then a beach of 150 m, then waves on a tide of 2 m
+    waves = 2.0 + 0.7 * np.sin(x * 5 * 2 * np.pi / 90 + y * 0.03)
+    beach = 5.0 - (x - 20) * 5 / 50
+    z, sea = np.where(x < 20, 6.0, np.maximum(beach, waves)), x >= 20
+    wet = swell(z, sea)
+    assert wet[:, 70:].all() and not wet[:, :35].any()
+    assert not swell(np.where(x < 20, 6.0, 0.9 + 0.02 * np.sin(x)), sea).any(), "flat sands have no waves"
+    assert not swell(np.where(x < 20, 6.0, beach + 20 + 0.7 * np.sin(x * 0.3)), sea).any(), "a beach with bars on it"
+    z[200:210, 200:210] = 3.4          # a scrap far out is a wave, a rock of 8 m isn't
+    z[100:110, 200:210] = 8
+    wet = swell(z, sea)
+    assert wet[205, 205] and not wet[105, 205]
+    z[300, 60:150] = 6          # a breakwater one cell wide, and sand banks in rows
+    assert not swell(z, sea)[300, 60:150].any()
+    assert not swell(np.where(x < 20, 6.0, 1.8 + 0.25 * np.sin(x * 0.35)), sea).any()

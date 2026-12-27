@@ -114,6 +114,10 @@ preview's zero, row, first, count, ...], ...] and `dry`: runs of cells the previ
 (`scripts/ground_textures.py paint ... --scenes <finished scenes>`, then `ground` one higher, or browsers keep the old one for a week).
 The Fens lie below sea level: only mapped sea and mapped rivers are touched, but look there before publishing.
 
+Some coasts were flown at high tide, or with a swell running (Redcar to Saltburn: 2 m up, with waves of 2 m). `surface()` finds the
+level sea of a calm day, `swell()` the rough one: averaged over 150 m the sea is flat and a beach still slopes, and flat sands have no
+waves. What the plane saw as sea is sea here too, so the beach below that day's waterline is missing on such coasts.
+
 ## The open sea
 
 `index.json` may carry `sea`: `{ x0, y0, w, h, v }`, h rows of w digits, south row first, `x0`/`y0` the first square's numbers. A digit is

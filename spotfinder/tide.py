@@ -43,6 +43,40 @@ def surface(z: np.ndarray, sea: np.ndarray) -> np.ndarray:
     return core | (sea & (away * RES < BESIDE_M) & (z < even[i, j] + 0.25))
 
 
+SWELL_WIDE, SWELL_FLAT_M, SWELL_ROUGH_M, SWELL_CELLS, SWELL_BESIDE_M = 31, 0.35, 0.20, 8000, 400.0          # cells of 5 m; 8,000 are 20 ha
+SCRAP_M2, SCRAP_TOP_M, SCRAP_OFF_M, CREST_M = 10_000, 4.5, 250.0, 0.3
+
+
+def swell(z: np.ndarray, sea: np.ndarray) -> np.ndarray:
+    """The same for a sea with waves on it, flown at high tide (Redcar, Saltburn: 2 m up and 2 m of swell). A beach goes on sloping when it is averaged
+    over 150 m, the sea is level then; and flat sands, which are too, have no waves."""
+    if not (sea & (z >= LEVEL_M)).any():
+        return np.zeros_like(sea)
+    def mean(v, w, share):
+        return np.where(sea, ndimage.uniform_filter(np.where(sea, v, 0).astype("float32"), w) / np.maximum(share, 0.01), 0)
+    part = ndimage.uniform_filter(sea.astype("float32"), SWELL_WIDE)
+    level = mean(z, SWELL_WIDE, part)
+    even = ndimage.maximum_filter(np.where(sea, level, -99), SWELL_WIDE) - ndimage.minimum_filter(np.where(sea, level, 99), SWELL_WIDE) < SWELL_FLAT_M
+    rough = np.sqrt(mean((z - level) ** 2, SWELL_WIDE, part))
+    core = sea & even & (rough > SWELL_ROUGH_M) & (level < TOP_M) & (part > 0.6)
+    lab, k = ndimage.label(core)
+    core = (np.bincount(lab.ravel()) >= SWELL_CELLS)[lab] & core
+    if not core.any():
+        return core
+    # and on from there to that day's waterline and to the edge of what was flown: nowhere higher than the waves go
+    away, (i, j) = ndimage.distance_transform_edt(~core, return_indices=True)
+    near = mean(z, 9, ndimage.uniform_filter(sea.astype("float32"), 9))
+    got = core | (sea & (away * RES < SWELL_BESIDE_M) & (near < level[i, j] + 2 * rough[i, j]))
+    # scraps at the corners of what was flown, a breaking wave: small, low, and nowhere near the land. A rock is higher or nearer
+    lab, k = ndimage.label(sea & ~got & (z >= LEVEL_M), np.ones((3, 3), bool))
+    if k:
+        n = np.arange(k + 1)
+        scrap = (np.bincount(lab.ravel()) * RES * RES < SCRAP_M2) & (ndimage.maximum(z, lab, n) < SCRAP_TOP_M) & (ndimage.minimum(ndimage.distance_transform_edt(sea), lab, n) * RES > SCRAP_OFF_M) & (ndimage.minimum(away, lab, n) * RES < SWELL_BESIDE_M)
+        scrap[0] = False
+        got |= scrap[lab]
+    return got & (z < level[i, j] + CREST_M + 3 * rough[i, j])          # a breakwater, a rock: higher than any wave
+
+
 def shallows(z: np.ndarray, sea: np.ndarray, other: np.ndarray) -> np.ndarray:
     """The map's sea can start 150 m out in a bay (Blast Beach). Land as low as this that is joined to the sea is under it at half tide.
     Not far, and never past a bank: the Fens lie lower than the sea."""
@@ -73,7 +107,7 @@ class Tide:
         self.more = shallows(z, self.sea, self.river | other)
         self.sea |= self.more
         self.more = ndimage.binary_dilation(self.more, structure=np.ones((3, 3), bool), iterations=2)
-        z = np.where(surface(z, self.sea), np.minimum(z, LEVEL_M - 0.5), z)          # flown at a higher tide: water all the same
+        z = np.where(surface(z, self.sea) | swell(z, self.sea), np.minimum(z, LEVEL_M - 0.5), z)          # flown at a higher tide: water all the same
         high = self.sea & (z >= LEVEL_M)
         lab, n = ndimage.label(high)
         on = np.zeros(n + 1, bool)
