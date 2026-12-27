@@ -48,10 +48,17 @@ export function worldFrom(p) {
   });
 }
 
+// sweep() looks in one cell of the index, which takes in 0.3 m round it: longer ways go in steps of that
+const REACH = 0.3;
+function blocked(world, x, y, z, dx, dz, from, to) {
+  for (let d = from; d < to - 1e-6; d += REACH) { const e = Math.min(to, d + REACH); if (world.sweep(x + dx * d, y, z + dz * d, x + dx * e, y, z + dz * e)) return true; }
+  return false;
+}
+
 /** Metres of open air at eye height from (x, z) along a heading (radians, 0 = north, clockwise), at most `most` */
 export function ahead(world, x, z, heading, most = 30) {
   const y = world.groundAt(x, z) + 1.5, dx = Math.sin(heading), dz = -Math.cos(heading);
-  for (let d = 0; d < most; d += 1) if (world.sweep(x + dx * d, y, z + dz * d, x + dx * (d + 1), y, z + dz * (d + 1)) || world.foliage(x + dx * d, y, z + dz * d)) return d;
+  for (let d = 0; d < most; d += 1) if (blocked(world, x, y, z, dx, dz, d, d + 1) || world.foliage(x + dx * d, y, z + dz * d)) return d;
   return most;
 }
 
@@ -74,9 +81,8 @@ export function roofed(world, x, z, h0 = 1, g = world.groundAt(x, z)) {
 export function shutIn(world, x, y, z, most = 60) {
   if (!roofed(world, x, z, 0, y)) return false;
   for (let q = 0; q < 12; q++) {
-    const dx = Math.sin((q * Math.PI) / 6), dz = -Math.cos((q * Math.PI) / 6); let hit = false;
-    for (let d = 0; d < most && !hit; d += 1.5) hit = Boolean(world.sweep(x + dx * d, y, z + dz * d, x + dx * (d + 1.5), y, z + dz * (d + 1.5)));
-    if (!hit) return false;
+    const dx = Math.sin((q * Math.PI) / 6), dz = -Math.cos((q * Math.PI) / 6);
+    if (!blocked(world, x, y, z, dx, dz, 0, most)) return false;
   }
   return true;
 }
@@ -92,6 +98,12 @@ export function platform(world, x, z, r = PAD_R) {
 
 // The take-off pad, or the nearest spot to it with room to lift off, under the open sky. far: an address, out in the country, with room all round if there is any
 export function clearPad(world, x, z, far = false) {
+  const was = world.pad;
+  world.pad = null;          // the platform that's there now isn't in the way of the next
+  try { return findClear(world, x, z, far); } finally { world.pad = was; }
+}
+
+function findClear(world, x, z, far) {
   const ok = (a, b, room, steep) => {
     if (far ? !world.known(a, b) : Math.abs(a) > world.half - 12 || Math.abs(b) > world.half - 12) return false;
     const g = world.groundAt(a, b), slope = Math.max(Math.abs(world.groundAt(a + 0.5, b) - world.groundAt(a - 0.5, b)), Math.abs(world.groundAt(a, b + 0.5) - world.groundAt(a, b - 0.5)));
@@ -99,6 +111,8 @@ export function clearPad(world, x, z, far = false) {
     if (roofed(world, a, b, 0.2, g)) return false;          // an address is the middle of a house, and a hall has room inside
     for (const h of [0.45, 1.2, 2.2, 3.5]) if (world.touch(a, g + h, b, 0.4)) return false;
     for (let q = 0; q < 8; q++) if (world.touch(a + Math.cos(q * 0.7854), g + 0.9, b + Math.sin(q * 0.7854), 0.3)) return false;          // the platform isn't half in a wall
+    const y = platform(world, a, b).y + 0.2;          // nothing low stands up through it: a kerb, a little wall
+    for (const [r, n] of [[0, 1], [0.3, 7], [0.58, 13]]) for (let q = 0; q < n; q++) if (world.touch(a + r * Math.cos((q * 6.2832) / n), y, b + r * Math.sin((q * 6.2832) / n), 0.17)) return false;
     for (let h = 0.45; h < 30; h += 1.2) if (world.foliage(a, g + h, b)) return false;     // straight up is how most people start
     for (let q = 0; q < 8; q++) for (const h of [0.3, 1.1]) if (world.foliage(a + 1.3 * Math.cos(q * 0.7854), g + h, b + 1.3 * Math.sin(q * 0.7854))) return false;      // leaves reach further than the bush they're on
     for (let q = 0; q < 8 && room; q++) if (ahead(world, a, b, (q * Math.PI) / 4, room) < room) return false;

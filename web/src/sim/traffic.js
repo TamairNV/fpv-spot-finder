@@ -256,7 +256,7 @@ export class Traffic {
       const x = old.x + c.s * old.dx, z = old.z + c.s * old.dz;
       let best = 4, found = null, along = c.s;
       for (const l of grid.get(key(cell(x), cell(z))) || []) {
-        if (l.x === old.x && l.z === old.z && l.len === old.len && l.dx === old.dx && l.dz === old.dz && l.up === old.up && !(l.up && Math.abs(l.y0 - old.y0) > 1.2)) {
+        if (l.x === old.x && l.z === old.z && l.len === old.len && l.dx === old.dx && l.dz === old.dz && l.up === old.up && !(l.up && Math.abs(up(l, c.s) - up(old, c.s)) > 1.2)) {
           found = l; along = c.s; break;
         }
         if (l.no || dot(old, l) < 0.9 || old.up !== l.up) continue;

@@ -240,10 +240,9 @@ def ramp(c: np.ndarray, width: float, was: float, decks: Tops, ground: Ground, o
     return out
 
 
-def next_to(v: np.ndarray, taken) -> np.ndarray | None:
-    """What is left of a piece (rows of left and right corners) beside those that are there already; None if that isn't worth having."""
+def next_to(v: np.ndarray, taken) -> np.ndarray:
+    """What is left of a piece (rows of left and right corners) beside those that are there already."""
     out, wide = v.copy(), np.hypot(*(v[:, 1, :2] - v[:, 0, :2]).T)
-    left = np.zeros(len(v))
     for i, (a, b) in enumerate(v):
         free = [q for q in shapely.get_parts(shapely.difference(shapely.linestrings([a[:2], b[:2]]), taken)) if q.length > 0.05]
         if not free:
@@ -252,8 +251,7 @@ def next_to(v: np.ndarray, taken) -> np.ndarray | None:
         q = shapely.get_coordinates(max(free, key=shapely.length))
         t = np.hypot(*(q[[0, -1]] - a[:2]).T) / max(wide[i], 1e-6)
         out[i] = a + (b - a) * np.sort(t)[:, None]
-        left[i] = wide[i] * abs(t[1] - t[0])
-    return out if np.median(left) > 0.6 else None
+    return out
 
 
 def width_at(decks: Tops, p, d, top: float, least: float) -> list[float]:
@@ -419,7 +417,9 @@ def open_ends(scene: dict, over: tuple, ground: Ground, cx: float, cy: float, ze
             continue
         at = shapely.intersection(shapely.linestrings(np.stack([p[k], q[k]], 1)), tree.geometries[w])
         at = shapely.get_coordinates(shapely.point_on_surface(at))
-        a, z = (shapely.get_coordinates(shapely.line_interpolate_point(tree.geometries[w], shapely.line_locate_point(tree.geometries[w], shapely.points(at)) + d)) for d in (-1.0, 1.0))
+        way = tree.geometries[w]
+        s = shapely.line_locate_point(way, shapely.points(at))
+        a, z = (shapely.get_coordinates(shapely.line_interpolate_point(way, np.clip(s + d, 0, shapely.length(way)))) for d in (-1.0, 1.0))
         run, wall = z - a, (q - p)[k]
         across = np.abs(run[:, 0] * wall[:, 1] - run[:, 1] * wall[:, 0]) > 0.5 * np.hypot(*run.T) * np.maximum(long_[k], 1e-6)
         # or lengthways down the middle of it, with deck on either side: two decks that meet there
@@ -507,14 +507,15 @@ def region_ramps(net, decks: Tops, ground: Ground, why: Counter, bridges=None) -
             past = lambda at, rail=rail: [(j, shapely.get_coordinates(geo[j])) for j in tree.query(shapely.points(at), predicate="dwithin", distance=1.5) if (kind[j] == RAIL) == rail and (rail or kind[j] <= 2)]
             others = lambda s, k=k: [(geo[j], width[j]) for j in tree.query(shapely.buffer(s, 6)) if j != k and kind[j] in (0, 1, 2, 5) and shapely.distance(geo[j], s) < width[j] / 2 + 0.5]
             for strip, v, open_ in ramp(onwards(l, ends[rail], (k,), (RAIL_LONG if rail else LONG) + (SPAN if bridges else 0), past), width[k], shapely.length(l), decks, ground, others, why, rail, bridges and bridges[rail]):
-                foot = shapely.buffer(shapely.linestrings(v[:, :, :2].mean(1)), 1.5)
+                mid = shapely.intersection(shapely.linestrings(v[:, :, :2].mean(1)), strip)          # without what lies under the decks at its ends
+                foot = shapely.buffer(mid, 1.5, cap_style="flat")
                 there = [s for s, _, _ in made if shapely.dwithin(s, foot, 1)]
                 if any(shapely.intersection(foot, s).area > 0.3 * foot.area for s in there):
-                    v = next_to(v, shapely.union_all(there))          # the other track, or carriageway, of the same bridge
-                    if v is None:
+                    taken = shapely.union_all(there)          # the other track, or carriageway, of the same bridge
+                    if shapely.difference(strip, taken).area < 0.6 * max(shapely.length(mid), 0.5):
                         why["another road's"] += 1
                         continue
-                    strip = shapely.union(strip, foot)
+                    v = next_to(v, taken)
                     why["beside another"] += 1
                 made.append((strip, v, open_))
     lids = plates(geo[kind <= 2], decks)

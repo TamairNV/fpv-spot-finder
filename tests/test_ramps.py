@@ -177,3 +177,20 @@ def test_a_parapet_across_the_track_comes_down_and_the_ones_beside_it_stay():
     y = np.reshape(s["br"][1]["v"], (-1, 3))[np.unique(s["br"][1]["f"]), 1]
     assert y.max() <= 500 and json.dumps(s["br"][2]) == was
     assert ramps.open_ends(s, over, flat(), 160, 160, 0.0) == 0, "a second run changes nothing"
+
+
+def test_a_short_gap_is_closed_once():
+    for gap in (3.0, 4.0, 9.0):
+        d = tops(deck(100, 150, 94, 106, 6.0), deck(150 + gap, 240, 94, 106, 6.0))
+        bd = ramps.on_the_map([(0, 0, [[1, 60, 0, 1000, -1000, 2400, -1000]])])
+        got = ramps.region_ramps(net([(20, 100), (300, 100)], width=6.0, kind=1), d, flat(), Counter(), bd)
+        over = [v for v, _ in got if v[:, 0].min() < 150 + gap / 2 < v[:, 0].max() and v[:, 2].max() > 5]
+        assert len(over) == 1, gap
+
+
+def test_a_parapet_at_the_very_start_of_a_line_comes_down():
+    top = {"k": "deck", "v": [-3000, 500, -500, 50, 500, -500, 50, 500, 500, -3000, 500, 500], "f": [0, 2, 1, 0, 3, 2]}
+    wall = {"k": "side", "v": [50, 450, -400, 50, 450, 400, 50, 620, 400, 50, 620, -400], "f": [0, 1, 2, 0, 2, 3]}
+    for p in ([0, 0, 30, 0, 30, 200], [30, 200, 30, 0, 0, 0]):
+        s = {"size": 32000, "br": [json.loads(json.dumps(b)) for b in (top, wall)]}
+        assert ramps.open_ends(s, ramps.ways([(160, 160, [[1, 60, 0, *p]], [])]), flat(), 160, 160, 0.0) > 0

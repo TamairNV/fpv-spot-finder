@@ -41,6 +41,12 @@ test('no train climbs a wall in a gap between two lines', () => {
   w.to(600); for (let i = 1; i < w.y.length; i++) assert.ok(Math.abs(w.y[i] - w.y[i - 1]) < 2, `${w.y[i - 1]} ${w.y[i]}`);
 });
 
+test('a car stays on its own bridge when another one starts at the same height', () => {
+  const up = (y) => ({ ...road(-300, 0, 300, 0), up: true, y: [10, y], on: [true, true] }), t = new Traffic({ max: 8 });
+  t.setRoads([up(10)]); for (let i = 0; i < 60; i++) t.step(1 / 60, 0, 0); assert.ok(t.n > 0);
+  t.setRoads([up(25), up(10)]); for (const c of t.cars.slice(0, t.n)) if (!c.withdrawn) assert.ok(Math.abs(c.l.y0 + (c.l.y1 - c.l.y0) * (c.s / c.l.len) - 10) < 1.3);
+});
+
 test('a car stays on its own bridge when new squares come in', () => {
   const up = (y) => ({ ...road(-300, 0, 300, 0), up: true, y: [y, y], on: [true, true] }), t = new Traffic({ max: 8 });
   t.setRoads([up(10)]); for (let i = 0; i < 60; i++) t.step(1 / 60, 0, 0); assert.ok(t.n > 0);
