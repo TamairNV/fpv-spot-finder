@@ -445,6 +445,24 @@ Still cut at the edge: the terrain features (`relief_250`, slopes) come from the
 - Wind limits for the flyable/not strip are a judgement call (gusts under ~28 mph for the 5", ~12 mph
   for the whoop).
 
+## Licence
+
+Copyright (c) 2026 Tamer Vassib.
+
+The code is public to read, but it isn't open source. It's under the
+[PolyForm Strict License 1.0.0](LICENSE.md). In short (the licence itself is what counts):
+
+- **You may** read it, and run it for noncommercial purposes such as study or a hobby.
+- **You may not** use it commercially, share copies of it, change it, or build something new from it.
+
+Want to do something the licence doesn't allow? Open an issue and ask.
+
+The licence covers this project's own code, text and artwork. It doesn't cover other people's work,
+which keeps its own terms: the map and height data below (and the files in `web/public/data` made
+from it), the fonts (Bricolage Grotesque: SIL Open Font License; DejaVu Sans Mono: its own free
+licence), the pilot model (CC0, see `web/public/models/CREDITS.md`) and the libraries the project
+depends on.
+
 ## Data and licences
 
 OpenStreetMap contributors (ODbL), Overture Maps Foundation (CDLA-Permissive / ODbL layers),
