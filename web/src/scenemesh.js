@@ -772,8 +772,8 @@ export function patchWallMaterial(mat, uniforms, ghost) {
             spotWinGlass = max(glazed * (1.0 - mull), 0.3 * skin * (1.0 - max(rail, cross)) * (1.0 - column));
           }
           if (wMode > 1.5 && wMode < 2.5) {          // an office block or hotel of glass: a curtain wall, bands of glass, or glass in a grid of frames. Typical ones, nobody measured them
-            float sort = fract(seed * 0.377), H = 3.5, mod1 = sort < 0.42 ? 1.5 : sort < 0.7 ? 3.0 : 3.6, nU = max(1.0, floor(wallW / mod1 + 0.3)), P = wallW / nU;
-            float q = (h - 0.15) / H, row = floor(q), rm = fract(q) * H, col = floor(u / P), cm = fract(u / P) * P, side = min(cm, P - cm), whole = step(0.0, row) * step((row + 1.0) * H, eaveH + 0.1) * step(1.2, wallW);
+            float sort = fract(seed * 0.377), H = 3.5, mod1 = sort < 0.42 ? 1.5 : sort < 0.7 ? 3.0 : 3.6, nU = max(1.0, floor(wallW / mod1 + 0.3)), P = wMode > 2.1 ? mod1 : wallW / nU, gu = wMode > 2.25 ? u - wallW : u;          // half a building, cut at a square's border: panes of one size, counted from the cut
+            float q = (h - 0.15) / H, row = floor(q), rm = fract(q) * H, col = floor(gu / P), cm = fract(gu / P) * P, side = min(cm, P - cm), whole = step(0.0, row) * step((row + 1.0) * H, eaveH + 0.1) * step(wMode > 2.1 ? 0.0 : 1.2, wallW);
             float farU = smoothstep(0.35 * P, 0.9 * P, fwU), farH = smoothstep(0.35 * H, 0.9 * H, fwH), far = max(farU, farH);
             float lobby = step(row, 0.5) * step(12.0, eaveH);
             float half1 = sort < 0.42 ? 0.045 : sort < 0.7 ? 0.05 : 0.3, foot1 = sort < 0.42 ? 0.95 : sort < 0.7 ? 0.98 : 0.3, top1 = sort < 0.42 ? H - 0.07 : sort < 0.7 ? 2.85 : H - 0.22;

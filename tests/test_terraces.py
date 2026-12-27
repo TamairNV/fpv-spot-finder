@@ -58,3 +58,41 @@ def test_the_old_roof_stays_when_the_points_say_nothing_better():
     few = cloud(tower)
     few = PointCloud(x=few.x[:30], y=few.y[:30], z=few.z[:30], cls=few.cls[:30], src="laz", year=2022)
     assert T.cut(sheet(tower), FRAME, few) is None
+
+
+def ring(x0, y0, x1, y1):
+    return [int(c) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)) for c in ((X0 + x - FRAME.cx) * 100, (FRAME.cy - Y0 - y) * 100, 5000)]
+
+
+def area(parts):
+    return shapely.union_all([T.outline(p, FRAME) for p in parts]).area
+
+
+def test_no_level_goes_missing_when_the_laser_only_saw_its_rim():
+    strip = lambda x, y: np.where(abs(x - 40) < 2.5, 90.0, 50.0)
+    p = cloud(strip)
+    keep = (abs(p.x - X0 - 40) > 2.5) | (abs(p.x - X0 - 40) > 2.1)
+    p = PointCloud(x=p.x[keep], y=p.y[keep], z=p.z[keep], cls=p.cls[keep], src="laz", year=2022)
+    new = T.cut(sheet(strip), FRAME, p)
+    assert new is None or area(new) > 4780
+
+
+def test_an_outline_of_two_buildings_and_one_with_a_courtyard():
+    b = sheet(tower)
+    b["w"].append(ring(90, 0, 100, 10))
+    assert abs(T.outline(b, FRAME).area - 4900) < 1
+    b["w"][1] = ring(10, 10, 20, 20)
+    assert abs(T.outline(b, FRAME).area - 4700) < 1
+    new = T.cut(b, FRAME, cloud(tower))
+    assert abs(area(new) - 4700) < 60
+
+
+def test_a_chimney_on_the_very_edge_stays():
+    b = sheet(tower)
+    b["o"] = [[0, round((X0 + 80.1 - FRAME.cx) * 100), round((FRAME.cy - Y0 - 30) * 100), 0, 60, 60, 5510, 5750]]
+    assert sum(len(p.get("o", [])) for p in T.cut(b, FRAME, cloud(tower))) == 1
+
+
+def test_halves_of_a_cut_building_get_their_walls_back():
+    s = {"b": [{"x": 1, "s": [1, 2, 3]}, {"x": 1, "s": [4, 5, 6]}, {"s": [1, 2, 3]}]}
+    assert T.walled(s, {(1, 2, 3)}) == 1 and [b.get("x") for b in s["b"]] == [2, 1, None]

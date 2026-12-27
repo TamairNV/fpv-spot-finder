@@ -52,14 +52,22 @@ def spikes(b: dict) -> float:
 
 
 def outline(b: dict, frame) -> Polygon | None:
-    """The part's footprint on the national grid"""
+    """The part's footprint on the national grid. Rings lie side by side or in one another: what an odd number of them holds is roof"""
     rings = [np.asarray(r, float).reshape(-1, 3)[:, :2] / 100 for r in b.get("w") or [] if len(r) >= 9]
     if not rings:
         return None
     rings = [np.c_[frame.cx + r[:, 0], frame.cy - r[:, 1]] for r in rings]
-    whole = Polygon(rings[0], [r for r in rings[1:] if len(r) >= 3])
-    whole = max(shapely.get_parts(whole.buffer(0)), key=lambda g: g.area, default=None)
-    return whole.simplify(0.15) if whole is not None and whole.area > 1 else None
+    whole = Polygon()
+    for r in rings:
+        whole = whole.symmetric_difference(Polygon(r).buffer(0))
+    whole = shapely.union_all([g for g in shapely.get_parts(whole.simplify(0.15)) if g.area > 0.5 and isinstance(g, Polygon)])
+    return whole if whole.area > 1 else None
+
+
+def covered(g, parts: list[dict], frame) -> bool:
+    """Is there a roof over all of it, but for slivers along the edges?"""
+    have = shapely.union_all([o for p in parts if (o := outline(p, frame)) is not None])
+    return g.buffer(-0.4).difference(have.buffer(0.1)).area < max(1.0, 0.004 * g.area)
 
 
 def heights(fp: Polygon, x, y, z, angle: float):
@@ -187,20 +195,20 @@ def cut(b: dict, frame, pts: PointCloud) -> list[dict] | None:
     if near.sum() < 50:
         return None
     p = PointCloud(**{**pts.__dict__, **{k: v[near] for k, v in pts.__dict__.items() if isinstance(v, np.ndarray) and len(v) == len(near)}})
-    dx, dy = estimate_registration_shift([fp], p)
+    dx, dy = estimate_registration_shift(list(shapely.get_parts(fp)), p)
     x, y, z = p.x - dx, p.y - dy, np.asarray(p.z, float)
     n = max(1, round(frame.size_m / frame.res))
     ground = np.full((n, n), b["base"] / 100, "float32")          # the fitter asks how high the ground is: the part's own foot
     floor = replace(frame, ground=ground, height=np.zeros_like(ground), cls=np.zeros((n, n), "uint8"))
     lx, lz = frame.to_local(x, y)
-    ly, angle = z - frame.ground_min, _wall_angle(fp)
+    ly, angle = z - frame.ground_min, _wall_angle(max(shapely.get_parts(fp), key=lambda g: g.area))
 
     def roofs(g: Polygon, deep: int) -> list[dict]:
         """The best roof for a level: a fitted one, its own levels, or a flat one"""
         me = shapely.contains_xy(g.buffer(-0.5), x, y)
         ways = []
         new = fit_building(g, p, floor, cls=b.get("k") or "", shift=(dx, dy)) if deep else []
-        if new and not any(q.get("est") for q in new) and sum(map(spikes, new)) <= SPIKES_M2 / 2:
+        if new and not any(q.get("est") for q in new) and sum(map(spikes, new)) <= SPIKES_M2 / 2 and covered(g, new, frame):
             ways.append((off(new, lx[me], lz[me], ly[me]), new))
             if ways[0][0] < GOOD_M:
                 return new
@@ -209,14 +217,17 @@ def cut(b: dict, frame, pts: PointCloud) -> list[dict] | None:
             sub = pieces(g, *got, STEPS_M[deep])
             if len(sub) > 1 or not deep:
                 new = [q for h, _ in sub for q in roofs(h, deep + 1)]
-                if new:
+                if new and covered(g, new, frame):
                     ways.append((off(new, lx[me], lz[me], ly[me]) + PART_M * (len(new) - 1) * min(1.0, 2000 / g.area), new))
         if got is not None and deep and (new := flat(g, frame, float(np.median(got[0][got[1]])), b)):
             ways.append((off([new], lx[me], lz[me], ly[me]) + 0.05, [new]))
+        if not ways and deep:          # points at its rim only: as high as those
+            me = shapely.contains_xy(g.buffer(0.3), x, y)
+            return [q] if me.sum() >= 3 and (q := flat(g, frame, float(np.median(z[me])), b)) else []
         return min(ways, key=lambda w: w[0])[1] if ways else []
 
-    out = roofs(fp, 0)
-    if not out:
+    out = [q for g in shapely.get_parts(fp) for q in roofs(g, int(g.area < 2 * LEVEL_M2))]
+    if not out or not covered(fp, out, frame):
         return None
     for q in out:
         q.update({k: b[k] for k in KEEP if k in b}, m=b["m"], base=min(b["base"], q["base"]))
@@ -226,19 +237,36 @@ def cut(b: dict, frame, pts: PointCloud) -> list[dict] | None:
     if now > 0.2 * was or c > max(a + 0.15, 1.05 * a, GOOD_M):
         return None
     for r in b.get("o") or []:                          # chimneys and boxes go with the roof they stand on
-        for q in out:
-            h = evaluate_building_roof_y(q, np.array([r[1] / 100]), np.array([r[2] / 100]))[0]
-            if np.isfinite(h) and abs(h - r[6] / 100) < 1.2:
-                q.setdefault("o", []).append(r)
-                break
+        at = [_under(q, r) for q in out]          # its foot is sunk into the roof, up to a metre at an edge, and the old roof wasn't quite the new one
+        fit = [(max(r[6] / 100 - h, 0) + max(h - r[6] / 100 - 1.0, 0), n) for n, h in enumerate(at) if np.isfinite(h) and r[6] / 100 - 1.2 < h < r[7] / 100 - 0.2]
+        if fit:
+            out[min(fit)[1]].setdefault("o", []).append(r)
     return out
+
+
+def _under(q: dict, r: list) -> float:
+    """How high a roof is at a chimney's foot, or right beside it: they may stand on the very edge"""
+    x, z = r[1] / 100 + np.array([0, 0.6, -0.6, 0, 0]), r[2] / 100 + np.array([0, 0, 0, 0.6, -0.6])
+    h = evaluate_building_roof_y(q, x, z)
+    return float(h[0] if np.isfinite(h[0]) else np.nanmin(h) if np.isfinite(h).any() else np.nan)
+
+
+def walled(s: dict, seeds: set) -> int:
+    """A building cut at the square's border has no walls there, as both halves are equally high. Not after one half got a new roof: \"x\": 2 = draw them"""
+    n = 0
+    for b in s.get("b") or []:
+        if b.get("x") == 1 and tuple(b.get("s") or ()) in seeds:
+            b["x"], n = 2, n + 1
+    return n
 
 
 def flat(g: Polygon, frame, top: float, b: dict) -> dict | None:
     """A plain flat roof at a height"""
     g = shapely.geometry.polygon.orient(g.simplify(0.1))
-    t = [q for q in shapely.get_parts(shapely.constrained_delaunay_triangles(g))] if hasattr(shapely, "constrained_delaunay_triangles") else \
-        [q for q in shapely.get_parts(shapely.delaunay_triangles(g)) if g.contains(q.representative_point())]
+    try:
+        t = list(shapely.get_parts(shapely.constrained_delaunay_triangles(g)))
+    except shapely.GEOSException:          # now and then it gives up on a hair-thin neck
+        return None
     if not t:
         return None
     h = round((top - frame.ground_min) * 100)
@@ -267,6 +295,12 @@ def add(scene: dict, frame, pts: PointCloud) -> tuple[int, int]:
     return done, left
 
 
+def _write(f: Path, s: dict) -> None:
+    tmp = f.with_name(f".{f.stem}.{os.getpid()}.ter")
+    tmp.write_text(json.dumps(s, separators=(",", ":"), allow_nan=False))
+    tmp.replace(f)
+
+
 def _wanted(f: Path) -> bool:
     return any(b.get("t") == "complex" and b.get("k") not in NOT and spikes(b) > SPIKES_M2 for b in json.loads(f.read_text()).get("b") or [])
 
@@ -290,6 +324,7 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     only = set(filter(None, a.only.split(",")))
     files = {k: (a.dir / f"{k}.json", square_frame(*t)) for k, t in squares(a.dir) if not only or k in only}
+    at_square = {k: tuple(map(int, k.split("_"))) for k in files}
     if a.scenes:
         files |= {k: (a.scenes / f"{k}.json", Frame.from_preview(p.png, p.preview, p.cx, p.cy)) for k, p in discover_previews(a.web).items() if not only or k in only}
     files = {k: v for k, v in files.items() if v[0].exists() and _wanted(v[0])}
@@ -307,13 +342,20 @@ def main(argv=None) -> None:
     for k, pts in iter_spot_points(region, frames, pad_m=PAD_M, also=also):
         f, frame = files[k]
         s = json.loads(f.read_text())
+        cuts = {tuple(b["s"]) for b in s.get("b") or [] if b.get("x") and b.get("s")}
+        was = [id(b) for b in s.get("b") or []]
         d, l = add(s, frame, pts)
+        cuts = {tuple(b["s"]) for b in s["b"] if id(b) not in was and b.get("x") and b.get("s")} & cuts
+        walled(s, cuts)
         done, left = done + d, left + l
         print(k, "cut", d, "left", l, flush=True)
         if d and a.write:
-            tmp = f.with_name(f".{f.stem}.{os.getpid()}.ter")
-            tmp.write_text(json.dumps(s, separators=(",", ":"), allow_nan=False))
-            tmp.replace(f)
+            _write(f, s)
+            if cuts and k in at_square:
+                i, j = at_square[k]
+                for g in (a.dir / f"{i + u}_{j + v}.json" for u in (-1, 0, 1) for v in (-1, 0, 1) if u or v):
+                    if g.exists() and walled(o := json.loads(g.read_text()), cuts):
+                        _write(g, o)
     print("roofs cut into levels", done, "left as they were", left)
 
 

@@ -213,7 +213,7 @@ export function parseScene(raw) {
         f: faces,
         w: rings,
         tops: rb.k === 'stadium' ? [] : roofTops(rb.o),          // floodlights and vents there, never chimneys
-        ...(checkNumArray(rb.s, 3, 3) ? { seed: rb.s.map((q) => q * CM), piece: rb.x === 1 } : {}),      // a piece of a building cut at a square's border: what the whole is coloured by
+        ...(checkNumArray(rb.s, 3, 3) ? { seed: rb.s.map((q) => q * CM), piece: rb.x === 1 || rb.x === 2, walled: rb.x === 2 } : {}),      // a piece of a building cut at a square's border: what the whole is coloured by
       });
     }
     scene.hasBuildings = raw.b.length === 0 || scene.b.length > 0;
@@ -903,6 +903,8 @@ export function buildRingFacadeSpans(ring, bend = 0.995) {
   return edges;
 }
 
+/** Does a wall begin or end where the building is cut? Its pattern then counts from there, so that both halves agree. */
+const atCut = (cut, x, z) => cut.x.some((c) => Math.abs(x - c) < 1e-4) || cut.z.some((c) => Math.abs(z - c) < 1e-4);
 /** Is this stretch of outline a cut through a building (b.cut: lines in x and z), not a wall? */
 export const isCut = (cut, ax, az, bx, bz) => !!cut && (cut.x.some((c) => Math.abs(ax - c) < 1e-4 && Math.abs(bx - c) < 1e-4) || cut.z.some((c) => Math.abs(az - c) < 1e-4 && Math.abs(bz - c) < 1e-4));
 
@@ -1161,7 +1163,7 @@ export function buildWallArrays(buildings, groundMinAt, { n, res, half, street =
           [e.x0, yTop0, e.z0],
           nx, 0, nz,
           lr, lg, lb,
-          e.u0, e.u0 + e.len, e.spanWidth, foot, eaveH, mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : wMode === WIN_MODE.NORMAL ? spacing + tens(e) : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi, wMode === WIN_MODE.STADIUM ? e.y1 - foot : eaveH,
+          e.u0, e.u0 + e.len, e.spanWidth, foot, eaveH, wMode === WIN_MODE.GLASS && b.cut ? 2 + (atCut(b.cut, e.x0, e.z0) ? 0.2 : atCut(b.cut, e.x1, e.z1) ? 0.3 : 0) : mode, wMode === WIN_MODE.CHURCH ? (tower ? -1 : e.gable) : wMode === WIN_MODE.NORMAL ? spacing + tens(e) : spacing, gutter ? seed + 0.25 + (top - eaveH) * 0.3 : seed, bi, wMode === WIN_MODE.STADIUM ? e.y1 - foot : eaveH,
         );
         sides.push([e.x0, e.z0, e.x1, e.z1, nx, nz]);
         if (gutter && e.len > 0.8) gutters.push([e, nx, nz, gLow, eaveH]);

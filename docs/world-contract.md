@@ -273,7 +273,8 @@ about 15 s and can be run again; run it again on both regions when one next door
 (a shopping centre with a tower on it) used to get one sheet laid over the laser points, which hung from the high parts in spikes. A part
 with more than 40 m2 of spikes is cut into its levels, each a building part of its own with a fitted or a flat roof; all keep the old
 part's kind, material, `s` and `x`, and `o` goes with the roof it stands on. The old roof stays where the levels fit the points worse.
-Where the laser file is missing the 1 m height map is used. The levels are measured; their outlines are good to about a metre.
+Where the laser file is missing the 1 m height map is used. A building cut at a square's border has no walls there (`x`: 1); once a half has a new roof, all its
+halves have `x`: 2, which draws them. The levels are measured; their outlines are good to about a metre.
 
 ## Glass fronts (page only)
 

@@ -185,7 +185,11 @@ def settle(at: dict[str, tuple[float, float]], got: dict[str, dict | None]) -> l
         reach = float(np.quantile([q["reach"] for q in like], 0.75))
         reach = min(max(reach, BLADE[0] * hub), BLADE[1] * hub) if reach > 0.3 * hub else 0.55 * hub
         out.append([round(place[0], 1), round(place[1], 1), round(m["ground"], 1), round(hub, 1), round(reach, 1)])
-    return [p for n, p in enumerate(out) if not any(apart(p, q) < TWICE_M and (q[3], -k) > (p[3], -n) for k, q in enumerate(out) if k != n)]
+    kept = []
+    for p in sorted(out, key=lambda p: -p[3]):          # the map has some twice: the bigger one stays
+        if not any(apart(p, q) < TWICE_M for q in kept):
+            kept.append(p)
+    return [p for p in out if p in kept]
 
 
 def clear(s: dict, frame, wind: np.ndarray) -> int:

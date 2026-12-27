@@ -55,3 +55,8 @@ def test_one_the_map_has_twice_stands_once_and_the_bigger_stays():
     got = {k: {"ground": 80.0, "seen": False} for k in at}
     w = settle(at, got)
     assert sorted((r[0], r[3]) for r in w) == [(0.5, 35.0), (14.0, 17.0)]
+
+
+def test_one_that_went_does_not_take_a_third_with_it():
+    at = {"x1": (0.0, 0.0), "x2": (5.0, 0.0), "x3": (10.0, 0.0)}
+    assert len(settle(at, {k: {"ground": 80.0, "seen": False} for k in at})) == 2
