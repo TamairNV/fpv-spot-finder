@@ -1,7 +1,7 @@
 import numpy as np
 import shapely
 
-from spotfinder.underdecks import PIECE_M, SPAN_M, cut, higher, holes, lifted, pieces
+from spotfinder.underdecks import PIECE_M, SPAN_M, cut, floors, higher, holes, lifted, pieces
 
 
 def at(x, y):
@@ -166,3 +166,40 @@ def test_no_file_that_is_read_is_written_over(tmp_path):
         f.write_text("x")
     assert clash([a, b, old], [tmp_path / "new.tif", old]) and clash([a, b], [b, tmp_path / "new.tif"]) and clash([a], [tmp_path / "n.tif", tmp_path / "n.tif"])
     assert not clash([a, b, old], [tmp_path / "n1.tif", tmp_path / "n2.tif"])
+
+
+def hall(up=8.0, slope=0.02):
+    """Sloping ground with a hall of 80 x 60 m on it, whose roof the newer survey takes for ground"""
+    r, c = np.indices((120, 120))
+    real = (20 + slope * 2 * c).astype("float32")
+    houses = np.zeros((120, 120), "int32")
+    houses[45:75, 40:80] = 1
+    return np.where(houses == 1, real + up, real).astype("float32"), real, houses
+
+
+def test_a_roof_is_no_hill():
+    z, real, houses = hall()
+    z[44, 40:80] += 3          # spilt over the edge
+    new = floors(z, real + 0.2, houses)
+    assert abs(new - real).max() < 0.3
+
+
+def test_a_castle_stays_on_its_mound():
+    z, real, houses = hall()
+    assert (floors(z, z - 0.1, houses) == z).all()
+
+
+def test_a_raised_floor_and_a_site_filled_up_since_stay():
+    z, real, houses = hall(up=1.0)
+    assert (floors(z, real, houses) == z).all()          # a loading bay's height
+    r, c = np.indices(z.shape)
+    raised = np.where((abs(r - 60) < 45) & (abs(c - 60) < 45), real + 3, real).astype("float32")          # all of the ground, not just the building
+    assert (floors(raised, real, houses) == raised).all()
+
+
+def test_nothing_to_compare_with():
+    z, real, houses = hall()
+    nothing = np.full(z.shape, np.nan, "float32")
+    assert abs(floors(z, nothing, houses) - real).max() < 0.2
+    small = np.where((np.indices(z.shape)[1] < 50), houses, 0)          # 1,200 m2: left as it is
+    assert (floors(z, nothing, small) == z).all()

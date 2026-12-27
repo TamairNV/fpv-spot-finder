@@ -88,3 +88,9 @@ test('bushes step back behind the pavement, or go where there is no room', () =>
   assert.ok(at[0][0] === 0 && at[0][1] > 5.6 && at[0][1] < 6, 'from the pavement to behind it'); assert.deepEqual(at[1], [10, 9]); assert.equal(at[2], null, 'in the middle of the road'); assert.equal(at[3], null, 'a wall there'); assert.equal(at[4], null, 'another bush there');
   const bend = strokes([[1, 60, 1, -500, 0, 0, 0], [1, 60, 1, 0, 0, 0, 500]]), q = behindKerb(bend, [[-4.4, 4.4]])[0]; assert.ok(!q || (Math.abs(q[0]) > 5.6 && q[1] > 5.6));
 });
+
+test('a car park cut at the border must be greener to count as a field', () => {
+  const rgb = (x) => (x < 45 ? [0.3, 0.42, 0.25] : [0.4, 0.4, 0.4]), whole = { p: [0, 0, 60, 0, 60, 60, 0, 60] }, cut = { p: [0, -160.5, 60, -160.5, 60, -100, 0, -100] };
+  assert.equal(greenPark(whole, 320, rgb), true); assert.equal(greenPark(cut, 320, rgb), false);
+  assert.equal(greenPark(cut, 320, () => [0.3, 0.42, 0.25]), true);
+});

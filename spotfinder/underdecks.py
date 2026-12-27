@@ -2,6 +2,7 @@
 
 Where a road, railway or path is mapped as being on a bridge and the ground drops away on BOTH sides of it, the ground under it is
 taken from beside it, or from an older survey that has it right (--older: the EA's own 2 m heights, where a region has them).
+They also call some big flat roofs ground (a warehouse is a hill then, with the picture of its roof on it): floors(), with --older.
 Everything else stays as it was measured.
 
     python -m spotfinder.underdecks <region> <dtm in> <dtm out> [--ndsm <in> <out>] [--older <dtm>]
@@ -29,6 +30,7 @@ NEAR = 4             # steps along the bridge
 DECK_M, ROUND_M, AGREE = 26.0, 50.0, 0.8          # opened(): how far from the line a gap may reach, where the two surveys are compared, how much of it must match
 HILL_M, HILL_CELLS, HILL_ROUND = 7.0, 30, 100          # lifted(): water this much higher than it was, in cells: the smallest hill, how far round it to look
 HOLE_M = 3.0         # the sea's own level is nobody's ground from here up
+ROOF_M, ROOF_CELLS, ROOF_AREA_M2, YARD_M = 1.2, 40, 300.0, 20.0          # floors(): the ground in a building this much too high, on so many cells; the smallest building; how far round it to look
 PIECE_M, SPAN_M = 300.0, 60.0          # roads that may have a bridge: looked at in pieces, a gap is no longer than this along the road
 
 
@@ -211,6 +213,57 @@ def lifted(z: np.ndarray, older: np.ndarray, water: np.ndarray) -> np.ndarray:
     return out
 
 
+def floors(z: np.ndarray, older: np.ndarray, houses: np.ndarray, cell: float = 2.0) -> np.ndarray:
+    """houses: 1, 2, ... = the cells of each group of buildings that touch, 0 = open. The ground in a building that stands well above the
+    older survey's AND above what the ground round the building leads to is its roof: there the older survey is believed, or, where it
+    has nothing, the ground round it (big buildings on even ground only). A castle on its mound is high in both surveys and stays."""
+    new, open_, pad = z.copy(), houses == 0, int(round((YARD_M + 2) / cell))
+    with np.errstate(invalid="ignore"):
+        odd = np.bincount(houses[(z - older > ROOF_M) | ~np.isfinite(older)], minlength=houses.max() + 1)
+    for k, w in enumerate(ndimage.find_objects(houses), 1):
+        if w is None or odd[k] < ROOF_CELLS:
+            continue
+        w = tuple(slice(max(0, q.start - pad), q.stop + pad) for q in w)
+        a, o, mine = z[w], older[w], houses[w] == k
+        far = ndimage.distance_transform_edt(~mine) * cell
+        ring = (far > 4) & (far <= YARD_M) & open_[w] & np.isfinite(a)
+        if ring.sum() < 30:
+            continue
+        r, c = np.indices(a.shape)
+        A, keep = np.stack([r.ravel(), c.ravel(), np.ones(a.size)], 1).astype(float), ring.ravel().copy()
+        for _ in range(2):          # the ground round it as a plane; what a roof has spilt over its edge doesn't count
+            plane = (A @ np.linalg.lstsq(A[keep], a.ravel()[keep].astype(float), rcond=None)[0]).reshape(a.shape)
+            left = np.abs(a - plane)
+            keep = (ring & (left <= max(0.5, 2 * float(np.median(left[ring]))))).ravel()
+        known = ring & np.isfinite(o)
+        if known.sum() >= 30 and np.isfinite(o[mine]).mean() > 0.7:
+            floor = o + float(np.median((a - o)[known]))
+        elif mine.sum() * cell * cell > 2000 and float(np.std((a - plane)[ring])) < 1.7 and np.nanpercentile((a - plane)[mine], 90) > 2 * ROOF_M:
+            floor = plane
+        else:
+            continue
+        with np.errstate(invalid="ignore"):
+            up = (far <= 8) & (a - floor > 0.4) & (mine | open_[w])
+            roof = mine & (a - floor > ROOF_M) & (a - plane > ROOF_M)
+        lab, n = ndimage.label(up)
+        size = np.bincount(lab[roof], minlength=n + 1)
+        hit = (size >= ROOF_CELLS)[lab] & up
+        new[w] = np.where(hit, np.minimum(new[w], floor), new[w])
+    return new.astype(z.dtype)
+
+
+def grouped(region, shape: tuple, transform) -> np.ndarray:
+    """The mapped buildings of ROOF_AREA_M2 and more as cells, those that touch under one number; the smaller ones each on their own"""
+    from rasterio.features import rasterize
+
+    from .sources import overture
+    g = overture.load_layer(region, "buildings").to_crs(27700).geometry.values
+    g = g[shapely.area(g) > 20]
+    u = shapely.get_parts(shapely.union_all(shapely.buffer(g, 0.6, join_style="mitre")))
+    u = u[np.argsort(shapely.area(u) < ROOF_AREA_M2, kind="stable")]          # find_objects() then looks at the big ones first
+    return rasterize(((p, i) for i, p in enumerate(u, 1)), out_shape=shape, transform=transform, dtype="int32")
+
+
 def higher(ndsm: np.ndarray, by: np.ndarray) -> np.ndarray:
     """Heights above the ground after the ground went down `by` metres. The file holds quarter metres in a byte, 255 = unknown"""
     up = np.where(by > 0.4, np.round(by * 4), 0)
@@ -256,11 +309,12 @@ def main(argv=None) -> None:
             if tuple(round(v) for v in src.bounds) != tuple(round(v) for v in rasterio.transform.array_bounds(*z.shape, t)):
                 raise SystemExit("the map's water is on another grid")
             new = lifted(new, was, src.read(1, out_shape=z.shape, resampling=Resampling.nearest) > 0)
+        new = floors(new, was, grouped(region, z.shape, t), t.a)
     del was
     with np.errstate(invalid="ignore"):
         d = np.where(np.isfinite(z) & (z - new > 0.4), z - new, 0).astype("float32")
     some = d[d > 0]
-    print(f"{len(todo)} mapped stretches; ground under decks put right on {len(some) * t.a * t.a / 1e4:.1f} ha, by {np.median(some) if len(some) else 0:.1f} m")
+    print(f"{len(todo)} mapped stretches; ground under decks and in buildings put right on {len(some) * t.a * t.a / 1e4:.1f} ha, by {np.median(some) if len(some) else 0:.1f} m")
     tmp = b.with_name(f".{b.name}.tmp")
     with rasterio.open(tmp, "w", **meta) as dst:
         dst.write(new.astype(meta["dtype"]), 1)

@@ -169,7 +169,10 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
     spots.push([x, z, s.low[q + 2]]);
   }
   const cars = [];
-  const top = deckTops(s.br.some((r) => r.k === 'deck') ? s.br : null), all = strokes(raw.rd).filter((r) => r.kind !== PARK || !rgb || !greenPark(r, size, (x, z) => rgb(U(x, z), V(x, z))));
+  const top = deckTops(s.br.some((r) => r.k === 'deck') ? s.br : null), every = strokes(raw.rd);
+  // the picture with the mapped roads in it made grey
+  const greyed = rgb && every.some((r) => r.kind === PARK) && balance((x, z) => rgb(U(x, z), V(x, z)), onRoads(every, n, size));
+  const all = every.filter((r) => r.kind !== PARK || !greyed || !greenPark(r, size, greyed));
   const drive = (r) => r.kind < 3, track = (r) => r.kind === RAIL, decky = s.br.some((r) => r.k === 'deck'), mapped_ = decky ? offRails(strokes(raw.bd), RAIL) : [];
   const [upRoad, upRail] = [drive, track].map((sort) => (decky ? stayUp(all.filter(sort), mapped_.filter(sort), top, groundAt) : { low: all.filter(sort), over: [], feet: [] }));
   if (decky && upRail.low.length) { const more = liftRoads(upRail.low, top, groundAt, size, 0.8); upRail.low = more.low; upRail.over.push(...more.over); upRail.feet.push(...more.feet); }          // onto the foot of a bridge that is mapped in the next square
@@ -240,6 +243,12 @@ export function buildTile(raw, { uv, hole = null, rgb = null }) {
 }
 
 // What the quad can touch, indexed here so that the page only has to take delivery
+const onRoads = (list, n, size) => {
+  const out = [];
+  hardCells(list.filter((r) => r.kind < WALK).map((r) => ({ ...r, pave: false })), n, size).forEach((v, k) => { if (v) out.push([(k % n + 0.5) * size / n - size / 2, (Math.floor(k / n) + 0.5) * size / n - size / 2]); });
+  return out;
+};
+
 function solids({ roofs, walls, bars, bridges, power, poles, hits, bushes, boxes, parked, more, half }) {
   const tris = [];
   let far = half;

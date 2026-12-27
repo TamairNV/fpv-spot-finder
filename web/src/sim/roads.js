@@ -123,11 +123,12 @@ export function behindKerb(list, all, walls = []) {
   return at;
 }
 
-/** The map doesn't say which car parks are fields: those that are mostly green in the picture. rgb(x, z) -> [r, g, b] */
+/** The map doesn't say which car parks are fields: those that are mostly green in the picture, its cast taken out (balance() in bays.js: without that
+ * more than a third of the tarmac ones were lawn). One cut at the square's border must be greener: the next square judges the rest of it. rgb(x, z) -> [r, g, b] */
 export function greenPark({ p }, size, rgb) {
   let n = 0, green = 0;
   hardCells([{ kind: PARK, p }], 160, size).forEach((v, k) => { if (!v) return; const [r, g, b] = rgb((k % 160 + 0.5) * size / 160 - size / 2, (Math.floor(k / 160) + 0.5) * size / 160 - size / 2); n++; if (g > r * 1.04 && g > b * 1.08) green++; });
-  return n > 0 && green > 0.6 * n;
+  return n > 0 && green > (p.some((v) => Math.abs(v) >= size / 2) ? 0.9 : 0.6) * n;
 }
 
 /** Where roads meet, up to `reach` from (x, z): { x, z, arms: [{ dx, dz (outwards), w, kind, pave, run (one stroke right through) }] } */
