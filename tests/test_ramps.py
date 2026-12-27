@@ -144,3 +144,36 @@ def test_a_gap_in_a_mapped_bridge_is_closed_however_short():
     d = tops(deck(100, 150, 96, 104, 6.0), deck(160, 220, 96, 104, 6.0))
     got = ramps.region_ramps(net([(20, 100), (300, 100)]), d, flat(), Counter(), ramps.on_the_map([(0, 0, [[1, 60, 0, 1000, -1000, 2200, -1000]])]))
     assert abs(heights(got, [(155, 100)])[0] - 6) < 0.1
+
+
+def test_the_second_track_of_a_bridge_gets_its_own_part():
+    d = tops(deck(100, 150, 94, 106, 5.0), deck(180, 240, 94, 106, 5.0))
+    lines = [[(20, y), (300, y)] for y in (98.0, 101.5)]
+    bd = ramps.on_the_map([(0, 0, [[5, 34, 0, 1000, -int(y * 10), 2400, -int(y * 10)] for _, y in (q[0] for q in lines)])])
+    why = Counter()
+    n = net(*lines, width=3.4, kind=5)
+    got = ramps.region_ramps(n, d, flat(), why, bd)
+    x = np.arange(152, 179, 3.0)
+    for y in (98.0, 101.5):
+        assert np.nanmax(np.abs(heights(got, [(q, y) for q in x]) - 5)) < 0.1 and not np.isnan(heights(got, [(q, y) for q in x])).any()
+
+
+def test_a_parapet_across_the_track_comes_down_and_the_ones_beside_it_stay():
+    def wall(p, q, thick=0.3):          # a box on the deck, corners in metres (x east, z south)
+        p, q = np.array(p, float), np.array(q, float)
+        d = (q - p) / np.hypot(*(q - p))
+        s = np.array([-d[1], d[0]]) * thick
+        c = [p, q, q + s, p + s]
+        v = [[x * 100, y, z * 100] for y in (450, 620) for x, z in c]
+        f = [f for i in range(4) for f in ([i, (i + 1) % 4, i + 4], [(i + 1) % 4, (i + 1) % 4 + 4, i + 4])] + [[4, 5, 6], [4, 6, 7]]
+        return {"k": "side", "v": np.array(v).astype(int).ravel().tolist(), "f": np.ravel(f).tolist()}
+    top = {"k": "deck", "v": [-3000, 500, -500, 3000, 500, -500, 3000, 500, 500, -3000, 500, 500], "f": [0, 2, 1, 0, 3, 2]}
+    row = lambda *p: [5, 34, 0, *(int(v * 10) for v in p)]
+    end, side = wall((29.7, -5), (29.7, 5)), wall((-30, -5), (30, -5))
+    s = {"size": 32000, "br": [top, end, side]}
+    over = ramps.ways([(160, 160, [row(-60, 1.7, 60, 1.7), row(-60, -1.7, 60, -1.7)], [row(-10, -80, -10, 80)])])          # the last one passes underneath
+    was = json.dumps(side)
+    assert ramps.open_ends(s, over, flat(), 160, 160, 0.0) > 0
+    y = np.reshape(s["br"][1]["v"], (-1, 3))[np.unique(s["br"][1]["f"]), 1]
+    assert y.max() <= 500 and json.dumps(s["br"][2]) == was
+    assert ramps.open_ends(s, over, flat(), 160, 160, 0.0) == 0, "a second run changes nothing"

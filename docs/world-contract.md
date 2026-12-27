@@ -311,9 +311,11 @@ from a coarser model, so nearly every deck began with a step of 25 cm to 2 m acr
 the ground, a piece of `deck` with `ramp: 1` goes down to the ground, as wide as the bridge, at 6% where there's room (at most 20%, 30 m),
 stopping short of the road it meets. Cracks of up to 2 m between two pieces of one bridge that a road crosses are closed the same way.
 Slope and length are typical, not measured. Behind many bridges the ground model dips where the real bank is: a step of up to 9 m is filled the
-same way if the ground comes back up to the deck within 30 m (railways: 60 m, and they never go steeper than 2.5%). Where the map has a
+same way if the ground comes back up to the deck within 30 m (railways: 60 m, at 2.5%; up to 5% only where a step under 2 m would else stay as a wall). Where the map has a
 bridge and there's no deck, up to 160 m of it get one, 0.9 m thick with air below, from the measured deck to the next one or to the bank;
 small unmapped buildings that reach into it were the bridge itself and go. Not done: steps over 3 m with no bank behind them.
+A second track or carriageway beside such a piece gets what is left of its own width (`next_to`). Parapets that stand across a road or track, at a
+deck's end or where two decks meet, are cut down to the deck (`open_ends`); the ones alongside stay. Check: `sim-check/crosswalls.py <squares>`.
 
 On the page (`web/src/sim/deckroads.js`): a road or railway that begins on a deck road stays up until the deck ends (`stayUp`; the map's bridge
 often ends first); one on the ground isn't joined to one that ends more than 1.2 m above it; trains ride up to 1.2 m lower where a road bridge leaves

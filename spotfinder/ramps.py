@@ -23,7 +23,7 @@ TILE = 320
 LEAST, MOST = 0.12, 3.0          # metres: smaller steps don't show, higher ones aren't the end of a bridge
 SLOPE, STEEPEST = 0.06, 0.2
 SHORT, LONG = 3.0, 30.0          # metres
-RAIL, RAIL_SLOPE, RAIL_LONG = 5, 0.025, 60.0          # roads.py's kind; railways climb far less, and take longer over it
+RAIL, RAIL_SLOPE, RAIL_STEEP, RAIL_LONG = 5, 0.025, 0.05, 60.0          # roads.py's kind; railways climb far less, and take longer over it
 SPAN = 160.0                     # the longest stretch of a mapped bridge that gets a deck where none was measured
 THICK = 0.9                      # ... how thick that deck is; one can fly under it
 SMALL = 120.0                    # square metres
@@ -34,6 +34,7 @@ SIDE = 12.0                      # a bridge is looked for this far to each side 
 NEXT = 13.0                      # a hole in a deck shorter than this is only in the model (CRACK in sim/deckroads.js)
 CRACK = 1.0                      # half as wide as the widest one that is closed
 LEVEL = 0.6                      # two pieces of one bridge meet within this
+WALLS = ("side", "stone")        # what parapets are made of
 SUNK = 0.25                      # its foot ends in the ground, whichever ground the page has there
 
 
@@ -158,9 +159,13 @@ def ramp(c: np.ndarray, width: float, was: float, decks: Tops, ground: Ground, o
         a = k
         while a > 0 and on[a - 1]:
             a -= 1
+        slope_ = RAIL_SLOPE if rail else SLOPE
         # where the ground has come up to meet it, or the slope down has reached the ground
         n_ = min(len(p) - 1, k + int(long_ / STEP))
         met = np.flatnonzero(top[k] - g[k + 2:n_ + 1] <= slope_ * STEP * np.arange(2, n_ - k + 1))
+        if rail and not len(met) and rise < 2:          # steeper than any railway, but no wall across it. From higher up it would be a street
+            slope_ = RAIL_STEEP
+            met = np.flatnonzero(top[k] - g[k + 2:n_ + 1] <= slope_ * STEP * np.arange(2, n_ - k + 1))
         bank = float(met[0] + 2) * STEP if len(met) else None
         most, open_, over = BANK if bank else MOST, 0, None
         if mapped is not None and rise > (0.8 if rail else MOST) and (not bank or bank > 8) and (k - a) * STEP >= 3:
@@ -233,6 +238,22 @@ def ramp(c: np.ndarray, width: float, was: float, decks: Tops, ground: Ground, o
         out.append((strip(far), v[keep], (len(keep) if over else int(np.sum(keep <= k - a + open_))) if open_ else 0))
         why["open decks" if open_ else "banks" if rise > MOST else "ramps"] += 1
     return out
+
+
+def next_to(v: np.ndarray, taken) -> np.ndarray | None:
+    """What is left of a piece (rows of left and right corners) beside those that are there already; None if that isn't worth having."""
+    out, wide = v.copy(), np.hypot(*(v[:, 1, :2] - v[:, 0, :2]).T)
+    left = np.zeros(len(v))
+    for i, (a, b) in enumerate(v):
+        free = [q for q in shapely.get_parts(shapely.difference(shapely.linestrings([a[:2], b[:2]]), taken)) if q.length > 0.05]
+        if not free:
+            out[i] = (a + b) / 2
+            continue
+        q = shapely.get_coordinates(max(free, key=shapely.length))
+        t = np.hypot(*(q[[0, -1]] - a[:2]).T) / max(wide[i], 1e-6)
+        out[i] = a + (b - a) * np.sort(t)[:, None]
+        left[i] = wide[i] * abs(t[1] - t[0])
+    return out if np.median(left) > 0.6 else None
 
 
 def width_at(decks: Tops, p, d, top: float, least: float) -> list[float]:
@@ -369,6 +390,84 @@ def put(scene: dict, meshes, cx: float, cy: float, zero: float) -> int:
     return len(got)
 
 
+def ways(rows: list) -> tuple:
+    """What runs over bridges, or up to one: (tree of lines, half widths, is it a railway, on a deck for sure). rows: [(cx, cy, `bd`, `rd`)]"""
+    got = [(np.asarray(r[3:], float).reshape(-1, 2) * (0.1, -0.1) + (cx, cy), r[1] / 20, r[0] == RAIL, up)
+           for cx, cy, bd, rd in rows for up, rs in ((True, bd), (False, rd)) for r in rs or [] if r[0] in (0, 1, 2, RAIL) and len(r) >= 7]
+    return shapely.STRtree([shapely.linestrings(g[0]) for g in got]), np.array([g[1] for g in got]), np.array([g[2] for g in got], bool), np.array([g[3] for g in got], bool)
+
+
+def open_ends(scene: dict, over: tuple, ground: Ground, cx: float, cy: float, zero: float) -> int:
+    """The parapets were made all round a deck, also where the road or the track runs off it: those across the way are cut down to the deck.
+    Changes the scene; how many corners went down."""
+    parts, tree, half, up = scene.get("br") or [], over[0], over[1], over[3]
+    decks = [triangles(b, cx, cy, zero) for b in parts if b["k"] == "deck"]
+    if not decks or not len(tree.geometries):
+        return 0
+    tops, n = Tops(np.concatenate(decks)), 0
+    for b in parts:
+        if b["k"] not in WALLS:
+            continue
+        t = triangles(b, cx, cy, zero)
+        # each triangle from above: nearly always a line
+        e = np.hypot(*(t[:, [1, 2, 0], :2] - t[:, :, :2]).transpose(2, 0, 1)).argmax(1)
+        i = np.arange(len(t))
+        p, q = t[i, e, :2], t[i, (e + 1) % 3, :2]
+        long_ = np.hypot(*(q - p).T)
+        k, w = tree.query(shapely.linestrings(np.stack([p, q], 1)), predicate="dwithin", distance=0.0)
+        if not len(k):
+            continue
+        at = shapely.intersection(shapely.linestrings(np.stack([p[k], q[k]], 1)), tree.geometries[w])
+        at = shapely.get_coordinates(shapely.point_on_surface(at))
+        a, z = (shapely.get_coordinates(shapely.line_interpolate_point(tree.geometries[w], shapely.line_locate_point(tree.geometries[w], shapely.points(at)) + d)) for d in (-1.0, 1.0))
+        run, wall = z - a, (q - p)[k]
+        across = np.abs(run[:, 0] * wall[:, 1] - run[:, 1] * wall[:, 0]) > 0.5 * np.hypot(*run.T) * np.maximum(long_[k], 1e-6)
+        # or lengthways down the middle of it, with deck on either side: two decks that meet there
+        off = np.column_stack([-wall[:, 1], wall[:, 0]]) / np.maximum(long_[k], 1e-6)[:, None] * 0.9
+        with np.errstate(invalid="ignore"):
+            across |= np.abs(tops.at(at + off) - tops.at(at - off)) < 0.7
+        # the deck just before or behind it
+        y = np.fmax.reduce([tops.at(at), tops.at(a), tops.at(z)])
+        low, high = t[k, :, 2].min(1), t[k, :, 2].max(1)
+        with np.errstate(invalid="ignore"):
+            on = across & (high > y + 0.1) & (high < y + 3) & (low < y + 1) & (up[w] | (y - ground.at(at) < 1.2))
+        cut: dict[int, float] = {}
+        for j, h in zip(k[on], y[on]):
+            cut[int(j)] = min(cut.get(int(j), np.inf), float(h))
+        # what belongs to the same wall and stands in the way without touching the middle of it
+        near, far = tree.query(shapely.linestrings(np.stack([p, q], 1)), predicate="dwithin", distance=float(half.max()))
+        for j, m in zip(near, far):
+            if int(j) in cut or not cut:
+                continue
+            mid = (p[j] + q[j]) / 2
+            c = min(cut, key=lambda o: np.hypot(*((p[o] + q[o]) / 2 - mid)))
+            if np.hypot(*((p[c] + q[c]) / 2 - mid)) > half[m] + 1 or shapely.distance(tree.geometries[m], shapely.points(mid)) > half[m]:
+                continue
+            u, x = q[c] - p[c], q[j] - p[j]
+            if (long_[j] < 0.6 or abs(u @ x) > 0.8 * long_[c] * long_[j]) and cut[c] + 0.1 < t[j, :, 2].max() < cut[c] + 3:
+                cut[int(j)] = cut[c]
+        if not cut:
+            continue
+        v, f = np.asarray(b["v"]).reshape(-1, 3).tolist(), np.asarray(b["f"]).reshape(-1, 3)
+        # and the bits between: whatever rises over the deck only at corners that come down
+        down = {(v[c][0] // 5, v[c][2] // 5): h for j, h in cut.items() for c in f[j]}
+        for j in np.flatnonzero(t[:, :, 2].max(1) > min(cut.values()) + 0.1):
+            if int(j) not in cut:
+                hs = [down.get((v[c][0] // 5, v[c][2] // 5)) for c, z_ in zip(f[j], t[j, :, 2]) if z_ > min(cut.values()) + 0.1]
+                if None not in hs:
+                    cut[int(j)] = max(hs)
+        for j, h in cut.items():
+            cm = int(round((h - zero) * 100)) - 1
+            for c in range(3):
+                if v[f[j, c]][1] > cm:
+                    x = v[f[j, c]]
+                    v.append([x[0], cm, x[2]])
+                    f[j, c] = len(v) - 1
+                    n += 1
+        b["v"], b["f"] = np.asarray(v, int).ravel().tolist(), f.ravel().tolist()
+    return n
+
+
 def on_the_map(bd: list):
     """places -> is one of these bridge lines within 2 m; one for roads, one for railways. bd: [(cx, cy, a square's `bd`)]"""
     out = {}
@@ -409,9 +508,14 @@ def region_ramps(net, decks: Tops, ground: Ground, why: Counter, bridges=None) -
             others = lambda s, k=k: [(geo[j], width[j]) for j in tree.query(shapely.buffer(s, 6)) if j != k and kind[j] in (0, 1, 2, 5) and shapely.distance(geo[j], s) < width[j] / 2 + 0.5]
             for strip, v, open_ in ramp(onwards(l, ends[rail], (k,), (RAIL_LONG if rail else LONG) + (SPAN if bridges else 0), past), width[k], shapely.length(l), decks, ground, others, why, rail, bridges and bridges[rail]):
                 foot = shapely.buffer(shapely.linestrings(v[:, :, :2].mean(1)), 1.5)
-                if any(shapely.intersection(foot, s).area > 0.3 * foot.area for s, _, _ in made if shapely.dwithin(s, foot, 1)):
-                    why["another road's"] += 1
-                    continue
+                there = [s for s, _, _ in made if shapely.dwithin(s, foot, 1)]
+                if any(shapely.intersection(foot, s).area > 0.3 * foot.area for s in there):
+                    v = next_to(v, shapely.union_all(there))          # the other track, or carriageway, of the same bridge
+                    if v is None:
+                        why["another road's"] += 1
+                        continue
+                    strip = shapely.union(strip, foot)
+                    why["beside another"] += 1
                 made.append((strip, v, open_))
     lids = plates(geo[kind <= 2], decks)
     why["cracks closed"] = len(lids)
@@ -432,11 +536,13 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     if a.scenes and not a.web:
         ap.error("--scenes needs --web: the spots' centres and ground are there")
-    ground, tris, has, bd = Ground(), [], set(), []
+    ground, tris, has, bd, rows = Ground(), [], set(), [], []
     files = {f: tuple(map(int, f.stem.split("_"))) for f in sorted(a.dir.glob("[0-9]*_*.json"))}
     for f, (tx, ty) in files.items():
         s = json.loads(f.read_text())
         ground.add(tx, ty, s["g"])
+        if s.get("bd") or s.get("rd"):
+            rows.append(((tx + 0.5) * TILE, (ty + 0.5) * TILE, s.get("bd"), s.get("rd") if s.get("br") else None))
         if s.get("bd"):
             bd.append(((tx + 0.5) * TILE, (ty + 0.5) * TILE, s["bd"]))
         for b in s.get("br") or []:
@@ -455,25 +561,27 @@ def main(argv=None) -> None:
             if (a.scenes / f"{k}.json").exists():
                 fr = Frame.from_preview(p.png, p.preview, p.cx, p.cy)
                 places.append((a.scenes / f"{k}.json", fr.cx, fr.cy, fr.ground_min, fr.half))
-    changed = out_ = 0
+    changed = out_ = low = 0
+    over = ways(rows)
     for f, cx, cy, zero, half in places:
         near = sorted(boxes.query(shapely.box(cx - half, cy - half, cx + half, cy + half)))
-        if not near and f not in has and f in files:
-            continue
         raw = f.read_text()
-        if not near and '"ramp"' not in raw:
+        if not near and '"ramp"' not in raw and '"side"' not in raw and '"stone"' not in raw:
             continue
         s = json.loads(raw)
         gone = in_the_way(s, [meshes[i] for i in near], cx, cy, zero)
         out_ += gone
-        if put(s, [meshes[i] for i in near], cx, cy, zero) < 0 and not gone:
+        same = put(s, [meshes[i] for i in near], cx, cy, zero) < 0
+        cut = open_ends(s, over, ground, cx, cy, zero)
+        low += bool(cut)
+        if same and not gone and not cut:
             continue
         changed += 1
         if a.write:
             tmp = f.with_name(f".{f.stem}.{os.getpid()}.rp")
             tmp.write_text(json.dumps(s, separators=(",", ":")))
             os.replace(tmp, f)
-    print(f"{changed} files{'' if a.write else ' would change'}, {out_} small buildings out of the way")
+    print(f"{changed} files{'' if a.write else ' would change'}, {out_} small buildings out of the way, walls across the road taken down in {low}")
 
 
 if __name__ == "__main__":
