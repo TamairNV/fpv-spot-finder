@@ -126,3 +126,11 @@ test('no train climbs a wall: the line ends there, also after new squares came i
   for (let i = 1; i < w.y.length; i++) assert.ok(Math.abs(w.y[i] - w.y[i - 1]) <= 0.9);
   const hill = new Route(new Rails([line(-300, 0, 600, 0)]), { k: 0, at: 0, sign: 1 }, (x) => 10 + x * 0.05); assert.ok(hill.to(800));
 });
+
+test('a train ends its run before a deck that lies across the track, and passes under one with room', async () => {
+  const { lowDecks } = await import('../src/sim/deckroads.js'), line = { kind: 5, w: 3, p: Float32Array.from([-300, 0, 300, 0]) }, ground = () => 10;
+  for (const [deck, far] of [[12, false], [12.7, false], [13.2, true], [14, true], [17, true]]) {
+    const tight = lowDecks([line], (x) => (Math.abs(x) < 6 ? deck : NaN), ground), r = new Route(new Rails([line], tight), { k: 0, at: 10, sign: 1 }, ground);
+    assert.equal(r.to(550), far, `${deck}`); if (!far) assert.ok(Math.max(...r.x) < -4 && Math.max(...r.x) > -14, `${Math.max(...r.x)}`);
+  }
+});

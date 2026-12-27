@@ -13,9 +13,9 @@ const key = (i, j) => i * 100003 + j, cell = (v) => Math.floor(v / CELL);
 
 /** The lines, [{ p: [x, z, ...], y? }], and a way along them */
 export class Rails {
-  /** tight: [[x, z, metres, height]], where a train has too little room under a deck */
+  /** tight: [[x, z, metres, height]], where a train has too little room under a deck; metres -1: none at all, height = the deck's */
   constructor(list, tight = []) {
-    this.lines = []; this.grid = new Map(); this.tight = tight;
+    this.lines = []; this.grid = new Map(); this.tight = tight.filter((t) => t[2] >= 0); this.shut = tight.filter((t) => t[2] < 0);
     for (const r of list) {
       const n = r.p.length / 2, s = new Float64Array(n);
       for (let i = 1; i < n; i++) s[i] = s[i - 1] + Math.hypot(r.p[i * 2] - r.p[i * 2 - 2], r.p[i * 2 + 1] - r.p[i * 2 - 1]);
@@ -87,6 +87,9 @@ export class Rails {
     return y - low;
   }
 
+  /** Is there a deck across the track at (x, z), too low for a train that rides at y? */
+  blocked(x, z, y) { return this.shut.some(([a, b, , h]) => Math.abs(a - x) < 2.5 && Math.abs(b - z) < 2.5 && y < h - 0.5 && y > h - 4.6); }
+
   /** Lines within r of (x, z) that run along (dx, dz): [{ k, at, sign, d, off }], off = metres to the right of it */
   along(x, z, dx, dz, r = MEET, alike = ALONG) {
     const got = new Map();
@@ -131,10 +134,11 @@ export class Route {
 
   /** gap: 1 where the line isn't there and it goes straight across */
   put(x, z, y, gap) { this.x.push(x); this.z.push(z); this.y.push(Number.isFinite(y) ? y : this.y[this.y.length - 1] ?? 0); this.gap.push(gap); }
-  /** False: the track there stands a wall higher or lower than here (a bank the survey doesn't know); no train goes on */
+  /** False: the track there stands a wall higher or lower than here (a bank the survey doesn't know), or a deck lies across it; no train goes on */
   lay() {
     const { k, at } = this.w, [x, z] = this.rails.spot(k, at), y = this.rails.ride(k, at, this.ground), n = this.y.length;
     if (n && !this.gap[n - 1] && Number.isFinite(y) && this.sure && Math.abs(y - this.y[n - 1]) > WALL) return false;
+    if (this.rails.shut.length && this.rails.blocked(x, z, y)) return false;
     this.put(x, z, y, 0); this.sure = Number.isFinite(y);
     return true;
   }

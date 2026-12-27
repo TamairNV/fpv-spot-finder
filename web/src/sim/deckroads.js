@@ -183,13 +183,14 @@ export function stayUp(list, high, top, ground) {
   return { low, over, feet };
 }
 
-const ROOF = 4.9, SINK = 1.2;
-/** Where a railway has too little room under a deck for a train: [[x, z, how much, the track's height], ...] */
+const ROOF = 4.9, SINK = 1.2, SHUT = [0.6, 2.75];
+/** Where a railway has too little room under a deck for a train: [[x, z, how much, the track's height], ...]. Where riding lower doesn't help
+ * either: [x, z, -1, the deck's height], no train goes there */
 export function lowDecks(rails, top, ground) {
   const out = [];
   for (const { p } of rails) for (let q = 2; q + 1 < p.length; q += 2) {
     const [a, b, c, d] = p.slice(q - 2, q + 2), n = Math.max(1, Math.ceil(Math.hypot(c - a, d - b) / 3));
-    for (let i = 0; i < n; i++) { const x = a + ((c - a) * i) / n, z = b + ((d - b) * i) / n, g = ground(x, z), room = top(x, z, g + 3) - g; if (room > 2 && room < ROOF) out.push([x, z, Math.min(SINK, ROOF - room), g]); }
+    for (let i = 0; i < n; i++) { const x = a + ((c - a) * i) / n, z = b + ((d - b) * i) / n, g = ground(x, z), room = top(x, z, g + 3) - g; if (room > SHUT[0] && room < SHUT[1]) out.push([x, z, -1, g + room]); else if (room > 2 && room < ROOF) out.push([x, z, Math.min(SINK, ROOF - room), g]); }
   }
   return out;
 }

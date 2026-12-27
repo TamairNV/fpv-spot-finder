@@ -319,7 +319,7 @@ deck's end or where two decks meet, are cut down to the deck (`open_ends`); the 
 
 On the page (`web/src/sim/deckroads.js`): a road or railway that begins on a deck road stays up until the deck ends (`stayUp`; the map's bridge
 often ends first); one on the ground isn't joined to one that ends more than 1.2 m above it; trains ride up to 1.2 m lower where a road bridge leaves
-them too little room (`lowDecks`, `Rails.ride`). Trees and bushes that reach into a deck are left out (`pokes` in spans.js).
+them too little room, and take a deck that is lower still for the end of the line (`lowDecks`, `Rails.ride`, `Rails.blocked`). Trees and bushes that reach into a deck are left out (`pokes` in spans.js).
 Where the track still stands a wall higher or lower (over 0.9 m in 4 m: a bank the survey lacks), trains take it for the end of the line (`Route.lay`).
 Check: `sim-check/plunge.mjs <world dir>` follows every lane and railway and lists where a vehicle is inside a deck or its height jumps.
 
